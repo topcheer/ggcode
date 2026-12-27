@@ -29,11 +29,8 @@ This page describes the terminal UI; the other surfaces of the same Room
 - When the second agent joins, the Room becomes the landing screen - unless
   you are typing in a panel or a dialog is open there: then you stay and a
   notice says `Room 就绪 · Alt+R 查看`.
-- **Badges**: `① N` on an agent is output you have not seen (its tool calls,
-  results and replies while its panel was not the one open); opening the panel
-  or the agent's own Room post clears it. `⚠ N` is open approvals. A working
-  row shows `thinking…` until its first tool call, then the tool name and a
-  running clock (`m:ss`). `PgUp` / `PgDn` scroll the stream.
+- **Badges**: `① N` on an agent is output you have not seen - one count per item (a streamed reply is one item, however many chunks it arrives in; each tool call, result and reasoning block is one) while its panel was not the one open; opening the panel or the agent's own Room post clears it. `⚠ N` is open approvals. A working row shows `thinking…` until its first tool call, then the tool name and a running clock (`m:ss`); a failed or unavailable row shows the reason. `PgUp` / `PgDn` scroll the stream.
+- **Workspace column**: `.` is the host workspace (the directory ggcode was started in - `home` and the Room host), `./.ggcode/worktrees/<name>` a worktree of it, anything else the full path.
 - **Approvals** open one dialog at a time and name the agent in the title
   (`Permission required · reviewer`). A request on a hidden panel only raises
   its `⚠` badge (and the summary); open the panel and it comes up.
@@ -68,7 +65,7 @@ Typed in the Room's compose box or in any agent panel:
 
 | Command | Effect |
 | --- | --- |
-| `/agent spawn <role> [--workspace W] [--model M] [--session ID] [--charter C]` | creates a main agent named `<role>` (letters, digits, `-`). Without `--workspace` it gets a **fresh worktree** of the host repository at `.ggcode/worktrees/<role>` (branch `<role>`). `--workspace ../other` takes a relative path (resolved against the host workspace); **`Tab` completes directories** after `--workspace` (`./`, `../`, `/` or `~` - first match, then cycling through the candidates shown above the composer). `--session ID` resumes a persisted session of that workspace; `--new` starts a fresh one. With neither, a **picker lists that workspace's sessions** (keyword search over titles and previews; *New session* on top) and the spawn runs with your pick. `--model` sets the agent's model (it can change it later with its own `/model`). `--charter` is the agent's standing instructions. |
+| `/agent spawn <role> [--workspace W] [--model M] [--session ID] [--charter C]` | creates a main agent named `<role>` (letters, digits, `-`). Without `--workspace` it gets a **fresh worktree** of the host repository at `.ggcode/worktrees/<role>` (branch `<role>`). **`--workspace .` puts it in the host workspace itself - the same directory as `home`**; `--workspace ../other` takes any relative path (resolved against the host workspace); **`Tab` completes directories** after `--workspace` (`./`, `../`, `/` or `~` - first match, then cycling through the candidates shown above the composer). `--session ID` resumes a persisted session of that workspace; `--new` starts a fresh one. With neither, a **picker lists that workspace's sessions** (keyword search over titles and previews; *New session* on top) and the spawn runs with your pick. `--model` sets the agent's model (it can change it later with its own `/model`). `--charter` is the agent's standing instructions. |
 | `/agent close <name> [force]` | closes an agent. A working agent is only closed by its spawner or with `force`; otherwise the Room asks it to wrap up (the same rule on every surface: the phone answers `pending`, the WebUI and the Room list take a second confirmation). |
 | `/agent list` | roster with status, workspace and model. |
 | `/agent subscribe <name> mentions\|all\|none` | changes when the agent is woken: mentions only (default), every message, or never - `none` is never woken, not even by a mention or `@all` (the message stays in the Room). |
@@ -88,11 +85,14 @@ Room, roster, board and claims live in the global ggcode home keyed by the
 `claims.json` - so a restart of the process restores the fleet: every agent is
 rebuilt in its own workspace on the session it had, idle, and nothing is
 re-run (`N 个 agent 已恢复` in the stream). The home agent is never rebuilt -
-it is the process. History from before the restart counts as read: the first
-message after a restart wakes the agent with that message, not with a digest
-of the old session. An agent whose workspace has disappeared (or that cannot be
-built) is listed as `unavailable` with the reason; a message that would wake it
-is answered with a notice instead of vanishing. A Room host that cannot be
+it is the process. An agent whose recorded session never got a message (the
+store deletes such empty files as litter) starts a fresh session in its
+recorded workspace instead of staying unavailable. History from before the
+restart counts as read: the first message after a restart wakes the agent with
+that message, not with a digest of the old session. An agent whose workspace
+has disappeared (or that cannot be built) is listed as `unavailable` with the
+reason on its row; a message that would wake it is answered with a notice
+instead of vanishing. A Room host that cannot be
 rebuilt is dropped and the next spawn brings a new one up. The roster on disk
 is left untouched until the restore has run, so starting the process never
 erases the Room it is about to bring back.

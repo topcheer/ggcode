@@ -356,3 +356,62 @@ func TestFleetCloseWorkingAgentNeedsForceEvenForTheHuman(t *testing.T) {
 		t.Fatal("force must close the working agent")
 	}
 }
+
+// TestFleetUnreadCountsItemsNotChunks pins the badge: a streamed reply is
+// one item, not one per delta; tool calls, results and reasoning are items.
+func TestFleetUnreadCountsItemsNotChunks(t *testing.T) {
+	f, _, _ := newTestFleet(t, 6)
+	sink := &recordingSink{}
+	f.SetEventSink(sink.record)
+	if err := f.Add(&Agent{Name: "home", Role: "main", Workspace: "/host/ws", Home: true, Status: StatusIdle}, &fakeRunner{}); err != nil {
+		t.Fatal(err)
+	}
+	a, err := f.Spawn(AgentSpec{Name: "reviewer", Role: "main", Workspace: "/host/ws"}, &fakeRunner{}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sink.take()
+	chunk := provider.StreamEvent{Type: provider.StreamEventText, Text: "delta"}
+	for i := 0; i < 50; i++ {
+		f.RecordStream("reviewer", chunk)
+	}
+	if a.Unread != 1 {
+		t.Fatalf("50 text chunks must be one item, unread = %d", a.Unread)
+	}
+	f.RecordStream("reviewer", provider.StreamEvent{Type: provider.StreamEventToolCallDone, Tool: provider.ToolCallDelta{ID: "c1", Name: "read_file"}})
+	for i := 0; i < 20; i++ {
+		f.RecordStream("reviewer", chunk)
+	}
+	f.RecordStream("reviewer", provider.StreamEvent{Type: provider.StreamEventToolResult, Tool: provider.ToolCallDelta{ID: "c1", Name: "read_file"}, Result: "ok"})
+	f.RecordStream("reviewer", provider.StreamEvent{Type: provider.StreamEventReasoning, Text: "hmm"})
+	if a.Unread != 5 {
+		t.Fatalf("unread = %d, want 5 (reply, tool, reply, result, reasoning)", a.Unread)
+	}
+}
+
+// TestFleetRestoreBuildsWithFromRestore pins that the rebuild is marked as a
+// restore (the host may then start a fresh session when the recorded one
+// never got a message).
+func TestFleetRestoreBuildsWithFromRestore(t *testing.T) {
+	dir := t.TempDir()
+	if err := PersistRoster(filepath.Join(dir, "agents.json"), []*Agent{
+		{Name: "dev", Role: "main", Workspace: "/host/ws", Home: true},
+		{Name: "reviewer", Role: "main", Workspace: "/host/ws", SessionID: "gone"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	var seen []AgentSpec
+	f, err := NewFleet(FleetConfig{HostWorkspace: "/host/ws", RoomDir: dir, Build: func(spec AgentSpec) (Runner, error) {
+		seen = append(seen, spec)
+		return &fakeRunner{}, nil
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Restore(); err != nil {
+		t.Fatal(err)
+	}
+	if len(seen) != 1 || !seen[0].FromRestore || seen[0].SessionID != "gone" {
+		t.Fatalf("restore builds = %+v, want one FromRestore build carrying the session id", seen)
+	}
+}

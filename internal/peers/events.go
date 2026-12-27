@@ -486,9 +486,21 @@ func (f *Fleet) RecordStream(name string, ev provider.StreamEvent) {
 	f.mu.Lock()
 	announce := false
 	if !focused && a.Role != RoleRoom {
-		announce = a.Unread == 0 || time.Since(a.unreadAt) > 500*time.Millisecond
-		a.unreadAt = time.Now()
-		a.Unread++
+		// A streamed reply arrives as many text chunks: they are one item
+		// (the badge counts things to look at, not deltas). Any other
+		// event - a tool call, a result, reasoning - closes the run.
+		counts := true
+		if ev.Type == provider.StreamEventText {
+			counts = !a.unreadTextRun
+			a.unreadTextRun = true
+		} else {
+			a.unreadTextRun = false
+		}
+		if counts {
+			announce = a.Unread == 0 || time.Since(a.unreadAt) > 500*time.Millisecond
+			a.unreadAt = time.Now()
+			a.Unread++
+		}
 	}
 	f.mu.Unlock()
 	if announce {

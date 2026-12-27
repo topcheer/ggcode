@@ -256,7 +256,7 @@ func TestRoomViewRendersStreamAgentsAndHeader(t *testing.T) {
 		"beta_dev  @human can you review my PR?",
 		// Sidebar blocks: status line with badges, tool, workspace · model.
 		"● working 0:12  alpha", "① 2", "go test ./...", "/ws/alpha · glm-5.3",
-		"○ idle  room · host", "⚠ 1", "last task", "/ws/host · glm-5.3",
+		"○ idle  room · host", "⚠ 1", "/ws/host · glm-5.3",
 		"○ idle  beta", "/ws/beta · glm-5.3",
 		// Status bar: guard meter and the full key hint.
 		"guard ▮▮▮▮▯▯ 4/6", "Tab 选 agent · enter 打开 · x 关闭 · c 进度 · Alt+B board · Shift+Enter 换行",
@@ -769,8 +769,8 @@ func TestRoomViewWorkingRowShowsThinking(t *testing.T) {
 	if line := strings.ReplaceAll(strings.Split(text, "\n")[alpha-1], " ", ""); !strings.Contains(line, "thinking…") || strings.Contains(line, "lasttask") {
 		t.Fatalf("a working agent without a tool must show thinking…, got %q", line)
 	}
-	if line := strings.ReplaceAll(strings.Split(text, "\n")[host-1], " ", ""); !strings.Contains(line, "lasttask") || strings.Contains(line, "thinking") {
-		t.Fatalf("an idle agent keeps the last-task placeholder, got %q", line)
+	if line := strings.ReplaceAll(strings.Split(text, "\n")[host-1], " ", ""); strings.Contains(line, "thinking") {
+		t.Fatalf("an idle agent has no thinking placeholder, got %q", line)
 	}
 	roomWantAll(t, strings.ReplaceAll(text, " ", ""), "● working 12:34  alpha")
 }
@@ -874,7 +874,6 @@ var roomTestEN = map[string]string{
 	roomMentionHint:         "Tab cycle · Enter complete · Esc close",
 	roomCloseArmNotice:      "press x again to close %s",
 	roomThinkingPlaceholder: "thinking hard…",
-	roomLastTaskPlaceholder: "last job",
 	roomHostLabel:           "room · host",
 	roomAgentsTitle:         "PEERS",
 }
@@ -906,7 +905,6 @@ func TestRoomViewTrLocalizesStrings(t *testing.T) {
 		"enteropen·Alt+Bboard",
 		"Tabagent·enteropen·xclose·cprogress·Alt+Bboard·Shift+Enternewline",
 		"thinkinghard…",
-		"lastjob",
 		"PEERS",
 		// Unknown keys (the status words) pass through unchanged.
 		"●working0:12alpha",
@@ -934,5 +932,28 @@ func TestRoomViewTrLocalizesStrings(t *testing.T) {
 	bare := NewRoomView(RoomViewOptions{})
 	if bare.tr(roomHeaderHint) != roomHeaderHint {
 		t.Fatal("a nil Tr must be the identity")
+	}
+}
+
+// TestRoomViewUnavailableRowShowsReason pins that a failed or unavailable
+// agent says why (the human must see why a restore failed), and that an idle
+// agent without a tool has no placeholder line.
+func TestRoomViewUnavailableRowShowsReason(t *testing.T) {
+	snap := roomTestSnapshot()
+	snap.Messages = nil
+	snap.Agents = []AgentRow{
+		{Name: "room", Role: "room", Status: peers.StatusIdle, Workspace: "/ws/host", IsRoom: true},
+		{Name: "test", Role: "main", Status: peers.StatusUnavailable, Reason: "session \"x\" not found", Workspace: "/ws/host/.ggcode/worktrees/test"},
+		{Name: "beta", Role: "main", Status: peers.StatusIdle, Workspace: "/ws/beta"},
+	}
+	_, app, sim, _ := newRoomView(t, snap)
+	text := waitText(t, app, sim, "AGENTS")
+	for _, want := range []string{"unavailable", "test", "session \"x\" not found"} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("the unavailable row must show %q:\n%s", want, text)
+		}
+	}
+	if strings.Contains(text, "last task") {
+		t.Fatalf("no placeholder line for an idle agent without a tool:\n%s", text)
 	}
 }

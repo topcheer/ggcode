@@ -589,6 +589,14 @@ func (s *peerSeat) Cancel() error {
 func (s *peerSeat) Close() error {
 	var err error
 	s.once.Do(func() {
+		// A session that never got a message is deleted as litter by the
+		// store's repair on the next start; the roster must not keep
+		// pointing at it (the rebuild then starts a fresh one).
+		if s.store != nil && s.backend != nil {
+			if ses := s.backend.Session(); ses != nil && s.store.WillCleanupIfEmpty(ses) {
+				s.syncRosterSession("")
+			}
+		}
 		for i := len(s.stops) - 1; i >= 0; i-- {
 			if s.stops[i] == nil {
 				continue

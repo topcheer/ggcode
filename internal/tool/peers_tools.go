@@ -391,7 +391,7 @@ type AgentSpawnTool struct {
 func (t *AgentSpawnTool) Name() string { return "agent_spawn" }
 
 func (t *AgentSpawnTool) Description() string {
-	return "Create a new main agent with its own charter in the Room - a full agent working in its own workspace, an equal around the Room, not a sub-agent. `role` is a short lowercase label (it doubles as the name unless `name` is given); `charter` says what the agent is for. Its workspace defaults to a fresh worktree of the host workspace; pass `workspace` to place it elsewhere (relative paths resolve against the host workspace) and `session_id` to resume an existing session of that workspace (find one with session_search and pass its workspace too). No count limit. The spawn is announced in the Room; the result names the agent - address it with @name."
+	return "Create a new main agent with its own charter in the Room - a full agent working in its own workspace, an equal around the Room, not a sub-agent. `role` is a short lowercase label (it doubles as the name unless `name` is given); `charter` says what the agent is for. Its workspace defaults to a fresh worktree of the host workspace; pass `workspace` to place it elsewhere (relative paths resolve against the host workspace; `.` means the host workspace itself - use it when the human wants the agent in the same directory as home) and `session_id` to resume an existing session of that workspace (find one with session_search and pass its workspace too). No count limit. The spawn is announced in the Room; the result names the agent - address it with @name."
 }
 
 func (t *AgentSpawnTool) Parameters() json.RawMessage {
@@ -409,7 +409,7 @@ func (t *AgentSpawnTool) Parameters() json.RawMessage {
 			},
 			"workspace": {
 				"type": "string",
-				"description": "Directory the agent works in. Absolute or relative to the host workspace. Omit for a fresh worktree of the host workspace."
+				"description": "Directory the agent works in. Absolute or relative to the host workspace; '.' is the host workspace itself (the same directory as the home agent). Omit for a fresh worktree of the host workspace."
 			},
 			"model": {
 				"type": "string",

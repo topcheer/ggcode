@@ -94,6 +94,18 @@ func resolveSpawnSpec(store *session.JSONLStore, spec peers.AgentSpec, hostWs st
 	}
 	if id := strings.TrimSpace(spec.SessionID); id != "" {
 		ses, err := store.Load(id)
+		if (err != nil || ses == nil) && spec.FromRestore {
+			// The recorded session never got a message (empty session files
+			// are deleted as litter): rebuild with a fresh one in the recorded
+			// workspace instead of failing the restore.
+			spec.SessionID = ""
+			if ws, err := resolveSpawnWorkspace(hostWs, spec.Workspace); err != nil {
+				return spec, err
+			} else if ws != "" {
+				spec.Workspace = ws
+			}
+			return spec, nil
+		}
 		if err != nil || ses == nil {
 			return spec, fmt.Errorf("session %q not found - search sessions to pick one", id)
 		}
@@ -109,6 +121,10 @@ func resolveSpawnSpec(store *session.JSONLStore, spec peers.AgentSpec, hostWs st
 				return spec, err
 			}
 			if !agentruntime.WorkspaceMatches(ses.Workspace, ws) {
+				if spec.FromRestore {
+					spec.SessionID = ""
+					return spec, nil
+				}
 				return spec, fmt.Errorf("session %q belongs to workspace %s, not %s (omit the workspace to resume it there)", id, ses.Workspace, ws)
 			}
 			spec.Workspace = ws

@@ -526,6 +526,7 @@ func (ui *fleetUI) agentCommand(arg string) {
 	fields := strings.Fields(arg)
 	if len(fields) == 0 {
 		ui.notice("用法：/agent spawn <role> [--workspace W|--worktree] [--model M] [--session ID|--new] [--charter C] · /agent close <name> · /agent list · /agent <name> <text>")
+		ui.notice("--workspace . = 与 home 同一目录；留空 = 在 .ggcode/worktrees/<role> 新建 worktree")
 		return
 	}
 	switch strings.ToLower(fields[0]) {
@@ -617,6 +618,7 @@ func (ui *fleetUI) spawnCommand(arg string) {
 	}
 	if role == "" {
 		ui.notice("用法：/agent spawn <role> [--workspace W|--worktree] [--model M] [--session ID|--new] [--charter C]")
+		ui.notice("--workspace . = 与 home 同一目录；留空 = 在 .ggcode/worktrees/<role> 新建 worktree")
 		return
 	}
 	if spec.Name == "" {
@@ -863,6 +865,23 @@ func (ui *fleetUI) noticeOnce(key, text string) {
 	}
 }
 
+// displayWorkspace shows an agent's workspace the way the human thinks of
+// it: "." is the host workspace itself, "./.ggcode/worktrees/x" a worktree
+// of it, anything else the full path.
+func displayWorkspace(hostWs, ws string) string {
+	ws = strings.TrimSpace(ws)
+	if ws == "" {
+		return ""
+	}
+	if hostWs != "" && agentruntime.WorkspaceMatches(hostWs, ws) {
+		return "."
+	}
+	if rel, err := filepath.Rel(hostWs, ws); err == nil && rel != "." && !strings.HasPrefix(rel, "..") && !filepath.IsAbs(rel) {
+		return "./" + rel
+	}
+	return ws
+}
+
 // elapsedLabel renders a running clock as m:ss.
 func elapsedLabel(d time.Duration) string {
 	d = d.Round(time.Second)
@@ -887,9 +906,10 @@ func (ui *fleetUI) refresh() {
 	}
 	agentRows := make([]tui2.AgentRow, 0, len(agents))
 	working, unread, approvals := 0, 0, 0
+	hostWs := ui.fleet.HostWorkspace()
 	for _, a := range agents {
-		row := tui2.AgentRow{Name: a.Name, Role: a.Role, Status: a.Status, Model: modelOr(a.Model), Workspace: a.Workspace,
-			Unread: a.Unread, Approvals: a.Approvals, IsRoom: a.IsRoom()}
+		row := tui2.AgentRow{Name: a.Name, Role: a.Role, Status: a.Status, Model: modelOr(a.Model), Workspace: displayWorkspace(hostWs, a.Workspace),
+			Reason: a.Reason, Unread: a.Unread, Approvals: a.Approvals, IsRoom: a.IsRoom()}
 		if a.Ring != nil {
 			row.Tool = currentToolLabel(a.Ring)
 		}
@@ -1037,6 +1057,19 @@ func (h *peerHost) resolveSpec(spec peers.AgentSpec) (peers.AgentSpec, error) {
 	}
 	if id := strings.TrimSpace(spec.SessionID); id != "" {
 		ses, err := h.store.Load(id)
+		if (err != nil || ses == nil) && spec.FromRestore {
+			// The roster's session never got a message (the store deletes
+			// such files as litter): the rebuilt agent starts a fresh one in
+			// its recorded workspace instead of staying unavailable.
+			debug.Log("peers", "restore %s: session %s is gone, starting fresh in %s", spec.Name, id, spec.Workspace)
+			spec.SessionID = ""
+			if ws, err := resolveSpawnWorkspace(hostWs, spec.Workspace); err != nil {
+				return spec, err
+			} else if ws != "" {
+				spec.Workspace = ws
+			}
+			return spec, nil
+		}
 		if err != nil || ses == nil {
 			return spec, fmt.Errorf("session %q not found - use session_search to list persisted sessions", id)
 		}
@@ -1053,6 +1086,12 @@ func (h *peerHost) resolveSpec(spec peers.AgentSpec) (peers.AgentSpec, error) {
 				return spec, err
 			}
 			if !agentruntime.WorkspaceMatches(ses.Workspace, ws) {
+				if spec.FromRestore {
+					// The roster's workspace is what the restore rebuilds;
+					// a session that moved elsewhere is not resumed.
+					spec.SessionID = ""
+					return spec, nil
+				}
 				return spec, fmt.Errorf("session %q belongs to workspace %s, not %s (omit --workspace to resume it there)", id, ses.Workspace, ws)
 			}
 			spec.Workspace = ws

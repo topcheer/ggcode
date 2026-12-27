@@ -52,21 +52,22 @@ type SessionReporter interface {
 // Agent is one main agent of the fleet: a full runtime bound to its own
 // workspace plus its Room identity.
 type Agent struct {
-	Name         string       `json:"name"`
-	Role         string       `json:"role"`
-	Workspace    string       `json:"workspace"`
-	Model        string       `json:"model,omitempty"`
-	SessionID    string       `json:"session_id,omitempty"`
-	Charter      string       `json:"charter,omitempty"`
-	SpawnedBy    string       `json:"spawned_by,omitempty"`
-	Subscription Subscription `json:"subscription,omitempty"`
-	Home         bool         `json:"home,omitempty"`
-	CreatedAt    time.Time    `json:"created_at"`
-	Status       string       `json:"-"`
-	Reason       string       `json:"-"` // why unavailable / failed
-	Unread       int          `json:"-"`
-	unreadAt     time.Time    // last badge announcement (throttled)
-	Approvals    int          `json:"-"`
+	Name          string       `json:"name"`
+	Role          string       `json:"role"`
+	Workspace     string       `json:"workspace"`
+	Model         string       `json:"model,omitempty"`
+	SessionID     string       `json:"session_id,omitempty"`
+	Charter       string       `json:"charter,omitempty"`
+	SpawnedBy     string       `json:"spawned_by,omitempty"`
+	Subscription  Subscription `json:"subscription,omitempty"`
+	Home          bool         `json:"home,omitempty"`
+	CreatedAt     time.Time    `json:"created_at"`
+	Status        string       `json:"-"`
+	Reason        string       `json:"-"` // why unavailable / failed
+	Unread        int          `json:"-"`
+	unreadAt      time.Time    // last badge announcement (throttled)
+	unreadTextRun bool         // a run of text chunks counts as one item
+	Approvals     int          `json:"-"`
 	// WorkingSince is when the current turn started (zero while idle).
 	WorkingSince time.Time `json:"-"`
 	Ring         *Ring     `json:"-"`
@@ -94,7 +95,11 @@ type AgentSpec struct {
 	SessionID string
 	Charter   string
 	SpawnedBy string
-	Home      bool
+	// FromRestore marks a spec the host is rebuilding from the persisted
+	// roster (not a spawn request): its session may be gone - an agent that
+	// never ran has none - and that must not fail the restore.
+	FromRestore bool
+	Home        bool
 }
 
 // Validate checks the spec's name.
@@ -404,7 +409,7 @@ func (f *Fleet) Restore() error {
 		var r Runner
 		if f.Build != nil {
 			r, err = f.Build(AgentSpec{Name: a.Name, Role: a.Role, Workspace: a.Workspace,
-				Model: a.Model, SessionID: a.SessionID, Charter: a.Charter, SpawnedBy: a.SpawnedBy})
+				Model: a.Model, SessionID: a.SessionID, Charter: a.Charter, SpawnedBy: a.SpawnedBy, FromRestore: true})
 			if err != nil {
 				a.Status, a.Reason, r = StatusUnavailable, err.Error(), nil
 				if a.Role == RoleRoom {
@@ -568,6 +573,7 @@ func (f *Fleet) SetStatus(name string, working bool) {
 	if working {
 		a.Status = StatusWorking
 		a.Reason = ""
+		a.unreadTextRun = false
 		if a.WorkingSince.IsZero() {
 			a.WorkingSince = time.Now()
 		}

@@ -67,7 +67,6 @@ const (
 	roomCloseArmNotice      = "再按 x 关闭 %s"
 	roomGuardTrippedText    = "guard: 需要人类输入 — /continue"
 	roomHostLabel           = "room · host"
-	roomLastTaskPlaceholder = "last task"
 	roomThinkingPlaceholder = "thinking…"
 )
 
@@ -125,7 +124,9 @@ type AgentRow struct {
 	Model     string
 	Workspace string
 	// Elapsed is the running clock the host formats; "" when idle.
-	Elapsed   string
+	Elapsed string
+	// Reason is why the agent is failed or unavailable ("" otherwise).
+	Reason    string
 	Unread    int
 	Approvals int
 	IsRoom    bool
@@ -633,17 +634,20 @@ func (v *RoomView) drawAgentBlock(ctx *core.DrawContext, r core.Rect, idx int) {
 		ctx.Text(tx+tw-textutil.Width(badges), r.Y, badges, core.Style{Fg: th.Warning, Bg: bg, Bold: true}, "")
 	}
 
-	// Line 2: the current tool; a working agent without one is "thinking…",
-	// an idle one shows the last-task placeholder.
-	tool := a.Tool
-	if tool == "" {
-		if a.Status == peers.StatusWorking {
-			tool = v.tr(roomThinkingPlaceholder)
-		} else {
-			tool = v.tr(roomLastTaskPlaceholder)
-		}
+	// Line 2: a failed or unavailable agent says why; otherwise the
+	// current tool, "thinking…" for a working agent without one, nothing
+	// for an idle one that has not used a tool.
+	tool, toolStyle := a.Tool, core.Style{Fg: th.Muted, Bg: bg, Dim: true}
+	if tool == "" && a.Status == peers.StatusWorking {
+		tool = v.tr(roomThinkingPlaceholder)
 	}
-	ctx.Text(tx, r.Y+1, textutil.Truncate(tool, tw, "…"), core.Style{Fg: th.Muted, Bg: bg, Dim: true}, "")
+	if a.Reason != "" && (a.Status == peers.StatusFailed || a.Status == peers.StatusUnavailable) {
+		tool = a.Reason
+		toolStyle = core.Style{Fg: th.Danger, Bg: bg}
+	}
+	if tool != "" {
+		ctx.Text(tx, r.Y+1, textutil.Truncate(tool, tw, "…"), toolStyle, "")
+	}
 
 	// Line 3: the workspace path with the model.
 	detail := a.Workspace
