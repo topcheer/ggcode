@@ -1,6 +1,6 @@
 # Multi-Agent Room — Design
 
-Feature: `peer-agents` (rev 4) · Requirements: `specs/peer-agents/requirements.md` · Status: DRAFT for approval (owner decisions 2026-12-27)
+Feature: `peer-agents` (rev 6) · Requirements: `specs/peer-agents/requirements.md` · Status: DRAFT for approval (owner decisions 2026-12-27)
 
 ## 1. The model: independent instances around one Room
 
@@ -173,7 +173,8 @@ model.
 | `task_assign` | `agent`, `task`, `plan`, `depends_on[]?` | creates the task owned by `agent`, posts an assignment mention (wakes it) |
 | `task_take` / `task_start` | `task` | self-assign an unassigned task / accept an assignment (coordinator informed) |
 | `task_decline` | `task`, `reason` | back to `unassigned`; reason posted in the Room |
-| `task_done` / `task_update` | `task`, `summary`, `pr?` / `progress`, `note` | `delivered` with summary / progress note on the Board |
+| `task_done` / `task_update` | `task`, `summary`, `evidence` / `progress`, `note` | `delivered` with evidence (changed files, commands, PR / MR link if any) / progress note on the Board |
+| `task_accept` | `task`, `note` | human-only from the Board UI, or the plan's coordinator agent when the human delegated that plan's acceptance; `delivered → accepted` (or `reopen` → `active` with the note) |
 | `claim_files` / `release_files` / `file_claims` | `paths[]`, `ttl` | shared-directory agents only; edit tools warn (never block) on a foreign live claim |
 
 ### 3.5 Wake rules and the conversation guard
@@ -198,19 +199,26 @@ model.
 
 ### 3.6 Board state machine
 
-Plan: `active → done` (all tasks delivered) `| dropped`. Task: `unassigned →
-assigned → active → delivered`; `assigned → declined → unassigned` (reason kept);
-`blocked` while a dependency is not delivered; owner leaving (closed) →
-`unassigned` with `reassigned_from`. A task whose files span workspaces names the
-workspace in its contract. Acceptance of delivered work stays on GitHub PRs.
+Plan: `active → done` (all tasks accepted) `| dropped`. Task: `unassigned →
+assigned → active → delivered → accepted`; `delivered → active` on `reopen`
+(note kept); `assigned → declined → unassigned` (reason kept); `blocked` while a
+dependency is not accepted; owner leaving (closed) → `unassigned` with
+`reassigned_from`. A task whose files span workspaces names the workspace in its
+contract. Acceptance belongs to the human (Board UI) or, per plan, to its
+coordinator when the human delegates it; evidence is whatever the agent attached -
+a PR / MR link only if the project uses one.
 
-### 3.7 Remote agents (P4)
+### 3.7 LAN chat identity and remote agents (P4)
 
-The process keeps one LAN identity; Room posts relay to / from remote processes
-through LAN chat (`broadcast` for Room traffic, `Message.Seat` for a specific
-agent), `peer_ask` across machines rides `in_reply_to`. Remote agents appear in
-the Room as members and in the agents list; their panels are read-only mirrors
-over `a2a_introspect`.
+The LAN identity belongs to the **process**, not to the home agent: one
+`name_role` per process, as today. Inbound LAN messages enter the Room as posts
+from the remote peer and are routed like any message (bare → Room agent, `@agent`
+→ that agent); outbound agent posts go under the process identity with the agent
+name attached (`<nick>/<agent>` / `from_agent`). Room posts relay to / from remote
+processes through LAN chat (`broadcast` for Room traffic, `Message.Seat` for a
+specific agent), `peer_ask` across machines rides `in_reply_to`. Remote agents
+appear in the Room as members and in the agents list; their panels are read-only
+mirrors over `a2a_introspect`.
 
 ## 4. Data models
 
@@ -226,6 +234,12 @@ One `FleetView`, one event contract (`room_post`, `agent_spawn`, `agent_status`
 carry an `agent` field on the existing interaction channel (prompt, room post,
 approve / reject, assign).
 
+- **WebUI** (`internal/webui`): the same fleet console as the TUI in the browser -
+  one URL per process: Room landing view (stream + compose, agents list with status /
+  model / workspace), Board, catch-up; clicking an agent opens **that agent's full
+  WebUI** (chat, its workspace's sessions, settings, approvals - today's pages)
+  with a back button; spawn (workspace + session pickers) / close from the UI; the
+  same `room_*` / `agent_*` events; the mobile app renders them too.
 - **Desktop**: Room as the landing view with the agents list (status, model,
   workspace); clicking an agent opens its full panel (the single-instance desktop
   UI) with a back button; Board tab; spawn dialog = workspace picker + session
@@ -287,6 +301,7 @@ approve / reject, assign).
   without view switching), approval queue (one dialog, agent name, ⚠N), Board
   panel; `-race`; mutations per guard.
 - Clients: websocket mapping tests next to `server_websocket_subagent_test.go`;
-  IM Room mapping with the dummy adapter; desktop agents-list snapshot test.
+  WebUI Room / agents-list / panel routing tests; IM Room mapping and LAN inbound
+  routing with the dummy adapter; desktop agents-list snapshot test.
 - End-to-end: three agents in three workspaces - a plan, two assignments, one
   declination, a delivered task; an agent panicking while another finishes.

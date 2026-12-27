@@ -1,6 +1,6 @@
 # Multi-Agent Room — Requirements
 
-Feature: `peer-agents` (rev 4) · Scope: new `internal/peers`, `internal/agent` (per-agent runtime), `internal/tui2` (Room view + agent panels), `internal/tool`, `cmd/ggcode` (host wiring), `internal/tunnel` / `internal/webui`, `internal/im`, desktop, docs · Status: DRAFT for approval (owner decisions 2026-12-27 below)
+Feature: `peer-agents` (rev 6) · Scope: new `internal/peers`, `internal/agent` (per-agent runtime), `internal/tui2` (Room view + agent panels), `internal/tool`, `cmd/ggcode` (host wiring), `internal/tunnel` / `internal/webui`, `internal/im`, desktop, docs · Status: DRAFT for approval (owner decisions 2026-12-27 below)
 
 ## Owner decisions (2026-12-27)
 
@@ -62,8 +62,10 @@ IM show the same Room, agent list and board.
 ## Non-goals
 
 - No shared context window between agents; the Room is what they share.
-- No change to sub-agent / teammate boundaries; no built-in reviewer role
-  (acceptance on GitHub PRs).
+- No change to sub-agent / teammate boundaries; no built-in reviewer role:
+  acceptance of delivered work is the **human's** (optionally delegated per plan to
+  its coordinator agent) and tool-agnostic - a PR / MR link is evidence when the
+  project has one, never a requirement.
 - No agent cap (owner decision); memory is the user's call, the UI only informs.
 - Cross-machine agents join the Room in a later phase.
 
@@ -224,14 +226,19 @@ IM show the same Room, agent list and board.
   reason / acceptance; a declined task returns to `unassigned` in the plan.
 - WHEN any agent calls `task_take(task)`, THEN it SHALL become the owner of an
   unassigned task (self-assignment; the coordinator is informed in the Room).
-- WHEN an agent calls `task_done(task, summary, pr?)`, THEN the task SHALL be
-  `delivered` with the summary; acceptance stays on GitHub.
+- WHEN an agent calls `task_done(task, summary, evidence)`, THEN the task SHALL
+  be `delivered` with its evidence (what changed, commands run, a PR / MR link
+  when the project has one - none required).
+- WHEN a task is `delivered`, THEN the **human** SHALL accept or reopen it from
+  the Board (`accept` / `reopen` with a note); IF the human delegated acceptance
+  of a plan to its coordinator, THEN that coordinator agent may `task_accept`
+  for that plan's tasks only. Acceptance is tool-agnostic.
 - `task_update(progress, note)` SHALL be visible on the Board; dependencies
   (`depends_on`) SHALL block assignment of a task until its predecessors are
   delivered.
 - WHEN the Board panel (`Alt+B`) opens, THEN it SHALL group by plan: coordinator,
-  tasks with owner / state / progress / age / blocked-by; the human can reassign or
-  close tasks directly.
+  tasks with owner / state / progress / age / blocked-by; the human can accept /
+  reopen, reassign or close tasks directly and delegate a plan's acceptance.
 
 ### US5 - Agents talk to each other freely
 
@@ -282,10 +289,34 @@ IM show the same Room, agent list and board.
   approvals arrive as numbered actions with the agent's name and replies `1` / `2`
   apply to that agent.
 
-### US10 - Documentation
+### US10 - WebUI
+
+- WHEN the WebUI is opened (local or through the tunnel), THEN it SHALL be the
+  **fleet console for the whole process** - one URL: the Room as the landing view
+  (stream + compose as the human, agents list with status / model / workspace), a
+  Board view, and clicking an agent opens **that agent's full WebUI** (its chat,
+  sessions of its workspace, settings, approvals - as today) with a back button.
+- Spawn / close / catch-up SHALL be available from the WebUI (workspace picker with
+  relative paths, session picker with keyword search); approvals are per-agent
+  cards; the mobile app renders the same events.
+
+### US11 - LAN chat identity
+
+- The process SHALL keep **one** LAN identity (`name_role`, as today); it belongs
+  to the **process (the fleet)**, not to the home agent.
+- WHEN a LAN message arrives without an agent name, THEN it SHALL enter the Room
+  as a post from the remote peer and be routed like a bare message (Room agent);
+  `@<agent>` SHALL route to that agent.
+- WHEN an agent posts to a remote peer, THEN the message SHALL be sent under the
+  process identity with the agent's name attached (`<nick>/<agent>` in the text or
+  a `from_agent` field) so the peer knows who spoke.
+- `/nick`, team and LAN config SHALL remain process-level (home-only tools).
+
+### US12 - Documentation
 
 - `docs/guide/multi-agent-modes.md` SHALL describe the Room model (main agents as
-  equals with their own workspaces, dynamic coordinators, the Room, the Board) next
-  to sub-agents and teammates, with the TUI / desktop / mobile / IM views; the IM
-  guide SHALL document the Room mapping; `specs/peer-agents/design.md` is the design
-  note with a pointer from `docs/ARCHITECTURE.md`.
+  equals with their own workspaces, the Room agent, dynamic coordinators, the Room,
+  the Board, human acceptance) next to sub-agents and teammates, with the TUI /
+  WebUI / desktop / mobile / IM views; the IM and LAN guides SHALL document the
+  Room mapping and the process identity; `specs/peer-agents/design.md` is the
+  design note with a pointer from `docs/ARCHITECTURE.md`.
