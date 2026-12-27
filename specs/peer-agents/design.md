@@ -14,11 +14,13 @@ coordinate a plan, any agent may be assigned by another. What they share is the
 **Board**. Both are keyed by the host workspace and stored under the ggcode
 home (`~/.ggcode/rooms/<workspace-key>/`) - the convention sessions already use
 (`~/.ggcode/sessions` with a `workspace` field) - never inside the repository.
-There is no cap on agents. **The Room itself has no intelligence**: it is a log
-plus wake rules; everything that ever runs is an agent's own LLM turn (woken by a
-mention, a bare human message, a board assignment, a cron, or typed into its
-panel). Tools such as `agent_spawn` are called from an agent's turn, never by the
-Room.
+There is no cap on agents. **The Room has a host**: the **Room agent** (`room`),
+a small LLM member that receives bare human messages and routes them - answers
+fleet questions, @-mentions the right agents, spawns one when nobody fits, creates
+plans on request, offers catch-up summaries. Everything that ever runs is an
+agent's own LLM turn - woken by a mention, by the Room agent's routing, a board
+assignment, a cron, or typed into its panel; tools such as `agent_spawn` are
+called from an agent's turn, never by the Room log itself.
 
 ```
 ┌──────────────────────────── one ggcode process ────────────────────────────────┐
@@ -26,6 +28,8 @@ Room.
 │   room.jsonl        ◄── posts, @mentions, assignments, declinations ──►      │
 │   board/            plans{coordinator, tasks{owner, state, progress}}         │
 │   agents.json       roster{name, role, workspace, model settings, …}          │
+│   room (host agent, session room-host) ◄── bare human messages: answer /    │
+│        @route / spawn / plan / summarize                                   │
 │                                                                                  │
 │  ┌────────────────────┐ ┌────────────────────┐ ┌────────────────────┐            │
 │  │ home  (host)       │ │ reviewer           │ │ frontend           │  … no cap  │
@@ -81,11 +85,14 @@ cheap. Teammates and sub-agents stay what they are.
 - **Room view** (landing when more than one agent exists; `Alt+R` from anywhere):
   the stream with `name_role`, time and avatar colour; mentions highlighted;
   join / leave / assignment / declination rows; compose box (human voice, `@name`
-  addresses, `@all` wakes everyone, no mention = the home agent); the
-  **conversation guard** meter in the compose line.
+  addresses, `@all` wakes everyone, no mention = the Room agent); the
+  **conversation guard** meter in the compose line; a **catch up** action
+  (`@room 刚才发生了什么`).
 - **Agents list** (right sidebar of the Room view): one row per agent - status
   dot and word, current tool, clock **only while working** (#6337), model,
-  **workspace path**, unread / approval badge. `Enter` / click opens the agent's
+  **workspace path**, unread / approval badge; the **Room agent** is the first
+  row (`room · host`, its model, no workspace of its own), openable like any panel
+  so the human can see why it routed a message. `Enter` / click opens the agent's
   panel; `r` opens a DM; `▲▼` move.
 - **Agent panel** = that agent's own `tui2.Shell`, unchanged, plus a **"← Room"**
   button in the header; `Alt+R` also returns. One Shell is mounted at a time
@@ -113,8 +120,9 @@ cheap. Teammates and sub-agents stay what they are.
 |-----------|---------------|
 | `Agent` | one main agent = a runtime built from a **workspace**: `InteractiveRuntimeCore`, provider / model settings, session store, registry, policy snapshot, approval handler, `subagent.Manager`, swarm manager, cwd, role, charter, event ring (last 400 `StreamEvent`s); built through the shared `AgentBuilder` (the path `cmd/ggcode` uses for the home agent) |
 | `Fleet` | owns agents: spawn (human or tool), restore (`agents.json`), close (release claims, reassign tasks), focus callbacks, failure containment (`safego.Recover("peers.agent")`: a panicking agent is `failed`, others continue); **no cap**. Spawn flow: resolve the workspace (explicit or worktree default) → build the runtime → select the session (picker for the human, `session_id` for the tool, default new) → register, announce in the Room |
+| `Host` | the Room agent: a small runtime with its own session (`room-host`, model `agents.roomModel`), woken by every bare human message while two or more agents exist; its tools are `room_*`, `peer_context`, `fleet_summary`, `agent_spawn` / `agent_close` (agents it spawned), `plan_*`, `task_*` - no edits, no commands; every routing turn is a normal turn in its panel |
 | `Room` | append-only log (`room.jsonl`) + in-memory index; `Post(from, text, mentions, kind)`; membership; per-agent `last_read`; wake evaluation on every post; conversation guard (`agents.talkGuard`, 6) |
-| `Wake` | per agent: idle and addressed (mentioned, or the home agent for a bare human message) → one turn carrying the unread Room slice (and pending board items); working → **inserted into the next LLM round** through the same steering queue a message typed into its panel uses; never interrupts; batched like the leader-inbox wake |
+| `Wake` | per agent: idle and addressed (mentioned, or the host for a bare human message) → one turn carrying the unread Room slice (and pending board items); working → **inserted into the next LLM round** through the same steering queue a message typed into its panel uses; never interrupts; batched like the leader-inbox wake |
 | `Board` | plans and tasks, file-backed (`.ggcode/board/plan-<id>.json`, CAS on `rev`), state machine below, dependencies, reassign-on-leave |
 | `Claims` | `.ggcode/claims.json` (CAS, TTL) - only for agents that share a directory |
 | `FleetView` | read model for every client: roster (status, inflight head, model, workspace, unread), Room tail, board summary, budget, approval queue length |
@@ -158,6 +166,7 @@ model.
 | `room_subscribe` | `mentions\|all\|none` | changes the agent's own wake rule |
 | `peer_ask` | `agent`, `question`, `timeout` (default 120 s, max 600 s) | posts the question as a mention and waits for that agent's reply (`in_reply_to`); late reply = Room item at the next boundary; ack-only refused; 6 / min / agent |
 | `peer_context` | `agent`, `faces[]` | status, current tool, recent turns / activity / plan from the agent's ring and board entries - read-only, untrusted data |
+| `fleet_summary` | `since?` | the fleet read model for the host: roster with status / model / workspace / inflight head, unread counts, board summary, recent Room activity - what the Room agent answers "who is doing what" and "what did I miss" from |
 | `agent_spawn` | `role`, `charter`, `workspace?`, `model?`, `session_id?` | creates a main agent (default workspace: a fresh worktree of the host workspace; policy snapshot inherited; `session_id` resumes an existing session of that workspace, else a new session), announces it in the Room, returns its name; no count limit |
 | `agent_close` | `agent`, `force?` | idle agent: closes; working agent: only the spawner or `force` (asks in the Room otherwise, `pending`); releases claims, reassigns tasks, announces the leave |
 | `plan_create` / `plan_list` | `subject`, `goal`, `tasks[]?` | a plan with `coordinator = self`; any agent may create one |
@@ -169,12 +178,11 @@ model.
 
 ### 3.5 Wake rules and the conversation guard
 
-- Who is addressed: a mention → that agent; `@all` → everyone; a human message
-  with no mention → the **home agent** (the human is talking to the agent the
-  process was started with, in front of the others) - so the Room is alive as soon
-  as the human says anything, with the same behaviour as today's chat when only the
-  home agent exists. Agents subscribed `all` additionally read every message at
-  their next wake.
+- Who is addressed: a mention → that agent; `@all` → everyone; `@room` → the host;
+  a human message with no mention → the **Room agent** while two or more agents
+  exist (it answers, @-routes, spawns or plans), or the single agent directly when
+  it is alone (today's chat). Agents subscribed `all` additionally read every
+  message at their next wake.
 - Idle agent → one turn carrying the unread slice since its `last_read` (mentions
   first), capped at 40 messages / 8 KB; the reply is a normal turn.
 - Working agent → the message is **inserted into its next LLM round** through the
@@ -207,7 +215,7 @@ over `a2a_introspect`.
 ## 4. Data models
 
 - Room message (one JSON per line in `room.jsonl`): `{"id","at","from","kind":post|assignment|declination|join|leave|notice,"text","mentions":[],"in_reply_to","task","urgent"}`.
-- Room / roster / board / claims: `~/.ggcode/rooms/<host-workspace-key>/` - `room.jsonl`, `agents.json` (`[{"name","role","workspace","model":{…},"session_id","charter","spawned_by","created_at","subscription"}]`, home agent implicit), `board/plan-<id>.json` (`{"id","rev","subject","goal","coordinator","state","tasks":[{"id","title","owner","workspace?","state","progress","depends_on":[],"summary","pr","reassigned_from","updated_at"}]}`), `claims.json` (`[{"prefix","agent","until"}]` with `rev`). The key is `session.NormalizeWorkspacePath(hostDir)` hashed into a directory name, as sessions key their `workspace` field.
+- Room / roster / board / claims: `~/.ggcode/rooms/<host-workspace-key>/` - `room.jsonl`, `agents.json` (`[{"name","role","workspace","model":{…},"session_id","charter","spawned_by","created_at","subscription"}]`, home agent implicit, the Room agent is the entry with `"role":"room"` and session `room-host`), `board/plan-<id>.json` (`{"id","rev","subject","goal","coordinator","state","tasks":[{"id","title","owner","workspace?","state","progress","depends_on":[],"summary","pr","reassigned_from","updated_at"}]}`), `claims.json` (`[{"prefix","agent","until"}]` with `rev`). The key is `session.NormalizeWorkspacePath(hostDir)` hashed into a directory name, as sessions key their `workspace` field.
 - Event ring per agent: last 400 `StreamEvent`s.
 
 ## 5. Clients beyond the TUI
@@ -237,6 +245,7 @@ approve / reject, assign).
 | Situation | Behaviour |
 |-----------|-----------|
 | agent panics / turn error | contained by `Fleet`; the agent is `failed` (row + Room notice); others continue; a new prompt or `/agent close` |
+| Room agent fails | bare messages get an error row in the Room; `@` any agent still works; the next bare message restarts the host |
 | workspace missing at restore / spawn | agent `unavailable` with the path; spawn fails before any runtime exists |
 | worktree creation fails (default workspace) | spawn fails with the worktree path in the message |
 | `agent_close` on a working non-spawned agent | asks in the Room, returns `pending`; `force` cancels its run |

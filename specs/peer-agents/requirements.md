@@ -6,8 +6,10 @@ Feature: `peer-agents` (rev 4) · Scope: new `internal/peers`, `internal/agent` 
 
 1. Several **main agents live in one process**, side by side, each with its **own
    session and context**.
-2. There is **no fixed coordinator**: every main agent can coordinate a piece of
-   work, and every main agent can be directed by another.
+2. There is **no fixed coordinator** for work: every main agent can coordinate a
+   piece of work, and every main agent can be directed by another. (The **Room
+   agent** below is a host that routes messages and manages participation - it
+   does not own work.)
 3. The primary interaction is a **shared discussion stream** - a group chat every
    agent and the human take part in, free-form and multi-turn, not tool-shaped
    request/response.
@@ -29,6 +31,9 @@ Feature: `peer-agents` (rev 4) · Scope: new `internal/peers`, `internal/agent` 
     and each agent's workspace. Clicking an agent opens that agent's own panel,
     which looks **exactly like today's single instance**, plus a button to go
     back to the group chat.
+11. The Room needs intelligence: a **Room agent** receives bare human messages
+    and decides who acts, spawns agents when nobody fits, answers fleet
+    questions and offers catch-up summaries - a host, not a work coordinator.
 
 ## Current state (verified 2026-12-27)
 
@@ -127,10 +132,9 @@ IM show the same Room, agent list and board.
   in the stream with `name_role`, time and an avatar colour, newest last, and SHALL
   be readable by every agent through `room_history(since)` and in the Room view.
 - WHEN the human posts a message **without** a mention, THEN it SHALL be
-  delivered to the **home agent** as a prompt (the human is talking to the agent
-  the process was started with, in front of the others) and the home agent SHALL
-  be woken with it - exactly like typing into its panel; agents subscribed `all`
-  also read it at their next wake.
+  delivered to the **Room agent** (the Room's host, US2b) while two or more agents
+  exist; with a single agent it SHALL go to that agent directly (today's chat).
+  Agents subscribed `all` also read it at their next wake.
 - WHEN a message @mentions an agent, THEN that agent SHALL be woken at once if idle
   (one turn carrying the mention and the unread messages since its last read).
 - WHILE an agent is working, THEN a message addressed to it SHALL be **inserted
@@ -155,6 +159,34 @@ IM show the same Room, agent list and board.
   (`~/.ggcode/rooms/<workspace-key>/room.jsonl`, the sessions convention) and
   replayed on restart; starting again in the same directory SHALL show the same
   Room, another directory another Room.
+
+### US2b - The Room agent (the Room's host)
+
+- The Room SHALL have one intelligent member, the **Room agent** (`room`), that
+  makes the Room work without a human having to know who to address: it receives
+  every bare human message and decides what happens next.
+- WHEN the Room agent receives a bare message, THEN it SHALL do one of: answer
+  itself when the message is about the Room / the fleet ("who is doing what",
+  "summarize", "what did I miss") from the fleet read model; @-mention the agent
+  or agents that should act, with a crisp restatement of the request; spawn a new
+  agent (`agent_spawn`) when nobody fits and say so in the Room; or, when the human
+  asks for work to be coordinated, create a plan / assign tasks like any agent.
+- The Room agent SHALL NOT do the work itself: its tools are the Room / fleet
+  tools (`room_say`, `room_history`, `peer_context`, `agent_spawn`, `agent_close`
+  for agents it spawned, `plan_*`, `task_*`, `fleet_summary`) - no file edits, no
+  commands.
+- The Room agent SHALL be visible: a row in the agents list (role `room`, model,
+  "host"), openable like any panel so the human can see why it routed a message
+  the way it did; addressable with `@room`.
+- WHEN the human returns after agent activity, THEN the Room agent SHALL offer a
+  one-paragraph summary of what happened (on `@room 刚才发生了什么` or a
+  "catch up" action in the Room view).
+- The Room agent SHALL use the configured `agents.roomModel` (default: the
+  session's default model; a cheaper model is a one-line change) and its own small
+  session (`room-host`), persisted with the Room.
+- IF the Room agent fails, THEN bare messages SHALL be shown with an error row and
+  the human can still @ any agent directly; the Room agent is restarted by the next
+  bare message.
 
 ### US3 - Agents list and agent panels
 
