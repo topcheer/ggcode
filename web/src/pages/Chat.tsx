@@ -35,6 +35,8 @@ export default function Chat() {
       },
       onState: (s) => {
         setConn(s);
+        // "connecting" 重置 fleet 的回放状态(store/fleet setConn,P1-1):重连期间显示同步中而非旧列表
+        useFleet.getState().setConn(s);
         // 连接建立后拉一次当前 TUI session 全量(镜像语义);重连时仅在首次未成时补拉
         if (s === "open" && !historyLoaded.current) {
           historyLoaded.current = true;
@@ -72,6 +74,7 @@ function ChatInner({ wsRef, agent }: { wsRef: MutableRefObject<ChatWS | null>; a
   const queueItems = useChat((s) => s.queueItems);
   const pushOptimistic = useChat((s) => s.pushOptimistic);
   const row = useFleet((s) => (agent ? s.agents[agent] : undefined));
+  const inConsole = useFleet((s) => s.present);
   const scoped = !!agent && !row?.home;
   const agentBusy = row?.status === "working";
 
@@ -106,7 +109,8 @@ function ChatInner({ wsRef, agent }: { wsRef: MutableRefObject<ChatWS | null>; a
           {lastError}
         </div>
       )}
-      {conn !== "open" && (
+      {/* 控制台内(fleet present)断线横幅由 ConsoleStatus 统一显示,避免双条 */}
+      {conn !== "open" && !inConsole && (
         <div className="text-ui-xs bg-[var(--color-warning-surface)] px-6 py-1.5 text-center text-[var(--color-warning-surface-fg)]">
           连接断开,自动重连中…(已输入消息将在恢复后补发)
         </div>

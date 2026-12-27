@@ -4,8 +4,11 @@ import type { BoardPlanDigest, ChatWS, SessionRow, StreamMsg } from "@/ws/client
 /** Fleet console store (peer-agents #11/#20, docs/guide/webui.md「Fleet console」):
  *  the fleet frames of the chat socket folded into the roster, the Room stream,
  *  the per-agent transcripts, the board digest and the focus; the actions ride
- *  the same socket. No frame ever arrives on a host without a fleet: `present`
- *  stays false and the single-agent chat is untouched. */
+ *  the same socket. No frame ever arrives on a host without a fleet, and with
+ *  the home agent alone `present` stays false too (consolePresent): the
+ *  single-agent chat is untouched. A (re)connect replays the roster and
+ *  fleet_replay_done reconciles the client against it, so an agent that left
+ *  while this tab was offline never lingers as a ghost (P1-1). */
 
 export type AgentRow = {
   name: string;
@@ -37,10 +40,14 @@ export type RoomPost = {
   urgent?: boolean;
 };
 
+/** The kinds of an agent_text ring item; "prompt" is what the human (or the
+ *  Room) said to the agent - rendered as the user's words, not the agent's. */
+export type AgentTextKind = "text" | "reasoning" | "tool_call" | "tool_result" | "prompt";
+
 export type AgentTextItem = {
   cursor: number;
   at?: string;
-  kind: string; // text | reasoning | tool_call | tool_result
+  kind: AgentTextKind;
   text: string;
   tool?: string;
   tool_id?: string;
@@ -87,9 +94,51 @@ export type BoardActionFields = { op: "accept" | "reopen" | "reassign" | "drop_p
 const MAX_POSTS = 500;
 const MAX_TEXT = 400;
 
+type ConnState = "connecting" | "open" | "closed";
+
+// sessionStorage key of the replay cursor: a reload resumes after the last
+// frame the tab saw instead of replaying the whole Room / every ring.
+export const FLEET_CURSOR_KEY = "ggcode-fleet-cursor";
+
+export function readCursor(): string {
+  try {
+    return typeof sessionStorage !== "undefined" ? (sessionStorage.getItem(FLEET_CURSOR_KEY) ?? "") : "";
+  } catch {
+    return ""; // storage blocked (private mode, sandboxed iframe): replay from the start
+  }
+}
+
+function writeCursor(cursor: string) {
+  try {
+    if (typeof sessionStorage !== "undefined") sessionStorage.setItem(FLEET_CURSOR_KEY, cursor);
+  } catch {
+    /* the in-memory cursor still serves this tab */
+  }
+}
+
+// The roster the current replay announced (agent_spawn / agent_status names
+// since the last "connecting"); fleet_replay_done drops every row it did not
+// announce. null outside a replay: a replay_done without a preceding connect
+// is trusted as is (nothing is dropped).
+let replaySeen: Set<string> | null = null;
+
+/** The console is on for a fleet only (P1-6): two or more agents, or any
+ *  non-home agent. The home agent alone keeps the plain chat, as the docs
+ *  promise; a frame alone (a Room post, a board digest) never turns it on. */
+export function consolePresent(order: string[], agents: Record<string, AgentRow>): boolean {
+  let named = 0;
+  for (const name of order) {
+    const a = agents[name];
+    if (!a) continue;
+    named++;
+    if (!a.home) return true;
+  }
+  return named >= 2;
+}
+
 type FleetStore = {
   ws: ChatWS | null;
-  present: boolean; // a fleet frame (or /api/fleet) arrived: the console is on
+  present: boolean; // a fleet is on the host (consolePresent: two agents or a non-home one): the console is shown
   agents: Record<string, AgentRow>;
   order: string[]; // roster order (home first, then spawn order)
   posts: RoomPost[];
@@ -97,14 +146,17 @@ type FleetStore = {
   board: { reason?: string; plans: BoardPlanDigest[]; seq: number }; // seq bumps on every board_update
   plans: BoardPlan[] | null; // the detail of GET /api/fleet/board
   focus: string; // "" = the Room view
-  cursor: string; // the resume point of the last replay
-  replayDone: boolean;
+  cursor: string; // the resume point of the last replay (kept in sessionStorage: readCursor)
+  replayDone: boolean; // false while a (re)connect's replay runs: the console shows 同步中… instead of stale rows
+  conn: ConnState;
   hostWorkspace: string;
   ack: FleetAck | null;
   error: FleetError | null;
   sessionResults: { id: string; rows: SessionRow[] } | null;
 
   attach: (ws: ChatWS | null) => void;
+  /** The chat socket's state: "connecting" restarts the replay bookkeeping (P1-1). */
+  setConn: (s: ConnState) => void;
   applyMsg: (m: StreamMsg) => void;
   loadSnapshot: () => Promise<void>;
   loadPlans: () => Promise<void>;
@@ -145,8 +197,9 @@ export const useFleet = create<FleetStore>((set, get) => ({
   board: { plans: [], seq: 0 },
   plans: null,
   focus: "",
-  cursor: "",
+  cursor: readCursor(),
   replayDone: false,
+  conn: "closed",
   hostWorkspace: "",
   ack: null,
   error: null,
@@ -154,12 +207,19 @@ export const useFleet = create<FleetStore>((set, get) => ({
 
   attach: (ws) => set({ ws }),
 
+  // A reconnect replays from the cursor: until fleet_replay_done the console
+  // shows 同步中… rather than the rows of the previous connection (P1-1).
+  setConn: (conn) => {
+    if (conn === "connecting") replaySeen = new Set();
+    set(conn === "connecting" ? { conn, replayDone: false } : { conn });
+  },
+
   applyMsg: (m) =>
     set((st) => {
       switch (m.type) {
         case "room_post": {
           const posts = insertByCursor(st.posts, { cursor: m.cursor, at: m.at, agent: m.agent, from: m.from, kind: m.kind, text: m.text, mentions: m.mentions, in_reply_to: m.in_reply_to, task: m.task, urgent: m.urgent }, MAX_POSTS);
-          return { present: true, posts };
+          return { present: consolePresent(st.order, st.agents), posts };
         }
         case "agent_spawn": {
           const row: AgentRow = {
@@ -171,7 +231,10 @@ export const useFleet = create<FleetStore>((set, get) => ({
           };
           const name = row.name;
           const order = st.order.includes(name) ? st.order : [...st.order, name];
-          return { present: true, agents: { ...st.agents, [name]: row }, order };
+          const agents = { ...st.agents, [name]: row };
+          // The replay announces every live agent; fleet_replay_done drops the rest.
+          replaySeen?.add(name);
+          return { present: consolePresent(order, agents), agents, order };
         }
         case "agent_status": {
           if (m.status === "closed") {
@@ -180,7 +243,8 @@ export const useFleet = create<FleetStore>((set, get) => ({
             const transcripts = { ...st.transcripts };
             delete transcripts[m.agent];
             const focus = st.focus === m.agent ? "" : st.focus;
-            return { present: true, agents, transcripts, order: st.order.filter((n) => n !== m.agent), focus };
+            const order = st.order.filter((n) => n !== m.agent);
+            return { present: consolePresent(order, agents), agents, transcripts, order, focus };
           }
           const prev = st.agents[m.agent] ?? { name: m.agent, role: m.role ?? "", status: m.status, workspace: m.workspace ?? "", unread: 0, approvals: 0 };
           const row: AgentRow = {
@@ -195,22 +259,45 @@ export const useFleet = create<FleetStore>((set, get) => ({
             workspace: m.workspace || prev.workspace,
           };
           const order = st.order.includes(m.agent) ? st.order : [...st.order, m.agent];
-          return { present: true, agents: { ...st.agents, [m.agent]: row }, order };
+          const agents = { ...st.agents, [m.agent]: row };
+          // A live status names the agent as much as its spawn does.
+          replaySeen?.add(m.agent);
+          return { present: consolePresent(order, agents), agents, order };
         }
         case "agent_text": {
           const items = insertByCursor(st.transcripts[m.agent] ?? [], { cursor: m.cursor, at: m.at, kind: m.kind, text: m.text, tool: m.tool, tool_id: m.tool_id, is_error: m.is_error }, MAX_TEXT);
-          return { present: true, transcripts: { ...st.transcripts, [m.agent]: items } };
+          return { present: consolePresent(st.order, st.agents), transcripts: { ...st.transcripts, [m.agent]: items } };
         }
         case "board_update":
-          return { present: true, board: { reason: m.reason, plans: m.plans ?? [], seq: st.board.seq + 1 } };
+          return { present: consolePresent(st.order, st.agents), board: { reason: m.reason, plans: m.plans ?? [], seq: st.board.seq + 1 } };
         case "fleet_focus":
-          return { present: true, focus: m.agent };
-        case "fleet_replay_done":
-          return { present: true, replayDone: true, cursor: m.cursor };
+          return { present: consolePresent(st.order, st.agents), focus: m.agent };
+        case "fleet_replay_done": {
+          // Reconcile with the roster the replay announced (P1-1): the rows and
+          // transcripts it did not name are agents that left while this tab was
+          // offline (the server replays the live agents only); a dropped focus
+          // falls back to the Room. The cursor is persisted for the next reload.
+          const seen = replaySeen;
+          replaySeen = null;
+          let agents = st.agents;
+          let transcripts = st.transcripts;
+          let order = st.order;
+          let focus = st.focus;
+          if (seen) {
+            agents = {};
+            for (const [name, row] of Object.entries(st.agents)) if (seen.has(name)) agents[name] = row;
+            transcripts = {};
+            for (const [name, items] of Object.entries(st.transcripts)) if (seen.has(name)) transcripts[name] = items;
+            order = st.order.filter((n) => seen.has(n));
+            if (focus && !seen.has(focus)) focus = "";
+          }
+          writeCursor(m.cursor);
+          return { present: consolePresent(order, agents), agents, transcripts, order, focus, replayDone: true, cursor: m.cursor };
+        }
         case "fleet_ack":
-          return { present: true, ack: { ...m, at: Date.now() }, error: null };
+          return { present: consolePresent(st.order, st.agents), ack: { ...m, at: Date.now() }, error: null };
         case "session_search_result":
-          return { present: true, sessionResults: { id: m.request_id ?? "", rows: m.sessions ?? [] } };
+          return { present: consolePresent(st.order, st.agents), sessionResults: { id: m.request_id ?? "", rows: m.sessions ?? [] } };
         case "error":
           if (!m.action) return {};
           return { error: { error: m.error, agent: m.agent, action: m.action, at: Date.now() } };
@@ -238,7 +325,7 @@ export const useFleet = create<FleetStore>((set, get) => ({
           };
           if (!order.includes(a.name)) order.push(a.name);
         }
-        return { present: true, agents, order, focus: d.focus ?? st.focus, hostWorkspace: d.host_workspace ?? st.hostWorkspace };
+        return { present: consolePresent(order, agents), agents, order, focus: d.focus ?? st.focus, hostWorkspace: d.host_workspace ?? st.hostWorkspace };
       });
     } catch {
       /* the frames still arrive; the snapshot is an optimisation */

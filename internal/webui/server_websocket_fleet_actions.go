@@ -248,9 +248,11 @@ func (s *Server) fleetSpawn(src FleetSource, msgBytes []byte, send func(interfac
 // agent_close
 
 // fleetClose closes an agent as the human (the TUI's /agent close): the home
-// agent cannot be closed (the fleet refuses), a working agent is only closed
-// with force - otherwise the fleet asks it in the Room and the ack carries
-// pending=true.
+// agent cannot be closed (the fleet refuses). A working agent is only asked in
+// the Room when someone other than the human / its spawner closes it - by the
+// human the fleet closes it at once, whatever `force` says - so the WebUI's
+// two-step confirm (closeConfirm.ts, P1-2) is the only confirm a working agent
+// gets from here; the ack's pending is then always false.
 func (s *Server) fleetClose(src FleetSource, msgBytes []byte, send func(interface{})) {
 	closer, ok := src.(FleetCloser)
 	if !ok {
@@ -306,7 +308,9 @@ type fleetSessionRow struct {
 // persisted sessions of every workspace (title hits first, then transcript
 // hits, then recency; `workspace` filters by a path substring). It mirrors
 // the SessionSearchTool the agents use, so a human and an agent pick from the
-// same list.
+// same list. The search walks every session (and every transcript for a
+// keyword) - like fleetSpawn it runs off the socket's read loop, so a slow
+// disk never stalls the frames the client is receiving meanwhile (P2).
 func (s *Server) fleetSessionSearch(msgBytes []byte, send func(interface{})) {
 	var act struct {
 		Query     string `json:"query"`
@@ -318,21 +322,23 @@ func (s *Server) fleetSessionSearch(msgBytes []byte, send func(interface{})) {
 		send(fleetErrorFrame(wsActSessionSearch, "", "invalid session_search action"))
 		return
 	}
-	lister := s.fleetSessionLister()
-	if lister == nil {
-		send(fleetErrorFrame(wsActSessionSearch, "", "session search not available"))
-		return
-	}
-	rows, err := searchFleetSessions(lister, act.Query, act.Workspace, act.Limit)
-	if err != nil {
-		send(fleetErrorFrame(wsActSessionSearch, "", err.Error()))
-		return
-	}
-	res := map[string]interface{}{"type": wsSessionSearchResult, "sessions": rows, "count": len(rows)}
-	if act.RequestID != "" {
-		res["request_id"] = act.RequestID
-	}
-	send(res)
+	safego.Go("webui.fleetSessionSearch", func() {
+		lister := s.fleetSessionLister()
+		if lister == nil {
+			send(fleetErrorFrame(wsActSessionSearch, "", "session search not available"))
+			return
+		}
+		rows, err := searchFleetSessions(lister, act.Query, act.Workspace, act.Limit)
+		if err != nil {
+			send(fleetErrorFrame(wsActSessionSearch, "", err.Error()))
+			return
+		}
+		res := map[string]interface{}{"type": wsSessionSearchResult, "sessions": rows, "count": len(rows)}
+		if act.RequestID != "" {
+			res["request_id"] = act.RequestID
+		}
+		send(res)
+	})
 }
 
 // searchFleetSessions is the picker's search: every top-level session (child
@@ -535,8 +541,9 @@ func (s *Server) fleetBoardAction(src FleetSource, msgBytes []byte, send func(in
 			}
 		}
 		if _, _, err = board.AssignTask(planID, rev, taskID, title, owner, deps); err == nil {
-			// Wake the new owner with a Room mention, as the TUI does.
-			if _, sayErr := src.HumanSay(fmt.Sprintf("@%s 任务 %s 改派给你（plan %s）", owner, title, plan.Subject)); sayErr != nil {
+			// Wake the new owner with a Room mention, as the TUI does. Bilingual
+			// (P2): the Room is read by agents of any language and by the human.
+			if _, sayErr := src.HumanSay(fmt.Sprintf("@%s task %s reassigned to you / 任务 %s 改派给你（plan %s）", owner, title, title, plan.Subject)); sayErr != nil {
 				debug.Log("webui", "board reassign mention for %s: %v", owner, sayErr)
 			}
 		}

@@ -152,6 +152,50 @@ func expectError(t *testing.T, ws *websocket.Conn) map[string]interface{} {
 	return lastOf(frames, "error")
 }
 
+// framesSatisfying reads until every predicate has a frame that satisfies it
+// and returns everything read. The sink delivers state frames from their own
+// goroutines, so the frames of one action (the synchronous ack, the Room post
+// it made, the notice the wake it caused) may land in any order; the deadline
+// only bites on a missing frame (a read timeout ends a gorilla connection's
+// reads for good).
+func framesSatisfying(t *testing.T, ws *websocket.Conn, wants ...func(map[string]interface{}) bool) []map[string]interface{} {
+	t.Helper()
+	if err := ws.SetReadDeadline(time.Now().Add(5 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	defer ws.SetReadDeadline(time.Time{})
+	var out []map[string]interface{}
+	for i := 0; i < 500; i++ {
+		out = append(out, readAgentSnapshotFrame(t, ws))
+		missing := false
+		for _, want := range wants {
+			found := false
+			for _, fr := range out {
+				if want(fr) {
+					found = true
+					break
+				}
+			}
+			if !found {
+				missing = true
+			}
+		}
+		if !missing {
+			return out
+		}
+	}
+	t.Fatalf("%d frame predicates never all arrived; got %v", len(wants), out)
+	return nil
+}
+
+// waitFrame reads until a frame of type typ satisfies ok and returns it (the
+// same sink-goroutine tolerance as framesSatisfying).
+func waitFrame(t *testing.T, ws *websocket.Conn, typ string, ok func(map[string]interface{}) bool) map[string]interface{} {
+	t.Helper()
+	frames := framesSatisfying(t, ws, func(fr map[string]interface{}) bool { return fr["type"] == typ && ok(fr) })
+	return findFrame(frames, typ, ok)
+}
+
 // A Room post from a client reaches the Room as the human and every socket
 // (the sender included) gets the room_post frame.
 func TestE2EFleetConsoleRoomPostReachesRoomAndBroadcasts(t *testing.T) {
@@ -638,6 +682,65 @@ func TestE2EFleetConsoleSessionSearch(t *testing.T) {
 	}
 }
 
+// blockingLister is a SessionLister over a slow store: List reports that it
+// started, then waits for release.
+type blockingLister struct {
+	started chan struct{}
+	release chan struct{}
+	once    sync.Once
+}
+
+func (l *blockingLister) List() ([]*session.Session, error) {
+	l.once.Do(func() { close(l.started) })
+	<-l.release
+	return nil, nil
+}
+
+func (l *blockingLister) SearchSessions(string, int) ([]session.SearchResult, error) { return nil, nil }
+func (l *blockingLister) RecentMessages(string, int) []session.RecentMessage         { return nil }
+
+// session_search runs off the socket's read loop (P2): the search walks every
+// session (and every transcript for a keyword), so a slow store must not stall
+// the frames and answers the same socket gets meanwhile - the Room post below
+// is acknowledged while the search still waits, and the result follows once the
+// store answers.
+func TestE2EFleetConsoleSessionSearchOffReadLoop(t *testing.T) {
+	s := NewServer(config.DefaultConfig())
+	s.SetChatBridge(&mockChatBridge{})
+	f := newConsoleFleet(t)
+	s.SetFleetSource(f)
+	f.SetEventSink(s.EmitFleetEvent)
+	lister := &blockingLister{started: make(chan struct{}), release: make(chan struct{})}
+	s.SetSessionLister(lister)
+	srv := httptest.NewServer(s.mux)
+	defer srv.Close()
+
+	ws := dialFleetWS(t, srv, s, "")
+	defer ws.Close()
+	expectFrame(t, ws, "queue")
+	drainFleetReplay(t, ws)
+
+	writeWS(t, ws, map[string]interface{}{"type": "session_search", "query": "login", "request_id": "slow"})
+	select {
+	case <-lister.started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the search never reached the store")
+	}
+	writeWS(t, ws, map[string]interface{}{"type": "room_post", "text": "still here"})
+	frames := framesUntilAll(t, ws, wsFleetAck)
+	if ack := lastOf(frames, wsFleetAck); ack["action"] != "room_post" {
+		t.Fatalf("the Room post waited behind the search: %v", frames)
+	}
+	if findFrame(frames, wsSessionSearchResult, nil) != nil {
+		t.Fatalf("the search answered before the store did: %v", frames)
+	}
+	close(lister.release)
+	res := lastOf(framesUntilAll(t, ws, wsSessionSearchResult), wsSessionSearchResult)
+	if res["request_id"] != "slow" || res["count"] != float64(0) {
+		t.Fatalf("released search = %v", res)
+	}
+}
+
 // board_action applies the human's Board actions as the TUI's Board panel:
 // accept (note), reopen (note), reassign (the new owner is woken with a Room
 // mention), delegate acceptance, drop plan; the Board's refusals travel
@@ -721,7 +824,8 @@ func TestE2EFleetConsoleBoardActions(t *testing.T) {
 		t.Fatalf("t-2 = %+v", tk)
 	}
 
-	// Reassign the unassigned t3 to bob: the mention is posted as the human.
+	// Reassign the unassigned t3 to bob: the mention is posted as the human,
+	// in English and Chinese (P2: an agent of either language reads it).
 	ack, frames := act(map[string]interface{}{"type": "board_action", "op": "reassign", "plan_id": plan.ID, "task_id": "t-3", "owner": "bob"})
 	if ack["op"] != "reassign" || ack["task_id"] != "t-3" {
 		t.Fatalf("reassign ack = %v", ack)
@@ -729,10 +833,16 @@ func TestE2EFleetConsoleBoardActions(t *testing.T) {
 	if tk := task("t-3"); tk.State != peers.TaskAssigned || tk.Owner != "bob" {
 		t.Fatalf("t-3 = %+v", tk)
 	}
-	if post := findFrame(frames, "room_post", func(fr map[string]interface{}) bool {
+	isMention := func(fr map[string]interface{}) bool {
 		return strings.HasPrefix(frameString(fr, "text"), "@bob ") && fr["from"] == peers.Human
-	}); post == nil {
-		t.Fatalf("the reassign mention did not reach the client: %v", frames)
+	}
+	post := findFrame(frames, "room_post", isMention)
+	if post == nil {
+		// The mention rides its own sink goroutine: it may land after the ack.
+		post = waitFrame(t, ws, "room_post", isMention)
+	}
+	if text := frameString(post, "text"); !strings.Contains(text, "reassigned to you") || !strings.Contains(text, "改派给你") {
+		t.Fatalf("reassign mention is not bilingual: %q", text)
 	}
 	writeWS(t, ws, map[string]interface{}{"type": "board_action", "op": "reassign", "plan_id": plan.ID, "task_id": "t-3", "owner": "ghost"})
 	if errFrame := expectError(t, ws); errFrame["agent"] != "ghost" || !strings.Contains(frameString(errFrame, "error"), "unknown agent") {

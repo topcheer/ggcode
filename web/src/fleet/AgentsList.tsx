@@ -1,7 +1,7 @@
-import { useState } from "react";
 import { useFleet, agentNames, type AgentRow, type RoomPost } from "@/store/fleet";
 import { MarkdownLite } from "@/chat/MessageBubble";
 import { btn, btnDanger, fmtTime, statusColor, STATUS_LABEL } from "./styles";
+import { closeCopy, useArmedClose } from "./closeConfirm";
 
 /** Agents list of the Room (status / model / workspace, unread ① and approval ⚠ badges):
  *  click opens the agent's panel (fleet_focus); catch-up and close per agent. The list
@@ -13,7 +13,8 @@ export function AgentsList({ className = "" }: { className?: string }) {
   const close = useFleet((s) => s.close);
   const catchUp = useFleet((s) => s.catchUp);
   const ack = useFleet((s) => s.ack);
-  const [pendingClose, setPendingClose] = useState<string | null>(null);
+  // Two-step close (P1-2): the first click on a working agent only arms it.
+  const { armed, click } = useArmedClose(close);
   const names = agentNames(order, agents);
 
   return (
@@ -24,18 +25,17 @@ export function AgentsList({ className = "" }: { className?: string }) {
         {names.map((name) => {
           const a = agents[name];
           if (!a) return null;
-          const pending = pendingClose === name || (ack?.action === "agent_close" && ack.agent === name && !!ack.pending);
+          // Armed by the first click here (while it still works), or the fleet asked
+          // it in the Room (pending).
+          const armedClose = (armed === name && a.status === "working") || (ack?.action === "agent_close" && ack.agent === name && !!ack.pending);
           return (
             <AgentRowView
               key={name}
               a={a}
-              pendingClose={pending}
+              armedClose={armedClose}
               onOpen={() => setFocus(name)}
               onCatchUp={() => catchUp(name)}
-              onClose={() => {
-                close(name, pending);
-                setPendingClose(pending ? null : name);
-              }}
+              onClose={() => click(name, a.status === "working")}
             />
           );
         })}
@@ -46,20 +46,22 @@ export function AgentsList({ className = "" }: { className?: string }) {
 
 /** One row of the agents list (presentational): status dot, name · role, badges, the
  *  status line with the running tool or the failure reason, model and workspace, and
- *  the row's actions. The home agent cannot be closed. */
+ *  the row's actions. The home agent cannot be closed. A working agent's close is
+ *  two-step: 关闭 arms it, 再点一次关闭 (within 5 s) closes. */
 export function AgentRowView({
   a,
-  pendingClose,
+  armedClose,
   onOpen,
   onCatchUp,
   onClose,
 }: {
   a: AgentRow;
-  pendingClose: boolean;
+  armedClose: boolean;
   onOpen: () => void;
   onCatchUp: () => void;
   onClose: () => void;
 }) {
+  const copy = closeCopy(a.status === "working", armedClose);
   return (
     <div className="group mb-1 rounded-lg border border-transparent px-2 py-1.5 transition-colors hover:border-border hover:bg-hover">
       <button className="flex w-full items-center gap-2 text-left" onClick={onOpen} title={`打开 ${a.name} 的面板`}>
@@ -100,8 +102,8 @@ export function AgentRowView({
           Catch up
         </button>
         {!a.home && (
-          <button className={btnDanger} onClick={onClose} title={a.status === "working" ? "工作中的 agent 先询问;再点一次强制关闭" : "关闭该 agent"}>
-            {pendingClose ? "强制关闭" : "关闭"}
+          <button className={`${btnDanger} ${armedClose ? "bg-[var(--color-destructive-surface)] font-medium" : ""}`} onClick={onClose} title={copy.title} data-armed={armedClose ? "1" : undefined}>
+            {copy.label}
           </button>
         )}
       </div>

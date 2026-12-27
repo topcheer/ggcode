@@ -228,11 +228,27 @@ func TestE2EFleetActions(t *testing.T) {
 	assertFrameIn(t, ack, "fleet_ack", func(fr map[string]interface{}) bool { return fr["action"] == "room_post" && cursorIs(fr, 1) })
 	assertFrameIn(t, ack, "room_post", func(fr map[string]interface{}) bool { return cursorIs(fr, 1) && fr["text"] == "hello room" })
 
-	// Addressed to an agent: an @mention, in the log for everyone.
+	// Addressed to an agent: an @mention, in the log for everyone. The mention
+	// wakes alice, who has no runner in this fleet, so the fleet also posts the
+	// system notice "alice 无法唤醒" - the mention and the notice each ride their
+	// own sink goroutine and may land in any order around the synchronous ack:
+	// collect all three before the next strict read.
 	writeWS(t, ws, map[string]interface{}{"type": "room_post", "text": "psst", "agent": "alice"})
-	ack = readFleetFrames(t, ws, 2)
+	ack = framesSatisfying(t, ws,
+		func(fr map[string]interface{}) bool { return fr["type"] == wsFleetAck && cursorIs(fr, 2) },
+		func(fr map[string]interface{}) bool { return fr["type"] == "room_post" && fr["text"] == "@alice psst" },
+		func(fr map[string]interface{}) bool {
+			return fr["type"] == "room_post" && fr["from"] == peers.SystemFrom && strings.Contains(frameString(fr, "text"), "alice")
+		},
+	)
 	assertFrameIn(t, ack, "fleet_ack", func(fr map[string]interface{}) bool { return cursorIs(fr, 2) })
 	assertFrameIn(t, ack, "room_post", func(fr map[string]interface{}) bool { return fr["text"] == "@alice psst" })
+	// The wake's notice is a system row in the log too (id 3): the refused
+	// actions below are checked against whatever the log holds now.
+	last := f.Room().Last()
+	if last < 2 {
+		t.Fatalf("the two posts are not in the Room log: last message id = %d", last)
+	}
 
 	// Unknown agent in either action: an error naming it, nothing posted.
 	writeWS(t, ws, map[string]interface{}{"type": "room_post", "text": "hi", "agent": "ghost"})
@@ -250,8 +266,8 @@ func TestE2EFleetActions(t *testing.T) {
 	if errFrame = expectFrame(t, ws, "error"); !strings.Contains(errFrame["error"].(string), "must contain text") {
 		t.Fatalf("empty post error = %v", errFrame)
 	}
-	if last := f.Room().Last(); last != 2 {
-		t.Fatalf("refused actions post nothing: last message id = %d, want 2", last)
+	if got := f.Room().Last(); got != last {
+		t.Fatalf("refused actions post nothing: last message id = %d, want %d", got, last)
 	}
 
 	// Focus: ack, and the event to every subscriber (this one).

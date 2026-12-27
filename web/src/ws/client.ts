@@ -39,7 +39,8 @@ export type StreamMsg =
   | { type: "room_post"; agent: string; cursor: number; at?: string; from?: string; kind?: string; text: string; mentions?: string[]; in_reply_to?: number; task?: string; urgent?: boolean }
   | { type: "agent_spawn"; agent: string; at?: string; name: string; role: string; model?: string; workspace: string; session_id?: string; charter?: string; spawned_by?: string; home?: boolean; status: string }
   | { type: "agent_status"; agent: string; status: string; reason?: string; inflight?: string; unread?: number; approvals?: number; role?: string; model?: string; workspace?: string }
-  | { type: "agent_text"; agent: string; cursor: number; at?: string; kind: "text" | "reasoning" | "tool_call" | "tool_result"; text: string; tool?: string; tool_id?: string; is_error?: boolean }
+  // agent_text 的 kind "prompt" = 人/Room 对该 agent 说的话(wake),渲染为用户侧气泡而非 agent 的发言
+  | { type: "agent_text"; agent: string; cursor: number; at?: string; kind: "text" | "reasoning" | "tool_call" | "tool_result" | "prompt"; text: string; tool?: string; tool_id?: string; is_error?: boolean }
   | { type: "board_update"; reason?: string; plans: BoardPlanDigest[] }
   | { type: "fleet_focus"; agent: string }
   | { type: "fleet_replay_done"; cursor: string }
@@ -82,6 +83,7 @@ export class ChatWS {
     // Authorization 头)。token 由 server_static.go authScript 在 #token= 首访时写入
     // sessionStorage——此处消费,缺失则裸连(服务器未启用鉴权时也可用)
     const tok = sessionStorage.getItem("ggcode-ws-token");
+    // 游标由 store/fleet 持有并持久化在 sessionStorage(P1-1):刷新页面后首次连接也只补缺的帧
     const cursor = this.h.getCursor?.();
     const extra = new URLSearchParams();
     if (tok) extra.set("token", tok);

@@ -8,8 +8,16 @@ import ToolCallCard from "../src/chat/ToolCallCard";
 import { useChat } from "../src/store/chat";
 import { buildDiff, parseNumberedLines, parseRunResult, parseSearchResult, parseUnifiedDiff } from "../src/chat/toolPresent";
 import { AgentsList, AgentRowView, RoomRow } from "../src/fleet/AgentsList";
-import AgentTranscript, { TranscriptBlocks, foldTranscript } from "../src/fleet/AgentTranscript";
-import { useFleet } from "../src/store/fleet";
+import AgentTranscript, { PromptBlock, TranscriptBlocks, foldTranscript, promptText } from "../src/fleet/AgentTranscript";
+import AgentView from "../src/fleet/AgentView";
+import { confirmDropPlan } from "../src/fleet/BoardView";
+import ChatControls from "../src/chat/ChatControls";
+import ConsoleStatus, { ERROR_DISMISS_MS, errorLine } from "../src/fleet/ConsoleStatus";
+import RoomView from "../src/fleet/RoomView";
+import { SEARCH_DEBOUNCE_MS, searchWanted } from "../src/fleet/SpawnDialog";
+import { ARM_CLOSE_MS, closeCopy, closeStep } from "../src/fleet/closeConfirm";
+import { NewMessagesPill, STICK_PX } from "../src/fleet/useStick";
+import { FLEET_CURSOR_KEY, consolePresent, readCursor, useFleet, type AgentRow } from "../src/store/fleet";
 
 let failures = 0;
 function check(name: string, cond: boolean, detail?: string) {
@@ -166,8 +174,8 @@ const base = (over: Partial<ToolInvocation>): ToolInvocation => ({
   const noop = () => {};
   const list = renderToStaticMarkup(
     <>
-      <AgentRowView a={st.agents.home} pendingClose={false} onOpen={noop} onCatchUp={noop} onClose={noop} />
-      <AgentRowView a={st.agents.alice} pendingClose={false} onOpen={noop} onCatchUp={noop} onClose={noop} />
+      <AgentRowView a={st.agents.home} armedClose={false} onOpen={noop} onCatchUp={noop} onClose={noop} />
+      <AgentRowView a={st.agents.alice} armedClose={false} onOpen={noop} onCatchUp={noop} onClose={noop} />
     </>,
   );
   must("fleet: agents list rows", list, "home", "alice", "/ws/alice", "glm-5", "read_file", "① 2", "⚠ 1");
@@ -195,6 +203,229 @@ const base = (over: Partial<ToolInvocation>): ToolInvocation => ({
   useFleet.getState().applyMsg({ type: "room_post", agent: "human", cursor: 2, text: "m2" });
   const cursors = useFleet.getState().posts.map((p) => p.cursor);
   check("fleet: room posts dedupe by cursor and stay ordered", cursors.join() === "1,2,3", JSON.stringify(cursors));
+}
+
+// Room UX review fixes (peer-agents P1/P2). The store-driven parts run through
+// getState, the presentational parts through renderToStaticMarkup. zustand's
+// server snapshot is the store's INITIAL state object, so a component reading
+// conn / error / ack off a store would render the pre-test state; syncSSR copies
+// the current state into that object right before such a render.
+function syncSSR() {
+  Object.assign(useFleet.getInitialState(), useFleet.getState());
+  Object.assign(useChat.getInitialState(), useChat.getState());
+}
+
+// P1-1: a (re)connect replays the LIVE roster only; fleet_replay_done drops the
+// rows / transcripts the replay did not announce, a dropped focus falls back to
+// the Room, the cursor is persisted, and "connecting" restarts the bookkeeping.
+{
+  const noop = () => {};
+  useFleet.setState({
+    present: true,
+    replayDone: true,
+    cursor: "",
+    focus: "ghost",
+    agents: {
+      home: { name: "home", role: "main", status: "idle", workspace: "/host/ws", home: true, unread: 0, approvals: 0 },
+      ghost: { name: "ghost", role: "dev", status: "idle", workspace: "/ws/ghost", unread: 0, approvals: 0 },
+    },
+    order: ["home", "ghost"],
+    transcripts: { home: [{ cursor: 1, kind: "text", text: "kept" }], ghost: [{ cursor: 1, kind: "text", text: "gone" }] },
+    posts: [],
+    ws: { sendFleetAction: noop } as never,
+  });
+  const st = useFleet.getState();
+  st.setConn("connecting");
+  const connecting = useFleet.getState();
+  check("p1-1: connecting restarts the replay state", connecting.replayDone === false && connecting.conn === "connecting", JSON.stringify({ replayDone: connecting.replayDone, conn: connecting.conn }));
+  st.applyMsg({ type: "agent_spawn", agent: "home", name: "home", role: "main", workspace: "/host/ws", status: "idle", home: true });
+  check("p1-1: roster frames during the replay do not mark it done", !useFleet.getState().replayDone);
+  st.applyMsg({ type: "fleet_replay_done", cursor: "room=7;home=3" });
+  const after = useFleet.getState();
+  check(
+    "p1-1: replay reconciliation drops the missing agent, its transcript and the focus on it",
+    !after.agents.ghost && !after.transcripts.ghost && after.order.join() === "home" && after.focus === "" && after.replayDone === true && after.cursor === "room=7;home=3",
+    JSON.stringify({ agents: Object.keys(after.agents), order: after.order, focus: after.focus, replayDone: after.replayDone, cursor: after.cursor }),
+  );
+  check("p1-1: the announced agent and its transcript stay", !!after.agents.home && after.transcripts.home?.length === 1, JSON.stringify(after.transcripts));
+  check("p1-6: the home agent alone does not turn the console on", after.present === false, `present=${after.present}`);
+  // The cursor survives a reload through sessionStorage (polyfilled here: Node has none).
+  let stored = "";
+  (globalThis as { sessionStorage?: unknown }).sessionStorage = {
+    getItem: () => stored,
+    setItem: (_k: string, v: string) => {
+      stored = v;
+    },
+  };
+  st.setConn("connecting");
+  st.applyMsg({ type: "agent_spawn", agent: "alice", name: "alice", role: "dev", workspace: "/ws/alice", status: "working" });
+  st.applyMsg({ type: "agent_status", agent: "home", status: "idle", reason: "" });
+  st.applyMsg({ type: "fleet_focus", agent: "alice" });
+  st.applyMsg({ type: "fleet_replay_done", cursor: "room=9;alice=40" });
+  const two = useFleet.getState();
+  check(
+    "p1-1: a replay that announces every agent keeps them, the focus and turns the console on",
+    !!two.agents.home && !!two.agents.alice && two.present === true && two.replayDone === true,
+    JSON.stringify({ agents: Object.keys(two.agents), present: two.present }),
+  );
+  check("p1-1: the cursor is written to sessionStorage", readCursor() === "room=9;alice=40" && stored === "room=9;alice=40" && FLEET_CURSOR_KEY === "ggcode-fleet-cursor", readCursor());
+  delete (globalThis as { sessionStorage?: unknown }).sessionStorage;
+  // A replay_done that no connect announced (a store fed outside the socket) is
+  // trusted as is: nothing is dropped.
+  st.applyMsg({ type: "fleet_replay_done", cursor: "room=10" });
+  check("p1-1: replay_done without a connect drops nothing", !!useFleet.getState().agents.alice);
+  useFleet.setState({ focus: "", transcripts: {}, posts: [], ws: null });
+}
+
+// P1-2: one click on a WORKING agent only arms the close; the second click
+// within 5 s sends force; an idle agent closes at once. The copy says so.
+{
+  const first = closeStep(true, false);
+  const second = closeStep(true, true);
+  const idle = closeStep(false, false);
+  check("p1-2: working agent - first click sends nothing, second click forces", first.force === null && first.armed === true && second.force === true && second.armed === false, JSON.stringify({ first, second }));
+  check("p1-2: idle agent closes on the first click", idle.force === false && idle.armed === false, JSON.stringify(idle));
+  check("p1-2: the arm lasts 5 s", ARM_CLOSE_MS === 5000, String(ARM_CLOSE_MS));
+  const sent: unknown[] = [];
+  useFleet.setState({ ws: { sendFleetAction: (a: unknown) => sent.push(a) } as never });
+  useFleet.getState().close("alice", second.force ?? undefined);
+  useFleet.getState().close("bob", idle.force ?? undefined);
+  check("p1-2: the store sends agent_close with the step's force", JSON.stringify(sent) === JSON.stringify([{ type: "agent_close", agent: "alice", force: true }, { type: "agent_close", agent: "bob", force: false }]), JSON.stringify(sent));
+  useFleet.setState({ ws: null });
+  const noop = () => {};
+  const working: AgentRow = { name: "alice", role: "dev", status: "working", inflight: "read_file", workspace: "/ws/alice", unread: 0, approvals: 0 };
+  const idleRow: AgentRow = { ...working, status: "idle", inflight: undefined };
+  const armed = renderToStaticMarkup(<AgentRowView a={working} armedClose onOpen={noop} onCatchUp={noop} onClose={noop} />);
+  must("p1-2: armed row asks for the second click", armed, "再点一次关闭", "data-armed=\"1\"");
+  const calm = renderToStaticMarkup(<AgentRowView a={working} armedClose={false} onOpen={noop} onCatchUp={noop} onClose={noop} />);
+  mustNot("p1-2: a working agent's first click is not labelled a force", calm, "强制关闭", "再点一次关闭");
+  must("p1-2: a working agent's button title promises the confirm", calm, "再点一次确认关闭");
+  const idleHtml = renderToStaticMarkup(<AgentRowView a={idleRow} armedClose={false} onOpen={noop} onCatchUp={noop} onClose={noop} />);
+  must("p1-2: an idle agent's button closes at once", idleHtml, "title=\"关闭该 agent\"");
+  check("p1-2: copy helper", closeCopy(true, true).label === "再点一次关闭" && closeCopy(false, false).label === "关闭");
+  useFleet.setState({ agents: { alice: working }, order: ["alice"], ack: { type: "fleet_ack", action: "agent_close", agent: "alice", pending: true, at: 1 } });
+  syncSSR();
+  const panel = renderToStaticMarkup(<AgentView name="alice" chat={() => null} />);
+  must("p1-2: the panel's close is two-step too (server pending = armed)", panel, "再点一次关闭", "已在 Room 询问它");
+  mustNot("p1-2: the panel never says 强制关闭 on a first click", panel, "强制关闭");
+  useFleet.setState({ ack: null });
+}
+
+// P1-3: the console status strip shows 连接断开 and the latest action error
+// (auto-dismissed after 8 s); the Room's 发送 is disabled while offline.
+{
+  useFleet.setState({ error: { error: "unknown agent \"ghost\"", agent: "ghost", action: "fleet_focus", at: 1 } });
+  useFleet.getState().setConn("closed");
+  syncSSR();
+  const offline = renderToStaticMarkup(<ConsoleStatus />);
+  must("p1-3: offline strip shows the connection badge and the action error", offline, "连接断开,自动重连中…", "@ghost", "unknown agent");
+  useFleet.getState().setConn("connecting");
+  syncSSR();
+  must("p1-3: reconnecting strip", renderToStaticMarkup(<ConsoleStatus />), "连接断开,正在重连");
+  check("p1-3: errors auto-dismiss after 8 s", ERROR_DISMISS_MS === 8000 && errorLine({ error: "boom", action: "x", at: 1 }) === "boom", String(ERROR_DISMISS_MS));
+  useFleet.setState({ error: null });
+  useFleet.getState().setConn("open");
+  syncSSR();
+  check("p1-3: the strip is silent when connected without an error", renderToStaticMarkup(<ConsoleStatus />) === "");
+  useFleet.setState({
+    agents: {
+      home: { name: "home", role: "main", status: "idle", workspace: "/host/ws", home: true, unread: 0, approvals: 0 },
+      alice: { name: "alice", role: "dev", status: "idle", workspace: "/ws/alice", unread: 0, approvals: 0 },
+    },
+    order: ["home", "alice"],
+    posts: [{ cursor: 1, agent: "human", from: "human", kind: "post", text: "hello" }],
+    present: true,
+  });
+  const sendButton = (html: string) => {
+    const i = html.indexOf("发送</button>");
+    const start = html.lastIndexOf("<button", i);
+    return html.slice(start, i);
+  };
+  useFleet.getState().setConn("closed");
+  syncSSR();
+  const offlineRoom = renderToStaticMarkup(<RoomView chat={() => null} single={false} />);
+  // (SSR starts with an empty composer, so `disabled` alone would not tell: the
+  // offline button also carries the offline title.)
+  check("p1-3: offline Room disables 发送 and says why", sendButton(offlineRoom).includes('disabled=""') && sendButton(offlineRoom).includes('title="连接断开,恢复后才能发送"'), sendButton(offlineRoom));
+  must("p1-3: offline Room says why", offlineRoom, "连接断开,恢复后才能发送");
+  useFleet.getState().setConn("open");
+  syncSSR();
+  const onlineRoom = renderToStaticMarkup(<RoomView chat={() => null} single={false} />);
+  check("p1-3: online Room's 发送 is not held offline", sendButton(onlineRoom).includes('title="发到 Room"'), sendButton(onlineRoom));
+  mustNot("p1-3: online Room has no offline hint", onlineRoom, "连接断开");
+}
+
+// P1-4: the stream follows only a reader at the end; otherwise a pill counts the
+// new items. The pill itself:
+{
+  const noop = () => {};
+  must("p1-4: new-messages pill counts", renderToStaticMarkup(<NewMessagesPill n={3} onClick={noop} />), "↓ 3 条新消息");
+  check("p1-4: no pill without new items", renderToStaticMarkup(<NewMessagesPill n={0} onClick={noop} />) === "");
+  check("p1-4: stick threshold is 80 px", STICK_PX === 80, String(STICK_PX));
+}
+
+// P1-5: kind "prompt" (and the "[wake] " fallback) renders as the human's words,
+// never in the agent's voice; tool cards take their titles from the shared tool
+// presentation (no raw tool name in the header).
+{
+  const explicit = foldTranscript([{ cursor: 1, kind: "prompt", text: "fix the login bug" }]);
+  check("p1-5: kind prompt folds into a prompt block", explicit.length === 1 && explicit[0].kind === "prompt" && explicit[0].text === "fix the login bug", JSON.stringify(explicit));
+  const fallback = foldTranscript([
+    { cursor: 1, kind: "text", text: "[wake] fix the login bug" },
+    { cursor: 2, kind: "text", text: "On it." },
+  ]);
+  check(
+    "p1-5: a leading [wake] text becomes the prompt and the reply stays the agent's",
+    fallback.length === 2 && fallback[0].kind === "prompt" && fallback[0].text === "fix the login bug" && fallback[1].kind === "text" && fallback[1].text === "On it.",
+    JSON.stringify(fallback),
+  );
+  check("p1-5: an ordinary text is not a prompt", promptText({ cursor: 1, kind: "text", text: "plain" }) === null && promptText({ cursor: 1, kind: "reasoning", text: "[wake] no" }) === null);
+  const html = renderToStaticMarkup(<TranscriptBlocks blocks={fallback} />);
+  must("p1-5: prompt renders as a user-side block", html, "data-kind=\"prompt\"", "justify-end", "fix the login bug", "On it.");
+  mustNot("p1-5: the prompt block carries no speaker or tool name", html.slice(0, html.indexOf("On it.")), "[wake]", "tool");
+  const toolBlocks = foldTranscript([{ cursor: 3, kind: "tool_call", tool: "read_file", tool_id: "t1", text: "{}" }]);
+  check("p1-5: a tool card carries no displayName", toolBlocks[0].kind === "tool" && toolBlocks[0].tool.displayName === undefined, JSON.stringify(toolBlocks));
+  const toolHtml = renderToStaticMarkup(<TranscriptBlocks blocks={toolBlocks} />);
+  must("p1-5: tool card title comes from the tool presentation", toolHtml, "Read File");
+  mustNot("p1-5: no raw tool name in the tool card header", header(toolHtml), ">read_file<");
+  // A Room digest (long, several lines) opens collapsed to its first line.
+  const digest = "【Room】alice 被叫醒，以下是未读消息（@你的在前）：\n- human: fix the login bug\n- bob: doing it\n(用 room_say 回复)";
+  const collapsed = renderToStaticMarkup(<PromptBlock text={digest} />);
+  must("p1-5: a long digest opens collapsed with the line count", collapsed, "展开全文(4 行)", "被叫醒");
+  mustNot("p1-5: the collapsed digest hides the body", collapsed, "bob: doing it");
+  const short = renderToStaticMarkup(<PromptBlock text="fix it" />);
+  mustNot("p1-5: a short prompt is shown whole", short, "展开全文");
+}
+
+// P1-6: the console is on only for a fleet (two agents, or a non-home one); the
+// "+ 新建 agent" button stays reachable from the plain chat.
+{
+  const home = { name: "home", role: "main", status: "idle", workspace: "/host/ws", home: true, unread: 0, approvals: 0 };
+  const alice = { name: "alice", role: "dev", status: "idle", workspace: "/ws/alice", unread: 0, approvals: 0 };
+  check("p1-6: present needs two agents or a non-home one", consolePresent(["home"], { home }) === false && consolePresent(["home", "alice"], { home, alice }) === true && consolePresent(["home", "x"], { home }) === false);
+  useFleet.setState({ agents: { home }, order: ["home"], present: false, replayDone: true, focus: "", transcripts: {}, posts: [], error: null });
+  const st = useFleet.getState();
+  st.applyMsg({ type: "room_post", agent: "human", cursor: 9, text: "a post alone" });
+  st.applyMsg({ type: "board_update", reason: "replay", plans: [] });
+  check("p1-6: frames alone do not turn the console on for one agent", useFleet.getState().present === false);
+  st.applyMsg({ type: "agent_spawn", agent: "alice", name: "alice", role: "dev", workspace: "/ws/alice", status: "idle" });
+  check("p1-6: a second agent turns it on", useFleet.getState().present === true);
+  st.applyMsg({ type: "agent_status", agent: "alice", status: "closed" });
+  check("p1-6: closing it turns the console off again", useFleet.getState().present === false && useFleet.getState().order.join() === "home");
+  const controls = renderToStaticMarkup(<ChatControls />);
+  must("p1-6: the plain chat offers + 新建 agent", controls, "+ 新建 agent");
+}
+
+// P2: the picker's search debounce (400 ms, >= 2 chars) and the drop-plan confirm.
+{
+  check("p2: search fires for empty or >= 2 characters only", searchWanted("") && !searchWanted("a") && searchWanted("ab") && SEARCH_DEBOUNCE_MS === 400);
+  const g = globalThis as { window?: { confirm: (msg: string) => boolean } };
+  let asked = "";
+  g.window = { confirm: (msg) => (asked = msg, false) };
+  check("p2: drop plan asks first and respects a no", confirmDropPlan("Plan X") === false && asked.includes("放弃计划「Plan X」"), asked);
+  g.window = { confirm: () => true };
+  check("p2: drop plan proceeds on a yes", confirmDropPlan("Plan X") === true);
+  delete g.window;
 }
 
 if (failures) {

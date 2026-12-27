@@ -2,6 +2,12 @@ import { useEffect, useState } from "react";
 import { useFleet, agentNames, type BoardPlan, type BoardTask } from "@/store/fleet";
 import { btn, btnDanger, btnPrimary, inputCls, PLAN_LABEL, TASK_LABEL } from "./styles";
 
+/** 放弃计划 asks first (P2): the drop is irreversible for the plan's tasks, so a
+ *  stray click on the red button never drops a plan. Exported for the render check. */
+export function confirmDropPlan(subject: string): boolean {
+  return typeof window === "undefined" || window.confirm(`放弃计划「${subject}」?它的任务将不再推进。`);
+}
+
 /** Board view (US10): the plans with their tasks (detail from GET /api/fleet/board,
  *  reloaded on every board_update frame) and the human's actions - accept / reopen
  *  with a note, reassign to an agent (woken with a Room mention), delegate the plan's
@@ -69,7 +75,7 @@ export default function BoardView() {
                   </button>
                 )}
                 {p.state !== "done" && p.state !== "dropped" && (
-                  <button className={btnDanger} onClick={() => boardAction({ op: "drop_plan", plan_id: p.id })} title="放弃整个计划">
+                  <button className={btnDanger} onClick={() => confirmDropPlan(p.subject) && boardAction({ op: "drop_plan", plan_id: p.id })} title="放弃整个计划(会先确认)">
                     放弃计划
                   </button>
                 )}

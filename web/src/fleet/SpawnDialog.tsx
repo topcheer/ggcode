@@ -2,11 +2,25 @@ import { useEffect, useRef, useState } from "react";
 import { useFleet } from "@/store/fleet";
 import { btn, btnPrimary, inputCls } from "./styles";
 
+/** The session picker's search debounce (P2): the host greps every session's
+ *  transcript, so a keystroke never fires one at once. */
+export const SEARCH_DEBOUNCE_MS = 400;
+/** A shorter keyword matches far too much; the picker waits for the second character. */
+export const SEARCH_MIN_CHARS = 2;
+
+/** Whether a keyword fires a session search: empty (the recent list) or at least
+ *  SEARCH_MIN_CHARS characters; one character is still being typed. */
+export function searchWanted(keyword: string): boolean {
+  return keyword.length === 0 || keyword.length >= SEARCH_MIN_CHARS;
+}
+
 /** Spawn dialog (US10): role (= the agent's name), charter, workspace (relative to
  *  the host workspace; empty = a fresh worktree), model, and the session picker -
- *  keyword search over the persisted sessions of every workspace (session_search),
+ *  keyword search over the persisted sessions of every workspace (session_search,
+ *  debounced 400 ms and at least 2 characters; empty lists the recent ones),
  *  "new session" on top. The spawn is answered by a fleet_ack (the dialog closes)
- *  or an error line (the fleet's words). */
+ *  or an error line (the fleet's words, latched here so the console strip's
+ *  auto-dismiss does not turn a failed spawn back into "creating"). */
 export default function SpawnDialog({ onClose }: { onClose: () => void }) {
   const hostWorkspace = useFleet((s) => s.hostWorkspace);
   const spawn = useFleet((s) => s.spawn);
@@ -21,6 +35,8 @@ export default function SpawnDialog({ onClose }: { onClose: () => void }) {
   const [sessionId, setSessionId] = useState("");
   const [query, setQuery] = useState("");
   const [sentAt, setSentAt] = useState<number | null>(null);
+  const [spawnError, setSpawnError] = useState("");
+  const [searchError, setSearchError] = useState("");
   const reqRef = useRef<{ id: string; at: number } | null>(null);
   const roleRef = useRef<HTMLInputElement>(null);
 
@@ -33,16 +49,28 @@ export default function SpawnDialog({ onClose }: { onClose: () => void }) {
     return () => window.removeEventListener("keydown", onKey);
   }, [onClose]);
 
-  // Search: on open (the workspace's recent sessions) and on every keyword change.
+  // Search: on open (the workspace's recent sessions) and 400 ms after the keyword /
+  // workspace changed. A single character matches too much (a transcript grep over
+  // every session on the host): wait for the second; empty still lists the recent ones.
+  const keyword = query.trim();
   useEffect(() => {
+    if (!searchWanted(keyword)) return;
     const t = setTimeout(() => {
-      reqRef.current = { id: searchSessions(query, workspace.trim() || undefined), at: Date.now() };
-    }, 250);
+      setSearchError("");
+      reqRef.current = { id: searchSessions(keyword, workspace.trim() || undefined), at: Date.now() };
+    }, SEARCH_DEBOUNCE_MS);
     return () => clearTimeout(t);
-  }, [query, workspace, searchSessions]);
+  }, [keyword, workspace, searchSessions]);
+
+  // The search's own error (the console strip shows it too, for 8 s).
+  useEffect(() => {
+    if (err?.action === "session_search" && reqRef.current && err.at >= reqRef.current.at) setSearchError(err.error);
+  }, [err]);
 
   const rows = results && results.id === reqRef.current?.id ? results.rows : [];
-  const spawnError = sentAt && err?.action === "agent_spawn" && err.at >= sentAt ? err.error : "";
+  useEffect(() => {
+    if (sentAt && err?.action === "agent_spawn" && err.at >= sentAt) setSpawnError(err.error);
+  }, [err, sentAt]);
   useEffect(() => {
     if (sentAt && ack?.action === "agent_spawn" && ack.at >= sentAt) onClose();
   }, [ack, sentAt, onClose]);
@@ -50,6 +78,7 @@ export default function SpawnDialog({ onClose }: { onClose: () => void }) {
   const submit = () => {
     const r = role.trim();
     if (!r) return;
+    setSpawnError("");
     spawn({ role: r, charter: charter.trim() || undefined, workspace: workspace.trim() || undefined, model: model.trim() || undefined, session_id: sessionId || undefined });
     setSentAt(Date.now());
   };
@@ -109,7 +138,8 @@ export default function SpawnDialog({ onClose }: { onClose: () => void }) {
                   {r.snippet && <span className="text-ui-xs truncate text-foreground-subtle">{r.snippet}</span>}
                 </button>
               ))}
-              {rows.length === 0 && query.trim() && <div className="text-ui-xs border-t border-border px-3 py-2 text-foreground-subtlest">没有匹配「{query}」的会话</div>}
+              {rows.length === 0 && keyword && !searchError && <div className="text-ui-xs border-t border-border px-3 py-2 text-foreground-subtlest">没有匹配「{keyword}」的会话</div>}
+              {searchError && <div className="text-ui-xs border-t border-border px-3 py-2 text-[var(--color-destructive)]">会话搜索失败:{searchError}</div>}
             </div>
             {sessionId && <div className="text-ui-xs text-foreground-subtle">已选会话:<span className="font-[family-name:var(--font-mono)]">{sessionId}</span></div>}
           </div>

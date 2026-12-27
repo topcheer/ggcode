@@ -1,7 +1,8 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { useFleet, agentNames } from "@/store/fleet";
 import { AgentsList, RoomRow } from "./AgentsList";
 import { btnPrimary, inputCls } from "./styles";
+import { NewMessagesPill, useStickToBottom } from "./useStick";
 
 export type ChatSlotOpts = { agent?: string; key: string };
 
@@ -9,26 +10,25 @@ export type ChatSlotOpts = { agent?: string; key: string };
  *  the human (optionally addressed: the text becomes an @mention so the Room's
  *  routing wakes that agent), the agents list beside it. With a single agent the
  *  panel you know is the landing screen (the TUI's rule) and the list sits next
- *  to it; posts still arrive live so nothing is missed. */
+ *  to it; posts still arrive live so nothing is missed. The stream follows new
+ *  posts only while the reader is at the end (P1-4); while the socket is not
+ *  open 发送 is disabled (P1-3 - the strip says why). */
 export default function RoomView({ chat, single }: { chat: (o: ChatSlotOpts) => ReactNode; single: boolean }) {
   const posts = useFleet((s) => s.posts);
   const order = useFleet((s) => s.order);
   const agents = useFleet((s) => s.agents);
   const post = useFleet((s) => s.post);
+  const conn = useFleet((s) => s.conn);
   const [text, setText] = useState("");
   const [address, setAddress] = useState("");
   const isTouch = typeof matchMedia !== "undefined" && matchMedia("(pointer: coarse)").matches;
-  const listRef = useRef<HTMLDivElement>(null);
   const names = agentNames(order, agents);
-
-  useEffect(() => {
-    const el = listRef.current;
-    if (el) el.scrollTop = el.scrollHeight;
-  }, [posts.length]);
+  const online = conn === "open";
+  const { ref: listRef, unread, onScroll, jump } = useStickToBottom(posts.length ? posts[posts.length - 1].cursor : 0);
 
   const send = () => {
     const t = text.trim();
-    if (!t) return;
+    if (!t || !online) return;
     post(t, address || undefined);
     setText("");
   };
@@ -45,7 +45,7 @@ export default function RoomView({ chat, single }: { chat: (o: ChatSlotOpts) => 
               </option>
             ))}
           </select>
-          <span className="text-ui-xs text-foreground-subtlest">以 human 身份发送{isTouch ? "(回车发送)" : "(⌘⏎ 发送 / Shift+⏎ 换行)"}</span>
+          <span className="text-ui-xs text-foreground-subtlest">{online ? `以 human 身份发送${isTouch ? "(回车发送)" : "(⌘⏎ 发送 / Shift+⏎ 换行)"}` : "连接断开,恢复后才能发送"}</span>
         </div>
         <div className="flex items-end gap-2">
           <textarea
@@ -61,7 +61,7 @@ export default function RoomView({ chat, single }: { chat: (o: ChatSlotOpts) => 
               }
             }}
           />
-          <button className={btnPrimary} onClick={send} disabled={!text.trim()}>
+          <button className={btnPrimary} onClick={send} disabled={!text.trim() || !online} title={online ? "发到 Room" : "连接断开,恢复后才能发送"}>
             发送
           </button>
         </div>
@@ -81,15 +81,18 @@ export default function RoomView({ chat, single }: { chat: (o: ChatSlotOpts) => 
   return (
     <div className="flex h-full flex-col md:flex-row">
       <section className="flex min-h-0 min-w-0 flex-1 flex-col">
-        <div ref={listRef} className="min-h-0 flex-1 overflow-y-auto">
-          <div className="mx-auto flex max-w-[48rem] flex-col gap-1.5 px-4 py-4">
-            {posts.length === 0 && (
-              <p className="text-ui-sm mt-16 text-center text-foreground-subtlest">Room 里还没有消息——发第一条,或 @ 某个 agent 让它开工</p>
-            )}
-            {posts.map((p) => (
-              <RoomRow key={p.cursor} p={p} />
-            ))}
+        <div className="relative min-h-0 flex-1">
+          <div ref={listRef} onScroll={onScroll} className="h-full overflow-y-auto">
+            <div className="mx-auto flex max-w-[48rem] flex-col gap-1.5 px-4 py-4">
+              {posts.length === 0 && (
+                <p className="text-ui-sm mt-16 text-center text-foreground-subtlest">Room 里还没有消息——发第一条,或 @ 某个 agent 让它开工</p>
+              )}
+              {posts.map((p) => (
+                <RoomRow key={p.cursor} p={p} />
+              ))}
+            </div>
           </div>
+          <NewMessagesPill n={unread} onClick={jump} />
         </div>
         {compose}
       </section>
