@@ -11,14 +11,17 @@ reasoning effort) resolved exactly like a standalone session started there. The
 process simply hosts several of them. Nobody is the leader: any agent may
 coordinate a plan, any agent may be assigned by another. What they share is the
 **Room** (a persistent group chat every agent and the human belong to) and the
-**Board**, both living in the host workspace. There is no cap on agents.
+**Board**. Both are keyed by the host workspace and stored under the ggcode
+home (`~/.ggcode/rooms/<workspace-key>/`) - the convention sessions already use
+(`~/.ggcode/sessions` with a `workspace` field) - never inside the repository.
+There is no cap on agents.
 
 ```
 ┌──────────────────────────── one ggcode process ────────────────────────────────┐
-│ host workspace /Volumes/wt/host                                                 │
-│   .ggcode/room.jsonl  ◄── posts, @mentions, assignments, declinations ──►      │
-│   .ggcode/board/      plans{coordinator, tasks{owner, state, progress}}         │
-│   .ggcode/agents.json roster{name, role, workspace, model settings, …}          │
+│ ggcode home ~/.ggcode/rooms/<host-workspace-key>/                                    │
+│   room.jsonl        ◄── posts, @mentions, assignments, declinations ──►      │
+│   board/            plans{coordinator, tasks{owner, state, progress}}         │
+│   agents.json       roster{name, role, workspace, model settings, …}          │
 │                                                                                  │
 │  ┌────────────────────┐ ┌────────────────────┐ ┌────────────────────┐            │
 │  │ home  (host)       │ │ reviewer           │ │ frontend           │  … no cap  │
@@ -89,11 +92,14 @@ cheap. Teammates and sub-agents stay what they are.
 - **Board** (`Alt+B`): grouped by plan - coordinator, tasks (owner, state,
   progress, age, blocked-by); human actions reassign / close / `continue`.
 - **Commands**: `/agent spawn|close|list|subscribe`, `/agent <name> <text>`,
-  `/all <prompt>`, `/continue`, `/room`. `/agent spawn` opens, after the
-  workspace is known, a **session picker** for that workspace - the existing
-  session picker component (`SessionSearch` with keyword search on title and
-  content, `SessionSummary` rows: title, age, message count) with "new session"
-  at the top - so the agent starts on an old session or a fresh one.
+  `/all <prompt>`, `/continue`, `/room`. `/agent spawn --workspace <dir>` takes
+  relative paths (`../xxx`, resolved against the host workspace like
+  `session.NormalizeWorkspacePath`) with **Tab completion of directories** as the
+  human types; after the workspace is known it opens a **session picker** for that
+  workspace - the existing session picker component (`SessionSearch` with keyword
+  search on title and content, `SessionSummary` rows: title, age, message count)
+  with "new session" at the top - so the agent starts on an old session or a
+  fresh one.
 
 ## 3. Runtime
 
@@ -188,10 +194,8 @@ over `a2a_introspect`.
 
 ## 4. Data models
 
-- `.ggcode/room.jsonl` (host workspace): `{"id","at","from","kind":post|assignment|declination|join|leave|notice,"text","mentions":[],"in_reply_to","task","urgent"}`.
-- `.ggcode/agents.json`: `[{"name","role","workspace","model":{"vendor","endpoint","model","effort"},"session_id","charter","spawned_by","created_at","subscription"}]` (home agent implicit).
-- `.ggcode/board/plan-<id>.json`: `{"id","rev","subject","goal","coordinator","state","tasks":[{"id","title","owner","workspace?","state","progress","depends_on":[],"summary","pr","reassigned_from","updated_at"}]}`.
-- `.ggcode/claims.json`: `[{"prefix","agent","until"}]` with `rev`.
+- Room message (one JSON per line in `room.jsonl`): `{"id","at","from","kind":post|assignment|declination|join|leave|notice,"text","mentions":[],"in_reply_to","task","urgent"}`.
+- Room / roster / board / claims: `~/.ggcode/rooms/<host-workspace-key>/` - `room.jsonl`, `agents.json` (`[{"name","role","workspace","model":{…},"session_id","charter","spawned_by","created_at","subscription"}]`, home agent implicit), `board/plan-<id>.json` (`{"id","rev","subject","goal","coordinator","state","tasks":[{"id","title","owner","workspace?","state","progress","depends_on":[],"summary","pr","reassigned_from","updated_at"}]}`), `claims.json` (`[{"prefix","agent","until"}]` with `rev`). The key is `session.NormalizeWorkspacePath(hostDir)` hashed into a directory name, as sessions key their `workspace` field.
 - Event ring per agent: last 400 `StreamEvent`s.
 
 ## 5. Clients beyond the TUI

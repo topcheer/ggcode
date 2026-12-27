@@ -20,8 +20,10 @@ Feature: `peer-agents` (rev 4) · Scope: new `internal/peers`, `internal/agent` 
    instance today: its own directory, config, sessions, `.ggcode/`, cwd and
    tools scoped to that directory (it may be another repo entirely), and its own
    **model settings** - vendor / endpoint / model / reasoning effort - exactly like
-   a standalone instance's session. The Room and the Board belong to the host
-   process and live in the host workspace.
+   a standalone instance's session. The Room, the Board and the agent roster are
+   **keyed by the host workspace but stored under the global ggcode home** - the
+   same convention as sessions (`~/.ggcode/sessions` with a `workspace` field) -
+   never inside the repository.
 9. There is **no agent cap**.
 10. The **group chat is the landing view**; its right sidebar lists the agents
     and each agent's workspace. Clicking an agent opens that agent's own panel,
@@ -65,8 +67,9 @@ IM show the same Room, agent list and board.
 - **Agent (main)**: a full `agent.Agent` bound to a workspace directory - its own
   session store, config, registry, permission policy, approval queue, cwd, subagent
   and swarm managers, exactly as a standalone instance started in that directory.
-- **Host workspace**: the directory the process was started in; it holds the Room,
-  the Board and the agent roster under `.ggcode/`.
+- **Host workspace**: the directory the process was started in; it is the key
+  under which the Room, the Board and the agent roster are stored in the ggcode
+  home (`~/.ggcode/rooms/<workspace-key>/`).
 - **Room**: the shared, persistent discussion stream of the process - every main
   agent and the human are members.
 - **Room view**: the landing screen - the Room stream with the agents list (and
@@ -82,11 +85,13 @@ IM show the same Room, agent list and board.
 ### US1 - Agents with their own workspace; spawn and close (human and agents)
 
 - WHEN the human runs `/agent spawn <name>[@role] [--workspace <dir>] [--model m]`,
-  THEN the process SHALL create a main agent bound to `dir` - when `--workspace`
-  is omitted, a fresh git worktree of the host workspace
-  (`.ggcode/worktrees/<name>`) - built from that directory's config, session store
-  and cwd exactly as a standalone instance started there; the agent SHALL appear
-  in the Room ("joined: <role>, <workspace>") and in the agents list.
+  THEN the process SHALL create a main agent bound to `dir` - `dir` may be
+  relative (`../xxx`, resolved against the host workspace the way
+  `session.NormalizeWorkspacePath` does) with **Tab completion of directories** as
+  the human types; when `--workspace` is omitted, a fresh git worktree of the host
+  workspace (`.ggcode/worktrees/<name>`) - built from that directory's config,
+  session store and cwd exactly as a standalone instance started there; the agent
+  SHALL appear in the Room ("joined: <role>, <workspace>") and in the agents list.
 - WHEN an agent is spawned (human or tool), THEN a **session picker** SHALL list
   the existing sessions of that agent's workspace (title, age, message count)
   with **keyword search** on title and content, plus "new session"; the chosen
@@ -136,8 +141,10 @@ IM show the same Room, agent list and board.
   apply a **conversation budget**: after 6 consecutive agent-to-agent messages with
   no human message, further agent posts SHALL require a human reply (`/continue`) -
   the budget is configurable and visible in the Room compose line.
-- The Room SHALL be persisted in the host workspace (`.ggcode/room.jsonl`) and
-  replayed on restart.
+- The Room SHALL be persisted under the ggcode home keyed by the host workspace
+  (`~/.ggcode/rooms/<workspace-key>/room.jsonl`, the sessions convention) and
+  replayed on restart; starting again in the same directory SHALL show the same
+  Room, another directory another Room.
 
 ### US3 - Agents list and agent panels
 
