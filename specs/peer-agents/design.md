@@ -1,129 +1,163 @@
 # Multi-Agent Room — Design
 
-Feature: `peer-agents` (rev 3) · Requirements: `specs/peer-agents/requirements.md` · Status: DRAFT for approval (owner decisions 2026-12-27)
+Feature: `peer-agents` (rev 4) · Requirements: `specs/peer-agents/requirements.md` · Status: DRAFT for approval (owner decisions 2026-12-27)
 
-## 1. The model: agents as equals around one Room
+## 1. The model: independent instances around one Room
 
-Several **main agents** live in one process, side by side, each a full `agent.Agent`
-with its own session, context, registry, permission policy, approval queue,
-worktree and subagent / swarm managers. Nobody is the leader: any agent may
+Every main agent is what a separate `ggcode` process is today - a full runtime
+bound to its **own workspace**: that directory's config, sessions, `.ggcode/`,
+cwd, skills and tools, and its **own model settings** (vendor / endpoint / model /
+reasoning effort) resolved exactly like a standalone session started there. The
+process simply hosts several of them. Nobody is the leader: any agent may
 coordinate a plan, any agent may be assigned by another. What they share is the
-**Room** - a persistent group chat every agent and the human belong to - and the
-**Board**, where plans, coordinators, tasks and progress live.
+**Room** (a persistent group chat every agent and the human belong to) and the
+**Board**, both living in the host workspace. There is no cap on agents.
 
 ```
-┌───────────────────────────── one ggcode process ──────────────────────────────┐
-│ Room (.ggcode/room.jsonl)  ◄── posts, @mentions, assignments, declinations ──►  │
-│   human · dev · reviewer · frontend · …  (subscription: mentions | all | none)  │
-│ Board (.ggcode/board/)     plans{coordinator, tasks{owner, state, progress}}    │
-│                                                                                 │
-│  ┌──────────────┐  ┌──────────────┐  ┌──────────────┐  ┌──────────────┐         │
-│  │ dev (home)   │  │ reviewer     │  │ frontend     │  │ … spawned by │         │
-│  │ agent·session│  │ agent·session│  │ agent·session│  │ any agent    │         │
-│  │ worktree     │  │ worktree     │  │ worktree     │  │ (agents.max) │         │
-│  │ policy·appr. │  │ policy·appr. │  │ policy·appr. │  │              │         │
-│  │ sub/swarm    │  │ sub/swarm    │  │ sub/swarm    │  │              │         │
-│  │ event ring   │  │ event ring   │  │ event ring   │  │              │         │
-│  └──────────────┘  └──────────────┘  └──────────────┘  └──────────────┘         │
+┌──────────────────────────── one ggcode process ────────────────────────────────┐
+│ host workspace /Volumes/wt/host                                                 │
+│   .ggcode/room.jsonl  ◄── posts, @mentions, assignments, declinations ──►      │
+│   .ggcode/board/      plans{coordinator, tasks{owner, state, progress}}         │
+│   .ggcode/agents.json roster{name, role, workspace, model settings, …}          │
+│                                                                                  │
+│  ┌────────────────────┐ ┌────────────────────┐ ┌────────────────────┐            │
+│  │ home  (host)       │ │ reviewer           │ │ frontend           │  … no cap  │
+│  │ workspace: host    │ │ workspace: wt/rv   │ │ workspace: ~/app-x │            │
+│  │ own config/sessions│ │ own config/sessions│ │ own config/sessions│            │
+│  │ own model settings │ │ own model settings │ │ own model settings │            │
+│  │ policy · approvals │ │ policy · approvals │ │ policy · approvals │            │
+│  │ sub/swarm · ring   │ │ sub/swarm · ring   │ │ sub/swarm · ring   │            │
+│  │ Shell (= a panel)  │ │ Shell (= a panel)  │ │ Shell (= a panel)  │            │
+│  └────────────────────┘ └────────────────────┘ └────────────────────┘            │
 │  shared: lanchat hub · IM gateway · A2A server · tunnel / WebUI · MCP · plugins │
-└─────────────────────────────────────────────────────────────────────────────────┘
+└──────────────────────────────────────────────────────────────────────────────────┘
 ```
 
-The pieces of a main agent already exist as objects the host wires per session in
-`cmd/ggcode/tui2_open.go` (`InteractiveRuntimeCore`, `subagent.Manager`, swarm
-manager, `tui2.Backend`, `tui2.Shell`). This design adds the **Fleet** that owns
-several of them, the **Room**, the **Board**, a per-agent **event ring** (so other
-panes can mirror an agent live), the **wake rules** that turn posts into agent
-turns, and the tools that make coordination cheap. Teammates and sub-agents stay
-what they are (workers an agent owns).
+Everything a main agent consists of is already an object the CLI wires per
+workspace in `cmd/ggcode` (`InteractiveRuntimeCore` built from the workspace
+config and session store, `subagent.Manager`, swarm manager, `tui2.Backend`,
+`tui2.Shell` via `New(Options{App, Backend, …})`). This design extracts that
+construction into a reusable **`Agent` builder** (same code path for the home
+agent), adds the **Fleet** that owns several, the **Room**, the **Board**, a
+per-agent **event ring** (status / unread in the agents list, `peer_context`,
+client transcripts), the **wake rules**, and the tools that make coordination
+cheap. Teammates and sub-agents stay what they are.
 
 ## 2. What the human sees (TUI2)
 
 ```
-┌─ Room ────────────────────────────────────────┐┌─ reviewer ▮ ───────────────┐┌─ frontend ─────────┐
-│ dev: plan "land #6339" - I'll coordinate      ││ ⠸ reviewer · working       ││ frontend · idle     │
-│   @reviewer lock order in agent_tool.go?      ││   read_file agent_tool.go  ││   last: PR #6340    │
-│ reviewer: on it, reading toolExecMu paths     ││                            ││                     │
-│ frontend: taking the sidebar section (t-3)    ││ Thinking                   ││ (mirror: live text, │
-│ ▮ you: @reviewer also check the yield close   ││ "the reacquire path …"     ││  reasoning, tool    │
-│                                               ││ ● read_file agent_tool.go  ││  rows, status card) │
-├───────────────────────────────────────────────┤│ ▸ run_command go vet …     ││                     │
-│ compose: @who … (human)      budget ▮▮▮▮▮▯ 4/6 ││                            ││                     │
-└────────────────────────────────────────────────┘└────────────────────────────┘└─────────────────────┘
- dev ▮ focused · working · run_command make test │ ◆ 2 working · 3 unread · ⚠1 · Alt+B board · Alt+R room
+┌─ Room ───────────────────────────────────────────────────────┐┌─ AGENTS ──────────────────────────────┐
+│ dev: 我来协调 #6339，建了 plan                                 ││ ● dev_developer   working · glm-5.3      │
+│   @reviewer 帮我看 agent_tool.go 的锁顺序？                    ││   run_command · make test · 0:12        │
+│ reviewer: 在看 toolExecMu 路径                                 ││   /Volumes/wt/host                      │
+│ frontend: 侧栏那块我接了（t-3）                                ││ ● reviewer        working · glm-5.3   ①  │
+│ ▮ you: @reviewer 顺带看 yield close                            ││   read_file · agent_tool.go · 0:31      │
+│                                                               ││   /Volumes/wt/reviewer                  │
+│                                                               ││ ○ frontend        idle · glm-4.7         │
+│                                                               ││   ~/app-x                               │
+├───────────────────────────────────────────────────────────────┤│ ─ TEAMMATES / SUB-AGENTS (dev) ─       │
+│ compose: @谁 … (human)                     budget ▮▮▮▮▮▯ 4/6  ││ ▲▼ select · enter: open panel · r: DM   │
+└───────────────────────────────────────────────────────────────┘└────────────────────────────────────────┘
+ dev ▮ ● working · run_command make test │ ◆ 2 working · ① 1 unread · ⚠0 · Alt+R room · Alt+B board
 ```
 
-- **Room column** (left, `Alt+R` toggles): the stream with `name_role`, time,
-  avatar colour; mentions highlighted; assignment / declination / join lines as
-  system rows; compose box at the bottom (human voice; `@name` addresses,
-  `@all` wakes everyone); the **conversation budget** meter (agent-to-agent streak)
-  in the compose line.
-- **Panes**: the **focused** agent is a full `Shell` (its real transcript, input,
-  dialogs); the other agents are **mirror panes** rendered from their event rings
-  with the agent-view renderer (`agent_view.go`: text, reasoning, tool rows with
-  results, status card). Up to three panes side by side; further agents as tabs
-  on the pane strip. `Alt+1..9` / `Ctrl+PgUp·PgDn` / click focuses a pane: the
-  focused agent's Shell mounts in its region and the previous one becomes a mirror.
-  This keeps `Shell` unchanged (one mounted Shell) while every agent stays visible.
-- **Status bar**: focused agent's spinner, `◆ N working · M unread · ⚠ approvals`,
-  budget when it is running low.
+```
+┌ [← Room]  reviewer · glm-5.3 · /Volumes/wt/reviewer ──────────────────────────────────────────────────┐
+│                                                                                                          │
+│  (the agent's own Shell - exactly today's single-instance UI: transcript, thinking, tool rows, sidebar   │
+│   with its sessions, /model, settings, approval dialogs, status bar)                                     │
+│                                                                                                          │
+│ ▮ input                                                                                                  │
+└──────────────────────────────────────────────────────────────────────────────────────────────────────────┘
+```
+
+- **Room view** (landing when more than one agent exists; `Alt+R` from anywhere):
+  the stream with `name_role`, time and avatar colour; mentions highlighted;
+  join / leave / assignment / declination rows; compose box (human voice, `@name`
+  addresses, `@all` wakes everyone); the **conversation budget** meter in the
+  compose line.
+- **Agents list** (right sidebar of the Room view): one row per agent - status
+  dot and word, current tool, clock **only while working** (#6337), model,
+  **workspace path**, unread / approval badge. `Enter` / click opens the agent's
+  panel; `r` opens a DM; `▲▼` move.
+- **Agent panel** = that agent's own `tui2.Shell`, unchanged, plus a **"← Room"**
+  button in the header; `Alt+R` also returns. One Shell is mounted at a time
+  (the open agent's, or none in the Room view), so switching is instant and the
+  Shell code is untouched apart from the header button.
+- **Status bar**: the open agent's spinner (or the Room's summary), `◆ N working ·
+  ① unread · ⚠ approvals`, budget when running low.
 - **Board** (`Alt+B`): grouped by plan - coordinator, tasks (owner, state,
-  progress, age, blocked-by); human actions: reassign, close, `continue`.
-- **Commands**: `/agent spawn|close|list|subscribe|focus`, `/all <prompt>`,
-  `/continue` (reset the conversation budget), `/room` (toggle).
+  progress, age, blocked-by); human actions reassign / close / `continue`.
+- **Commands**: `/agent spawn|close|list|subscribe`, `/agent <name> <text>`,
+  `/all <prompt>`, `/continue`, `/room`. `/agent spawn` opens, after the
+  workspace is known, a **session picker** for that workspace - the existing
+  session picker component (`SessionSearch` with keyword search on title and
+  content, `SessionSummary` rows: title, age, message count) with "new session"
+  at the top - so the agent starts on an old session or a fresh one.
 
 ## 3. Runtime
 
 ### 3.1 `internal/peers` (new, no TUI imports)
 
 | Component | Responsibility |
-|-----------|----------------|
-| `Agent` (main) | one runtime: `InteractiveRuntimeCore`, registry clone, policy snapshot, approval handler, `subagent.Manager`, swarm manager, worktree, model, role, charter, event ring (`Ring`, last 400 events recorded from the host's stream callback) |
-| `Fleet` | owns agents: spawn (human or tool), restore (`agents.json`), close, `agents.max` (6), failure containment (`safego.Recover("peers.agent")`: a panicking agent is `failed`, others continue), focus callbacks, roster for clients |
-| `Room` | append-only log (`room.jsonl`) + in-memory index; `Post(from, text, mentions, kind)`; membership; per-agent `last_read` cursor; wake evaluation on every post; conversation budget (`agents.talkBudget`, default 6) |
-| `Wake` | per agent: if idle and (mentioned or subscribed `all`) → one turn carrying the unread Room slice (and pending board items) as a digest prompt; working → queued for the next boundary; `urgent` interrupts; batched like the leader-inbox wake (`StartLeaderInboxIdleWake` generalised) |
+|-----------|---------------|
+| `Agent` | one main agent = a runtime built from a **workspace**: `InteractiveRuntimeCore`, provider / model settings, session store, registry, policy snapshot, approval handler, `subagent.Manager`, swarm manager, cwd, role, charter, event ring (last 400 `StreamEvent`s); built through the shared `AgentBuilder` (the path `cmd/ggcode` uses for the home agent) |
+| `Fleet` | owns agents: spawn (human or tool), restore (`agents.json`), close (release claims, reassign tasks), focus callbacks, failure containment (`safego.Recover("peers.agent")`: a panicking agent is `failed`, others continue); **no cap**. Spawn flow: resolve the workspace (explicit or worktree default) → build the runtime → select the session (picker for the human, `session_id` for the tool, default new) → register, announce in the Room |
+| `Room` | append-only log (`room.jsonl`) + in-memory index; `Post(from, text, mentions, kind)`; membership; per-agent `last_read`; wake evaluation on every post; conversation budget (`agents.talkBudget`, 6) |
+| `Wake` | per agent: idle and (mentioned or subscribed `all`) → one turn carrying the unread Room slice (and pending board items); working → queued for the next boundary; `urgent` interrupts; batched like the leader-inbox wake |
 | `Board` | plans and tasks, file-backed (`.ggcode/board/plan-<id>.json`, CAS on `rev`), state machine below, dependencies, reassign-on-leave |
-| `Claims` | `.ggcode/claims.json` (CAS, TTL) - only used by `--shared` agents |
-| `FleetView` | read model for every client: roster (status, inflight head, unread), Room tail, board summary, budget, approval queue length |
+| `Claims` | `.ggcode/claims.json` (CAS, TTL) - only for agents that share a directory |
+| `FleetView` | read model for every client: roster (status, inflight head, model, workspace, unread), Room tail, board summary, budget, approval queue length |
 
-Wiring: `tui2RuntimeDeps` splits into fleet-level (`imMgr`, `lanchat`, `a2aServer`,
-`mcpMgr`, `pluginMgr`, `cronScheduler`, tunnel host) and per-agent (`core`,
-`subMgr`, swarm manager, backend, ring) - the home agent is built exactly as today;
+Wiring: `cmd/ggcode` - the per-workspace construction in `tui2_open.go` moves into
+an `AgentBuilder{Workspace, ModelOverride, Policy}` used for the home agent and for
+every spawned agent; `tui2RuntimeDeps` keeps the process-global parts (`imMgr`,
+`lanchat`, `a2aServer`, `mcpMgr`, `pluginMgr`, `cronScheduler`, tunnel host);
 `runOpenTUI` hands the fleet to the Shell through new `Options` fields (`Fleet`,
-`OnAgentSpawn`, `OnAgentClose`, `OnFocusAgent`) next to `LANChat`. The per-agent
-event ring is recorded in the host's `OnEvent` wrapper (every `StreamEvent` the
-Shell already receives).
+`OnAgentSpawn`, `OnAgentClose`, `OnOpenAgent`) and a `Header` slot for the
+"← Room" button. Per-agent stream events are recorded into its ring by the
+host's `OnEvent` wrapper.
 
-### 3.2 Boundaries
+### 3.2 Model settings per agent
 
-- Agent tools are the main agent's tools today, plus the Room / Board / spawn tools
-  below; `SubAgentBlocked` on all of them so sub-agents and teammates never post,
-  assign or spawn (the boundary audit test in `internal/tool/subagent_boundary_test.go`
-  gains the new names).
+The builder resolves the agent's provider / model exactly as a standalone
+instance does for a session in that workspace: workspace config → session
+override → explicit `--model`. `/model`, reasoning effort and provider settings
+selected inside an agent panel go through that agent's own core and persist with
+its session; the other agents are untouched. The agents list shows each agent's
+model.
+
+### 3.3 Boundaries
+
+- Agent tools are the main agent's tools today, plus the Room / Board / spawn
+  tools below; `SubAgentBlocked` on all of them so sub-agents and teammates never
+  post, assign or spawn (boundary audit test in
+  `internal/tool/subagent_boundary_test.go` gains the new names).
 - **home-only**: `restart`, `start_share` / etunnel, `im` binding, fleet-level
-  `config` writes (`agents.*`, `a2a.*`, `im.*`); cron entries carry the agent name
-  so the right agent wakes.
-- MCP / plugin managers are fleet-level; each agent gets a registry clone.
+  `config` writes (`agents.*`, `a2a.*`, `im.*`); cron entries carry the agent
+  name so the right agent wakes.
+- MCP / plugin managers are fleet-level; each agent gets a registry clone built
+  from its own workspace config.
 
-### 3.3 Tools
+### 3.4 Tools
 
 | Tool | Input | Behaviour |
 |------|-------|-----------|
-| `room_say` | `text`, `mentions[]` | posts as the agent; mentioned agents are woken; refuses when the conversation budget is exhausted (returns `budget: human input needed`) |
-| `room_history` | `since` (cursor) | the Room slice the agent has not read, with mentions flagged |
+| `room_say` | `text`, `mentions[]` | posts as the agent; mentioned agents are woken; refuses when the conversation budget is exhausted (`budget: human input needed`) |
+| `room_history` | `since` (cursor) | the Room slice the agent has not read, mentions flagged |
 | `room_subscribe` | `mentions\|all\|none` | changes the agent's own wake rule |
-| `peer_ask` | `agent`, `question`, `timeout` (default 120 s, max 600 s) | posts the question as a mention and waits for that agent's reply (its `room_say` with `in_reply_to`); late reply = Room item at the next boundary; ack-only refused; 6 / min / agent |
+| `peer_ask` | `agent`, `question`, `timeout` (default 120 s, max 600 s) | posts the question as a mention and waits for that agent's reply (`in_reply_to`); late reply = Room item at the next boundary; ack-only refused; 6 / min / agent |
 | `peer_context` | `agent`, `faces[]` | status, current tool, recent turns / activity / plan from the agent's ring and board entries - read-only, untrusted data |
-| `agent_spawn` | `role`, `charter`, `model?`, `worktree?` | creates a main agent (policy snapshot inherited), announces it in the Room, returns the name; refuses past `agents.max` |
-| `agent_close` | `agent`, `force?` | idle agent: closes; working agent: only the spawner or `force` (asks in the Room otherwise, returns `pending`); releases claims, reassigns its tasks, announces the leave |
+| `agent_spawn` | `role`, `charter`, `workspace?`, `model?`, `session_id?` | creates a main agent (default workspace: a fresh worktree of the host workspace; policy snapshot inherited; `session_id` resumes an existing session of that workspace, else a new session), announces it in the Room, returns its name; no count limit |
+| `agent_close` | `agent`, `force?` | idle agent: closes; working agent: only the spawner or `force` (asks in the Room otherwise, `pending`); releases claims, reassigns tasks, announces the leave |
 | `plan_create` / `plan_list` | `subject`, `goal`, `tasks[]?` | a plan with `coordinator = self`; any agent may create one |
 | `task_assign` | `agent`, `task`, `plan`, `depends_on[]?` | creates the task owned by `agent`, posts an assignment mention (wakes it) |
-| `task_take` / `task_start` | `task` | self-assign an unassigned task / accept an assignment (coordinator informed in the Room) |
+| `task_take` / `task_start` | `task` | self-assign an unassigned task / accept an assignment (coordinator informed) |
 | `task_decline` | `task`, `reason` | back to `unassigned`; reason posted in the Room |
 | `task_done` / `task_update` | `task`, `summary`, `pr?` / `progress`, `note` | `delivered` with summary / progress note on the Board |
-| `claim_files` / `release_files` / `file_claims` | `paths[]`, `ttl` | shared-cwd agents only; edit tools warn (never block) on a foreign live claim |
+| `claim_files` / `release_files` / `file_claims` | `paths[]`, `ttl` | shared-directory agents only; edit tools warn (never block) on a foreign live claim |
 
-### 3.4 Wake rules and the conversation budget
+### 3.5 Wake rules and the conversation budget
 
 - A post is evaluated against every other agent: mentioned → wake; else `all`
   subscribers → wake; else nothing (they read it via `room_history` at their next
@@ -133,86 +167,101 @@ Shell already receives).
 - **Budget**: the Room counts consecutive agent posts without a human post; at
   `agents.talkBudget` (6) further `room_say` calls return `budget exhausted` and the
   Room shows `human input needed - /continue`; the human's post or `/continue`
-  resets it. Prevents two agents from spending the night agreeing with each other.
+  resets it.
 - Working agents are never interrupted except by `urgent`.
 
-### 3.5 Board state machine
+### 3.6 Board state machine
 
 Plan: `active → done` (all tasks delivered) `| dropped`. Task: `unassigned →
 assigned → active → delivered`; `assigned → declined → unassigned` (reason kept);
-`blocked` while a dependency is not delivered; owner leaving (closed) → `unassigned`
-with `reassigned_from`. Acceptance of delivered work stays on GitHub PRs.
+`blocked` while a dependency is not delivered; owner leaving (closed) →
+`unassigned` with `reassigned_from`. A task whose files span workspaces names the
+workspace in its contract. Acceptance of delivered work stays on GitHub PRs.
 
-### 3.6 Remote peers (P4)
+### 3.7 Remote agents (P4)
 
 The process keeps one LAN identity; Room posts relay to / from remote processes
 through LAN chat (`broadcast` for Room traffic, `Message.Seat` for a specific
-agent), `peer_ask` across machines rides `in_reply_to`. Remote peers appear in the
-Room as members and in the roster; their panes are mirrors over `a2a_introspect`.
+agent), `peer_ask` across machines rides `in_reply_to`. Remote agents appear in
+the Room as members and in the agents list; their panels are read-only mirrors
+over `a2a_introspect`.
 
 ## 4. Data models
 
-- `.ggcode/room.jsonl`: `{"id","at","from","kind":post|assignment|declination|join|leave|notice,"text","mentions":[],"in_reply_to","task","urgent"}`.
-- `.ggcode/agents.json`: `[{"name","role","model","worktree","charter","spawned_by","created_at","subscription"}]` (home agent implicit).
-- `.ggcode/board/plan-<id>.json`: `{"id","rev","subject","goal","coordinator","state","tasks":[{"id","title","owner","state","progress","depends_on":[],"summary","pr","reassigned_from","updated_at"}]}`.
+- `.ggcode/room.jsonl` (host workspace): `{"id","at","from","kind":post|assignment|declination|join|leave|notice,"text","mentions":[],"in_reply_to","task","urgent"}`.
+- `.ggcode/agents.json`: `[{"name","role","workspace","model":{"vendor","endpoint","model","effort"},"session_id","charter","spawned_by","created_at","subscription"}]` (home agent implicit).
+- `.ggcode/board/plan-<id>.json`: `{"id","rev","subject","goal","coordinator","state","tasks":[{"id","title","owner","workspace?","state","progress","depends_on":[],"summary","pr","reassigned_from","updated_at"}]}`.
 - `.ggcode/claims.json`: `[{"prefix","agent","until"}]` with `rev`.
-- Event ring per agent: last 400 `StreamEvent`s (text, reasoning, tool call / result, done) for mirrors and `peer_context`.
+- Event ring per agent: last 400 `StreamEvent`s.
 
 ## 5. Clients beyond the TUI
 
-One `FleetView`, one event contract (`room_post`, `agent_spawn`, `agent_status`,
+One `FleetView`, one event contract (`room_post`, `agent_spawn`, `agent_status`
+(name, role, model, workspace, status word, inflight head, unread),
 `agent_text` (ring item, cursor-paged), `board_update`, `fleet_focus`); actions
 carry an `agent` field on the existing interaction channel (prompt, room post,
 approve / reject, assign).
 
-- **Desktop**: Room as the left column, one pane per agent on the right with
-  **full transcripts side by side** (the web frontend can mount several), Board
-  tab, spawn / close / focus from the UI, native notifications with the agent name.
-- **Mobile**: Room tab first (stream + compose as the human), one tab per agent
-  (live transcript, Reply box bound to that agent, status card), approvals as
-  per-agent cards, pushes for mentions / `urgent` / approvals only.
+- **Desktop**: Room as the landing view with the agents list (status, model,
+  workspace); clicking an agent opens its full panel (the single-instance desktop
+  UI) with a back button; Board tab; spawn dialog = workspace picker + session
+  picker with keyword search; close / focus from the UI; native notifications
+  naming the agent.
+- **Mobile**: Room tab first (stream + compose as the human, agents list), tapping
+  an agent opens its panel (live transcript, Reply bound to that agent, status
+  card, back button); approvals as per-agent cards; pushes for mentions /
+  `urgent` / approvals only; spawn offers the session picker with search.
 - **IM**: the bound chat **is** the Room for the human - human messages are Room
   posts, agent posts relay with `name_role` prefixes (batched digests), `@name`
   wakes, approvals arrive as numbered actions with the agent name; one account =
-  one gateway (`instance_detect.go`).
+  one gateway.
 
 ## 6. Error handling
 
 | Situation | Behaviour |
 |-----------|-----------|
-| agent panics / turn error | contained by `Fleet`; the agent is `failed` (pane + Room notice); others continue; a new prompt or `/agent close` |
-| `agents.max` reached | `agent_spawn` refuses with the count; the Room notice suggests `/agent max N` |
-| worktree creation fails | spawn fails before any runtime exists; message names the worktree |
+| agent panics / turn error | contained by `Fleet`; the agent is `failed` (row + Room notice); others continue; a new prompt or `/agent close` |
+| workspace missing at restore / spawn | agent `unavailable` with the path; spawn fails before any runtime exists |
+| worktree creation fails (default workspace) | spawn fails with the worktree path in the message |
 | `agent_close` on a working non-spawned agent | asks in the Room, returns `pending`; `force` cancels its run |
 | budget exhausted | `room_say` refuses; Room shows `human input needed`; human post / `/continue` resets |
 | wake during a turn | queued; delivered at the next boundary as one digest (never two wakes for one agent) |
-| approval storm | one dialog mounted (fleet `approvalMu`), queue in the status bar, agent `busy` meanwhile |
+| approval storm | one dialog mounted (fleet `approvalMu`), queue in the status bar, `⚠` on the agent row, agent `busy` meanwhile |
 | board CAS conflict | re-read + one retry, then `conflict` with both revisions |
 | agent closed with work in flight | claims released, tasks `unassigned` with `reassigned_from`, its sub-agents cancelled, its swarm teams persist (#5856) unless `force` |
 | restart | `agents.json` restores agents idle, Room replayed, nothing auto-runs |
-| memory | idle agent ≈ one teammate's agent + a 400-event ring; mirrors render from rings; default cap 6 |
+| memory | no cap (owner decision); each idle agent ≈ one teammate's agent + a 400-event ring; the agents list shows RSS per agent so the human can decide |
 
 ## 7. Phasing
 
-- **P1 - agents, panes, Room**: `Fleet` / `Agent` / event rings, `/agent spawn|close|list|focus`, panes + mirrors + focus, Room column + persistence + mention wakes + budget, approval queue, `agent_spawn` / `agent_close` / `room_*` tools, `seat_*`/`room_post` events.
-- **P2 - coordination**: Board (plans, tasks, state machine, panel), `plan_*` / `task_*` tools, `peer_ask`, `peer_context`, claims for `--shared`.
-- **P3 - clients**: desktop Room + side-by-side panes + Board + notifications; mobile Room tab + agent tabs + approval cards; IM Room mapping.
-- **P4 - remote peers**: LAN relay of the Room, remote members and mirrors, cross-machine `peer_ask`.
+- **P1 - agents, Room view, agent panels**: `AgentBuilder` + `Fleet` / `Agent` /
+  rings, `/agent spawn|close|list|focus|subscribe`, Room view + agents list +
+  agent panel switching with the back button, Room persistence + mention wakes +
+  budget, approval queue, `agent_spawn` / `agent_close` / `room_*` tools, client
+  events.
+- **P2 - coordination**: Board (plans, tasks, state machine, panel), `plan_*` /
+  `task_*` tools, `peer_ask`, `peer_context`, claims for shared directories.
+- **P3 - clients**: desktop Room + agents list + full panels + Board +
+  notifications; mobile Room tab + agents list + agent panels + approval cards;
+  IM Room mapping.
+- **P4 - remote agents**: LAN relay of the Room, remote members and mirrors,
+  cross-machine `peer_ask`.
 
 ## 8. Testing strategy
 
-- `internal/peers`: fleet spawn / restore / close / max with fake cores; failure
-  containment; Room log replay; wake rules (mention / all / none / urgent / working
-  → queued, one digest); budget (6 agent posts → refusal, human post resets);
-  board state machine and CAS with two writers.
-- `internal/tool`: `room_say` budget refusal, `peer_ask` (reply in time / late /
-  ack refused / rate limit), `agent_spawn` past max, `agent_close` semantics,
-  `task_assign` → wake, `task_decline` → Room reason, boundary audit.
-- `internal/tui2`: panes (exactly one Shell mounted, mirrors update from rings,
-  focus routing, badges, no focus steal), Room column (post / mention / budget
-  meter), approval queue (one dialog, agent name, ⚠N), Board panel; `-race`;
-  mutations per guard.
+- `internal/peers`: builder creates an agent from a temp workspace with its own
+  config and model settings; fleet spawn / restore / close (no cap) with fake
+  cores; failure containment; Room log replay; wake rules (mention / all / none /
+  urgent / working → queued, one digest); budget; board state machine and CAS.
+- `internal/tool`: `room_say` budget refusal, `peer_ask` (in time / late / ack
+  refused / rate limit), `agent_spawn` with an explicit workspace, `agent_close`
+  semantics, `task_assign` → wake, `task_decline` → Room reason, boundary audit.
+- `internal/tui2`: Room view (post / mention / budget meter / agents list rows
+  with workspace and clock only while working), panel switching (exactly one
+  Shell mounted, back button returns, input routes to the open agent, badges
+  without view switching), approval queue (one dialog, agent name, ⚠N), Board
+  panel; `-race`; mutations per guard.
 - Clients: websocket mapping tests next to `server_websocket_subagent_test.go`;
-  IM Room mapping with the dummy adapter; desktop pane snapshot test.
-- End-to-end: three agents in one process - a plan, two assignments, one
+  IM Room mapping with the dummy adapter; desktop agents-list snapshot test.
+- End-to-end: three agents in three workspaces - a plan, two assignments, one
   declination, a delivered task; an agent panicking while another finishes.
