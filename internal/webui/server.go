@@ -145,6 +145,8 @@ type Server struct {
 	agent           AgentRunner
 	agentMu         sync.Mutex
 	agentBusy       atomic.Bool
+	fleetOnce       sync.Once
+	fleetHub        *fleetHub // the fleet face of this server (server_websocket_fleet.go); lazily built by fleet()
 	mu              sync.RWMutex
 	addr            string
 	listener        net.Listener
@@ -328,6 +330,8 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("/api/checkpoints", a(s.handleCheckpoints))
 	s.mux.HandleFunc("/api/chat/ws", a(s.handleChatWS))
 	s.mux.HandleFunc("/api/chat/history", a(s.handleChatHistory))
+	s.mux.HandleFunc("/api/fleet", a(s.handleFleetSnapshot))
+	s.mux.HandleFunc("/api/fleet/board", a(s.handleFleetBoard))
 	s.mux.HandleFunc("/api/restart", a(s.handleRestart))
 	s.registerPanelRoutes()
 	s.mux.HandleFunc("/api/status", a(s.handleStatus))

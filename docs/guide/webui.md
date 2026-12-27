@@ -37,6 +37,37 @@ go build -tags goolm ./cmd/ggcode   # 重新编译使新 dist 生效
 - **品牌标识**：侧栏品牌位、顶栏与 favicon 使用与 mobile app 同款 icon（`web/public/icon.png`）
 - **只读 API**：`GET /api/workspace/files?q=`（文件搜索）、`GET /api/cron/jobs`（当前 session 定时任务,真相源为活 scheduler 随会话切换;独立 webui 模式回落磁盘聚合）、`GET /api/checkpoints`（最近编辑检查点）
 
+## Fleet console（多 Agent Room 控制台）
+
+当进程里有多个 main agent（peer agents，见 [peer-agents.md](peer-agents.md)）时，WebUI 是**整个进程的 fleet 控制台**——一个 URL（本地或经隧道）承载全部：
+
+- **落地视图 = Room**：左侧讨论流（`room_post` 帧：human / agent / system 行，分配、拒绝、进出行以标签呈现）+ 底部 compose（以 human 身份发 `room_post`；下拉选中某个 agent 时文本变成 `@name` 提及，由 Room 自身路由叫醒它，消息仍留在 Room 日志里）；右侧 **agents 列表**（状态灯 idle / working / failed / unavailable、当前工具、model、workspace、未读 `①` 与审批 `⚠` 徽章），点击一行打开该 agent 的面板。只有 1 个 agent 时沿用今天的聊天页作为落地屏（与 TUI 规则一致），列表贴在旁边。
+- **Board 标签**：计划按任务分组（`GET /api/fleet/board` 拉全量计划，每个 `board_update` 帧到达时刷新——帧只带任务计数）。human 的操作：对 delivered 任务 **验收** / **重开（附说明）**、对 unassigned / assigned / declined 任务 **改派**（下拉选 agent，Room 里以 `@owner` 提及叫醒它）、计划级 **委托验收** 给协调者、**放弃计划**。结果以 `fleet_ack` / `error` 行显示，Board 自己的拒绝文案（非法状态迁移、修订冲突、未知任务）原样透出。
+- **agent 面板 = 该 agent 的完整 WebUI**：顶栏 `← Room` 返回 + 名字 / 角色 / 状态 / 当前工具 / model / workspace + Catch up / 关闭。home agent 仍是今天的聊天（历史、流式、会话、设置、审批）；其他 agent 显示其 `agent_text` 实时转录（文本 / 思考 / 工具卡，与聊天同一套卡片渲染），Composer 直送该 agent（`user_message` 带 `agent`，服务端走 fleet 的 Direct 路径即 `/agent <name>`，**不进 Room**；图片需发到 Room），审批卡片只显示该 agent 的（`interaction` 帧带 `agent`，应答也回显 `agent`）。焦点是 fleet 自己的状态（`fleet_focus`）：TUI 切面板，浏览器跟着切，反之亦然。
+- **新建 agent**：`+ 新建 agent` 弹层——角色（即名字：字母、数字、`-`、`_`）、charter、工作区（相对宿主的路径；留空 = 新建 worktree）、model、**会话选择器**（关键字搜索所有工作区的持久化会话 `session_search`，标题命中优先、其次转录命中；「新会话」置顶；选中会话自动带出其工作区）。构建运行时要几秒，回执 `fleet_ack` 到达后弹层关闭；错误（名字非法、agent 已存在、会话不存在 / 属于别的工作区、无 builder……）原样显示。
+- **关闭 / Catch up**：agents 列表与面板上的「关闭」（home 不可关；工作中的 agent 先在 Room 询问它，再点一次强制关闭）。「Catch up」= TUI 的 `c`：有 Room 主持人时请它给进展摘要，否则请每个 agent 三行汇报；面板里的 Catch up 只问该 agent，回答出现在 Room 与该面板的转录里。
+- **没有 fleet 的宿主**（daemon、未启用 peer agents）不会收到任何 fleet 帧，界面与以前完全一致；重连时带上次回放的游标（`?cursor=room=12;alice=40`），只补游标之后的帧。
+
+### 帧与动作契约（`/api/chat/ws`）
+
+帧（载荷平铺在信封旁：`type`、`agent`、游标类带 `cursor`、`at`；去重键 `(type, agent, cursor)`）：`room_post` / `agent_spawn` / `agent_status`（`status: closed` = 离开 roster）/ `agent_text` / `board_update{reason: leave|change|replay, plans[]}` / `fleet_focus{agent}`（`""` = Room）/ `fleet_replay_done{cursor}`。连接回放顺序：roster（每个 agent 的 `agent_spawn` + `agent_status`，客户端整体替换 roster）→ 游标之后的 Room 消息 → 各 agent 游标之后的 ring 项 → `board_update(reason: replay)` → 当前 `fleet_focus` → `fleet_replay_done`。按需加载：`GET /api/fleet`（`{available, agents[], focus, cursor, host_workspace}`）、`GET /api/fleet/board`（`{plans[]}`，全量计划含任务）。
+
+动作（客户端 → 宿主；统一回执 `{"type":"fleet_ack","action":...}` 或 `{"type":"error","action":...,"agent":...,"error":...}`，未知 agent 一律 `unknown agent "x"`）：
+
+| 动作 | 字段 | 回执字段 |
+| --- | --- | --- |
+| `room_post` | `text`，`agent?`（变成 @mention） | `cursor`（消息 id） |
+| `fleet_focus` / `agent_focus` | `agent`（`""` 或 `"room"` = Room 视图） | `agent` |
+| `agent_spawn` | `role`（= 名字），`charter?`，`workspace?`，`model?`，`session_id?` | `agent`，`workspace`，`session_id`，`status`（运行时构建完成后才回） |
+| `agent_close` | `agent`，`force?` | `agent`，`pending` |
+| `session_search` | `query?`，`workspace?`，`limit?`，`request_id?` | `{"type":"session_search_result","sessions":[{session_id,title,workspace,updated,snippet}],"count","request_id"}` |
+| `board_action` | `op`：`accept` / `reopen` / `reassign` / `drop_plan` / `delegate`；`plan_id`，`task_id?`，`note?`，`owner?`，`rev?`（比较并交换；缺省用计划当前修订） | `op`，`plan_id`，`task_id`，新 `rev` |
+| `catch_up` | `agent?` | `agent?`，`asked[]` |
+| `user_message`（带 `agent`） | `text`，`files?`（图片被拒：发到 Room） | `user_ack{agent}` |
+| `interaction_response`（带 `agent`） | 回显卡片所属 agent | `interaction_ack{agent}` |
+
+可选能力（spawn / close / board / direct / 焦点读取）由服务端对 `FleetSource`（生产中即 `*peers.Fleet`）做类型断言发现，宿主无需额外接线；会话搜索源缺省取 `SetSessionStore` 注入的 JSONLStore，也可用 `SetSessionLister` 显式注入，两者都没有时回执 `session search not available`。
+
 ## 安全
 
 - WS 升级执行同源校验（跨 Origin 拒绝，CSWSH 防护）+ Bearer/query token 鉴权

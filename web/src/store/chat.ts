@@ -64,13 +64,14 @@ function applyToolResult(t: ToolInvocation, b: { output?: string; is_error?: boo
 
 type ConnState = "connecting" | "open" | "closed";
 
-/** 待处理的 ask-type gate (#5865):工具审批或 ask_user 问卷,键=id,按到达顺序 */
+/** 待处理的 ask-type gate (#5865):工具审批或 ask_user 问卷,键=id,按到达顺序;agent = 所属 fleet agent(宿主未标注时缺省) */
 export type Interaction = {
   id: string;
   kind: "approval" | "ask_user";
   tool_name?: string;
   input?: string;
   request?: AskUserRequest;
+  agent?: string;
 };
 
 /** todo 面板项(运行时实时聚合,键=todo id) */
@@ -317,7 +318,7 @@ export const useChat = create<ChatStore>((set) => ({
           return {
             interactions: [
               ...st.interactions,
-              { id: m.id, kind: m.kind, tool_name: m.tool_name, input: m.input, request: m.request },
+              { id: m.id, kind: m.kind, tool_name: m.tool_name, input: m.input, request: m.request, agent: m.agent },
             ],
           };
         }
@@ -351,6 +352,9 @@ export const useChat = create<ChatStore>((set) => ({
               return {};
           }
         }
+        default:
+          // The fleet frames (#11/#20) are folded by store/fleet.ts; nothing here.
+          return {};
       }
     }),
 }));

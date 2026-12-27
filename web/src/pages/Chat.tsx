@@ -1,5 +1,6 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type MutableRefObject } from "react";
 import { useChat } from "@/store/chat";
+import { useFleet } from "@/store/fleet";
 import { ChatWS } from "@/ws/client";
 import MessageList from "@/chat/MessageList";
 import ChatControls, { ModeToggle } from "@/chat/ChatControls";
@@ -7,28 +8,31 @@ import Composer from "@/chat/Composer";
 import InteractionBanner from "@/chat/InteractionBanner";
 import WelcomeScreen from "@/pages/WelcomeScreen";
 import PanelModal from "@/panels/PanelModal";
+import FleetConsole from "@/fleet/FleetConsole";
+import AgentTranscript from "@/fleet/AgentTranscript";
 import { submitCommand, type PanelDirective } from "@/panels/types";
 
 /** 排队条最多列出的最近条数;更早的只计数 */
 const QUEUE_PREVIEW_LIMIT = 5;
 
-/** Chat 页:TUI session 镜像(WS 增量+/api/chat/history 初始全量);ws=/api/chat/ws 同源提供 */
+/** Chat 页:TUI session 镜像(WS 增量+/api/chat/history 初始全量);ws=/api/chat/ws 同源提供。
+ *  本页拥有唯一的 chat socket。fleet 帧(peer-agents #11/#20)由 store/fleet 折叠:有 fleet
+ *  时渲染 Fleet console(Room 落地 / Board / agent 面板,面板里就是下面的 ChatInner),
+ *  宿主没有 fleet 时没有任何 fleet 帧,界面与以前完全一致。 */
 export default function Chat() {
-  const messages = useChat((s) => s.messages);
-  const conn = useChat((s) => s.conn);
-  const lastError = useChat((s) => s.lastError);
-  const queueItems = useChat((s) => s.queueItems);
   const applyMsg = useChat((s) => s.applyMsg);
   const setConn = useChat((s) => s.setConn);
   const loadHistory = useChat((s) => s.loadHistory);
-  const pushOptimistic = useChat((s) => s.pushOptimistic);
   const wsRef = useRef<ChatWS | null>(null);
   const historyLoaded = useRef(false);
 
   useEffect(() => {
     const proto = location.protocol === "https:" ? "wss" : "ws";
     const ws = new ChatWS(`${proto}://${location.host}/api/chat/ws`, {
-      onMsg: applyMsg,
+      onMsg: (m) => {
+        applyMsg(m);
+        useFleet.getState().applyMsg(m);
+      },
       onState: (s) => {
         setConn(s);
         // 连接建立后拉一次当前 TUI session 全量(镜像语义);重连时仅在首次未成时补拉
@@ -37,12 +41,39 @@ export default function Chat() {
           void loadHistory();
         }
       },
+      // 重连只补游标之后的 fleet 帧(docs/guide/webui.md「Fleet console」)
+      getCursor: () => useFleet.getState().cursor,
     });
     wsRef.current = ws;
-    return () => ws.close();
+    useFleet.getState().attach(ws);
+    return () => {
+      useFleet.getState().attach(null);
+      ws.close();
+    };
     // applyMsg/setConn/loadHistory 来自 zustand 稳定引用
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  const fleetPresent = useFleet((s) => s.present);
+  if (fleetPresent) {
+    return <FleetConsole chat={(o) => <ChatInner key={o.key} wsRef={wsRef} agent={o.agent} />} />;
+  }
+  return <ChatInner wsRef={wsRef} />;
+}
+
+/** ChatInner:今天的聊天页(Welcome / 消息流 / 队列条 / Composer / 审批横幅)。
+ *  agent = fleet 面板范围(#20):home agent 仍是这套聊天(消息经宿主 chatBridge);
+ *  其他 agent 显示其 agent_text 实时转录,Composer 直送该 agent(user_message 带 agent,
+ *  服务端走 fleet.Direct,不进 Room),审批卡片只显示该 agent 的。 */
+function ChatInner({ wsRef, agent }: { wsRef: MutableRefObject<ChatWS | null>; agent?: string }) {
+  const messages = useChat((s) => s.messages);
+  const conn = useChat((s) => s.conn);
+  const lastError = useChat((s) => s.lastError);
+  const queueItems = useChat((s) => s.queueItems);
+  const pushOptimistic = useChat((s) => s.pushOptimistic);
+  const row = useFleet((s) => (agent ? s.agents[agent] : undefined));
+  const scoped = !!agent && !row?.home;
+  const agentBusy = row?.status === "working";
 
   const [panel, setPanel] = useState<PanelDirective | null>(null);
 
@@ -57,17 +88,19 @@ export default function Chat() {
         .catch((e: Error) => useChat.setState({ lastError: e.message || String(e) }));
       return;
     }
-    pushOptimistic(text);
-    wsRef.current?.sendUser(text, images, files);
+    if (!scoped) pushOptimistic(text);
+    wsRef.current?.sendUser(text, images, files, scoped ? agent : undefined);
   };
 
   const hasMessages = messages.length > 0;
 
   return (
     <div className="flex h-full flex-col">
-      <div className="flex items-center justify-end gap-2 border-b border-border px-4 py-1.5">
-        <ChatControls />
-      </div>
+      {!scoped && (
+        <div className="flex items-center justify-end gap-2 border-b border-border px-4 py-1.5">
+          <ChatControls />
+        </div>
+      )}
       {lastError && (
         <div className="text-ui-sm border-b border-[var(--color-destructive-surface)] bg-[var(--color-destructive-surface)] px-6 py-2 text-center text-[var(--color-destructive-surface-fg)]">
           {lastError}
@@ -78,8 +111,15 @@ export default function Chat() {
           连接断开,自动重连中…(已输入消息将在恢复后补发)
         </div>
       )}
-      <InteractionBanner ws={wsRef.current} />
-      {hasMessages ? (
+      <InteractionBanner ws={wsRef.current} agent={agent} />
+      {scoped ? (
+        <>
+          <div className="min-h-0 flex-1">
+            <AgentTranscript agent={agent ?? ""} />
+          </div>
+          <Composer onSend={send} busyOverride={agentBusy} placeholder={`发给 ${agent}(直送,不进 Room)…`} />
+        </>
+      ) : hasMessages ? (
         <>
           <div className="min-h-0 flex-1">
             <MessageList />

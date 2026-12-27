@@ -7,6 +7,9 @@ import type { ToolInvocation } from "../src/store/chat";
 import ToolCallCard from "../src/chat/ToolCallCard";
 import { useChat } from "../src/store/chat";
 import { buildDiff, parseNumberedLines, parseRunResult, parseSearchResult, parseUnifiedDiff } from "../src/chat/toolPresent";
+import { AgentsList, AgentRowView, RoomRow } from "../src/fleet/AgentsList";
+import AgentTranscript, { TranscriptBlocks, foldTranscript } from "../src/fleet/AgentTranscript";
+import { useFleet } from "../src/store/fleet";
 
 let failures = 0;
 function check(name: string, cond: boolean, detail?: string) {
@@ -129,6 +132,69 @@ const base = (over: Partial<ToolInvocation>): ToolInvocation => ({
   check("queue: snapshot wins over text matching", JSON.stringify(afterAppend) === '["hi"]' && afterDequeue.length === 0, JSON.stringify({ afterAppend, afterDequeue }));
   check("queue: stale seq ignored", afterStale.length === 0, JSON.stringify(afterStale));
   check("queue: legacy incremental still works", afterLegacy.length === 0, JSON.stringify(afterLegacy));
+}
+
+// Fleet console (peer-agents #20): the agents list shows name / status / model /
+// workspace and the unread ① / approval ⚠ badges (home has no close button); a Room
+// row shows its speaker and text; the agent transcript folds text deltas and closes
+// a tool card by tool_id.
+{
+  useFleet.setState({
+    present: true,
+    agents: {
+      home: { name: "home", role: "main", status: "idle", workspace: "/host/ws", model: "glm-5", home: true, unread: 0, approvals: 0 },
+      alice: { name: "alice", role: "dev", status: "working", inflight: "read_file", workspace: "/ws/alice", model: "glm-5", unread: 2, approvals: 1 },
+    },
+    order: ["home", "alice"],
+    posts: [
+      { cursor: 1, agent: "human", from: "human", kind: "post", text: "hello @alice" },
+      { cursor: 2, agent: "system", from: "system", kind: "notice", text: "alice 加入" },
+    ],
+    transcripts: {
+      alice: [
+        { cursor: 1, kind: "text", text: "Let me " },
+        { cursor: 2, kind: "text", text: "read it." },
+        { cursor: 3, kind: "tool_call", tool: "read_file", tool_id: "tc1", text: '{"path":"a.go"}' },
+        { cursor: 4, kind: "tool_result", tool: "read_file", tool_id: "tc1", text: "package main" },
+        { cursor: 5, kind: "reasoning", text: "thinking" },
+      ],
+    },
+  });
+  const st = useFleet.getState();
+  // zustand's server snapshot is the initial state, so the store-driven list is
+  // checked through its row component and the store logic through getState.
+  const noop = () => {};
+  const list = renderToStaticMarkup(
+    <>
+      <AgentRowView a={st.agents.home} pendingClose={false} onOpen={noop} onCatchUp={noop} onClose={noop} />
+      <AgentRowView a={st.agents.alice} pendingClose={false} onOpen={noop} onCatchUp={noop} onClose={noop} />
+    </>,
+  );
+  must("fleet: agents list rows", list, "home", "alice", "/ws/alice", "glm-5", "read_file", "① 2", "⚠ 1");
+  mustNot("fleet: home agent has no close button", list.slice(0, list.indexOf("alice")), "关闭");
+  const homeRow = list.slice(0, list.indexOf("alice"));
+  check("fleet: home row rendered before alice", homeRow.includes("home") && homeRow.includes("/host/ws"), homeRow.slice(0, 300));
+  const rows = renderToStaticMarkup(
+    <>
+      <RoomRow p={{ cursor: 1, agent: "human", from: "human", kind: "post", text: "hello @alice" }} />
+      <RoomRow p={{ cursor: 2, agent: "system", from: "system", kind: "notice", text: "alice 加入" }} />
+    </>,
+  );
+  must("fleet: room rows", rows, "human", "hello @alice", "alice 加入");
+  const blocks = foldTranscript(useFleet.getState().transcripts.alice ?? []);
+  check("fleet: transcript folds text deltas", blocks.length === 3 && blocks[0].kind === "text" && blocks[0].text === "Let me read it.", JSON.stringify(blocks.map((b) => b.kind)));
+  const tool = blocks[1];
+  check("fleet: tool card closed by tool_id", tool.kind === "tool" && tool.tool.done && tool.tool.result === "package main" && tool.tool.endedAt !== undefined, JSON.stringify(tool));
+  const transcript = renderToStaticMarkup(<TranscriptBlocks blocks={blocks} />);
+  must("fleet: transcript renders text and the tool card", transcript, "Let me read it.", "package main");
+  check("fleet: AgentTranscript is a component", typeof AgentTranscript === "function" && typeof AgentsList === "function");
+  useFleet.getState().applyMsg({ type: "agent_status", agent: "alice", status: "closed" });
+  check("fleet: closed agent leaves the roster", !useFleet.getState().agents.alice && useFleet.getState().order.join() === "home", JSON.stringify(useFleet.getState().order));
+  useFleet.getState().applyMsg({ type: "room_post", agent: "human", cursor: 3, text: "m3" });
+  useFleet.getState().applyMsg({ type: "room_post", agent: "human", cursor: 3, text: "m3" });
+  useFleet.getState().applyMsg({ type: "room_post", agent: "human", cursor: 2, text: "m2" });
+  const cursors = useFleet.getState().posts.map((p) => p.cursor);
+  check("fleet: room posts dedupe by cursor and stay ordered", cursors.join() === "1,2,3", JSON.stringify(cursors));
 }
 
 if (failures) {

@@ -247,15 +247,20 @@ func (s *Server) handleChatWS(w http.ResponseWriter, r *http.Request) {
 		if resp, isResp := parseInteractionResponse(msgBytes); isResp {
 			ib, ok := s.chatBridge.(InteractionBridge)
 			if ok && ib.RespondInteraction(resp) {
-				send(map[string]interface{}{"type": "interaction_ack", "id": resp.ID})
+				ack := map[string]interface{}{"type": "interaction_ack", "id": resp.ID}
+				if resp.Agent != "" {
+					ack["agent"] = resp.Agent // #20: the answer names the card's agent
+				}
+				send(ack)
 			} else {
 				send(map[string]interface{}{"type": "error", "error": fmt.Sprintf("no pending interaction %q (already resolved or unknown)", resp.ID)})
 			}
 			continue
 		}
 
-		// Fleet actions (room_post / fleet_focus) address an agent of the
-		// roster and are answered here; anything else is a user message.
+		// Fleet actions (room_post / fleet_focus and the console actions of
+		// server_websocket_fleet_actions.go) address the roster and are answered
+		// here; anything else is a user message.
 		if s.handleFleetAction(msgBytes, send) {
 			continue
 		}
@@ -267,6 +272,23 @@ func (s *Server) handleChatWS(w http.ResponseWriter, r *http.Request) {
 		}
 
 		content := buildUserContent(msg, send)
+
+		// A per-agent prompt (the fleet console's agent view, #20: user_message
+		// with an agent) goes straight to that agent and never through the
+		// host's chat bridge, which carries the home agent's turn only. Text and
+		// files travel (folded like the bridge does); images need the Room.
+		if agent := strings.TrimSpace(msg.Agent); agent != "" {
+			if len(msg.Images) > 0 {
+				send(map[string]interface{}{"type": "error", "agent": agent, "error": "images cannot be sent to a single agent; post them in the Room"})
+				continue
+			}
+			if err := s.fleetPrompt(agent, extractText(content)); err != nil {
+				send(map[string]interface{}{"type": "error", "agent": agent, "error": err.Error()})
+				continue
+			}
+			send(userAck(msg))
+			continue
+		}
 
 		if s.chatBridge != nil {
 			s.chatBridge.SendUserMessage(content)
@@ -280,10 +302,12 @@ func (s *Server) handleChatWS(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// wsUserMessage 浏览器上行消息(仅 user_message 类型)。
+// wsUserMessage 浏览器上行消息(仅 user_message 类型)。Agent 是 fleet 控制台
+// (#20)的面板范围:带 agent 的消息直接送给该 agent(不经 chatBridge),空为今天的单 agent 聊天。
 type wsUserMessage struct {
 	Type   string `json:"type"`
 	Text   string `json:"text"`
+	Agent  string `json:"agent,omitempty"`
 	Images []struct {
 		MIME string `json:"mime"`
 		Data string `json:"data"`
@@ -511,9 +535,12 @@ func (s *Server) runAgentMessage(requestCtx context.Context, conn *websocket.Con
 	return true
 }
 
-// userAck 上行确认回执(文本回显+附件计数)。
+// userAck 上行确认回执(文本回显+附件计数;#20 带 agent 时回显 agent)。
 func userAck(msg *wsUserMessage) map[string]interface{} {
 	ackExtras := map[string]interface{}{"type": "user_ack", "text": msg.Text}
+	if agent := strings.TrimSpace(msg.Agent); agent != "" {
+		ackExtras["agent"] = agent
+	}
 	if len(msg.Images) > 0 {
 		ackExtras["image_count"] = len(msg.Images)
 	}

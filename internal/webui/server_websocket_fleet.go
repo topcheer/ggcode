@@ -41,7 +41,10 @@ import (
 //	{"type":"room_post","text":"...","agent":"optional"}   -> fleet_ack / error
 //	{"type":"fleet_focus","agent":"name"}                  -> fleet_ack / error
 //
-// An unknown agent is answered with {"type":"error","error":...,"agent":...}.
+// The console actions of tasks.md #20 (agent_spawn, agent_close, agent_focus,
+// session_search, board_action, catch_up) live in server_websocket_fleet_actions.go.
+// An unknown agent is answered with {"type":"error","error":...,"agent":...};
+// every error of a fleet action also names the action it answers.
 
 // wsFleetReplayDone closes the connect-time replay and carries the cursor a
 // client resumes from after consuming every replayed frame.
@@ -69,24 +72,30 @@ type FleetSource interface {
 
 var _ FleetSource = (*peers.Fleet)(nil)
 
-// fleetHub is the fleet face of one Server: the injected source and the
-// connected sockets receiving frames. It lives in a package-level table keyed
-// by the Server because server.go is outside the file list of #11 - the two
-// fields belong on Server with the next change there.
+// fleetHub is the fleet face of one Server: the injected source, the optional
+// session lister and the connected sockets receiving frames. Built lazily by
+// Server.fleet() (tests build zero-value Servers too); every field is guarded
+// by mu.
 type fleetHub struct {
-	mu    sync.Mutex
-	src   FleetSource
-	sinks map[*wsOutbound]struct{}
+	mu     sync.Mutex
+	src    FleetSource
+	lister SessionLister
+	sinks  map[*wsOutbound]struct{}
 }
 
-var fleetHubs sync.Map // *Server -> *fleetHub
-
 func (s *Server) fleet() *fleetHub {
-	if h, ok := fleetHubs.Load(s); ok {
-		return h.(*fleetHub)
-	}
-	h, _ := fleetHubs.LoadOrStore(s, &fleetHub{sinks: map[*wsOutbound]struct{}{}})
-	return h.(*fleetHub)
+	s.fleetOnce.Do(func() {
+		s.fleetHub = &fleetHub{sinks: map[*wsOutbound]struct{}{}}
+	})
+	return s.fleetHub
+}
+
+// fleetSource returns the injected fleet source (nil: the host has no fleet).
+func (s *Server) fleetSource() FleetSource {
+	h := s.fleet()
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.src
 }
 
 // SetFleetSource injects the fleet whose events this server replays on
@@ -209,8 +218,9 @@ func fleetFrame(ev peers.FleetEvent) map[string]interface{} {
 }
 
 // handleFleetAction dispatches the fleet actions of a client (room_post,
-// fleet_focus) and reports whether the message was one; every outcome answers
-// the client (fleet_ack or error) on the spot.
+// fleet_focus and the console actions of server_websocket_fleet_actions.go) and
+// reports whether the message was one; every outcome answers the client
+// (fleet_ack or error) on the spot.
 func (s *Server) handleFleetAction(msgBytes []byte, send func(interface{})) bool {
 	var head struct {
 		Type string `json:"type"`
@@ -218,73 +228,98 @@ func (s *Server) handleFleetAction(msgBytes []byte, send func(interface{})) bool
 	if json.Unmarshal(msgBytes, &head) != nil {
 		return false
 	}
-	if head.Type != tunnel.CmdRoomPost && head.Type != tunnel.CmdFleetFocus {
+	if !fleetActionTypes[head.Type] {
 		return false
 	}
-	h := s.fleet()
-	h.mu.Lock()
-	src := h.src
-	h.mu.Unlock()
+	src := s.fleetSource()
 	if src == nil {
-		send(map[string]interface{}{"type": "error", "error": "fleet not available"})
+		send(fleetErrorFrame(head.Type, "", "fleet not available"))
 		return true
 	}
 	switch head.Type {
 	case tunnel.CmdRoomPost:
-		var act tunnel.RoomPostActionData
-		if err := json.Unmarshal(msgBytes, &act); err != nil {
-			send(map[string]interface{}{"type": "error", "error": "invalid room_post action"})
-			return true
-		}
-		text := strings.TrimSpace(act.Text)
-		if text == "" {
-			send(map[string]interface{}{"type": "error", "error": "message must contain text"})
-			return true
-		}
-		if agent := strings.TrimSpace(act.Agent); agent != "" {
-			if _, ok := src.Agent(agent); !ok {
-				send(unknownAgentFrame(agent))
-				return true
-			}
-			// Addressed through the Room's own routing: the mention wakes
-			// the agent and the post stays in the log for everyone.
-			if !peers.Addressed(peers.Message{Text: text}, agent) {
-				text = "@" + agent + " " + text
-			}
-		}
-		msg, err := src.HumanSay(text)
-		if err != nil {
-			send(map[string]interface{}{"type": "error", "error": err.Error()})
-			return true
-		}
-		// The room_post event itself reaches the sender like every other
-		// subscriber; the ack names the cursor its message got.
-		send(map[string]interface{}{"type": wsFleetAck, "action": tunnel.CmdRoomPost, "cursor": msg.ID})
-	case tunnel.CmdFleetFocus:
-		var act tunnel.FleetFocusActionData
-		if err := json.Unmarshal(msgBytes, &act); err != nil {
-			send(map[string]interface{}{"type": "error", "error": "invalid fleet_focus action"})
-			return true
-		}
-		agent := strings.TrimSpace(act.Agent)
-		if agent == "room" {
-			agent = ""
-		}
-		if agent != "" {
-			if _, ok := src.Agent(agent); !ok {
-				send(unknownAgentFrame(agent))
-				return true
-			}
-		}
-		if err := src.SetFocus(agent); err != nil {
-			send(map[string]interface{}{"type": "error", "error": err.Error(), "agent": agent})
-			return true
-		}
-		send(map[string]interface{}{"type": wsFleetAck, "action": tunnel.CmdFleetFocus, "agent": agent})
+		s.fleetRoomPost(src, msgBytes, send)
+	case tunnel.CmdFleetFocus, wsActAgentFocus:
+		s.fleetFocus(src, msgBytes, send)
+	default:
+		return s.handleFleetConsoleAction(src, head.Type, msgBytes, send)
 	}
 	return true
 }
 
-func unknownAgentFrame(agent string) map[string]interface{} {
-	return map[string]interface{}{"type": "error", "error": fmt.Sprintf("unknown agent %q", agent), "agent": agent}
+// fleetRoomPost posts text to the Room as the human; with an agent the text
+// becomes an @mention so the Room's own routing wakes that agent (the post
+// stays in the log for everyone).
+func (s *Server) fleetRoomPost(src FleetSource, msgBytes []byte, send func(interface{})) {
+	var act tunnel.RoomPostActionData
+	if err := json.Unmarshal(msgBytes, &act); err != nil {
+		send(fleetErrorFrame(tunnel.CmdRoomPost, "", "invalid room_post action"))
+		return
+	}
+	text := strings.TrimSpace(act.Text)
+	if text == "" {
+		send(fleetErrorFrame(tunnel.CmdRoomPost, "", "message must contain text"))
+		return
+	}
+	if agent := strings.TrimSpace(act.Agent); agent != "" {
+		if _, ok := src.Agent(agent); !ok {
+			send(unknownAgentFrame(tunnel.CmdRoomPost, agent))
+			return
+		}
+		// Addressed through the Room's own routing: the mention wakes
+		// the agent and the post stays in the log for everyone.
+		if !peers.Addressed(peers.Message{Text: text}, agent) {
+			text = "@" + agent + " " + text
+		}
+	}
+	msg, err := src.HumanSay(text)
+	if err != nil {
+		send(fleetErrorFrame(tunnel.CmdRoomPost, "", err.Error()))
+		return
+	}
+	// The room_post event itself reaches the sender like every other
+	// subscriber; the ack names the cursor its message got.
+	send(map[string]interface{}{"type": wsFleetAck, "action": tunnel.CmdRoomPost, "cursor": msg.ID})
+}
+
+// fleetFocus records which agent the client looks at ("" / "room" = the Room
+// view); the fleet_focus event reaches every subscriber.
+func (s *Server) fleetFocus(src FleetSource, msgBytes []byte, send func(interface{})) {
+	var act tunnel.FleetFocusActionData
+	if err := json.Unmarshal(msgBytes, &act); err != nil {
+		send(fleetErrorFrame(tunnel.CmdFleetFocus, "", "invalid fleet_focus action"))
+		return
+	}
+	agent := strings.TrimSpace(act.Agent)
+	if agent == "room" {
+		agent = ""
+	}
+	if agent != "" {
+		if _, ok := src.Agent(agent); !ok {
+			send(unknownAgentFrame(tunnel.CmdFleetFocus, agent))
+			return
+		}
+	}
+	if err := src.SetFocus(agent); err != nil {
+		send(fleetErrorFrame(tunnel.CmdFleetFocus, agent, err.Error()))
+		return
+	}
+	send(map[string]interface{}{"type": wsFleetAck, "action": tunnel.CmdFleetFocus, "agent": agent})
+}
+
+func unknownAgentFrame(action, agent string) map[string]interface{} {
+	return fleetErrorFrame(action, agent, fmt.Sprintf("unknown agent %q", agent))
+}
+
+// fleetErrorFrame is the error answer of a fleet action: it names the action
+// and, when there is one, the agent the action addressed.
+func fleetErrorFrame(action, agent, errText string) map[string]interface{} {
+	m := map[string]interface{}{"type": "error", "error": errText}
+	if action != "" {
+		m["action"] = action
+	}
+	if agent != "" {
+		m["agent"] = agent
+	}
+	return m
 }

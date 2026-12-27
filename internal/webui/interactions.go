@@ -28,21 +28,26 @@ const (
 	InteractionDecisionCancelled   = "cancelled"
 )
 
-// InteractionEvent is what a browser tab receives over /api/chat/ws.
+// InteractionEvent is what a browser tab receives over /api/chat/ws. Agent
+// names the fleet agent the request belongs to (#20: per-agent approval cards
+// in the fleet console); empty on a host without a fleet.
 type InteractionEvent struct {
 	Type     string               `json:"type"`
 	Kind     string               `json:"kind"`
 	ID       string               `json:"id"`
+	Agent    string               `json:"agent,omitempty"`
 	ToolName string               `json:"tool_name,omitempty"`
 	Input    string               `json:"input,omitempty"`
 	Request  *tool.AskUserRequest `json:"request,omitempty"`
 	Decision string               `json:"decision,omitempty"`
 }
 
-// InteractionResponse is what a browser tab sends back.
+// InteractionResponse is what a browser tab sends back. Agent echoes the card's
+// agent (informational: the id routes the answer).
 type InteractionResponse struct {
-	Type string `json:"type"` // "interaction_response"
-	ID   string `json:"id"`
+	Type  string `json:"type"` // "interaction_response"
+	ID    string `json:"id"`
+	Agent string `json:"agent,omitempty"`
 	// Approval: allow | always_allow | deny. AskUser: answered | cancelled.
 	Decision string                 `json:"decision"`
 	Answers  []tunnel.AskUserAnswer `json:"answers,omitempty"`
@@ -117,6 +122,12 @@ func (h *InteractionHub) PublishResult(kind, id, decision string) {
 		return
 	}
 	h.mu.Lock()
+	// The resolved event keeps the agent of the request it closes, so a
+	// per-agent view clears exactly its own card.
+	agent := ""
+	if ev, ok := h.pending[id]; ok {
+		agent = ev.Agent
+	}
 	delete(h.pending, id)
 	for i, oid := range h.order {
 		if oid == id {
@@ -129,7 +140,7 @@ func (h *InteractionHub) PublishResult(kind, id, decision string) {
 		subs = append(subs, fn)
 	}
 	h.mu.Unlock()
-	ev := InteractionEvent{Type: InteractionTypeResolved, Kind: kind, ID: id, Decision: decision}
+	ev := InteractionEvent{Type: InteractionTypeResolved, Kind: kind, ID: id, Decision: decision, Agent: agent}
 	for _, fn := range subs {
 		fn(ev)
 	}
