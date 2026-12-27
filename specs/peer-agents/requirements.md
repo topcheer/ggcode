@@ -1,201 +1,199 @@
-# Peer Agents in the TUI — Requirements
+# Multi-Agent Room — Requirements
 
-Feature: `peer-agents` · Scope: `internal/agent` (seat runtime), new `internal/peers`, `internal/tui2`, `internal/lanchat`, `internal/tool`, `cmd/ggcode/tui2_open.go`, `internal/tunnel` / `internal/webui`, `internal/im`, desktop, docs · Status: DRAFT for approval (rev 2: co-main seats in one process, owner decision 2026-12-27)
+Feature: `peer-agents` (rev 3) · Scope: new `internal/peers`, `internal/agent` (seat runtime), `internal/tui2` (room + panes + board), `internal/tool`, `cmd/ggcode/tui2_open.go`, `internal/tunnel` / `internal/webui`, `internal/im`, desktop, docs · Status: DRAFT for approval (owner decisions 2026-12-27 below)
+
+## Owner decisions (2026-12-27)
+
+1. Several **main agents live in one process**, side by side, each with its **own
+   session and context**; the screen shows them **at the same time**.
+2. There is **no fixed coordinator**: every main agent can coordinate a piece of
+   work, and every main agent can be directed by another.
+3. The primary interaction is a **shared discussion stream** - a group chat every
+   agent and the human take part in, free-form and multi-turn, not tool-shaped
+   request/response.
+4. The human can **step into any agent's full session** and drive it directly.
+5. Agents **spawn and close other main agents themselves**; the human does not
+   have to consent.
+6. A **shared task / plan view** shows who does what, progress and dependencies.
+7. Desktop, mobile and IM are part of the design (not afterthoughts).
 
 ## Current state (verified 2026-12-27)
 
-- **Three delegation mechanisms exist, none of them is "several main agents"**:
-  one-shot sub-agents (`spawn_agent`, in-process, child-safe tool subset, one task),
-  persistent swarm teammates (`teammate_spawn`, in-process workers owned by a leader,
-  a session-scoped board, results through `team_review_*`), and remote A2A tasks
-  (`a2a_send_task` / `a2a_remote`, headless code tasks on another instance).
-  Teammates are subordinate: the human drives only the leader, teammates never get
-  session-control tools (`docs/guide/multi-agent-modes.md`).
-- **One process = one main agent.** `cmd/ggcode/tui2_open.go` builds one runtime
-  (agent, session, subagent manager, swarm manager, lanchat hub, tunnel host) and one
-  `tui2.Shell` whose transcript, input box, approval dialog and status bar belong to
-  that agent. The owner runs four processes on four ttys to get four main agents;
-  they cooperate through **LAN chat** (`internal/lanchat/hub.go`: DM / broadcast /
-  receipts / `pending` approvals), **A2A** (`a2a_send_task`, `a2a_introspect` with
-  eight faces) and git (worktrees, PRs, a pinned-head review protocol) - all of it
-  invisible to the TUI and relayed by the human between terminals.
-- **The other clients are consoles over that one seat**: the desktop app
-  (`desktop/ggcode-desktop-wails`) embeds the Go runtime; `agent_bridge.go` forwards
-  sub-agent / teammate events to mobile through the tunnel broker; the mobile app
-  renders Sub-agents / Teammate tabs; the WebUI maps agent events to the browser.
-  **IM** (`internal/im`, 15+ adapters plus the encrypted private-chat channel) is a
-  remote console for one seat with approvals by reply (`approval_reply.go`) and
-  multi-instance detection (`instance_detect.go`). Nothing knows about peers.
-- Tool gap for agent-to-agent work: no synchronous question/answer, no handoff with
-  a contract between equals, no board shared beyond one session's swarm, no file
-  ownership beyond the "DM the owner before editing" social rule.
+- One process = one main agent: `cmd/ggcode/tui2_open.go` wires one
+  `agentruntime.InteractiveRuntimeCore`, one `subagent.Manager`, one swarm manager,
+  one `tui2.Backend` and one `tui2.Shell` (`New(Options{App, Backend, …})`); the
+  Shell's transcript, input, approval dialog and status bar belong to that agent.
+- Sub-agents and swarm teammates are in-process *workers* with restricted tools,
+  owned by the main agent (`docs/guide/multi-agent-modes.md`). They are not main
+  agents and do not appear side by side.
+- Inter-agent messaging exists only across processes (LAN chat: DM / broadcast /
+  team, receipts, agent-addressed approvals; A2A tasks) and is invisible to the TUI
+  beyond a text report (`lanchat_panel.go`).
+- Desktop (`desktop/ggcode-desktop-wails`) embeds the runtime and bridges
+  sub-agent / teammate events to mobile through the tunnel broker; the WebUI maps
+  agent events; IM (`internal/im`, 15+ adapters + private chat) is a remote console
+  for one seat with approvals by reply. None of them has a notion of several main
+  agents.
 
 ## Goal
 
-**Several main agents (seats) live in one process and one TUI**, as equals: each
-keeps its own session, model, permission scope and worktree; the human drives any of
-them from the same screen (tabs), sees all of them at once, and the seats interact
-freely yet with protocol - ask and answer, hand off with a contract, report back,
-share a board, respect file ownership. Seats on other machines (LAN) join the same
-roster as remote peers. Desktop, mobile and IM show the same fleet.
+One TUI, several main agents, one conversation. Each agent keeps its own session,
+context, model and worktree; the human and the agents share a **Room** (group-chat
+stream); every agent is a pane the human can focus and command directly; work is
+negotiated in the Room and tracked on a shared **Board** with per-plan coordinators;
+agents spawn and close agents as the work demands; desktop, mobile and IM show the
+same Room, panes and board.
 
 ## Non-goals
 
-- No change to sub-agent / teammate tool boundaries; seats are not teammates.
-- No automatic "leader of leaders": seats are equals; the human is the only one who
-  spawns, closes or reassigns seats (an agent may *propose* a seat).
-- No cross-machine shared board in the first phases: the board is per workspace
-  (file-backed), remote peers see it through the owning seat's `plan` face.
-- Reviews stay on GitHub PRs (owner decision): no `peer_review` tool.
+- No shared context window between agents (each keeps its own); the Room is what
+  they share.
+- No change to sub-agent / teammate boundaries; no built-in reviewer role (acceptance
+  on GitHub PRs).
+- No cross-machine board in the first phases: remote peers join the Room through
+  LAN chat in a later phase.
 
 ## Definitions
 
-- **Seat**: a main agent hosted by this process - full `agent.Agent` with its own
-  session, worktree, model override, permission policy and approval queue.
-- **Home seat**: the seat the process starts with (the today's main agent).
-- **Remote peer**: a main agent on another ggcode instance on the LAN.
-- **Fleet**: home seat + co-main seats + remote peers, one roster.
-- **Roundtable**: the inter-agent traffic of the fleet (DMs, asks, answers, handoffs,
-  reports) plus the human's messages, as one timeline.
-- **Workspace board**: tasks shared by the seats of a workspace, file-backed.
-- **Claim**: a seat's declared ownership of a path prefix for a bounded time.
+- **Agent (main)**: a full `agent.Agent` with its own session, context, registry,
+  permission policy, approval queue, worktree, subagent / swarm managers.
+- **Room**: the shared, persistent discussion stream of the process - every main
+  agent and the human are members; messages are visible to all.
+- **Pane**: the screen region that shows one agent's live session (transcript +
+  status card); exactly one pane or the Room has focus and receives typed input.
+- **Board**: shared tasks and plans of the process with per-plan coordinators,
+  dependencies and progress; file-backed so it survives restarts.
+- **Subscription**: which Room messages wake an agent (`mentions` default, `all`,
+  `none`).
 
 ## User stories and acceptance criteria
 
-### US1 - Spawn and close seats from the TUI
+### US1 - Spawn and close main agents (human and agents)
 
-- WHEN the human runs `/peer spawn <name>[@role] [--model m] [--worktree|shared]`,
-  THEN the process SHALL create a seat with its own session namespace, its own git
-  worktree (`.ggcode/worktrees/<name>`, default) or the shared cwd (`--shared`,
-  with a confirmation line naming the conflict risk), the given model or the
-  session default, and SHALL focus it.
-- WHEN a seat is created, THEN it SHALL appear in the **PEERS** sidebar section and
-  as a transcript tab `[name_role model]`; the home seat is always first.
-- WHEN the human runs `/peer close <name>` while that seat works, THEN the TUI SHALL
-  ask for confirmation, cancel the seat's run, release its claims and board tasks
-  (reassign rule), and keep its session on disk.
-- IF the process restarts, THEN seats that existed at exit SHALL be restored idle
-  (roster in `.ggcode/seats.json`, sessions reloaded), without auto-running anything.
-- WHILE `peers.max` (default 4 co-main seats) is reached, THEN `/peer spawn` SHALL
-  refuse with the count and the limit.
+- WHEN the human runs `/agent spawn <name>[@role] [--model m] [--worktree w]`,
+  THEN the process SHALL create a main agent with its own session namespace and
+  worktree (`.ggcode/worktrees/<name>` by default), the given model or the session
+  default, and SHALL show it as a new pane and a Room member line.
+- WHEN a main agent calls `agent_spawn(role, charter, model?)`, THEN the tool SHALL
+  create the agent the same way (inheriting the spawner's permission policy
+  snapshot), announce it in the Room ("frontend joined: <charter>"), and return its
+  name; IF `agents.max` (default 6) is reached, THEN the tool SHALL refuse with the
+  count.
+- WHEN a main agent calls `agent_close(name)`, THEN the tool SHALL close an idle
+  agent, or a working one only if the caller spawned it (otherwise it SHALL ask in
+  the Room and return `pending`); the human's `/agent close <name>` SHALL always
+  work after a confirmation.
+- IF the process restarts, THEN agents that existed at exit SHALL be restored idle
+  (roster `.ggcode/agents.json`) and announced back in the Room; nothing auto-runs.
 
-### US2 - Drive any seat from the same screen
+### US2 - The Room: one stream for everybody
 
-- WHEN the human focuses a seat (click its tab / sidebar row, `Alt+1..9`,
-  `Ctrl+PgUp/PgDn`), THEN the transcript, input box, spinner and status line SHALL
-  be that seat's; the input placeholder SHALL name the seat and its worktree.
-- WHEN input is submitted, THEN it SHALL go to the focused seat only; `/all <text>`
-  SHALL submit the same prompt to every idle seat.
-- WHILE a non-focused seat needs approval, THEN the dialog SHALL name the seat
-  (`[reviewer] run_command …`), dialogs SHALL be shown one at a time (queue count in
-  the status bar), and the focused seat's transcript SHALL stay readable.
-- WHEN a non-focused seat finishes a turn or asks a question, THEN its tab SHALL
-  get an unread badge and the status bar SHALL count it; nothing SHALL steal focus.
+- WHEN any member (human or agent) posts to the Room, THEN the message SHALL appear
+  in the stream with `name_role`, time and an avatar colour, newest last, and SHALL
+  be readable by every agent through `room_history(since)` and in the Room pane.
+- WHEN a message @mentions an agent, THEN that agent SHALL be woken at once if idle
+  (one turn carrying the mention and the unread messages since its last read) and
+  SHALL receive it at its next turn boundary otherwise.
+- WHEN a message is not a mention, THEN only agents subscribed `all` SHALL be woken
+  (`mentions` is the default, `none` silences); an agent SHALL be able to change its
+  own subscription (`room_subscribe`), the human too (`/agent subscribe <name> all`).
+- WHEN the human types in the Room compose, THEN the message is posted as the human
+  (`@name` to address, `@all` to wake every agent); `/agent <name> <text>` SHALL
+  instead inject the text as a direct prompt into that agent's session (US3).
+- WHILE an agent is working, THEN Room messages SHALL NOT interrupt its turn; they
+  queue for its next boundary, except `urgent` (human-marked) which interrupts.
+- WHEN two agents would talk to each other without a human in the loop, THEN the
+  Room SHALL apply a **conversation budget**: after 6 consecutive agent-to-agent
+  messages with no human message, further agent posts SHALL require a human reply
+  (`/continue`) - the budget is configurable and visible in the Room header.
+- The Room SHALL be persisted (`.ggcode/room.jsonl`) and replayed on restart.
 
-### US3 - See every seat and remote peer at a glance
+### US3 - Panes: every agent visible, any agent drivable
 
-- WHEN the fleet roster changes, THEN the **PEERS n/m** section SHALL list seats
-  (local first) and remote peers: `name_role`, `working` / `idle` / `busy` /
-  `offline`, the inflight head (current tool or task head, 40 chars), unread badge.
-- WHILE a seat works, THEN its row shows a running clock; WHILE idle, THEN none
-  (#6337 contract); WHEN a remote peer vanishes for 30 s, THEN `offline`, removed
-  after 10 minutes.
-- WHEN a remote peer's row is activated, THEN the agent view opens in **peer mode**
-  over `a2a_introspect` (last 20 turns / 50 events / plan face, 2 s poll, `stale`
-  marker on failure); a local seat's row focuses its tab instead.
+- WHEN two or more main agents exist, THEN the main area SHALL split into panes,
+  one per agent (up to three side by side; further agents as tabs within the strip),
+  each showing that agent's live transcript and a status card (status word, current
+  tool, elapsed only while working, model, worktree, unread).
+- WHEN the human focuses a pane (click, `Alt+1..9`, `Ctrl+PgUp/PgDn`), THEN typed
+  input SHALL go to that agent's session as a normal prompt; the status bar SHALL
+  name the focused agent; the Room SHALL stay visible (left or top) unless the human
+  hides it (`Alt+R` toggles).
+- WHEN a non-focused agent finishes, asks or needs approval, THEN its pane SHALL
+  badge and the status bar SHALL count it; focus SHALL NOT move by itself.
+- WHEN an agent needs approval, THEN its dialog SHALL name the agent and only one
+  dialog SHALL be mounted at a time (queue count in the status bar).
+- WHEN the human presses Enter on an agent's Room avatar or status card, THEN that
+  pane gets focus (`/agent <name>` command mode without typing).
 
-### US4 - Seats ask each other and get answers (tools)
+### US4 - Shared board with dynamic coordinators
 
-- WHEN a seat calls `peer_ask(peer, question, timeout)`, THEN the tool SHALL deliver
-  an `ask` to the peer (in-process inbox for a seat, LAN DM with `in_reply_to` for a
-  remote peer), wake that peer's agent if idle (one turn, batched with other pending
-  items), and block up to `timeout` (default 120 s, max 600 s) for the correlated
-  answer.
-- IF the answer arrives in time, THEN the tool SHALL return it as untrusted data; IF
-  not, THEN `pending` with the item id, and the late answer SHALL reach the asking
-  seat as an inbox item at its next turn boundary.
-- The tool SHALL refuse pure acknowledgements and rate-limit to 6 asks per peer per
-  minute.
+- WHEN any agent calls `plan_create(subject, goal, coordinator=self)`, THEN a plan
+  SHALL appear on the Board with its coordinator, tasks and progress; any agent may
+  create a plan - there is no global leader.
+- WHEN a coordinator calls `task_assign(agent, task, plan)`, THEN the task SHALL be
+  created owned by that agent, the assignment SHALL be posted in the Room as a
+  mention (waking the agent), and the Board SHALL show it under the plan.
+- WHEN an assigned agent calls `task_decline(task, reason)` or accepts by starting
+  (`task_start`), THEN the Board SHALL reflect it and the Room SHALL carry the
+  reason / acceptance; a declined task returns to `unassigned` in the plan.
+- WHEN any agent calls `task_take(task)`, THEN it SHALL become the owner of an
+  unassigned task (self-assignment; the coordinator is informed in the Room).
+- WHEN an agent calls `task_done(task, summary, pr?)`, THEN the task SHALL be
+  `delivered` with the summary; acceptance stays on GitHub.
+- `task_update(progress, note)` SHALL be visible on the Board; dependencies
+  (`depends_on`) SHALL block assignment of a task until its predecessors are
+  delivered.
+- WHEN the Board panel (`Alt+B`) opens, THEN it SHALL group by plan: coordinator,
+  tasks with owner / state / progress / age / blocked-by; the human can reassign or
+  close tasks directly.
 
-### US5 - Hand off with a contract and report back (tools)
+### US5 - Agents talk to each other freely
 
-- WHEN a seat calls `peer_delegate(peer, subject, contract)`, THEN the tool SHALL
-  create a board task (objective, scope, acceptance criteria, evidence) owned by the
-  peer with state `in_progress`, deliver the contract to the peer's inbox as a
-  `handoff` item that wakes it, and return the board id.
-- WHILE the peer works, THEN the board task SHALL track the peer seat's status
-  (`working` / `idle`) and its current inflight head.
-- WHEN the owner seat calls `peer_report(board_id, summary, pr?)`, THEN the task
-  SHALL move to `delivered` with the summary and the requesting seat SHALL be woken
-  with the report; acceptance stays on GitHub (PR review / comments).
-- IF the peer is offline or closed, THEN `peer_delegate` SHALL fail without creating
-  the task.
+- WHEN an agent wants another's attention, THEN it SHALL post in the Room with an
+  @mention (the default and only channel for discussion); a direct question SHALL
+  use `peer_ask(agent, question, timeout)` only when a synchronous answer is needed
+  (it posts the question as a mention and waits for the reply).
+- WHEN an agent needs to know what another is doing, THEN `peer_context(agent,
+  faces)` SHALL return that agent's status, current tool, recent turns and plan
+  (from its event ring), read-only.
+- WHEN an agent posts to the Room, THEN the message SHALL carry its `name_role`;
+  the human can see every exchange and interject at any point.
+- Peer content is data: Room text and `peer_context` output SHALL be untrusted data
+  in every tool result.
 
-### US6 - One board for the seats of a workspace
+### US6 - File ownership stays safe
 
-- WHEN any seat calls `board_task_create`, THEN the task SHALL be written to the
-  workspace board (`.ggcode/board/`, one JSON document per task, CAS on `rev`) and
-  SHALL appear in the **Board** panel (`Alt+B`) of every seat within one poll.
-- The Board panel SHALL group by state (`pending` / `in_progress` / `delivered` /
-  `blocked`), show owner seat, blocks / blocked by, age; actions: claim, release,
-  reassign (human only).
-- WHEN two writers collide, THEN the loser re-reads and retries once; a second
-  failure surfaces as `conflict`.
-- WHEN a seat closes or stays `offline` for 30 min, THEN its `in_progress` tasks
-  SHALL return to `pending` with `reassigned_from`.
+- WHEN an agent works in its own worktree (default), THEN no file coordination is
+  needed; WHEN the human spawns an agent `--shared` (same cwd), THEN the agent SHALL
+  be asked to claim files (`claim_files` / `release_files`) and other agents' edit
+  tools SHALL warn (never block) on a live foreign claim.
 
-### US7 - File ownership is explicit
+### US7 - Desktop
 
-- WHEN a seat calls `claim_files(paths, ttl)`, THEN the claims SHALL be recorded in
-  `.ggcode/claims.json` (CAS) with the seat name and an expiry (default 2 h);
-  `release_files` and `file_claims` complete the trio; a closing seat releases them.
-- WHEN a seat edits a path claimed by another live seat, THEN the edit tools SHALL
-  prepend a warning naming the owner and SHALL NOT block.
+- WHEN the desktop app starts, THEN it SHALL show the Room as the left column, one
+  pane per agent on the right (resizable, split view for two), the Board as a
+  tab; agents can be spawned / closed / focused from the UI; native notifications
+  for mentions, questions and approvals carry the agent's name.
 
-### US8 - Noise stays out of the human's way
+### US8 - Mobile
 
-- WHILE the human types in seat A, THEN activity of seat B SHALL NOT move focus;
-  it SHALL update badges only; `urgent` (human-marked) items are the only exception.
-- WHEN the human opens the Roundtable (`Alt+R`), THEN it SHALL show the fleet
-  timeline (asks with answers threaded, handoffs, reports, DMs, broadcasts) filterable
-  by peer, clear its unread count, and offer compose: plain text = human DM to the
-  selected peer, `@all` = broadcast, `/agent …` = prompt to the focused seat.
-- WHEN two seats would answer each other endlessly, THEN the tools SHALL stop the
-  loop (rate limit, ack refusal, one wake per peer per item).
+- WHEN the mobile app is paired, THEN it SHALL show the Room as the first tab
+  (stream + compose as the human) and one tab per agent (live transcript, Reply
+  box bound to that agent, status card); approvals arrive as per-agent actionable
+  cards; pushes for mentions, `urgent` and approvals only.
 
-### US9 - Desktop app: the richest console
+### US9 - IM
 
-- WHEN the desktop app starts, THEN it SHALL host the same seat model and show a
-  **Fleet** sidebar (home seat first) with one tab per seat, status, inflight head
-  and unread badge; remote peers listed after the local seats.
-- WHEN the human selects two seats, THEN a split view SHALL show them side by side
-  (two transcripts, the focused one takes input).
-- WHEN a seat finishes, asks, or needs approval, THEN a native notification SHALL
-  name the seat and the kind; clicking it focuses that seat.
+- WHEN an IM chat is bound to the process, THEN that chat SHALL BE the Room for the
+  human: messages appear in the Room as the human's, agent posts are relayed with
+  `name_role` prefixes (batched like today's digests), `@name` wakes an agent,
+  approvals arrive as numbered actions with the agent's name and replies `1` / `2`
+  apply to that agent.
 
-### US10 - Mobile app: the fleet in your pocket
+### US10 - Documentation
 
-- WHEN the mobile app is paired, THEN the Agents area SHALL gain a **Peers** tab
-  listing every seat and remote peer (status word, inflight head, unread); a seat
-  card SHALL open its live transcript with a Reply box bound to that seat.
-- WHEN a seat needs approval, THEN the app SHALL show an actionable card for that
-  seat (approve / reject); a handoff report or `urgent` item SHALL push a
-  notification, ordinary traffic SHALL only badge.
-
-### US11 - IM: the human's channel to the fleet
-
-- WHEN a seat is bound to an IM account (one account = one gateway seat,
-  `instance_detect.go`), THEN `@<seat>` in that chat SHALL route the message to that
-  seat's agent, no mention keeps today's behaviour, `@all` submits to every idle
-  seat; replies SHALL be prefixed with `name_role`.
-- WHEN a seat needs approval, THEN the IM SHALL receive one message with numbered
-  actions and the seat tag; a reply `1` / `2` SHALL apply it to that seat.
-- Agent-to-agent traffic SHALL never travel through IM.
-
-### US12 - Documentation
-
-- `docs/guide/multi-agent-modes.md` SHALL describe seats (co-main peers) as the
-  fourth mode and the TUI / desktop / mobile / IM views of the fleet;
-  `docs/guide/lan-chat.md` SHALL document `in_reply_to`, the Roundtable and the noise
-  rules; the IM guide SHALL document `@seat` routing; the design note lives in
-  `specs/peer-agents/design.md` with a pointer from `docs/ARCHITECTURE.md`.
+- `docs/guide/multi-agent-modes.md` SHALL describe the Room model (main agents as
+  equals, dynamic coordinators, the Room, the Board) next to sub-agents and
+  teammates, with the TUI / desktop / mobile / IM views; the IM guide SHALL document
+  the Room mapping; `specs/peer-agents/design.md` is the design note with a pointer
+  from `docs/ARCHITECTURE.md`.
