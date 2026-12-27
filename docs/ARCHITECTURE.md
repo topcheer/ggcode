@@ -148,6 +148,12 @@ internal/
     types.go               # SessionCost / TokenUsage (local type to avoid circular deps)
     tracker.go             # In-flight token counting
 
+  peers/                  # Peer agents (multi-agent Room): Fleet roster, Room log, wake rules, guard
+    fleet.go              # Fleet spawn/restore/close, roster persistence, hooks (OnChange/OnRetired/OnWake)
+    room.go               # Append-only Room log (room.jsonl), per-agent read cursors, mentions
+    guard.go              # Conversation guard (idle ping-pong streak) and /continue
+    fleet_api.go          # FleetAPI facade used by the Room/fleet tools (internal/tool/peers_tools.go)
+
   permission/              # Permission and sandbox policy
     mode.go                # PermissionMode enum (supervised/plan/auto/bypass/autopilot)
     policy.go              # PermissionPolicy interface
@@ -610,6 +616,19 @@ The tunnel subsystem enables mobile and remote interaction with running ggcode s
 - **Event dedup**: Relay's `room.upsertHistoryEvent()` deduplicates by sessionID+eventID. `snapshot_reset` (empty eventID) is not persisted.
 - **E2E encryption**: Tunnel supports encrypted event delivery via key exchange (`key_exchange.go`, `crypto.go`).
 - **QR code pairing**: Mobile clients pair via QR code (`qrcode.go`) that encodes relay URL + session token.
+
+## Peer Agents (Room)
+
+Peer agents are **main agents** with their own workspace, model and session, hosted in one
+TUI process (`cmd/ggcode/peer_seat.go` builds each seat through `AgentBuilder`; `fleet_ui.go`
+mounts one `tui2.Shell` per agent on the shared App and the Room view between them).
+`internal/peers` owns the roster (`Fleet`, persisted under `~/.ggcode/rooms/<key>/agents.json`),
+the append-only Room log with per-agent read cursors (`Room`), the wake rules (mention / `@all` /
+`@room` / bare message to the Room host) and the conversation guard. A 400-event `Ring` per agent
+feeds `fleet_summary`, the Room agents list and the client events. Agents get the Room through
+main-agent-only tools (`room_say`, `room_history`, `room_subscribe`, `session_search`, `agent_spawn`,
+`agent_close`, `fleet_summary`); the Room host is a peer whose registry is stripped to an allowlist.
+Design: `specs/peer-agents/design.md`; user guide: `docs/guide/peer-agents.md`.
 
 ## A2A Authentication Architecture
 
