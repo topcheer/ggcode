@@ -313,6 +313,10 @@ func TestFleetUISpawnAsksForSessionUnlessNew(t *testing.T) {
 	if _, ok := fleet.Agent("tester"); !ok {
 		t.Fatal("tester must be spawned without the picker")
 	}
+	// Every panel's status bar carries the fleet summary and the Alt+R hint
+	// (the Room itself shows its own footer, so open a panel).
+	app.Post(func() { ui.ShowAgent(homeAgentName) })
+	waitScreen(t, app, sim, "Alt+R Room")
 
 	// No session flag: the picker opens on the home shell over the Room.
 	app.Post(func() { ui.Command("/agent spawn reviewer") })
@@ -320,11 +324,25 @@ func TestFleetUISpawnAsksForSessionUnlessNew(t *testing.T) {
 	if _, ok := fleet.Agent("reviewer"); ok {
 		t.Fatal("the spawn must wait for the picker")
 	}
-	// Enter picks "New session" (first row) and the spawn runs.
+	// Enter picks "New session" (first row) and the spawn runs (the home
+	// panel is the screen, so the roster - not a header - is the evidence).
 	sim.InjectKey(tcell.KeyEnter, 0, 0)
-	waitScreen(t, app, sim, "4 agents")
-	a, ok := fleet.Agent("reviewer")
-	if !ok || a.SessionID != "" {
+	deadline := time.Now().Add(3 * time.Second)
+	var a *peers.Agent
+	var ok bool
+	for time.Now().Before(deadline) {
+		if a, ok = fleet.Agent("reviewer"); ok {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if !ok || a == nil {
+		t.Fatal("reviewer must be spawned after the pick")
+	}
+	if a.SessionID != "" {
 		t.Fatalf("reviewer must spawn with a fresh session: %+v", a)
 	}
+	// Its panel is registered and opening it shows the fleet badge too.
+	app.Post(func() { ui.ShowAgent("reviewer") })
+	waitScreen(t, app, sim, "Alt+R Room")
 }

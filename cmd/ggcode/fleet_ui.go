@@ -581,7 +581,14 @@ func (ui *fleetUI) refresh() {
 		panels = append(panels, sh)
 	}
 	ui.mu.Unlock()
+	// The fleet summary rides on every panel's status bar, so the human sees
+	// activity, unread and approvals without leaving an agent's screen.
+	badge := ""
+	if len(agents) > 1 {
+		badge = fmt.Sprintf("◆ %d working · ① %d unread · ⚠ %d approvals · Alt+R Room", working, unread, approvals)
+	}
 	for _, sh := range panels {
+		sh.SetFleetBadge(badge)
 		if landing {
 			sh.SetBackAction("← Room", ui.ShowRoom)
 		} else {

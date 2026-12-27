@@ -497,7 +497,10 @@ type Shell struct {
 	backButton            *widgets.Button
 	statusBar             *core.Node
 	statusText            *widgets.Text
-	sidebarToggleHint     *widgets.Text
+	// fleetBadge is the status-bar segment with the fleet summary (working,
+	// unread, approvals, Alt+R hint); hidden while a shell runs alone.
+	fleetBadge        *widgets.Text
+	sidebarToggleHint *widgets.Text
 	// statusRaw is the status line's exact catalog key - a literal ("Ready")
 	// through SetStatus, or a key with one %d verb through SetStatusf, which
 	// also sets statusFmt (to the same key) and statusArg (the count): the
@@ -1602,6 +1605,19 @@ func (s *Shell) buildStatus(root *core.Node) {
 	s.statusText.Node.Style.FlexShrink = 1
 	bar.AddChild(s.statusText.Node)
 
+	// The fleet summary sits right of the activity text (hidden by default).
+	s.fleetBadge = widgets.NewText("tui2.status.fleet", widgets.TextOptions{
+		Text:     "",
+		Style:    core.Style{Fg: th.Warning, Bg: th.Panel},
+		Wrap:     textutil.NoWrap,
+		Truncate: true,
+	})
+	s.fleetBadge.Node.Style.Height = core.Px(1)
+	s.fleetBadge.Node.Style.FlexShrink = 0
+	s.fleetBadge.Node.Style.Margin = core.Insets{Right: 1}
+	s.fleetBadge.Node.Visible = false
+	bar.AddChild(s.fleetBadge.Node)
+
 	// Inbox badge (U2): the unread count with the top kind, click opens
 	// /inbox. Hidden without unread items and on narrow terminals; its text
 	// changes only when the inbox does (never while statuses change), so it
@@ -2131,6 +2147,19 @@ const statusQueuedSuffixKey = " \u00b7 %d queued"
 // store, it made the raw value a non-key and the line stayed in the old
 // language for as long as prompts were queued). A status that carries a count
 // of its own goes through SetStatusf.
+// SetFleetBadge shows a fleet summary in the status bar ("2 working · ① 3 · ⚠ 1 · Alt+R Room");
+// empty hides it. Must run on the UI thread.
+func (s *Shell) SetFleetBadge(text string) {
+	if s.fleetBadge == nil {
+		return
+	}
+	text = strings.TrimSpace(text)
+	s.fleetBadge.SetText(text)
+	s.fleetBadge.Node.Visible = text != ""
+	s.fleetBadge.Node.MarkDirty()
+}
+
+// SetStatus shows a transient status text.
 func (s *Shell) SetStatus(text string) { s.setStatus(text, "", 0) }
 
 // SetStatusf is SetStatus for a status line that names the queue with its own

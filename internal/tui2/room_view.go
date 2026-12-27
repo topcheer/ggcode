@@ -126,6 +126,15 @@ type RoomView struct {
 	sel        int        // selected block index into agentsRows; -1 when none
 	hover      int        // hovered block index; -1 when none
 	top        int        // first block drawn (keeps the selection in view)
+
+	// Tab cycles the @mention being typed: the text up to the "@", the prefix
+	// the human typed, the matches and where the cycle is. The state lets a
+	// second Tab continue the cycle from the typed prefix although the
+	// composer now holds a completed name.
+	mentionBase    string
+	mentionPrefix  string
+	mentionMatches []string
+	mentionIdx     int
 }
 
 // NewRoomView builds the Room screen and focuses its composer. The host shows
@@ -687,6 +696,9 @@ func (v *RoomView) key(ev *core.KeyEvent) bool {
 		if v.app == nil {
 			return false
 		}
+		if v.app.Focused() == v.composer.Node && v.completeMention(ev.Key == core.KeyBacktab) {
+			return true
+		}
 		if v.app.Focused() == v.agents {
 			v.Focus()
 		} else {
@@ -696,6 +708,56 @@ func (v *RoomView) key(ev *core.KeyEvent) bool {
 	}
 	return false
 }
+
+// completeMention finishes the @mention at the end of the composer text with
+// the next matching agent name ("human" and "all" included); Tab cycles
+// forward, Shift+Tab backward. It reports whether a mention was completed.
+func (v *RoomView) completeMention(backward bool) bool {
+	text := v.composer.Value()
+	at := strings.LastIndex(text, "@")
+	if at < 0 || (at > 0 && !isRoomSpace(rune(text[at-1]))) {
+		return false
+	}
+	for _, r := range text[at+1:] {
+		if isRoomSpace(r) {
+			return false
+		}
+	}
+	base, prefix := text[:at+1], strings.ToLower(text[at+1:])
+	// Continuing a cycle: the composer holds exactly the completion we made.
+	cycling := v.mentionPrefix != "" && base == v.mentionBase && len(v.mentionMatches) > 0 &&
+		strings.TrimPrefix(text, base) == v.mentionMatches[v.mentionIdx]
+	if !cycling {
+		candidates := make([]string, 0, len(v.agentsRows)+2)
+		for _, a := range v.agentsRows {
+			candidates = append(candidates, a.Name)
+		}
+		candidates = append(candidates, "human", "all")
+		matches := make([]string, 0, len(candidates))
+		for _, c := range candidates {
+			if strings.HasPrefix(strings.ToLower(c), prefix) {
+				matches = append(matches, c)
+			}
+		}
+		if len(matches) == 0 {
+			return false
+		}
+		v.mentionBase, v.mentionPrefix, v.mentionMatches, v.mentionIdx = base, prefix, matches, 0
+		v.composer.SetValue(base + matches[0])
+		return true
+	}
+	if backward {
+		v.mentionIdx--
+	} else {
+		v.mentionIdx++
+	}
+	n := len(v.mentionMatches)
+	v.mentionIdx = ((v.mentionIdx % n) + n) % n
+	v.composer.SetValue(v.mentionBase + v.mentionMatches[v.mentionIdx])
+	return true
+}
+
+func isRoomSpace(r rune) bool { return r == ' ' || r == '\n' || r == '\t' }
 
 // --- Composer -------------------------------------------------------------------
 

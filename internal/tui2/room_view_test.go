@@ -389,3 +389,55 @@ func TestRoomViewFrameIsOneUnparentedRoot(t *testing.T) {
 	// A blank Room: title, empty AGENTS sidebar, placeholder, guard 0/0.
 	roomWantAll(t, roomStripped(t, app, sim), "Room · 0 agents", "AGENTS", "guard 0/0")
 }
+
+// TestRoomViewMentionCompletion pins Tab completion of the @mention being
+// typed: agents first, then "human"/"all"; Shift+Tab cycles back; with no
+// partial mention Tab still toggles composer and agents list.
+func TestRoomViewMentionCompletion(t *testing.T) {
+	v, app, sim, _ := newRoomView(t, roomTestSnapshot())
+	value := func() string {
+		done := make(chan string, 1)
+		app.Post(func() { done <- v.composer.Value() })
+		return <-done
+	}
+	// Keys are processed on the loop one by one: wait for each result.
+	waitValue := func(step, want string) {
+		t.Helper()
+		deadline := time.Now().Add(3 * time.Second)
+		for time.Now().Before(deadline) {
+			if got := value(); got == want {
+				return
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		t.Fatalf("%s: composer = %q, want %q", step, value(), want)
+	}
+	v.Focus()
+	sim.InjectKeyBytes([]byte("@al"))
+	waitValue("typed", "@al")
+	sim.InjectKey(tcell.KeyTab, 0, 0)
+	waitValue("Tab", "@alpha")
+	sim.InjectKey(tcell.KeyTab, 0, 0)
+	waitValue("second Tab", "@all")
+	sim.InjectKey(tcell.KeyTab, 0, tcell.ModShift)
+	waitValue("Shift+Tab", "@alpha")
+	// A new prefix restarts the cycle at its first match.
+	app.Post(func() { v.composer.SetValue("please @be") })
+	waitValue("new prefix", "please @be")
+	sim.InjectKey(tcell.KeyTab, 0, 0)
+	waitValue("beta", "please @beta")
+	// No partial mention: Tab leaves the composer for the agents list.
+	app.Post(func() { v.composer.SetValue("no mention here") })
+	waitValue("plain text", "no mention here")
+	sim.InjectKey(tcell.KeyTab, 0, 0)
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		focused := make(chan bool, 1)
+		app.Post(func() { focused <- app.Focused() == v.agents })
+		if <-focused {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatal("Tab without a mention must focus the agents list")
+}
