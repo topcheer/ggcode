@@ -126,21 +126,31 @@ IM show the same Room, agent list and board.
 - WHEN any member (human or agent) posts to the Room, THEN the message SHALL appear
   in the stream with `name_role`, time and an avatar colour, newest last, and SHALL
   be readable by every agent through `room_history(since)` and in the Room view.
+- WHEN the human posts a message **without** a mention, THEN it SHALL be
+  delivered to the **home agent** as a prompt (the human is talking to the agent
+  the process was started with, in front of the others) and the home agent SHALL
+  be woken with it - exactly like typing into its panel; agents subscribed `all`
+  also read it at their next wake.
 - WHEN a message @mentions an agent, THEN that agent SHALL be woken at once if idle
-  (one turn carrying the mention and the unread messages since its last read) and
-  SHALL receive it at its next turn boundary otherwise.
+  (one turn carrying the mention and the unread messages since its last read).
+- WHILE an agent is working, THEN a message addressed to it SHALL be **inserted
+  into its next LLM round** - the same mechanism as a message typed into its panel
+  while it runs (steering) - so it reacts mid-task without interrupting the current
+  tool call or model call; nothing interrupts a running turn (as today, only the
+  human can cancel).
 - WHEN a message is not a mention, THEN only agents subscribed `all` SHALL be woken
   (`mentions` is the default, `none` silences); an agent SHALL be able to change its
   own subscription (`room_subscribe`), the human too (`/agent subscribe <name> all`).
 - WHEN the human types in the Room compose, THEN the message is posted as the human
-  (`@name` to address, `@all` to wake every agent); `/agent <name> <text>` SHALL
-  instead inject the text as a direct prompt into that agent's session (US3).
-- WHILE an agent is working, THEN Room messages SHALL NOT interrupt its turn; they
-  queue for its next boundary, except `urgent` (human-marked) which interrupts.
+  (`@name` to address, `@all` to wake every agent, no mention = the home agent);
+  `/agent <name> <text>` SHALL inject the text as a direct prompt into that
+  agent's session without posting to the Room (US3).
 - WHEN agents talk to each other without a human in the loop, THEN the Room SHALL
-  apply a **conversation budget**: after 6 consecutive agent-to-agent messages with
-  no human message, further agent posts SHALL require a human reply (`/continue`) -
-  the budget is configurable and visible in the Room compose line.
+  apply a **conversation guard**: after 6 consecutive agent-to-agent messages with
+  no human message **and no activity** (no tool call, no board change in those
+  turns), further agent posts SHALL require a human reply (`/continue`) - purely
+  conversational ping-pong stops, working conversations never do; configurable
+  and visible in the Room compose line.
 - The Room SHALL be persisted under the ggcode home keyed by the host workspace
   (`~/.ggcode/rooms/<workspace-key>/room.jsonl`, the sessions convention) and
   replayed on restart; starting again in the same directory SHALL show the same

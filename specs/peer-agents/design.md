@@ -14,7 +14,11 @@ coordinate a plan, any agent may be assigned by another. What they share is the
 **Board**. Both are keyed by the host workspace and stored under the ggcode
 home (`~/.ggcode/rooms/<workspace-key>/`) - the convention sessions already use
 (`~/.ggcode/sessions` with a `workspace` field) - never inside the repository.
-There is no cap on agents.
+There is no cap on agents. **The Room itself has no intelligence**: it is a log
+plus wake rules; everything that ever runs is an agent's own LLM turn (woken by a
+mention, a bare human message, a board assignment, a cron, or typed into its
+panel). Tools such as `agent_spawn` are called from an agent's turn, never by the
+Room.
 
 ```
 ┌──────────────────────────── one ggcode process ────────────────────────────────┐
@@ -77,8 +81,8 @@ cheap. Teammates and sub-agents stay what they are.
 - **Room view** (landing when more than one agent exists; `Alt+R` from anywhere):
   the stream with `name_role`, time and avatar colour; mentions highlighted;
   join / leave / assignment / declination rows; compose box (human voice, `@name`
-  addresses, `@all` wakes everyone); the **conversation budget** meter in the
-  compose line.
+  addresses, `@all` wakes everyone, no mention = the home agent); the
+  **conversation guard** meter in the compose line.
 - **Agents list** (right sidebar of the Room view): one row per agent - status
   dot and word, current tool, clock **only while working** (#6337), model,
   **workspace path**, unread / approval badge. `Enter` / click opens the agent's
@@ -109,8 +113,8 @@ cheap. Teammates and sub-agents stay what they are.
 |-----------|---------------|
 | `Agent` | one main agent = a runtime built from a **workspace**: `InteractiveRuntimeCore`, provider / model settings, session store, registry, policy snapshot, approval handler, `subagent.Manager`, swarm manager, cwd, role, charter, event ring (last 400 `StreamEvent`s); built through the shared `AgentBuilder` (the path `cmd/ggcode` uses for the home agent) |
 | `Fleet` | owns agents: spawn (human or tool), restore (`agents.json`), close (release claims, reassign tasks), focus callbacks, failure containment (`safego.Recover("peers.agent")`: a panicking agent is `failed`, others continue); **no cap**. Spawn flow: resolve the workspace (explicit or worktree default) → build the runtime → select the session (picker for the human, `session_id` for the tool, default new) → register, announce in the Room |
-| `Room` | append-only log (`room.jsonl`) + in-memory index; `Post(from, text, mentions, kind)`; membership; per-agent `last_read`; wake evaluation on every post; conversation budget (`agents.talkBudget`, 6) |
-| `Wake` | per agent: idle and (mentioned or subscribed `all`) → one turn carrying the unread Room slice (and pending board items); working → queued for the next boundary; `urgent` interrupts; batched like the leader-inbox wake |
+| `Room` | append-only log (`room.jsonl`) + in-memory index; `Post(from, text, mentions, kind)`; membership; per-agent `last_read`; wake evaluation on every post; conversation guard (`agents.talkGuard`, 6) |
+| `Wake` | per agent: idle and addressed (mentioned, or the home agent for a bare human message) → one turn carrying the unread Room slice (and pending board items); working → **inserted into the next LLM round** through the same steering queue a message typed into its panel uses; never interrupts; batched like the leader-inbox wake |
 | `Board` | plans and tasks, file-backed (`.ggcode/board/plan-<id>.json`, CAS on `rev`), state machine below, dependencies, reassign-on-leave |
 | `Claims` | `.ggcode/claims.json` (CAS, TTL) - only for agents that share a directory |
 | `FleetView` | read model for every client: roster (status, inflight head, model, workspace, unread), Room tail, board summary, budget, approval queue length |
@@ -149,7 +153,7 @@ model.
 
 | Tool | Input | Behaviour |
 |------|-------|-----------|
-| `room_say` | `text`, `mentions[]` | posts as the agent; mentioned agents are woken; refuses when the conversation budget is exhausted (`budget: human input needed`) |
+| `room_say` | `text`, `mentions[]` | posts as the agent; mentioned agents are woken; refuses only when the conversation guard tripped (`guard: human input needed`) |
 | `room_history` | `since` (cursor) | the Room slice the agent has not read, mentions flagged |
 | `room_subscribe` | `mentions\|all\|none` | changes the agent's own wake rule |
 | `peer_ask` | `agent`, `question`, `timeout` (default 120 s, max 600 s) | posts the question as a mention and waits for that agent's reply (`in_reply_to`); late reply = Room item at the next boundary; ack-only refused; 6 / min / agent |
@@ -163,18 +167,26 @@ model.
 | `task_done` / `task_update` | `task`, `summary`, `pr?` / `progress`, `note` | `delivered` with summary / progress note on the Board |
 | `claim_files` / `release_files` / `file_claims` | `paths[]`, `ttl` | shared-directory agents only; edit tools warn (never block) on a foreign live claim |
 
-### 3.5 Wake rules and the conversation budget
+### 3.5 Wake rules and the conversation guard
 
-- A post is evaluated against every other agent: mentioned → wake; else `all`
-  subscribers → wake; else nothing (they read it via `room_history` at their next
-  turn or in their digest).
-- A wake carries the unread slice since the agent's `last_read` (mentions first),
-  capped at 40 messages / 8 KB; the agent's reply is a normal turn.
-- **Budget**: the Room counts consecutive agent posts without a human post; at
-  `agents.talkBudget` (6) further `room_say` calls return `budget exhausted` and the
-  Room shows `human input needed - /continue`; the human's post or `/continue`
-  resets it.
-- Working agents are never interrupted except by `urgent`.
+- Who is addressed: a mention → that agent; `@all` → everyone; a human message
+  with no mention → the **home agent** (the human is talking to the agent the
+  process was started with, in front of the others) - so the Room is alive as soon
+  as the human says anything, with the same behaviour as today's chat when only the
+  home agent exists. Agents subscribed `all` additionally read every message at
+  their next wake.
+- Idle agent → one turn carrying the unread slice since its `last_read` (mentions
+  first), capped at 40 messages / 8 KB; the reply is a normal turn.
+- Working agent → the message is **inserted into its next LLM round** through the
+  runtime's steering queue, exactly like a message typed into its panel while it
+  runs: the current tool / model call finishes, the next round sees the message.
+  Nothing interrupts a running turn (only the human can cancel, as today).
+- **Conversation guard** (cost guard against agent-to-agent ping-pong): the Room
+  counts consecutive agent posts without a human post; when that streak reaches
+  `agents.talkGuard` (6) **and those turns contained no activity** (no tool call,
+  no board change), further `room_say` calls return `guard: human input needed`
+  and the compose line says so; the human's post or `/continue` resets it. Working
+  conversations never trip it.
 
 ### 3.6 Board state machine
 
@@ -228,8 +240,8 @@ approve / reject, assign).
 | workspace missing at restore / spawn | agent `unavailable` with the path; spawn fails before any runtime exists |
 | worktree creation fails (default workspace) | spawn fails with the worktree path in the message |
 | `agent_close` on a working non-spawned agent | asks in the Room, returns `pending`; `force` cancels its run |
-| budget exhausted | `room_say` refuses; Room shows `human input needed`; human post / `/continue` resets |
-| wake during a turn | queued; delivered at the next boundary as one digest (never two wakes for one agent) |
+| conversation guard tripped | `room_say` refuses; compose line shows `human input needed`; human post / `/continue` resets |
+| message for a working agent | inserted into its next LLM round via the steering queue (one digest, never two inserts for one agent); no interrupt |
 | approval storm | one dialog mounted (fleet `approvalMu`), queue in the status bar, `⚠` on the agent row, agent `busy` meanwhile |
 | board CAS conflict | re-read + one retry, then `conflict` with both revisions |
 | agent closed with work in flight | claims released, tasks `unassigned` with `reassigned_from`, its sub-agents cancelled, its swarm teams persist (#5856) unless `force` |
