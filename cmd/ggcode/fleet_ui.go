@@ -17,9 +17,11 @@ import (
 	"github.com/topcheer/ggcode/internal/debug"
 	"github.com/topcheer/ggcode/internal/peers"
 	"github.com/topcheer/ggcode/internal/provider"
+	"github.com/topcheer/ggcode/internal/safego"
 	"github.com/topcheer/ggcode/internal/session"
 	toolpkg "github.com/topcheer/ggcode/internal/tool"
 	"github.com/topcheer/ggcode/internal/tui2"
+	"github.com/topcheer/ggcode/internal/tunnel"
 )
 
 // homeAgentName is the roster name of the agent the process was started with.
@@ -65,6 +67,23 @@ func startFleet(sh *tui2.Shell, ag *agent.Agent, cfg *config.Config, store sessi
 	host.ui = ui
 	host.homeShell = func() *tui2.Shell { return sh }
 	fleet.Notice = func(text string) { ui.notice(text) }
+	// Client events (#11): one fleet sink feeds every client of the process -
+	// the hosted WebUI (frames to each browser, (re)connect replay after a
+	// cursor, room_post / fleet_focus actions) and the mobile share (the
+	// tunnel frames the subagent_* events travel through). Installed before
+	// the first Add / Restore: newFleetUI set OnChange just above and the
+	// sink chains it, so the chain is never written while a change runs.
+	if deps.webuiSrv != nil {
+		deps.webuiSrv.SetFleetSource(fleet)
+	}
+	fleet.SetEventSink(func(ev peers.FleetEvent) {
+		if deps.webuiSrv != nil {
+			deps.webuiSrv.EmitFleetEvent(ev)
+		}
+		if deps.shareBroker != nil {
+			pushFleetTunnelEvent(deps.shareBroker(), ev)
+		}
+	})
 	host.registerPeersTools = func(reg *toolpkg.Registry, f *peers.Fleet, agentName string) error {
 		return registerPeersToolsFor(reg, f, agentName, store)
 	}
@@ -85,22 +104,40 @@ func startFleet(sh *tui2.Shell, ag *agent.Agent, cfg *config.Config, store sessi
 		}
 	}
 	// Wakes are mirrored into the agent's ring so the agents list and
-	// peer_context show them.
+	// peer_context show them (and the clients, as an agent_text item).
 	fleet.OnWake = func(a *peers.Agent, text string) {
-		if a.Ring != nil {
-			a.Ring.Add(provider.StreamEvent{Type: provider.StreamEventText, Text: "[wake] " + text})
-		}
+		fleet.RecordStream(a.Name, provider.StreamEvent{Type: provider.StreamEventText, Text: "[wake] " + text})
 	}
 
 	// The roster restore builds full runtimes (seconds each): off the UI
 	// thread, the shells mount through app.Post.
-	go func() {
+	safego.Go("fleet.restore", func() {
 		if err := fleet.Restore(); err != nil {
 			debug.Log("peers", "roster restore: %v", err)
 		}
 		ui.refreshAsync()
-	}()
+	})
 	return fleet, nil
+}
+
+// pushFleetTunnelEvent mirrors one fleet event to the mobile share: the
+// broker of the active share (nil without one - every hook is a no-op, like
+// the subagent mirror), the event kind as the gateway type, the agent as the
+// stream id ("room" / "board" / "focus" for the fleet-wide kinds).
+func pushFleetTunnelEvent(broker *tunnel.Broker, ev peers.FleetEvent) {
+	if broker == nil || ev.Data == nil {
+		return
+	}
+	stream := ev.Agent
+	switch ev.Kind {
+	case peers.EventRoomPost:
+		stream = "room"
+	case peers.EventBoardUpdate:
+		stream = "board"
+	case peers.EventFleetFocus:
+		stream = "focus"
+	}
+	broker.PushFleetEvent(ev.Kind, stream, ev.Data)
 }
 
 func newFleetUI(app *opentui.App, fleet *peers.Fleet, host *peerHost, cfg *config.Config) *fleetUI {
@@ -171,6 +208,7 @@ func (ui *fleetUI) panel(name string) (*tui2.Shell, *core.Node, bool) {
 func (ui *fleetUI) ShowRoom() {
 	ui.screens.Show(ui.roomFrame)
 	ui.room.Focus()
+	ui.setFocus("")
 	ui.refresh()
 }
 
@@ -190,7 +228,16 @@ func (ui *fleetUI) ShowAgent(name string) {
 	sh.ResumeApprovals()
 	ui.fleet.Room().MarkRead(name)
 	ui.fleet.SetUnread(name, 0)
+	ui.setFocus(name)
 	ui.refresh()
+}
+
+// setFocus tells the fleet (and through it the clients) which agent the human
+// looks at now; the panel-less Room is "".
+func (ui *fleetUI) setFocus(name string) {
+	if err := ui.fleet.SetFocus(name); err != nil {
+		debug.Log("peers", "focus %q: %v", name, err)
+	}
 }
 
 func (ui *fleetUI) toggle() {
@@ -372,7 +419,7 @@ func (ui *fleetUI) pickSessionThenSpawn(spec peers.AgentSpec) {
 	} else if resolved, err := resolveSpawnWorkspace(ui.fleet.HostWorkspace(), ws); err == nil {
 		ws = resolved
 	}
-	go func() {
+	safego.Go("fleet.spawnPicker", func() {
 		var sessions []tui2.SessionSummary
 		if ui.host.store != nil {
 			sessions = loadSessionSummaries(ui.host.store, ws, "", "")
@@ -391,13 +438,13 @@ func (ui *fleetUI) pickSessionThenSpawn(spec peers.AgentSpec) {
 					ui.launchSpawn(spec)
 				}})
 		})
-	}()
+	})
 }
 
 // launchSpawn builds the agent in the background and announces it.
 func (ui *fleetUI) launchSpawn(spec peers.AgentSpec) {
 	ui.notice(fmt.Sprintf("正在创建 %s …", spec.Name))
-	go func() {
+	safego.Go("fleet.spawn", func() {
 		a, err := ui.fleet.SpawnBuilt(spec, spec.Model)
 		ui.app.Post(func() {
 			if err != nil {
@@ -406,7 +453,7 @@ func (ui *fleetUI) launchSpawn(spec peers.AgentSpec) {
 			}
 			ui.afterSpawn(a)
 		})
-	}()
+	})
 }
 
 // splitArgs splits a command line into tokens, honouring double quotes.

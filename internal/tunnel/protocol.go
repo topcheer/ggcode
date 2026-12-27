@@ -1,8 +1,11 @@
 package tunnel
 
-import "strings"
+import (
+	"encoding/json"
+	"strings"
 
-import "encoding/json"
+	"github.com/topcheer/ggcode/internal/peers"
+)
 
 type GatewayMessage struct {
 	SessionID      string          `json:"session_id,omitempty"`
@@ -41,17 +44,27 @@ const (
 	EventSubagentToolCall      = "subagent_tool_call"
 	EventSubagentToolResult    = "subagent_tool_result"
 	EventSubagentComplete      = "subagent_complete"
-	EventResumeMiss            = "resume_miss"
-	EventSnapshotReset         = "snapshot_reset"
-	EventReplayDone            = "replay_done"
-	EventLanguageChange        = "language_change"
-	EventError                 = "error"
-	EventPing                  = "ping"
-	EventDisconnected          = "disconnected"
-	EventServerOffline         = "server_offline"
-	EventSharingStopped        = "sharing_stopped"
-	EventRelayAck              = "relay_ack"
-	EventServerAck             = "server_ack"
+	// Fleet / Room client events (peer-agents #11). The payload structs are the
+	// producers' (peers.RoomPostData ...): peers cannot import this package
+	// (tunnel -> tool -> peers), so the wire names live there and are aliased
+	// below next to their constants, like the Subagent*Data shapes.
+	EventRoomPost       = peers.EventRoomPost
+	EventAgentSpawn     = peers.EventAgentSpawn
+	EventAgentStatus    = peers.EventAgentStatus
+	EventAgentText      = peers.EventAgentText
+	EventBoardUpdate    = peers.EventBoardUpdate
+	EventFleetFocus     = peers.EventFleetFocus
+	EventReplayMiss     = "resume_miss"
+	EventSnapshotReset  = "snapshot_reset"
+	EventReplayDone     = "replay_done"
+	EventLanguageChange = "language_change"
+	EventError          = "error"
+	EventPing           = "ping"
+	EventDisconnected   = "disconnected"
+	EventServerOffline  = "server_offline"
+	EventSharingStopped = "sharing_stopped"
+	EventRelayAck       = "relay_ack"
+	EventServerAck      = "server_ack"
 
 	EventFileOffer = "file_offer"
 	EventFileChunk = "file_chunk"
@@ -76,6 +89,14 @@ const (
 	CmdAskUserResponse  = "ask_user_response"
 	CmdPong             = "pong"
 	CmdLanguageChange   = "language_change"
+	// Fleet actions (client -> host, peer-agents #11): post to the Room as the
+	// human, and tell the host which agent the client looks at. Both address
+	// an agent through the `agent` field (room_post optionally: the post is
+	// then an @mention of that agent); an unknown agent is answered with an
+	// error frame. Dispatched by the WebUI socket; the mobile share mirrors the
+	// events only.
+	CmdRoomPost   = peers.EventRoomPost
+	CmdFleetFocus = peers.EventFleetFocus
 )
 
 const (
@@ -330,6 +351,52 @@ type SubagentCompleteData struct {
 	Name    string `json:"name"`
 	Summary string `json:"summary"`
 	Success bool   `json:"success"`
+}
+
+// Fleet event payloads (peer-agents #11). Type aliases of the producers'
+// structs in internal/peers, so the broker marshals exactly what the Fleet
+// emitted and a client decodes with these names. A fleet event travels as
+// GatewayMessage{Type: EventRoomPost..., StreamID: the agent ("room" for a
+// Room message, "board" for the digest), Data: the payload}; the WebUI
+// websocket flattens the same payload into its frame next to type / agent /
+// cursor / at.
+type (
+	RoomPostData    = peers.RoomPostData
+	AgentSpawnData  = peers.AgentSpawnData
+	AgentStatusData = peers.AgentStatusData
+	AgentTextData   = peers.AgentTextData
+	BoardUpdateData = peers.BoardUpdateData
+	BoardPlanDigest = peers.BoardPlanDigest
+	FleetFocusData  = peers.FleetFocusData
+)
+
+// RoomPostActionData is the room_post action of a client: Text is posted to
+// the Room as the human; Agent, when given, must be in the roster and the
+// text is delivered as an @mention of it.
+type RoomPostActionData struct {
+	Text  string `json:"text"`
+	Agent string `json:"agent,omitempty"`
+}
+
+// FleetFocusActionData is the fleet_focus action of a client: the agent the
+// client looks at ("" or "room" = the Room view). An unknown agent is an
+// error.
+type FleetFocusActionData struct {
+	Agent string `json:"agent"`
+}
+
+// PushFleetEvent publishes one fleet event to the share's clients the way
+// the subagent_* events travel: a recorded gateway message with an event id
+// (so a reconnecting client's last_event_id replay carries it), the agent as
+// the stream id. It lives in this file rather than next to PushSubagent*
+// because broker.go is outside the file list of #11; move it there with the
+// next broker change.
+func (b *Broker) PushFleetEvent(kind, stream string, data interface{}) {
+	if stream == "" {
+		stream = "room"
+	}
+	b.waitProjectionSync()
+	b.enqueueWithStream(kind, stream, data)
 }
 
 type RTCOfferData struct {

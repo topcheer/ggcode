@@ -151,6 +151,12 @@ func (s *Server) handleChatWS(w http.ResponseWriter, r *http.Request) {
 	// 队列事件 sink 注册:断开时注销(快照在 send 定义后推送)
 	unregisterQueue := s.registerQueueSink(out)
 	defer unregisterQueue()
+	// #11: fleet frames ride on this socket - live events through the
+	// connection's sink (registered before the replay so nothing is missed
+	// in between; the client dedupes by cursor), the (re)connect replay after
+	// the client's cursor below. No fleet source: a no-op, as before.
+	unregisterFleet := s.registerFleetSink(out)
+	defer unregisterFleet()
 
 	// 所有出站发送都经 out:send 非阻塞满则丢;sendTerminal/队列事件等待缓冲区。
 	// 发布方(InteractionHub 回调、队列事件 goroutine)在断开后仍可能在途,
@@ -165,6 +171,15 @@ func (s *Server) handleChatWS(w http.ResponseWriter, r *http.Request) {
 	// 实时事件仍走下面的订阅路径,行为不变。
 	for _, frame := range s.connectAgentSnapshotFrames() {
 		send(frame)
+	}
+	// #11: the fleet replay after the client's last cursor (`cursor` query
+	// parameter). A page can be hundreds of frames, far beyond the write
+	// buffer, so each one waits for space instead of being dropped.
+	for _, frame := range s.connectFleetFrames(r.URL.Query().Get("cursor")) {
+		if !out.sendWait(frame, 5*time.Second) {
+			debug.Log("webui", "ws write channel unavailable (closed or full for 5s), fleet replay cut short")
+			break
+		}
 	}
 	sendTerminal := func(msg map[string]interface{}) {
 		if msg["type"] == "done" && deltaDrops > 0 {
@@ -236,6 +251,12 @@ func (s *Server) handleChatWS(w http.ResponseWriter, r *http.Request) {
 			} else {
 				send(map[string]interface{}{"type": "error", "error": fmt.Sprintf("no pending interaction %q (already resolved or unknown)", resp.ID)})
 			}
+			continue
+		}
+
+		// Fleet actions (room_post / fleet_focus) address an agent of the
+		// roster and are answered here; anything else is a user message.
+		if s.handleFleetAction(msgBytes, send) {
 			continue
 		}
 

@@ -101,6 +101,14 @@ func waitRoomText(t *testing.T, fleet *peers.Fleet, want string) {
 	t.Fatalf("no Room message contains %q", want)
 }
 
+// simTextOn reads the simulation screen on the UI thread: the renderer
+// draws from the app loop, so GetContents from the test goroutine races.
+func simTextOn(app *opentui.App, sim tcell.SimulationScreen) string {
+	done := make(chan string, 1)
+	app.Post(func() { done <- simText(sim) })
+	return <-done
+}
+
 func simText(sim tcell.SimulationScreen) string {
 	sim.Show()
 	cells, w, h := sim.GetContents()
@@ -129,7 +137,7 @@ func waitScreen(t *testing.T, app *opentui.App, sim tcell.SimulationScreen, want
 	for time.Now().Before(deadline) {
 		app.Post(func() { app.RequestRender() })
 		time.Sleep(20 * time.Millisecond)
-		last = simText(sim)
+		last = simTextOn(app, sim)
 		if strings.Contains(last, want) {
 			return last
 		}
@@ -168,7 +176,7 @@ func TestFleetUILandingRoomAndPanels(t *testing.T) {
 	waitScreen(t, app, sim, "AI CODING CLI TOOL")
 
 	// One agent: no Room landing, no back button.
-	if strings.Contains(simText(sim), "← Room") {
+	if strings.Contains(simTextOn(app, sim), "← Room") {
 		t.Fatal("a single agent must not show the back button")
 	}
 
@@ -245,7 +253,7 @@ func TestFleetUILandingRoomAndPanels(t *testing.T) {
 	if hostClosed != 1 {
 		t.Fatalf("room host runner closed = %d, want 1", hostClosed)
 	}
-	if strings.Contains(simText(sim), "← Room") {
+	if strings.Contains(simTextOn(app, sim), "← Room") {
 		t.Fatal("with one agent the back button must disappear")
 	}
 }

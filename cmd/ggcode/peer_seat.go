@@ -408,9 +408,9 @@ func (h *peerHost) buildPeerSeat(spec peers.AgentSpec) (*peerSeat, error) {
 		OnModelSwitch: s.applyModelSwitch,
 		OnStreamEvent: func(ev provider.StreamEvent) {
 			if h.fleet != nil {
-				if a, ok := h.fleet.Agent(name); ok && a.Ring != nil {
-					a.Ring.Add(ev)
-				}
+				// The ring is the agent's transcript memory; the same call
+				// announces the transcript item to the fleet's clients (#11).
+				h.fleet.RecordStream(name, ev)
 				if ev.Type == provider.StreamEventToolCallDone || ev.Type == provider.StreamEventToolResult {
 					h.fleet.NoteActivity()
 				}

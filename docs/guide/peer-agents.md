@@ -87,6 +87,48 @@ Main agents (and the Room host) can use:
 The Room host only has these and the planning tools - it cannot edit files or
 run commands. Sub-agents and teammates never get these tools.
 
+## Client events
+
+The Room and the fleet are mirrored to clients - the WebUI browser (on its
+chat socket, `/api/chat/ws`) and a mobile share (through the tunnel broker,
+where the frames travel like the `subagent_*` events). Every event names the
+agent it is about in an `agent` field; payload fields are snake_case.
+
+| Event | Fields | When |
+| --- | --- | --- |
+| `room_post` | `agent` (speaker), `cursor` (message id), `at`, `from`, `kind` (`post`, `assignment`, `declination`, `join`, `leave`, `notice`), `text`, `mentions`, `in_reply_to`, `task`, `urgent` | every message appended to the Room log |
+| `agent_spawn` | `agent`, `at`, `name`, `role`, `model`, `workspace`, `session_id`, `charter`, `spawned_by`, `home`, `status` | an agent joins the roster (spawn or restore) |
+| `agent_status` | `agent`, `status` (or `closed` when the agent left), `reason`, `inflight` (the agent's current tool: the latest open tool call of its ring), `unread`, `approvals`, `model`, `workspace`, `role` | status, unread, approval or model changes; an agent leaving |
+| `agent_text` | `agent`, `cursor` (ring sequence), `at`, `kind` (`text`, `reasoning`, `tool_call`, `tool_result`), `text`, `tool`, `tool_id`, `is_error` | one transcript item of an agent (tool results are cut at 2000 runes, call arguments at 500) |
+| `board_update` | `reason` (`leave`, `change`, `replay`), `plans[]` (`id`, `subject`, `state`, `rev`, `coordinator`, `acceptance`, `tasks` counts by state) | an agent leaves (its tasks go back to unassigned), the board tools call `Fleet.BoardChanged()`, the (re)connect replay |
+| `fleet_focus` | `agent` (`""` = the Room view) | the human switches the panel they look at |
+
+**Replay by cursor.** Every `room_post` carries the Room message id and every
+`agent_text` the ring sequence as its `cursor`. A (re)connecting browser passes
+what it saw last as the `cursor` query parameter
+(`/api/chat/ws?cursor=room=12;alice=40`) - the newest Room message id and, per
+agent, the newest ring sequence - and receives only what follows: the roster
+(`agent_spawn` + `agent_status` for every agent, so the client replaces its
+roster), the Room messages after the cursor, each agent's ring items after its
+cursor, a `board_update` (`reason: replay`), the current `fleet_focus`, and
+finally `fleet_replay_done` with the cursor to resume from next time. Pages are
+the newest 200 messages and 100 ring items per agent. A cursor of `0` for an
+agent means "nothing seen". Delivery is at-least-once: dedupe by
+(`type`, `agent`, `cursor`). On the mobile share the same frames are recorded
+with event ids, so the tunnel's own `last_event_id` replay carries them.
+
+**Actions.** A browser addresses the Room through the same socket; an action
+that names an agent must carry it in `agent`, and an unknown agent is answered
+with `{"type":"error","error":"unknown agent \"x\"","agent":"x"}`:
+
+- `{"type":"room_post","text":"..."}` posts to the Room as the human. With
+  `"agent":"name"` (must be in the roster) the text becomes an `@name` mention,
+  so the Room's own routing wakes that agent and the post stays in the log.
+  Answered with `{"type":"fleet_ack","action":"room_post","cursor":<id>}`; the
+  `room_post` event itself reaches the sender like every other subscriber.
+- `{"type":"fleet_focus","agent":"name"}` (or `"room"`) records which agent the
+  client looks at; every subscriber receives the `fleet_focus` event.
+
 ## Notes
 
 - A spawned agent inherits the process permission mode.

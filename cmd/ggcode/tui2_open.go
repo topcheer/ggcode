@@ -171,6 +171,9 @@ type tui2RuntimeDeps struct {
 	// exists); fleetUI is its TUI side.
 	fleet   *peers.Fleet
 	fleetUI *fleetUI
+	// webuiSrv is the hosted WebUI server (nil without a config); the fleet
+	// is injected into it as a client-events source when it starts (#11).
+	webuiSrv *webui.Server
 	// bypass is the process permission mode (spawned agents inherit it).
 	bypass bool
 }
@@ -547,6 +550,7 @@ func runOpenTUI(
 		webuiSrv = webui.NewServer(cfg)
 		webuiSrv.SetSessionStore(store, workingDir)
 	}
+	deps.webuiSrv = webuiSrv
 	etCtl := &webui.TunnelCtl{}
 	defer etCtl.StopTunnel()
 	// The `runtime` tool answers from live values under tui2 (S6#64): the
@@ -1425,9 +1429,9 @@ Heuristically detected hints (VERIFY each against the repository; discard anythi
 		},
 		OnStreamEvent: func(ev provider.StreamEvent) {
 			if deps.fleet != nil {
-				if a, ok := deps.fleet.Agent(homeAgentName); ok && a.Ring != nil {
-					a.Ring.Add(ev)
-				}
+				// The ring is the agent's transcript memory; the same call
+				// announces the transcript item to the fleet's clients (#11).
+				deps.fleet.RecordStream(homeAgentName, ev)
 				if ev.Type == provider.StreamEventToolCallDone || ev.Type == provider.StreamEventToolResult {
 					deps.fleet.NoteActivity()
 				}
