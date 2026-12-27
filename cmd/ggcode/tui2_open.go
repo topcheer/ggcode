@@ -171,6 +171,9 @@ type tui2RuntimeDeps struct {
 	// exists); fleetUI is its TUI side.
 	fleet   *peers.Fleet
 	fleetUI *fleetUI
+	// fleetLAN relays the Room to LAN chat when the fleet has a Room host
+	// (fleet_lan.go); nil keeps the legacy LAN chat path.
+	fleetLAN *fleetLAN
 	// webuiSrv is the hosted WebUI server (nil without a config); the fleet
 	// is injected into it as a client-events source when it starts (#11).
 	webuiSrv *webui.Server
@@ -2039,10 +2042,12 @@ Heuristically detected hints (VERIFY each against the repository; discard anythi
 	}
 	sh.OpenInitPrompt(initPromptTarget)
 	if deps.lanchat != nil {
-		wireOpenTUILanChatTracked(deps.lanchat, sh.SubmitExternal, lanSink.noteApproved)
-		wireOpenTUILanChatInbox(deps.lanchat, sh)
+		room := deps.fleetLAN.remoteHook()
+		wireOpenTUILanChatTracked(deps.lanchat, sh.SubmitExternal, lanSink.noteApproved, room)
+		wireOpenTUILanChatInbox(deps.lanchat, sh, room)
 		if lanSink != nil {
 			lanSink.submit = sh.SubmitExternal
+			lanSink.room = room
 		}
 	}
 	if deps.imMgr != nil {
@@ -4374,13 +4379,24 @@ func wireOpenTUILanChat(hub *lanchat.Hub, submit func(string)) {
 // wireOpenTUILanChatTracked is wireOpenTUILanChat with a hook for the message
 // that started the turn, so the host can send the completion receipt when
 // the run ends (legacy update_done.go did the same for both approval paths).
-func wireOpenTUILanChatTracked(hub *lanchat.Hub, submit func(string), approved func(lanchat.Message)) {
+//
+// room (optional) is the fleet's LAN relay: a message it takes enters the
+// Room (routed to the Room agent or the mentioned agent) instead of starting
+// a home-agent turn.
+func wireOpenTUILanChatTracked(hub *lanchat.Hub, submit func(string), approved func(lanchat.Message), room ...func(lanchat.Message) bool) {
 	if hub == nil || submit == nil {
 		return
+	}
+	var toRoom func(lanchat.Message) bool
+	if len(room) > 0 {
+		toRoom = room[0]
 	}
 	hub.SetOnAutoApprove(func(msg lanchat.Message) {
 		if approved != nil {
 			approved(msg)
+		}
+		if toRoom != nil && toRoom(msg) {
+			return
 		}
 		submit(fmt.Sprintf("[LAN Chat from %s]: %s", msg.FromNick, msg.Content))
 	})
@@ -4390,13 +4406,20 @@ func wireOpenTUILanChatTracked(hub *lanchat.Hub, submit func(string), approved f
 // inbound human messages reach the transcript with the unread counter, and a
 // peer agent's approval request opens the approval dialog instead of expiring
 // unseen (tui2-retirement audit S4#33, S4#35, F7).
-func wireOpenTUILanChatInbox(hub *lanchat.Hub, sh *tui2.Shell) {
+//
+// room (optional) is the fleet's LAN relay: a human message it takes enters
+// the Room as the remote human's post instead of the shell's LAN inbox.
+func wireOpenTUILanChatInbox(hub *lanchat.Hub, sh *tui2.Shell, room ...func(lanchat.Message) bool) {
 	if hub == nil || sh == nil {
 		return
 	}
 	// SetCallbacks replaces all six slots, so the receipt/presence wiring
 	// registers the message and approval callbacks too.
-	wireOpenTUILanChatEvents(hub, sh)
+	var toRoom func(lanchat.Message) bool
+	if len(room) > 0 {
+		toRoom = room[0]
+	}
+	wireOpenTUILanChatEvents(hub, sh, toRoom)
 }
 
 // lanChatDisplay strips control runes from network-supplied display fields
@@ -4423,9 +4446,12 @@ func lanChatDisplay(s string) string {
 // roster and the status bar's peer count; the hub still tracks joins and
 // leaves (its notifiedJoin / notifiedLeave flags), only the three callback
 // slots are no-ops.
-func wireOpenTUILanChatEvents(hub *lanchat.Hub, sh *tui2.Shell) {
+func wireOpenTUILanChatEvents(hub *lanchat.Hub, sh *tui2.Shell, room func(lanchat.Message) bool) {
 	hub.SetCallbacks(
 		func(msg lanchat.Message) {
+			if room != nil && room(msg) {
+				return
+			}
 			sh.InboundLANChat(tui2.LANChatInboundMessage{
 				FromNick: msg.FromNick, FromNodeID: msg.FromNodeID, FromRole: msg.FromRole, Content: msg.Content,
 				ToAgent: msg.IsDirectToAgent() && msg.ToNodeID == hub.NodeID(),
@@ -4455,6 +4481,9 @@ type tui2LanChatSink struct {
 	// submit runs an approved peer message as a local turn (set once the
 	// shell exists; the legacy TUI did the same after ApproveMessage).
 	submit func(string)
+	// room, when set, is the fleet's LAN relay: an approved message enters
+	// the Room instead of starting a home-agent turn.
+	room func(lanchat.Message) bool
 	// receiptMu guards pendingReceipt: the approved peer message whose turn
 	// is running; it gets a Completed/NotCompleted receipt when the run ends.
 	receiptMu      sync.Mutex
@@ -4561,9 +4590,13 @@ func (s *tui2LanChatSink) ApproveAgentMessage(id string) error {
 		return err
 	}
 	// The hub only dequeues on approval; the approved message still has to
-	// start the local turn, as the legacy TUI did after its popup.
+	// reach the agent - the Room when the fleet relays LAN chat, otherwise a
+	// local turn, as the legacy TUI did after its popup.
 	if msg != nil {
 		s.noteApproved(*msg)
+		if s.room != nil && s.room(*msg) {
+			return nil
+		}
 		if s.submit != nil {
 			s.submit(fmt.Sprintf("[LAN Chat from %s]: %s", msg.FromNick, msg.Content))
 		}

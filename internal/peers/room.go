@@ -118,6 +118,9 @@ type Room struct {
 	// question nobody waits for any more (see Ask): the Fleet posts a notice
 	// to the asker. Optional; install it with SetOnLateReply.
 	OnLateReply func(asker string, reply Message)
+	// lanChained marks that the LAN relay hooked OnPost (lan.go); written
+	// under r.mu.
+	lanChained bool
 }
 
 // OpenRoom opens the Room of a host workspace (creating the log if needed)

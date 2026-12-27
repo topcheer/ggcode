@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -122,7 +123,11 @@ type Fleet struct {
 	roomDir   string
 	claims    *Claims
 	claimsErr error
-	Build     Builder
+	// lan is the Room's LAN relay (design §3.7), created by LAN() under
+	// f.mu; read without the lock from the routing path (humanLike runs
+	// under f.mu through plainForLocked / recipientsLocked).
+	lan   atomic.Pointer[LANRelay]
+	Build Builder
 	// ResolveSpec settles a spawn request before anything is built: the
 	// default workspace (a fresh worktree), a session id that decides the
 	// workspace. Optional.
@@ -634,7 +639,7 @@ func (f *Fleet) onPost(msg Message) {
 	if IsSystem(msg) {
 		return
 	}
-	if msg.From != Human {
+	if !f.humanLike(msg.From) {
 		if f.guard.Tripped() {
 			return // a post that slipped past the guard must not wake anyone
 		}
@@ -660,7 +665,17 @@ func (f *Fleet) onPost(msg Message) {
 // agent" (no mentions, single agent): it is delivered verbatim, exactly like
 // today's chat.
 func (f *Fleet) plainForLocked(msg Message) bool {
-	return msg.From == Human && len(f.agents) == 1 && len(ParseMentions(msg.Text)) == 0
+	return f.humanLike(msg.From) && len(f.agents) == 1 && len(ParseMentions(msg.Text)) == 0
+}
+
+// humanLike reports whether from's posts route like the human's: the human,
+// or a remote human the LAN relay registered (design §3.7).
+func (f *Fleet) humanLike(from string) bool {
+	if from == Human {
+		return true
+	}
+	r := f.lan.Load()
+	return r != nil && r.humanLike(from)
 }
 
 // recipientsLocked decides who a message addresses.
@@ -669,7 +684,7 @@ func (f *Fleet) recipientsLocked(msg Message) []*Agent {
 	if f.plainForLocked(msg) {
 		return []*Agent{f.agents[0]}
 	}
-	if msg.From == Human && len(ParseMentions(msg.Text)) == 0 {
+	if f.humanLike(msg.From) && len(ParseMentions(msg.Text)) == 0 {
 		// A bare human message: the Room agent routes it (or the first agent
 		// when there is no host yet).
 		if host, ok := f.byName[NameRoom]; ok {
@@ -681,7 +696,7 @@ func (f *Fleet) recipientsLocked(msg Message) []*Agent {
 		if a.Name == msg.From {
 			continue
 		}
-		if Addressed(msg, a.Name) || (f.room.Subscription(a.Name) == SubAll && msg.From == Human) {
+		if Addressed(msg, a.Name) || (f.room.Subscription(a.Name) == SubAll && f.humanLike(msg.From)) {
 			out = append(out, a)
 		}
 	}

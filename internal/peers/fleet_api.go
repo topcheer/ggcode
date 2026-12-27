@@ -200,6 +200,10 @@ func (f *Fleet) Summary(forAgent string) string {
 		}
 	}
 
+	if remote := f.RemoteMembers(); len(remote) > 0 {
+		fmt.Fprintf(&b, "Remote members (LAN): %s\n", strings.Join(remote, ", "))
+	}
+
 	switch limit := f.guard.Limit(); {
 	case limit <= 0:
 		b.WriteString("Guard: off\n")

@@ -43,9 +43,12 @@ type fleetUI struct {
 	roomFrame  *core.Node
 	board      *tui2.BoardView
 	boardFrame *core.Node
-	fleet      *peers.Fleet
-	host       *peerHost
-	theme      tui2.Theme
+	// fleetLAN lists the remote members (LAN) after the local roster; nil
+	// without LAN chat.
+	fleetLAN *fleetLAN
+	fleet    *peers.Fleet
+	host     *peerHost
+	theme    tui2.Theme
 
 	mu      sync.Mutex
 	panels  map[string]*tui2.Shell
@@ -85,6 +88,11 @@ func startFleet(sh *tui2.Shell, ag *agent.Agent, cfg *config.Config, store sessi
 		if deps.shareBroker != nil {
 			pushFleetTunnelEvent(deps.shareBroker(), ev)
 		}
+	// LAN relay of the Room (design §3.7): with a Room host, LAN chat talks
+	// to the Room - inbound messages enter it, local posts go out under the
+	// process identity. nil without LAN chat: the legacy path stays.
+	deps.fleetLAN = newFleetLAN(deps.lanchat, fleet)
+	ui.fleetLAN = deps.fleetLAN
 	})
 	host.registerPeersTools = func(reg *toolpkg.Registry, f *peers.Fleet, agentName string) error {
 		return registerPeersToolsFor(reg, f, agentName, store)
@@ -805,6 +813,13 @@ func (ui *fleetUI) refresh() {
 	for _, a := range agents {
 		if !a.IsRoom() {
 			count++
+	// Remote members (LAN, design §3.7) come after the local roster: a
+	// read-only row - no panel, no unread count.
+	if ui.fleetLAN != nil {
+		for _, name := range ui.fleetLAN.remoteMembers() {
+			agentRows = append(agentRows, tui2.AgentRow{Name: name, Role: "remote", Status: "remote"})
+		}
+	}
 		}
 	}
 	landing := count >= 2

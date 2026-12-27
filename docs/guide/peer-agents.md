@@ -142,6 +142,29 @@ in the Room before editing`). The claims live in `claims.json` of the Room dir
 with a revision, so two agents (also two processes) never overwrite each
 other's claims.
 
+## LAN chat: remote members
+
+With LAN chat on, the Room is what the LAN talks to (once the Room host
+exists; a single-agent process keeps today's LAN chat behaviour):
+
+- An inbound LAN message enters the Room as a post of the remote member -
+  `nick/role` for a human, `nick/agent` for another process's agent (sent as
+  `<agent> text`) - and is routed like any post: a bare human post reaches
+  the Room agent, `@name` wakes that agent. Remote members are listed after
+  the local agents in the Room's agents list and in `fleet_summary`
+  (`Remote members (LAN)`); their rows are read-only (no panel).
+- Local posts go out under the process identity: the human's verbatim, an
+  agent's as `<agent> text`. Posts that came from the LAN are not relayed on
+  (one hop).
+- Another process addresses your agents as `@<nick>-<agent>`; your `@name`
+  mentions of a remote agent use the same alias.
+- `peer_ask` works across machines: the question carries the reply token
+  (`[reply_to=<nick>#N]`), the answer carries it back and reaches the
+  waiting ask.
+- The hub's approval flow is unchanged: a message that needs approval still
+  waits for it; an approved message then enters the Room instead of
+  starting a home-agent turn.
+
 ## Client events
 
 The Room and the fleet are mirrored to clients - the WebUI browser (on its
