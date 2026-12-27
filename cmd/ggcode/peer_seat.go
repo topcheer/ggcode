@@ -246,6 +246,10 @@ func (h *peerHost) buildPeerSeat(spec peers.AgentSpec) (*peerSeat, error) {
 	if err := s.locks.switchTo(ses.ID); err != nil {
 		debug.Log("peers", "agent %s: session lock %s: %v", spec.Name, ses.ID, err)
 	}
+	// The roster records the session the seat actually started with (a fresh
+	// one when no id was given, or the fallback when the id did not load) so
+	// a restart resumes it.
+	s.syncRosterSession(ses.ID)
 
 	backend := tui2.NewAgentBackend(ag, policy)
 	s.backend = backend
@@ -512,6 +516,10 @@ func (s *peerSeat) applyModelSwitch(vendor, endpoint, model string) error {
 }
 
 // syncRosterSession records the agent's current session in the roster.
+// SessionID reports the session the runtime currently runs (the fleet records
+// it in the roster).
+func (s *peerSeat) SessionID() string { return s.ag.SessionID() }
+
 func (s *peerSeat) syncRosterSession(id string) {
 	if s.host.fleet != nil {
 		s.host.fleet.SetAgentSession(s.spec.Name, id)

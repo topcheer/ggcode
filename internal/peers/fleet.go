@@ -36,8 +36,16 @@ type Runner interface {
 	Submit(text string) error
 	Busy() bool
 	Cancel() error
+
 	// Close releases the runtime (session lock, background services).
 	Close() error
+}
+
+// SessionReporter is implemented by runners that own a session: the fleet
+// records the id the runtime actually started with (a fresh session when
+// the spec named none) so a restart resumes it.
+type SessionReporter interface {
+	SessionID() string
 }
 
 // Agent is one main agent of the fleet: a full runtime bound to its own
@@ -116,6 +124,10 @@ type Fleet struct {
 	// OnChange is called (outside the lock) when the roster or a status
 	// changed and the UI should refresh.
 	OnChange func()
+	// OnRetired is called (outside the lock, after the runner is closed) for
+	// every agent that left the roster - closed by anyone, or the Room host
+	// pruned with its last worker - so the host releases its seat and panel.
+	OnRetired func(name string)
 	// OnWake is called (outside the lock) after a wake was submitted, with
 	// the agent and the digest text (for the transcript ring / clients).
 	OnWake func(a *Agent, text string)
@@ -290,6 +302,16 @@ func (f *Fleet) Spawn(spec AgentSpec, runner Runner, model string) (*Agent, erro
 	if err := f.Add(a, runner); err != nil {
 		return nil, err
 	}
+	if strings.TrimSpace(a.SessionID) == "" {
+		if sr, ok := runner.(SessionReporter); ok {
+			if id := strings.TrimSpace(sr.SessionID()); id != "" {
+				a.SessionID = id
+				f.mu.Lock()
+				_ = f.persistLocked()
+				f.mu.Unlock()
+			}
+		}
+	}
 	// The newcomer reads the history only through room_history; old mentions
 	// must not wake it.
 	f.room.MarkRead(a.Name)
@@ -376,6 +398,12 @@ func (f *Fleet) Close(name, by string, force bool) (bool, error) {
 	if hostRunner != nil {
 		_ = hostRunner.Close()
 		f.notice("room 主持人已退出")
+	}
+	if f.OnRetired != nil {
+		if hostRunner != nil {
+			f.OnRetired(NameRoom)
+		}
+		f.OnRetired(a.Name)
 	}
 	f.reassignOnLeave(a.Name)
 	f.notice(fmt.Sprintf("%s 离开（by %s）", a.Name, by))

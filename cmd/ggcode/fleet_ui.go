@@ -134,6 +134,17 @@ func newFleetUI(app *opentui.App, fleet *peers.Fleet, host *peerHost, cfg *confi
 	km.Bind("alt+r", "fleet.room")
 	km.On("fleet.room", func() { app.Post(ui.toggle) })
 	fleet.OnChange = ui.refreshAsync
+	// Every removal path (the agent_close tool, Room host pruning) releases
+	// the seat and panel, not only the human's /agent close.
+	fleet.OnRetired = func(name string) {
+		ui.app.Post(func() {
+			ui.retirePanel(name)
+			if ui.last == name {
+				ui.last = ""
+			}
+			ui.refresh()
+		})
+	}
 	return ui
 }
 
@@ -457,10 +468,6 @@ func (ui *fleetUI) closeAgent(name string, force bool) {
 		return
 	}
 	ui.retirePanel(name)
-	// The fleet drops the Room host once fewer than two agents remain.
-	if _, ok := ui.fleet.Agent(peers.NameRoom); !ok {
-		ui.retirePanel(peers.NameRoom)
-	}
 	if ui.last == name || ui.last == peers.NameRoom {
 		ui.last = ""
 	}
