@@ -1425,6 +1425,18 @@ class ConnectionNotifier extends Notifier<TunnelConnectionState> {
           generation: _connectionGeneration,
         ));
         break;
+
+      default:
+        // An unknown frame (a newer host's Room / fleet frame): nothing to
+        // apply, but a fresh one still advances the applied cursor - a frame
+        // dropped without it makes the next chat frame look like an ordinal
+        // gap and triggers a gap-recovery reconnect.
+        if (_shouldApplyEvent(msg)) {
+          _markEventApplied(msg);
+        } else {
+          _ackSkippedEvent(msg);
+        }
+        break;
     }
   }
 

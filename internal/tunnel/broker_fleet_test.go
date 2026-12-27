@@ -10,6 +10,7 @@ package tunnel
 import (
 	"encoding/json"
 	"fmt"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -83,7 +84,8 @@ func (f *fleetWithApprovals) resolutions() []string {
 
 // newFleetBroker is a broker over a real fleet with the given agents, the
 // fleet's sink feeding the broker (as the host does), the fleet as the
-// broker's source and an approval resolver.
+// broker's source and an approval resolver. The phone has opted in to the
+// Room (a fleet_resume, its replay drained): the fleet's frames flow.
 func newFleetBroker(t *testing.T, agents ...string) (*Broker, *drainHelper, *fleetWithApprovals, map[string]*fleetTestRunner) {
 	t.Helper()
 	b, d := newBrokerForTest()
@@ -104,6 +106,8 @@ func newFleetBroker(t *testing.T, agents ...string) (*Broker, *drainHelper, *fle
 	fl.SetEventSink(func(ev peers.FleetEvent) { b.PushFleetFrame(ev) })
 	b.SetFleetSource(src)
 	b.SetFleetApprovalResolver(src)
+	b.sendAction(t, CmdFleetResume, FleetResumeActionData{})
+	d.drain()
 	return b, d, src, runners
 }
 
@@ -646,6 +650,8 @@ func TestFleetSessionSearchReturnsKeywordMatches(t *testing.T) {
 // 钉测(#19):the push path is filtered. A mention of the human, an urgent post
 // and an approval produce one notification each, named after the agent; a
 // plain agent post, the human's own post, a system row and agent text do not.
+// A run that had a tool open ends with one "done" notification carrying the
+// agent's last line - not while it still works.
 func TestFleetPushFiltering(t *testing.T) {
 	b, d, fl, _ := newFleetBroker(t, "alice", "bob")
 
@@ -697,12 +703,47 @@ func TestFleetPushFiltering(t *testing.T) {
 	if nd.Kind != NotifyApproval || nd.ID != "ap-3" || nd.Agent != "" {
 		t.Errorf("legacy approval notification = %+v (no home agent known yet)", nd)
 	}
+
+	// A run of alice: working, a bash call, its result - nothing is pushed for
+	// these; a status while still working (the call returned, inflight ""
+	// again) is not the end either.
+	fl.SetStatus("alice", true)
+	d.drain()
+	fl.RecordStream("alice", provider.StreamEvent{Type: provider.StreamEventToolCallDone, Tool: provider.ToolCallDelta{ID: "tc-1", Name: "bash", Arguments: []byte(`{"command":"make"}`)}})
+	fl.RecordStream("alice", provider.StreamEvent{Type: provider.StreamEventToolResult, Tool: provider.ToolCallDelta{ID: "tc-1", Name: "bash"}, Result: "ok"})
+	if msgs := d.drain(); countType(msgs, EventNotification) != 0 {
+		t.Errorf("a tool call / result is a push: %s", typesOf(msgs))
+	}
+	b.PushFleetFrame(peers.FleetEvent{Kind: EventAgentStatus, Agent: "alice", Data: AgentStatusData{Status: peers.StatusWorking, Inflight: ""}})
+	if msgs := d.drain(); countType(msgs, EventNotification) != 0 {
+		t.Errorf("a status while working announced the end of the run: %s", typesOf(msgs))
+	}
+	fl.RecordStream("alice", provider.StreamEvent{Type: provider.StreamEventText, Text: "the build is green\n(colorized)"})
+	d.drain()
+	// inflight "bash" -> "" on the idle status: exactly one done.
+	fl.SetStatus("alice", false)
+	msgs = d.drain()
+	notes = findAll(msgs, EventNotification)
+	if len(notes) != 1 {
+		t.Fatalf("done notifications = %d, want exactly 1: %s", len(notes), typesOf(msgs))
+	}
+	nd = NotificationData{}
+	decodeFrame(t, notes[0], &nd)
+	if nd != (NotificationData{Kind: NotifyDone, Agent: "alice", Text: "the build is green (colorized)"}) || notes[0].StreamID != "alice" {
+		t.Errorf("done notification = %+v (stream %q), want alice's last line", nd, notes[0].StreamID)
+	}
+	// Another idle status (no tool open since) is not another done.
+	b.PushFleetFrame(peers.FleetEvent{Kind: EventAgentStatus, Agent: "alice", Data: AgentStatusData{Status: peers.StatusIdle}})
+	if msgs := d.drain(); countType(msgs, EventNotification) != 0 {
+		t.Errorf("a second idle status is a push: %s", typesOf(msgs))
+	}
 }
 
-// 钉测(#19):replay on (re)connect. A client connect sends the roster and the
-// cursor; fleet_resume sends the Room stream and the per-agent text after the
-// client's cursor, with the cursors and times inside the data, and ends with
-// fleet_replay_done carrying the cursor to resume from.
+// 钉测(#19):replay on (re)connect. A client connect sends nothing of the
+// Room; fleet_resume sends the roster, the Room stream and the per-agent text
+// after the client's cursor, with the cursors and times inside the data, and
+// ends with fleet_replay_done carrying the cursor to resume from - one marker
+// for a connect plus its resume, never two.
 func TestFleetReplayAfterCursor(t *testing.T) {
 	b, d, fl, _ := newFleetBroker(t, "alice")
 	fl.HumanSay("one")
@@ -712,25 +753,22 @@ func TestFleetReplayAfterCursor(t *testing.T) {
 	fl.RecordStream("alice", provider.StreamEvent{Type: provider.StreamEventText, Text: "alice t2"})
 	d.drain()
 
-	// Connect: the roster, the board, the cursor - not the content.
+	// Connect: no roster, no marker - the app's fleet_resume is the only replay.
 	b.handleRelayConnected(RelayConnectedState{Role: "client", ProtocolVersion: ShareProtocolV3, SessionID: b.SessionID()})
 	msgs := d.drain()
-	if countType(msgs, EventAgentSpawn) != 1 || countType(msgs, EventAgentStatus) != 1 || countType(msgs, EventBoardUpdate) != 1 {
-		t.Errorf("connect replay = %s, want spawn / status / board", typesOf(msgs))
-	}
-	if countType(msgs, EventRoomPost) != 0 || countType(msgs, EventAgentText) != 0 {
-		t.Errorf("connect replay carried content: %s", typesOf(msgs))
-	}
-	var rd FleetReplayDoneData
-	decodeFrame(t, mustFind(t, msgs, EventFleetReplayDone), &rd)
-	// A ring sequence starts at 0, so two items leave alice at 1.
-	if rd.Cursor != "room=3;alice=1" {
-		t.Errorf("connect replay cursor = %q, want room=3;alice=1", rd.Cursor)
+	if countType(msgs, EventFleetReplayDone) != 0 || countType(msgs, EventAgentSpawn) != 0 || countType(msgs, EventBoardUpdate) != 0 {
+		t.Errorf("connect sent fleet frames: %s, want none (fleet_resume is the only replay)", typesOf(msgs))
 	}
 
 	// Resume from nothing: the newest page, in order, with cursors and times.
 	b.sendAction(t, CmdFleetResume, FleetResumeActionData{})
 	msgs = d.drain()
+	if got := countType(msgs, EventFleetReplayDone); got != 1 {
+		t.Errorf("connect + resume markers = %d, want exactly 1: %s", got, typesOf(msgs))
+	}
+	if countType(msgs, EventAgentSpawn) != 1 || countType(msgs, EventAgentStatus) != 1 {
+		t.Errorf("resume roster = %s, want spawn / status", typesOf(msgs))
+	}
 	posts := findAll(msgs, EventRoomPost)
 	if len(posts) != 3 {
 		t.Fatalf("resume room_post frames = %d, want 3", len(posts))
@@ -758,9 +796,11 @@ func TestFleetReplayAfterCursor(t *testing.T) {
 	if bd.Reason != "replay" {
 		t.Errorf("board digest reason = %q, want replay", bd.Reason)
 	}
+	var rd FleetReplayDoneData
 	decodeFrame(t, mustFind(t, msgs, EventFleetReplayDone), &rd)
+	// A ring sequence starts at 0, so two items leave alice at 1.
 	if rd.Cursor != "room=3;alice=1" {
-		t.Errorf("resume cursor = %q", rd.Cursor)
+		t.Errorf("resume cursor = %q, want room=3;alice=1", rd.Cursor)
 	}
 	if types := typesOf(msgs); strings.Contains(types, EventNotification) {
 		t.Errorf("a replay is not a push: %s", types)
@@ -827,8 +867,8 @@ func TestFleetReplayAfterCursor(t *testing.T) {
 // name before anything is built, builds off the relay goroutine and acks with
 // the settled workspace; the agent_spawn event reaches the stream through the
 // host's sink; a duplicate or an unknown session is refused; agent_close
-// removes the agent (the phone is the human: no pending round-trip) and never
-// closes the home agent.
+// removes an idle agent at once (the phone is the human) but holds a working
+// one back until force, and never closes the home agent.
 func TestFleetSpawnAndCloseFromPhone(t *testing.T) {
 	b, d, fl, _ := newFleetBroker(t, "alice")
 	built := map[string]*fleetTestRunner{}
@@ -892,25 +932,42 @@ func TestFleetSpawnAndCloseFromPhone(t *testing.T) {
 		t.Errorf("qa spawn ack = %+v", ack)
 	}
 
-	// Close: the phone acts as the human, so even a working agent closes at
-	// once (its run is cancelled); pending is the fleet's answer for callers
-	// that are neither the spawner nor the human and comes back in the ack.
+	// Close: an idle agent closes at once (the phone is the human) and the
+	// agent_status closed event follows through the sink.
 	b.sendAction(t, CmdAgentClose, AgentCloseActionData{Agent: "dev"})
-	decodeFrame(t, mustFind(t, waitFleetFrame(t, d, EventFleetAck), EventFleetAck), &ack)
+	msgs = waitFleetFrame(t, d, EventFleetAck)
+	decodeFrame(t, mustFind(t, msgs, EventFleetAck), &ack)
 	if ack.Action != CmdAgentClose || ack.Agent != "dev" || ack.Pending {
 		t.Errorf("agent_close ack = %+v", ack)
 	}
 	if _, ok := fl.Agent("dev"); ok {
 		t.Error("dev is still in the roster")
 	}
+	// A working agent is held back without force: the ack is pending and asks
+	// for force, nothing is closed; with force the run is cancelled and the
+	// agent removed.
 	builtMu.Lock()
 	qa := built["qa"]
 	builtMu.Unlock()
 	qa.setBusy(true)
 	b.sendAction(t, CmdAgentClose, AgentCloseActionData{Agent: "qa"})
-	decodeFrame(t, mustFind(t, waitFleetFrame(t, d, EventFleetAck), EventFleetAck), &ack)
+	msgs = d.drain()
+	decodeFrame(t, mustFind(t, msgs, EventFleetAck), &ack)
+	if ack.Action != CmdAgentClose || ack.Agent != "qa" || !ack.Pending || !strings.Contains(ack.Note, "force:true") {
+		t.Errorf("close of a working agent ack = %+v, want pending with the force note", ack)
+	}
+	if countType(msgs, EventAgentStatus) != 0 {
+		t.Errorf("a held-back close changed the roster: %s", typesOf(msgs))
+	}
+	if _, ok := fl.Agent("qa"); !ok {
+		t.Error("qa was closed without force")
+	}
+	b.sendAction(t, CmdAgentClose, AgentCloseActionData{Agent: "qa", Force: true})
+	msgs = waitFleetFrame(t, d, EventFleetAck)
+	ack = FleetAckData{}
+	decodeFrame(t, mustFind(t, msgs, EventFleetAck), &ack)
 	if ack.Action != CmdAgentClose || ack.Agent != "qa" || ack.Pending || ack.Note != "" {
-		t.Errorf("close of a working agent ack = %+v", ack)
+		t.Errorf("forced close ack = %+v", ack)
 	}
 	if _, ok := fl.Agent("qa"); ok {
 		t.Error("qa is still in the roster")
@@ -1062,6 +1119,14 @@ func TestFleetFrameDataAndPayloadJSON(t *testing.T) {
 	if string(raw) != `{"query":"parser","sessions":[{"session_id":"s1","title":"T","workspace":"/w","updated":"2026-12-27T09:30:00Z","snippet":"s"}],"count":1}` {
 		t.Errorf("session_search_result payload: %s", raw)
 	}
+	raw, _ = json.Marshal(SessionSearchActionData{Query: "parser", RequestID: "r-7"})
+	if string(raw) != `{"query":"parser","request_id":"r-7"}` {
+		t.Errorf("session_search action with a request id: %s", raw)
+	}
+	raw, _ = json.Marshal(SessionSearchResultData{RequestID: "r-7", Count: 0, Sessions: []SessionRow{}})
+	if string(raw) != `{"sessions":[],"count":0,"request_id":"r-7"}` {
+		t.Errorf("session_search_result echoing a request id: %s", raw)
+	}
 	raw, _ = json.Marshal(ErrorData{Message: "unknown agent \"x\"", Code: ErrCodeUnknownAgent, Agent: "x"})
 	if string(raw) != `{"message":"unknown agent \"x\"","code":"unknown_agent","agent":"x"}` {
 		t.Errorf("error payload: %s", raw)
@@ -1095,5 +1160,265 @@ func TestFleetOneLine(t *testing.T) {
 	}
 	if got := oneLine("", 3); got != "" {
 		t.Errorf("empty oneLine = %q", got)
+	}
+}
+
+// isFleetFrame reports whether a gateway message is one of the Room's frames
+// (the current app has no case for any of them).
+func isFleetFrame(m GatewayMessage) bool {
+	switch m.Type {
+	case EventRoomPost, EventAgentSpawn, EventAgentStatus, EventAgentText, EventBoardUpdate, EventFleetFocus,
+		EventAgentApproval, EventFleetReplayDone, EventNotification, EventSessionSearchResult, EventFleetAck:
+		return true
+	}
+	return false
+}
+
+// eventOrdinal is the number behind a broker event id ("ev-000000012").
+func eventOrdinal(t *testing.T, m GatewayMessage) int64 {
+	t.Helper()
+	n, err := strconv.ParseInt(strings.TrimPrefix(m.EventID, "ev-"), 10, 64)
+	if err != nil {
+		t.Fatalf("event id %q: %v", m.EventID, err)
+	}
+	return n
+}
+
+// assertContiguousIds checks that the frames a client received carry
+// consecutive event ids: nothing was dropped between them (a delivered frame
+// the client cannot apply is what its ordinal gap detection trips on).
+func assertContiguousIds(t *testing.T, msgs []GatewayMessage) {
+	t.Helper()
+	for i := 1; i < len(msgs); i++ {
+		if prev, cur := eventOrdinal(t, msgs[i-1]), eventOrdinal(t, msgs[i]); cur != prev+1 {
+			t.Errorf("frames %s (ev-%d) and %s (ev-%d) are not contiguous", msgs[i-1].Type, prev, msgs[i].Type, cur)
+		}
+	}
+}
+
+// 钉测(#19):the Room is opt-in. Until the phone sends a fleet action, no fleet
+// frame reaches the stream - neither a live Room event, nor an approval card,
+// nor anything on connect - while the chat frames keep contiguous event ids
+// (the current app drops a frame it cannot apply without advancing its
+// applied cursor, so a fleet frame in between makes the next chat frame look
+// like an ordinal gap and starts its gap-recovery reconnect). The first fleet
+// action opens the gate: the replay and every later live frame arrive, again
+// contiguous; a reconnect adds no second marker; Stop closes the gate.
+func TestFleetOptInGate(t *testing.T) {
+	b, d := newBrokerForTest()
+	t.Cleanup(b.Stop)
+	fl, err := peers.NewFleet(peers.FleetConfig{HostWorkspace: "/host/ws", RoomDir: t.TempDir(), TalkGuard: 6})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := fl.Add(&peers.Agent{Name: "alice", Role: "dev", Workspace: "/ws/alice", Status: peers.StatusIdle}, &fleetTestRunner{}); err != nil {
+		t.Fatal(err)
+	}
+	fl.SetEventSink(func(ev peers.FleetEvent) { b.PushFleetFrame(ev) })
+	b.SetFleetSource(fl)
+	var recorded []GatewayMessage
+	b.SetEventRecorder(func(m GatewayMessage) { recorded = append(recorded, m) })
+
+	// Not opted in: the Room lives, the stream does not show it, and the chat
+	// frames keep consecutive ids.
+	b.enqueue(EventStatus, StatusData{Status: "idle"})
+	fl.HumanSay("one")
+	fl.Say("alice", "@human two")
+	fl.RecordStream("alice", provider.StreamEvent{Type: provider.StreamEventText, Text: "working"})
+	b.PushAgentApproval("alice", "ap-1", "bash", "ls")
+	b.handleRelayConnected(RelayConnectedState{Role: "client", ProtocolVersion: ShareProtocolV3, SessionID: b.SessionID()})
+	b.enqueue(EventStatus, StatusData{Status: "working"})
+	msgs := d.drain()
+	if len(msgs) != 2 || countType(msgs, EventStatus) != 2 {
+		t.Fatalf("before the opt-in the stream = %s, want the two status frames only", typesOf(msgs))
+	}
+	assertContiguousIds(t, msgs)
+	if len(recorded) != 2 {
+		t.Errorf("recorded = %d events before the opt-in, want the two status frames only", len(recorded))
+	}
+
+	// Opt-in: fleet_resume opens the gate and is the first replay.
+	b.sendAction(t, CmdFleetResume, FleetResumeActionData{})
+	msgs = d.drain()
+	if countType(msgs, EventFleetReplayDone) != 1 || countType(msgs, EventRoomPost) != 2 || countType(msgs, EventAgentText) != 1 || countType(msgs, EventAgentSpawn) != 1 {
+		t.Errorf("resume after the opt-in = %s, want the roster, both posts, the text and one marker", typesOf(msgs))
+	}
+	// Live frames flow from now on, with ids consecutive to the chat frames.
+	b.enqueue(EventStatus, StatusData{Status: "idle"})
+	fl.Say("alice", "@human three")
+	msgs = d.drain()
+	if countType(msgs, EventRoomPost) != 1 || countType(msgs, EventNotification) != 1 {
+		t.Errorf("a live post after the opt-in = %s, want the post and its mention notification", typesOf(msgs))
+	}
+	assertContiguousIds(t, msgs)
+
+	// A reconnect sends nothing of the Room: the app's resume is the one
+	// replay, with one marker.
+	b.handleRelayConnected(RelayConnectedState{Role: "client", ProtocolVersion: ShareProtocolV3, SessionID: b.SessionID()})
+	msgs = d.drain()
+	for _, m := range msgs {
+		if isFleetFrame(m) {
+			t.Errorf("reconnect sent the fleet frame %s", m.Type)
+		}
+	}
+	b.sendAction(t, CmdFleetResume, FleetResumeActionData{Cursor: "room=3;alice=1"})
+	msgs = d.drain()
+	if got := countType(msgs, EventFleetReplayDone); got != 1 || countType(msgs, EventRoomPost) != 0 {
+		t.Errorf("resume after a reconnect = %s, want the roster and exactly one marker", typesOf(msgs))
+	}
+
+	// Stop closes the gate.
+	b.Stop()
+	if b.fleetWanted.Load() {
+		t.Error("Stop left the fleet gate open")
+	}
+}
+
+// 钉测(#19):an agent that failed or left the roster is pushed as one "left"
+// notification carrying the reason (a plain close has none: the text says it
+// left), and the broker forgets the agent - a stale status never announces a
+// run of its anymore.
+func TestFleetLeftNotification(t *testing.T) {
+	b, d, fl, _ := newFleetBroker(t, "alice", "bob")
+	fl.RecordStream("bob", provider.StreamEvent{Type: provider.StreamEventText, Text: "bob's last line"})
+	b.PushFleetFrame(peers.FleetEvent{Kind: EventAgentStatus, Agent: "bob", Data: AgentStatusData{Status: peers.StatusWorking, Inflight: "bash"}})
+	d.drain()
+
+	// A failed run: the reason is the banner, its open tool call is forgotten
+	// (no "done" on top).
+	fl.Fail("bob", "provider down")
+	msgs := d.drain()
+	notes := findAll(msgs, EventNotification)
+	if len(notes) != 1 {
+		t.Fatalf("a failed agent: notifications = %d, want exactly 1: %s", len(notes), typesOf(msgs))
+	}
+	var nd NotificationData
+	decodeFrame(t, notes[0], &nd)
+	if nd != (NotificationData{Kind: NotifyLeft, Agent: "bob", Text: "provider down"}) || notes[0].StreamID != "bob" {
+		t.Errorf("left notification = %+v (stream %q), want bob's reason", nd, notes[0].StreamID)
+	}
+
+	// A close from the roster: no reason, the banner says it left; the board
+	// and the notice that come with it are not pushes.
+	fl.Close("alice", peers.Human, false)
+	msgs = d.drain()
+	notes = findAll(msgs, EventNotification)
+	if len(notes) != 1 {
+		t.Fatalf("a closed agent: notifications = %d, want exactly 1: %s", len(notes), typesOf(msgs))
+	}
+	decodeFrame(t, notes[0], &nd)
+	if nd != (NotificationData{Kind: NotifyLeft, Agent: "alice", Text: "left the Room"}) {
+		t.Errorf("left notification of a close = %+v", nd)
+	}
+	// Forgotten: a late idle status of bob (whose bash call was open) is no done.
+	b.PushFleetFrame(peers.FleetEvent{Kind: EventAgentStatus, Agent: "bob", Data: AgentStatusData{Status: peers.StatusIdle}})
+	if msgs := d.drain(); countType(msgs, EventNotification) != 0 {
+		t.Errorf("a status of a gone agent is a push: %s", typesOf(msgs))
+	}
+}
+
+// gatedLister is the fake lister with a gate per query: SearchSessions waits
+// for the query's channel, so one search can be made to answer after a later
+// one.
+type gatedLister struct {
+	*fakeSessionLister
+	gate map[string]chan struct{}
+}
+
+func (l *gatedLister) SearchSessions(query string, maxResults int) ([]session.SearchResult, error) {
+	if ch, ok := l.gate[query]; ok {
+		<-ch
+	}
+	return l.fakeSessionLister.SearchSessions(query, maxResults)
+}
+
+// 钉测(#19):session_search echoes the action's request_id: each search is its
+// own goroutine, so a slow one answers after a later fast one, and a type-ahead
+// client matches the results by id.
+func TestFleetSessionSearchRequestID(t *testing.T) {
+	b, d := newBrokerForTest()
+	defer b.Stop()
+	slow := make(chan struct{})
+	l := &gatedLister{fakeSessionLister: &fakeSessionLister{sessions: []*session.Session{
+		{ID: "s1", Title: "Login flow", Workspace: "/ws"},
+		{ID: "s2", Title: "Parser fix", Workspace: "/ws"},
+	}}, gate: map[string]chan struct{}{"login": slow}}
+	b.SetFleetSessionLister(l)
+
+	b.sendAction(t, CmdSessionSearch, SessionSearchActionData{Query: "login", RequestID: "type-1"})
+	b.sendAction(t, CmdSessionSearch, SessionSearchActionData{Query: "parser", RequestID: "type-2"})
+	var res SessionSearchResultData
+	decodeFrame(t, mustFind(t, waitFleetFrame(t, d, EventSessionSearchResult), EventSessionSearchResult), &res)
+	if res.RequestID != "type-2" || res.Query != "parser" || res.Count != 1 || res.Sessions[0].SessionID != "s2" {
+		t.Errorf("the fast search's result = %+v, want the parser row tagged type-2", res)
+	}
+	close(slow)
+	res = SessionSearchResultData{}
+	decodeFrame(t, mustFind(t, waitFleetFrame(t, d, EventSessionSearchResult), EventSessionSearchResult), &res)
+	if res.RequestID != "type-1" || res.Query != "login" || res.Count != 1 || res.Sessions[0].SessionID != "s1" {
+		t.Errorf("the slow search's result = %+v, want the login row tagged type-1", res)
+	}
+	// Without a request id the result carries none.
+	b.sendAction(t, CmdSessionSearch, SessionSearchActionData{Query: "parser"})
+	res = SessionSearchResultData{}
+	decodeFrame(t, mustFind(t, waitFleetFrame(t, d, EventSessionSearchResult), EventSessionSearchResult), &res)
+	if res.RequestID != "" || res.Query != "parser" || res.Count != 1 {
+		t.Errorf("an untagged search = %+v, want no request_id", res)
+	}
+}
+
+// 钉测(#19):the phone builds the roster up to maxPhoneSpawnRoster agents. With
+// a full roster agent_spawn is invalid_action and nothing is built; closing an
+// agent frees the slot.
+func TestFleetSpawnCap(t *testing.T) {
+	names := make([]string, 0, maxPhoneSpawnRoster)
+	for i := 0; i < maxPhoneSpawnRoster; i++ {
+		names = append(names, fmt.Sprintf("a%d", i+1))
+	}
+	b, d, fl, _ := newFleetBroker(t, names...)
+	built := map[string]*fleetTestRunner{}
+	var builtMu sync.Mutex
+	fl.Build = func(spec peers.AgentSpec) (peers.Runner, error) {
+		r := &fleetTestRunner{}
+		builtMu.Lock()
+		built[spec.Name] = r
+		builtMu.Unlock()
+		return r, nil
+	}
+	fl.ResolveSpec = func(spec peers.AgentSpec) (peers.AgentSpec, error) {
+		if spec.Workspace == "" {
+			spec.Workspace = "/host/ws/.worktrees/" + spec.Name
+		}
+		return spec, nil
+	}
+
+	b.sendAction(t, CmdAgentSpawn, AgentSpawnActionData{Role: "dev", Charter: "build it"})
+	if e := fleetErrorOf(t, d.drain()); e.Code != ErrCodeInvalidAction || !strings.Contains(e.Message, "full") || !strings.Contains(e.Message, "8") {
+		t.Errorf("spawn into a full roster error = %+v, want invalid_action naming the cap", e)
+	}
+	builtMu.Lock()
+	n := len(built)
+	builtMu.Unlock()
+	if n != 0 {
+		t.Errorf("%d agents were built behind a refused spawn", n)
+	}
+
+	// One agent fewer: the spawn goes through and fills the roster again.
+	b.sendAction(t, CmdAgentClose, AgentCloseActionData{Agent: "a8"})
+	msgs := waitFleetFrame(t, d, EventFleetAck)
+	d.drain()
+	var ack FleetAckData
+	decodeFrame(t, mustFind(t, msgs, EventFleetAck), &ack)
+	if ack.Action != CmdAgentClose || ack.Agent != "a8" || ack.Pending {
+		t.Errorf("agent_close ack = %+v", ack)
+	}
+	b.sendAction(t, CmdAgentSpawn, AgentSpawnActionData{Role: "dev", Charter: "build it"})
+	msgs = waitFleetFrame(t, d, EventFleetAck)
+	decodeFrame(t, mustFind(t, msgs, EventFleetAck), &ack)
+	if ack.Action != CmdAgentSpawn || ack.Agent != "dev" {
+		t.Errorf("spawn into the freed slot ack = %+v", ack)
+	}
+	if got := len(fl.Agents()); got != maxPhoneSpawnRoster {
+		t.Errorf("roster = %d agents, want %d", got, maxPhoneSpawnRoster)
 	}
 }

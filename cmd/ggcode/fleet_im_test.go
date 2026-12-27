@@ -172,14 +172,75 @@ func TestFleetIMForwardsRoomEventsWithRoles(t *testing.T) {
 	fim.onFleetEvent(peers.FleetEvent{Kind: peers.EventRoomPost, Agent: peers.NameRoom, Cursor: 10, Data: &peers.RoomPostData{From: peers.NameRoom, Kind: peers.KindPost, Text: "routing"}})
 	deadline := time.Now().Add(3 * time.Second)
 	for time.Now().Before(deadline) {
-		if texts, _, _ := sink.list(); len(texts) >= 2 {
+		if texts, critical, _ := sink.list(); len(texts) >= 1 && len(critical) >= 1 {
 			break
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	texts, _, _ := sink.list()
-	if len(texts) != 2 || texts[0] != "❓ reviewer_reviewer: @dev does the build pass? [reply_to=9]" || texts[1] != "room_host: routing" {
+	texts, critical, _ := sink.list()
+	if len(texts) != 1 || texts[0] != "room_host: routing" {
 		t.Fatalf("relayed digests = %q", texts)
+	}
+	// A question is a message the human must answer: it goes out critical
+	// (never dropped on a full buffer), not with the ordinary digest.
+	if len(critical) != 1 || critical[0] != "❓ reviewer_reviewer: @dev does the build pass? [reply_to=9]" {
+		t.Fatalf("the question must go out critical, got %q", critical)
+	}
+}
+
+// An agent that stops working is not silent over IM: working -> idle relays as
+// "[room] x finished" and working -> failed as "[room] x failed: <reason>",
+// batched into the digests like Room rows (never an echo, never critical);
+// idle -> working, the first status seen and a departure are noise.
+func TestFleetIMRelaysFinishedAndFailedStatusRows(t *testing.T) {
+	f, _ := newIMTestFleet(t)
+	sink := &fleetIMSink{}
+	fim := &fleetIM{fleet: f, relay: im.NewRoomRelay(&fleetRoomBridgeForCmd{f}, sink, im.ToolLangEn)}
+	status := func(name string, d any) {
+		fim.onFleetEvent(peers.FleetEvent{Kind: peers.EventAgentStatus, Agent: name, Data: d})
+	}
+	status("dev", peers.AgentStatusData{Status: peers.StatusIdle})    // the first status seen
+	status("dev", peers.AgentStatusData{Status: peers.StatusWorking}) // noise
+	status("dev", peers.AgentStatusData{Status: peers.StatusWorking, Inflight: "read_file"})
+	status("dev", peers.AgentStatusData{Status: peers.StatusIdle}) // working -> idle
+	status("reviewer", peers.AgentStatusData{Status: peers.StatusWorking})
+	status("reviewer", &peers.AgentStatusData{Status: peers.StatusFailed, Reason: "runner closed:\nexit 1"})
+	status("reviewer", peers.AgentStatusData{Status: peers.StatusIdle}) // failed -> idle: nothing
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		if texts, _, _ := sink.list(); len(texts) >= 1 {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	texts, critical, echoes := sink.list()
+	want := "[room] dev finished\n[room] reviewer failed: runner closed: exit 1"
+	if len(texts) != 1 || texts[0] != want {
+		t.Fatalf("status digest = %q, want exactly one message %q", texts, want)
+	}
+	if len(critical) != 0 || len(echoes) != 0 {
+		t.Fatalf("a status row is neither critical nor an echo: critical=%q echoes=%q", critical, echoes)
+	}
+}
+
+// /all from IM names every agent but the Room host - the production roster
+// lists it as "host", so it is the name that skips it - and the post is not
+// echoed back into the chat it came from.
+func TestFleetIMAllSkipsTheRoomHostWithoutEcho(t *testing.T) {
+	f, _ := newIMTestFleet(t)
+	mgr := im.NewManager()
+	fim := newFleetIM(mgr, f, &peerHost{}, nil)
+	if !fim.relay.HandleSlash("/all status please") {
+		t.Fatal("/all is the relay's")
+	}
+	human := humanRoomPosts(f)
+	if len(human) != 1 || human[0].Text != "@dev @reviewer status please" || len(human[0].Mentions) != 2 {
+		t.Fatalf("/all must name the agents and not the Room host, got %+v", human)
+	}
+	for _, m := range f.Room().Messages() {
+		if strings.Contains(m.Text, "@room") {
+			t.Fatalf("the Room host must not be mentioned by /all, got %+v", m)
+		}
 	}
 }
 

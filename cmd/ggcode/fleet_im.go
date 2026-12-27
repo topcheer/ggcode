@@ -1,6 +1,9 @@
 package main
 
 import (
+	"strings"
+	"sync"
+
 	"github.com/topcheer/ggcode/internal/debug"
 	"github.com/topcheer/ggcode/internal/im"
 	"github.com/topcheer/ggcode/internal/peers"
@@ -22,6 +25,9 @@ type fleetIM struct {
 	fleet *peers.Fleet
 	host  *peerHost
 	ui    *fleetUI
+
+	statusMu sync.Mutex
+	status   map[string]string // each agent's status as last seen: the finished / failed rows come from the transitions
 }
 
 // newFleetIM installs the Room relay on mgr: from now on every adapter bound
@@ -41,19 +47,67 @@ func newFleetIM(mgr *im.Manager, fleet *peers.Fleet, host *peerHost, ui *fleetUI
 }
 
 // onFleetEvent feeds one fleet event to the relay: Room posts become IM
-// digests; the other kinds (roster, board, focus) are the clients' business.
+// digests and an agent's status change becomes a "[room] x finished / failed"
+// row; the other kinds (roster, board, focus) are the clients' business.
 func (f *fleetIM) onFleetEvent(ev peers.FleetEvent) {
-	if f == nil || f.relay == nil || ev.Kind != peers.EventRoomPost {
+	if f == nil || f.relay == nil {
 		return
 	}
-	switch d := ev.Data.(type) {
-	case peers.RoomPostData:
-		f.relay.Post(imRoomPost(f.fleet, ev.Cursor, d))
-	case *peers.RoomPostData:
-		if d != nil {
-			f.relay.Post(imRoomPost(f.fleet, ev.Cursor, *d))
+	switch ev.Kind {
+	case peers.EventRoomPost:
+		switch d := ev.Data.(type) {
+		case peers.RoomPostData:
+			f.relay.Post(imRoomPost(f.fleet, ev.Cursor, d))
+		case *peers.RoomPostData:
+			if d != nil {
+				f.relay.Post(imRoomPost(f.fleet, ev.Cursor, *d))
+			}
+		}
+	case peers.EventAgentStatus:
+		var st peers.AgentStatusData
+		switch d := ev.Data.(type) {
+		case peers.AgentStatusData:
+			st = d
+		case *peers.AgentStatusData:
+			if d == nil {
+				return
+			}
+			st = *d
+		default:
+			return
+		}
+		if row := f.statusRow(ev.Agent, st); row != "" {
+			f.relay.Notice(row)
 		}
 	}
+}
+
+// statusRow is the digest row for an agent's status change - "x finished"
+// when a working agent went idle, "x failed: <reason>" when it failed - and
+// "" for the transitions that are noise (idle -> working, the first status
+// seen, a departure). Without it a working agent is silent over IM until it
+// speaks, which can be minutes.
+func (f *fleetIM) statusRow(agent string, st peers.AgentStatusData) string {
+	f.statusMu.Lock()
+	if f.status == nil {
+		f.status = map[string]string{}
+	}
+	prev := f.status[agent]
+	f.status[agent] = st.Status
+	f.statusMu.Unlock()
+	if prev != peers.StatusWorking {
+		return ""
+	}
+	switch st.Status {
+	case peers.StatusIdle:
+		return agent + " finished"
+	case peers.StatusFailed:
+		if reason := strings.Join(strings.Fields(st.Reason), " "); reason != "" {
+			return agent + " failed: " + reason
+		}
+		return agent + " failed"
+	}
+	return ""
 }
 
 // imRoomPost converts one room_post event into the relay's RoomPost: the

@@ -140,9 +140,10 @@ func (b *tui2IMBridge) SubmitInboundMessage(ctx context.Context, msg im.InboundM
 	// answers on the channel, keeps the im.remote_dangerous_commands gate on
 	// /mode, and refuses TUI-only commands (a remote /quit must not exit the
 	// TUI). Unknown commands get the registry's "Unknown command" receipt.
-	// The Room's own commands (/agents, /all) come first when a fleet is up.
+	// The Room's own commands (/agents, /all) come first when a fleet is up;
+	// the source adapter goes along so /all echoes to the other adapters only.
 	room := b.roomRelay()
-	if room != nil && room.HandleSlash(text) {
+	if room != nil && room.HandleSlashFrom(text, msg.Envelope.Adapter) {
 		return nil
 	}
 	if strings.HasPrefix(text, "/") && !im.IsInboundShellCommand(text) && b.remote != nil {

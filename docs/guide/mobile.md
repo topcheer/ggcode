@@ -49,7 +49,7 @@ In the terminal frontend, `/share` shows the same invite as a QR code in the dia
 - **Notifications** — receive push alerts for task completions, errors, and review requests
 
 ### Room and agents (peer agents)
-- **Room tab** — when the host runs a peer-agents fleet: the Room stream, compose as the human, the agents list; tapping an agent opens its panel (transcript, Reply bound to it, status card); per-agent approval cards; spawn with the session picker; pushes only for mentions, `urgent` posts and approvals. The wire contract is in [Room and agents](#room-and-agents).
+- **Room and agents** — the host side of a peer-agents fleet is complete and pinned by broker tests (roster, Room stream, per-agent panels, approval cards, spawn, pushes); the phone app's Room tab is **not built yet** (the current app shows the Chat tab and skips fleet frames). The wire contract is in [Room and agents](#room-and-agents).
 
 ### Input and motion (v1.3.297)
 
@@ -84,13 +84,15 @@ paste-based text input that works with CJK keyboards.
 ## Room and agents
 
 When the host runs a peer-agents fleet ([Multi-Agent Room](peer-agents.md)),
-the share carries the **Room** to the phone: the Room tab (stream + compose as
+the share carries the **Room** to the phone: a Room tab (stream + compose as
 the human, agents list with status / model / workspace), a panel per agent
 (live transcript, Reply box bound to that agent, status card, back button),
-per-agent approval cards, pushes for mentions / `urgent` / approvals only, and
-a spawn sheet with the session picker. This section is the wire contract for
-the app team; the broker side lives in `internal/tunnel/broker_fleet.go` and is
-pinned by `internal/tunnel/broker_fleet_test.go`.
+per-agent approval cards, pushes, and a spawn sheet with the session picker.
+**Status: the wire contract below is complete on the host; the app's Room tab
+is pending** (the current Flutter app has no Room screens and ignores fleet
+frames). This section is the contract for the app team; the broker side lives
+in `internal/tunnel/broker_fleet.go` and is pinned by
+`internal/tunnel/broker_fleet_test.go`.
 
 Everything travels over the existing gateway socket as `GatewayMessage` frames
 (`type`, `stream_id`, `event_id`, `data`). The fleet's events are the WebUI's
@@ -111,9 +113,9 @@ even when it is `0`.
 | `board_update` | `board` | `reason`, `plans[]` | the Board tab |
 | `fleet_focus` | `focus` | `agent` (`""` = the Room view) | which panel the human looks at (mirrors the desktop) |
 | `agent_approval` | agent | `agent`, `id`, `tool_name`, `input`; `resolved: true` + `decision` when it ended | the per-agent approval card; a resolved card is dismissed |
-| `notification` | agent | `kind` (`mention` / `urgent` / `approval`), `agent`, `text`, `id` (approval), `cursor` (Room) | a local / push notification (below) |
+| `notification` | agent | `kind` (`mention` / `urgent` / `approval` / `done` / `left`), `agent`, `text`, `id` (approval), `cursor` (Room) | a local / push notification (below) |
 | `fleet_replay_done` | - | `cursor` | the end of a replay; the cursor to resume from next time |
-| `session_search_result` | - | `query`, `sessions[]` (`session_id`, `title`, `workspace`, `updated`, `snippet`), `count` | the session picker's list |
+| `session_search_result` | - | `query`, `request_id` (echoed from the action), `sessions[]` (`session_id`, `title`, `workspace`, `updated`, `snippet`), `count` | the session picker's list |
 | `fleet_ack` | agent | `action`, `agent`, `id`, `cursor`, `workspace`, `pending`, `note` | the acknowledgement of an action |
 | `error` | - | `message`, `code`, `agent` | the refusal of an action |
 
@@ -164,29 +166,30 @@ the agent against the roster and answers `fleet_ack` or `error` on the spot
   is `fleet_ack{action:"agent_spawn", agent, workspace}` or
   `error{code:"spawn_failed"}` with the host's reason (unknown session,
   duplicate name, build failure). Its `agent_spawn` / `agent_status` events
-  follow through the stream.
+  follow through the stream. The phone spawns at most 8 agents: with a full
+  roster the answer is `error{code:"invalid_action"}` before anything is built.
 - `{"type":"agent_close","data":{"agent":"name","force":false}}` - close an
-  agent. The phone acts as the human: a working agent is closed at once (its
-  run is cancelled), the home agent never. `pending: true` + `note` come back
-  only when the host routes the close through the Room. The
-  `agent_status{status:"closed"}` event removes the row.
+  agent. A **working** agent is not closed by `force:false`: the host answers
+  `fleet_ack{pending:true, note:"working - resend with force:true to cancel its
+  run"}` (show it as the confirmation step); `force:true` cancels its run and
+  closes it. The home agent never closes. The `agent_status{status:"closed"}`
+  event removes the row.
 - `{"type":"fleet_resume","data":{"cursor":"room=12;alice=40"}}` - the cursor
   replay (below).
 
 ### (Re)connect and replay
 
-On every `connected` notice from the relay the host sends the **roster** - the
-`agent_spawn` + `agent_status` pair of every agent, a `board_update` and
-`fleet_replay_done{cursor}` - so the app knows the share has a Room and which
-cursor the host is at, without the content. The Room stream and the per-agent
-text are pulled by the app: right after `connected` it sends
-`fleet_resume{cursor}` with what it saw last (`""` on a fresh install). The
-host answers with the roster, the Room messages after the cursor, each agent's
-ring items after its cursor, the board digest (`reason: replay`), the current
-focus and `fleet_replay_done{cursor: <the host's cursor when the page was
-built>}` - store that cursor for the next resume. Pages are the newest 200
-Room messages and 100 ring items per agent. The relay consumes `resume_hello`,
-so the fleet cursor cannot ride the connect handshake.
+The Room is **opt-in**: the host relays no fleet frame until the client sent a
+fleet action, so an app without the Room tab is never pushed into a reconnect
+(fleet frames would look like a gap in its event ids). A fleet-aware app sends
+`fleet_resume{cursor}` right after the relay's `connected` notice, with the
+cursor it saw last (`""` on a fresh install). The host answers with the
+roster, the Room messages after the cursor, each agent's ring items after its
+cursor, the board digest (`reason: replay`), the current focus and
+`fleet_replay_done{cursor: <the host's cursor when the page was built>}` - store
+that cursor for the next resume. Pages are the newest 200 Room messages and 100
+ring items per agent. The relay consumes `resume_hello`, so the fleet cursor
+cannot ride the connect handshake.
 
 Delivery is at-least-once: live events that arrive meanwhile may duplicate
 replayed ones - dedupe by (`type`, `agent`, `cursor`). A per-agent cursor of `0`
@@ -198,7 +201,7 @@ frames.
 
 ### Pushes: what becomes a notification
 
-Only three things produce a `notification` frame, each carrying the agent's
+Only five things produce a `notification` frame, each carrying the agent's
 name (`agent`, also the `stream_id`) and a one-line `text` (at most 160
 characters):
 
@@ -207,13 +210,16 @@ characters):
 | `mention` | an agent's Room post whose `mentions` include `human` | `cursor` (the Room message id) |
 | `urgent` | a Room post flagged `urgent` | `cursor` |
 | `approval` | an approval is waiting: `agent_approval`, or the home agent's legacy `approval_request` | `id` (the approval id) |
+| `done` | an agent that was working went idle (its last line is the text) | `cursor` of that line when it is a Room post |
+| `left` | an agent closed or failed (`failed: <reason>` is the text) | - |
 
 Everything else stays in the stream: a plain agent post, the human's own posts
 (even urgent ones), system rows, agent text, board and roster updates.
 Notifications are never recorded for replay, so a reconnecting phone is not
-re-notified about old events (the stream still carries them). The app shows a
-`notification` frame as a local notification; a relay with APNs / FCM can key
-on `type == "notification"` for a remote push.
+re-notified about old events (the stream still carries them). An app with the
+Room tab shows a `notification` frame as a local notification (and suppresses
+the banner while that agent's panel is open); a relay with APNs / FCM can key on
+`type == "notification"` for a remote push.
 
 ### Host side
 

@@ -3,6 +3,8 @@ package im
 import (
 	"bytes"
 	"context"
+	"errors"
+	"fmt"
 	"net/http"
 	"strings"
 	"sync"
@@ -56,6 +58,20 @@ func (s *roomRecorderSink) snapshot() (texts, critical, echoes []string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return append([]string(nil), s.texts...), append([]string(nil), s.critical...), append([]string(nil), s.echoes...)
+}
+
+// criticalOnlySink fails every non-critical emit (what a full dispatch buffer
+// does to EmitText) and records only what went out critically.
+type criticalOnlySink struct {
+	roomRecorderSink
+	dropped []string
+}
+
+func (s *criticalOnlySink) EmitText(text string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.dropped = append(s.dropped, text)
+	return errors.New("dispatch buffer full")
 }
 
 // fakeRoomBridge is the host side of the seam for the relay's own tests: it
@@ -223,30 +239,43 @@ func waitRecorded(t *testing.T, what string, fn func() []string) []string {
 
 func TestParseRoomApprovalReply(t *testing.T) {
 	tests := []struct {
-		text    string
-		pending int
-		want    RoomApprovalReply
-		ok      bool
+		text string
+		want RoomApprovalReply
+		ok   bool
 	}{
-		{text: "1", pending: 2, want: RoomApprovalReply{Index: 1, Decision: RoomDecisionAllow}, ok: true},
-		{text: "2", pending: 2, want: RoomApprovalReply{Index: 2, Decision: RoomDecisionAllow}, ok: true},
-		{text: "3", pending: 2, ok: false},
-		{text: "y", pending: 1, want: RoomApprovalReply{Decision: RoomDecisionAllow}, ok: true},
-		{text: "n", pending: 2, want: RoomApprovalReply{Decision: RoomDecisionDeny}, ok: true},
-		{text: "a", pending: 2, want: RoomApprovalReply{Decision: RoomDecisionAlways}, ok: true},
-		{text: "n 2", pending: 2, want: RoomApprovalReply{Index: 2, Decision: RoomDecisionDeny}, ok: true},
-		{text: "2 always", pending: 2, want: RoomApprovalReply{Index: 2, Decision: RoomDecisionAlways}, ok: true},
-		{text: "y 1", pending: 2, want: RoomApprovalReply{Index: 1, Decision: RoomDecisionAllow}, ok: true},
-		{text: "2 hours later", pending: 2, ok: false},
-		{text: "n y", pending: 2, ok: false},
-		{text: "allow", pending: 0, want: RoomApprovalReply{Decision: RoomDecisionAllow}, ok: true},
-		{text: "what is the build status", pending: 2, ok: false},
-		{text: "好", pending: 1, want: RoomApprovalReply{Decision: RoomDecisionAllow}, ok: true},
+		{text: "1", want: RoomApprovalReply{Number: 1, Decision: RoomDecisionAllow, BareNumber: true}, ok: true},
+		// The live cards decide a number (they keep it for the session), not a count.
+		{text: "3", want: RoomApprovalReply{Number: 3, Decision: RoomDecisionAllow, BareNumber: true}, ok: true},
+		{text: "y", want: RoomApprovalReply{Decision: RoomDecisionAllow}, ok: true},
+		{text: "YES", want: RoomApprovalReply{Decision: RoomDecisionAllow}, ok: true},
+		{text: "n", want: RoomApprovalReply{Decision: RoomDecisionDeny}, ok: true},
+		{text: "No", want: RoomApprovalReply{Decision: RoomDecisionDeny}, ok: true},
+		{text: "a", want: RoomApprovalReply{Decision: RoomDecisionAlways}, ok: true},
+		{text: "always", want: RoomApprovalReply{Decision: RoomDecisionAlways}, ok: true},
+		{text: "n 2", want: RoomApprovalReply{Number: 2, Decision: RoomDecisionDeny}, ok: true},
+		{text: "2 always", want: RoomApprovalReply{Number: 2, Decision: RoomDecisionAlways}, ok: true},
+		{text: "y 1", want: RoomApprovalReply{Number: 1, Decision: RoomDecisionAllow}, ok: true},
+		{text: "2 hours later", ok: false},
+		{text: "n y", ok: false},
+		{text: "1 2", ok: false},
+		{text: "0", ok: false},
+		{text: "-1", ok: false},
+		{text: "what is the build status", ok: false},
+		// The words of a conversation never answer a card: the docs promise y / n / a.
+		{text: "ok", ok: false},
+		{text: "allow", ok: false},
+		{text: "deny", ok: false},
+		{text: "nope", ok: false},
+		{text: "好", ok: false},
+		{text: "好的", ok: false},
+		{text: "允许", ok: false},
+		{text: "总是允许", ok: false},
+		{text: "拒绝", ok: false},
 	}
 	for _, tt := range tests {
-		got, ok := ParseRoomApprovalReply(tt.text, tt.pending)
+		got, ok := ParseRoomApprovalReply(tt.text)
 		if ok != tt.ok || got != tt.want {
-			t.Fatalf("ParseRoomApprovalReply(%q, %d) = %+v, %v; want %+v, %v", tt.text, tt.pending, got, ok, tt.want, tt.ok)
+			t.Fatalf("ParseRoomApprovalReply(%q) = %+v, %v; want %+v, %v", tt.text, got, ok, tt.want, tt.ok)
 		}
 	}
 }
@@ -347,9 +376,9 @@ func TestRoomRelayBatchesAgentPostsWithNameRolePrefix(t *testing.T) {
 	relay.Post(RoomPost{ID: 3, From: "dev", Role: "main", Kind: "post", Text: "landing the fix now"})
 	relay.Post(RoomPost{ID: 4, From: "system", Kind: "join", Text: "qa joined · qa · /wt/qa"})
 
-	want := "reviewer_reviewer: looks good to me\ndev_main: landing the fix now\n[room] qa joined · qa · /wt/qa"
+	want := "reviewer_reviewer: looks good to me\n\ndev_main: landing the fix now\n\n[room] qa joined · qa · /wt/qa"
 	if got := waitTextEvents(t, base, 1); len(got) != 1 || got[0] != want {
-		t.Fatalf("batched digest = %q, want exactly one message %q", got, want)
+		t.Fatalf("batched digest = %q, want exactly one message %q (a blank line between speakers)", got, want)
 	}
 	if extra := textEventsSoFar(t, base, 600*time.Millisecond); len(extra) != 1 {
 		t.Fatalf("the batch must stay one message and the human's post must not echo, got %q", extra)
@@ -460,11 +489,12 @@ func TestRoomRelayApprovalResolvedCallbackAndExpiredReply(t *testing.T) {
 	}
 
 	// A host that cannot resolve (the request expired) makes the relay drop the
-	// entry and say so.
+	// entry and say so. Card numbers are stable: bob's is still #2 after
+	// alice's #1 went away.
 	relay.ApprovalRequested("bob_qa", "approval-9", "read_file", `{"path":"b.go"}`)
 	waitTextEvents(t, base, 3)
 	bridge.setResolve(func(string, string, string) bool { return false })
-	postDummyInbound(t, base, "1")
+	postDummyInbound(t, base, "2")
 	got = waitTextEvents(t, base, 4)
 	if !strings.Contains(got[3], "no longer waiting") || !strings.Contains(got[3], "bob_qa") {
 		t.Fatalf("expired reply notice = %q", got[3])
@@ -511,28 +541,328 @@ func TestRoomRelayReplyTokenRoutesAsAnswer(t *testing.T) {
 	}
 }
 
-// /agents lists the roster; /all mentions every non-Room agent.
+// /agents lists the roster; /all mentions every agent but the Room host -
+// whichever way the roster spells it - and never echoes into the chat the
+// command came from.
 func TestRoomRelaySlashAgentsAndAll(t *testing.T) {
 	bridge := &fakeRoomBridge{agents: []RoomAgent{
 		{Name: "home", Role: "main", Status: "working"},
 		{Name: "reviewer", Role: "reviewer", Status: "idle"},
-		{Name: "room", Role: "room", Status: "idle"},
+		{Name: "room", Role: "host", Status: "idle"}, // the fleet lists the Room host as "host"
 	}}
 	base, _ := newRoomHarness(t, bridge)
 	postDummyInbound(t, base, "/agents")
 	got := waitTextEvents(t, base, 1)
-	want := "Agents (3):\n- home · main · working\n- reviewer · reviewer · idle\n- room · room · idle"
+	want := "Agents (3):\n- home · main · working\n- reviewer · reviewer · idle\n- room · host · idle"
 	if got[0] != want {
 		t.Fatalf("/agents = %q, want %q", got[0], want)
 	}
 	postDummyInbound(t, base, "/all status please")
 	said := waitRecorded(t, "/all to post", func() []string { s, _, _ := bridge.record(); return s })
 	if said[0] != "@home @reviewer status please" {
-		t.Fatalf("/all post = %q", said[0])
+		t.Fatalf("/all post = %q, want the agents and not the Room host", said[0])
+	}
+	// The chat it came from sees nothing of the post (no "[User]" echo).
+	if extra := textEventsSoFar(t, base, 300*time.Millisecond); len(extra) != 1 {
+		t.Fatalf("/all must not echo into the source chat, got %q", extra)
+	}
+	// A caller that knows the source chat gets the echo on the other adapters
+	// only, like any human post; a roster that spells the host "room" skips
+	// it too.
+	rec := &roomRecorderSink{}
+	NewRoomRelay(bridge, rec, ToolLangEn).HandleSlashFrom("/all hi", "tg")
+	if _, _, echoes := rec.snapshot(); len(echoes) != 1 || echoes[0] != "@home @reviewer hi|tg" {
+		t.Fatalf("/all echo must go to the other adapters only, got %v", echoes)
+	}
+	if got := mentionAllText([]RoomAgent{{Name: "room", Role: "room"}, {Name: "dev", Role: "main"}}, "x"); got != "@dev x" {
+		t.Fatalf("the host spelled room must be skipped too, got %q", got)
 	}
 	// Other slash commands are not the relay's.
 	if NewRoomRelay(bridge, &roomRecorderSink{}, ToolLangEn).HandleSlash("/status") {
 		t.Fatal("/status must stay with the IM registry")
+	}
+}
+
+// Through the production path (/send -> DaemonBridge.SubmitInboundMessage ->
+// HandleSlashFrom with the source adapter) /all's post is echoed to the other
+// bound adapters only: the chat it came from never sees "[User] @a @b …".
+func TestRoomRelayAllEchoesToOtherAdaptersOnlyViaDaemonPath(t *testing.T) {
+	bridge := &fakeRoomBridge{agents: []RoomAgent{{Name: "home", Role: "main", Status: "idle"}, {Name: "reviewer", Role: "reviewer", Status: "idle"}}}
+	mgr := NewManager()
+	mgr.BindSession(SessionBinding{Workspace: t.TempDir(), SessionID: "s1"})
+	base := startDummyAdapterForTest(t, mgr, "dummy-room")
+	other := startDummyAdapterForTest(t, mgr, "dummy-other")
+	emitter := NewIMEmitter(mgr, "en", t.TempDir())
+	t.Cleanup(emitter.Close)
+	mgr.SetRoom(NewRoomRelay(bridge, emitter, ToolLangEn))
+	mgr.SetBridge(NewDaemonBridge(mgr, nil, emitter, nil, nil))
+
+	postDummyInbound(t, base, "/all status please")
+	said := waitRecorded(t, "/all to post", func() []string { s, _, _ := bridge.record(); return s })
+	if said[0] != "@home @reviewer status please" {
+		t.Fatalf("/all post = %q", said[0])
+	}
+	echoes := readDummyEventStream(t, other, 1, func(ev dummyEvent) bool { return strings.HasPrefix(ev.Content, "[User] ") })
+	if !strings.Contains(echoes[0].Content, "[User] @home @reviewer status please") {
+		t.Fatalf("the other adapter must see the /all echo, got %+v", echoes)
+	}
+	if leak := textEventsSoFar(t, base, 300*time.Millisecond); len(leak) != 0 {
+		t.Fatalf("the source chat must not see the /all echo, got %q", leak)
+	}
+}
+
+// A conversational word never answers a card: "好的", "ok" and the other
+// former synonyms are the human's Room post while the approval keeps waiting;
+// a bare number answers only within roomApprovalNumberWindow of the card, a
+// reply that names its decision ("n 2") never expires.
+func TestRoomRelayApprovalWordsAreYNAOnlyAndBareNumbersExpire(t *testing.T) {
+	bridge := &fakeRoomBridge{agents: []RoomAgent{{Name: "alice_dev", Role: "dev", Status: "working"}}}
+	base, relay := newRoomHarness(t, bridge)
+	relay.ApprovalRequested("alice_dev", "approval-1", "write_file", `{"path":"README.md"}`)
+	waitTextEvents(t, base, 1)
+
+	words := []string{"好的", "ok", "允许", "yes please"}
+	for _, word := range words {
+		postDummyInbound(t, base, word)
+	}
+	said := waitRecorded(t, "the conversational words to become Room posts", func() []string {
+		s, _, _ := bridge.record()
+		if len(s) >= len(words) {
+			return s
+		}
+		return nil
+	})
+	if strings.Join(said, "|") != strings.Join(words, "|") {
+		t.Fatalf("conversational words must be posted to the Room as is, got %v", said)
+	}
+	if _, _, resolved := bridge.record(); len(resolved) != 0 {
+		t.Fatalf("no conversational word may touch the approval, resolved %v", resolved)
+	}
+	if got := relay.PendingApprovals(); len(got) != 1 || got[0].Number != 1 {
+		t.Fatalf("the approval must keep waiting, got %+v", got)
+	}
+
+	// "1" right after the card went out is its answer.
+	postDummyInbound(t, base, "1")
+	resolved := waitRecorded(t, "the numbered reply", func() []string { _, _, r := bridge.record(); return r })
+	if resolved[0] != "alice_dev|approval-1|allow" {
+		t.Fatalf("reply 1 must allow alice_dev's approval, got %v", resolved)
+	}
+
+	// The next card: 120 s later a bare "1" is the human's message again.
+	relay.ApprovalRequested("alice_dev", "approval-2", "run_command", `{"command":"go test ./..."}`)
+	waitTextEvents(t, base, 3)
+	relay.mu.Lock()
+	relay.lastApprovalPromptAt = time.Now().Add(-roomApprovalNumberWindow - time.Second)
+	relay.mu.Unlock()
+	postDummyInbound(t, base, "1")
+	said = waitRecorded(t, "the stale number to become a post", func() []string {
+		s, _, _ := bridge.record()
+		if len(s) >= len(words)+1 {
+			return s
+		}
+		return nil
+	})
+	if said[len(words)] != "1" {
+		t.Fatalf("a number after the window must be posted as is, got %v", said)
+	}
+	if _, _, resolved := bridge.record(); len(resolved) != 1 {
+		t.Fatalf("a stale number must not resolve anything, resolved %v", resolved)
+	}
+	if got := relay.PendingApprovals(); len(got) != 1 || got[0].Number != 2 {
+		t.Fatalf("the second approval must keep waiting as #2, got %+v", got)
+	}
+	// A reply that names its decision is unambiguous: after the window it
+	// still answers the card it names.
+	postDummyInbound(t, base, "n 2")
+	resolved = waitRecorded(t, "the decision reply after the window", func() []string {
+		_, _, r := bridge.record()
+		if len(r) >= 2 {
+			return r
+		}
+		return nil
+	})
+	if resolved[1] != "alice_dev|approval-2|deny" {
+		t.Fatalf("n 2 must deny card #2 after the window, got %v", resolved)
+	}
+}
+
+// Numbers are the cards' for the whole session: after #1 is answered, "n 2"
+// still means bob's card; a number that names no live card gets the "no
+// approval" line with the pending list instead of becoming a Room post.
+func TestRoomRelayStaleApprovalNumberGetsFeedbackNotAPost(t *testing.T) {
+	bridge := &fakeRoomBridge{agents: []RoomAgent{{Name: "alice_dev", Role: "dev", Status: "working"}, {Name: "bob_qa", Role: "qa", Status: "working"}}}
+	base, relay := newRoomHarness(t, bridge)
+	relay.ApprovalRequested("alice_dev", "approval-1", "write_file", `{"path":"README.md"}`)
+	relay.ApprovalRequested("bob_qa", "approval-2", "run_command", `{"command":"go test ./..."}`)
+	waitTextEvents(t, base, 2)
+	postDummyInbound(t, base, "1")
+	waitTextEvents(t, base, 3)
+	if got := relay.PendingApprovals(); len(got) != 1 || got[0].Number != 2 || got[0].Agent != "bob_qa" {
+		t.Fatalf("bob's card must keep its number 2 after #1 went away, got %+v", got)
+	}
+
+	postDummyInbound(t, base, "n 3")
+	got := waitTextEvents(t, base, 4)
+	if want := "⚠ There is no approval #3 (1 pending)\nPending: #2 bob_qa"; got[3] != want {
+		t.Fatalf("out-of-range feedback = %q, want %q", got[3], want)
+	}
+	if said, _, _ := bridge.record(); len(said) != 0 {
+		t.Fatalf("an out-of-range number must not become a Room post, got %v", said)
+	}
+	if pending := relay.PendingApprovals(); len(pending) != 1 || pending[0].Number != 2 {
+		t.Fatalf("the approval must keep waiting, got %+v", pending)
+	}
+	// The reply the human meant still works: #2 is bob's card.
+	postDummyInbound(t, base, "n 2")
+	resolved := waitRecorded(t, "the reply to #2", func() []string {
+		_, _, r := bridge.record()
+		if len(r) >= 2 {
+			return r
+		}
+		return nil
+	})
+	if resolved[1] != "bob_qa|approval-2|deny" {
+		t.Fatalf("n 2 must deny bob's card, got %v", resolved)
+	}
+}
+
+// An agent asks the human with room_say ("@human Postgres?"), which carries
+// no reply token; the bare answer within roomQuestionReplyWindow is posted to
+// the asker - not to the Room host a bare post would reach - and the chat is
+// told where it went. After the window a bare message is the host's again.
+func TestRoomRelayBareAnswerReachesTheAskerNotTheHost(t *testing.T) {
+	f, runners := newIMTestFleet(t)
+	if _, err := f.EnsureHost(); err != nil {
+		t.Fatal(err)
+	}
+	mgr := NewManager()
+	mgr.BindSession(SessionBinding{Workspace: t.TempDir(), SessionID: "s1"})
+	base := startDummyAdapterForTest(t, mgr, "dummy-room")
+	emitter := NewIMEmitter(mgr, "en", t.TempDir())
+	t.Cleanup(emitter.Close)
+	relay := NewRoomRelay(&fleetRoomBridgeForTest{f: f}, emitter, ToolLangZhCN)
+	mgr.SetRoom(relay)
+	mgr.SetBridge(NewDaemonBridge(mgr, nil, emitter, nil, nil))
+
+	relay.Post(RoomPost{ID: 21, From: "dev", Role: "main", Kind: "post", Text: "@human Postgres or MySQL?"})
+	if got := waitTextEvents(t, base, 1); got[0] != "dev_main: @human Postgres or MySQL?" {
+		t.Fatalf("question digest = %q", got)
+	}
+
+	postDummyInbound(t, base, "Postgres")
+	woken := waitSubmittedIM(t, runners["dev"], 1)
+	if !strings.Contains(woken[0], "@dev Postgres") {
+		t.Fatalf("the asker must be woken with the answer, got %q", woken[0])
+	}
+	if n := len(runners[peers.NameRoom].list()); n != 0 {
+		t.Fatalf("the Room host must not be woken by the answer, got %v", runners[peers.NameRoom].list())
+	}
+	human := humanPosts(f)
+	if len(human) != 1 || human[0].Text != "@dev Postgres" || len(human[0].Mentions) != 1 || human[0].Mentions[0] != "dev" {
+		t.Fatalf("the answer must be the human's post naming the asker, got %+v", human)
+	}
+	got := waitTextEvents(t, base, 2)
+	if got[1] != "↳ 已转给 dev" {
+		t.Fatalf("the chat must be told where the answer went, got %q", got[1])
+	}
+	if extra := textEventsSoFar(t, base, 300*time.Millisecond); len(extra) != 2 {
+		t.Fatalf("the answer must not echo into the chat it came from, got %q", extra)
+	}
+
+	// Three minutes later the question has expired: a bare message is the
+	// Room host's again, and the asker is not woken a second time.
+	relay.mu.Lock()
+	relay.lastAsk.at = time.Now().Add(-roomQuestionReplyWindow - time.Second)
+	relay.mu.Unlock()
+	postDummyInbound(t, base, "MySQL then")
+	room := waitSubmittedIM(t, runners[peers.NameRoom], 1)
+	if !strings.Contains(room[0], "MySQL then") {
+		t.Fatalf("after the window a bare message must reach the Room host, got %q", room[0])
+	}
+	if n := len(runners["dev"].list()); n != 1 {
+		t.Fatalf("the asker must not be woken again, got %v", runners["dev"].list())
+	}
+	if extra := textEventsSoFar(t, base, 300*time.Millisecond); len(extra) != 2 {
+		t.Fatalf("nothing more may reach the chat, got %q", extra)
+	}
+}
+
+// A question or an urgent post is a message the human must see: it goes out
+// through EmitCriticalText (which waits for buffer room) like an approval,
+// while the ordinary digest keeps using EmitText.
+func TestRoomRelayQuestionsAndUrgentPostsGoOutCritical(t *testing.T) {
+	sink := &criticalOnlySink{}
+	relay := NewRoomRelay(&fakeRoomBridge{}, sink, ToolLangEn)
+	relay.Post(RoomPost{ID: 5, From: "dev", Role: "main", Kind: "post", Text: "@human which config? [reply_to=5]"})
+	relay.Post(RoomPost{ID: 6, From: "qa", Role: "qa", Kind: "post", Text: "prod is down", Urgent: true})
+	texts, critical, _ := sink.snapshot()
+	if len(texts) != 0 || len(critical) != 2 || critical[0] != "❓ dev_main: @human which config? [reply_to=5]" || critical[1] != "qa_qa: prod is down" {
+		t.Fatalf("question and urgent post must go out critical: texts=%q critical=%q", texts, critical)
+	}
+	// An ordinary digest is not critical - this sink drops it, as a full
+	// buffer would.
+	relay.Post(RoomPost{ID: 7, From: "reviewer", Role: "reviewer", Kind: "post", Text: "looks good"})
+	relay.Close()
+	texts, critical, _ = sink.snapshot()
+	if len(texts) != 0 || len(critical) != 2 {
+		t.Fatalf("nothing more may go out critical, texts=%q critical=%q", texts, critical)
+	}
+	if len(sink.dropped) != 1 || sink.dropped[0] != "reviewer_reviewer: looks good" {
+		t.Fatalf("the ordinary digest keeps the EmitText path, dropped %q", sink.dropped)
+	}
+}
+
+// Flushes are serialized under emitMu: concurrent urgent posts and timer
+// flushes go out in the order they collected their batches and every line is
+// emitted exactly once.
+func TestRoomRelayConcurrentFlushesEmitEveryLineOnce(t *testing.T) {
+	prev := roomRelayFlushWindow
+	roomRelayFlushWindow = 5 * time.Millisecond
+	t.Cleanup(func() { roomRelayFlushWindow = prev })
+	sink := &roomRecorderSink{}
+	relay := NewRoomRelay(&fakeRoomBridge{}, sink, ToolLangEn)
+	const n = 60
+	var wg sync.WaitGroup
+	for i := 0; i < n; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			relay.Post(RoomPost{ID: int64(i + 1), From: "dev", Role: "main", Kind: "post", Text: fmt.Sprintf("line %02d", i), Urgent: i%3 == 0})
+		}(i)
+	}
+	wg.Wait()
+	relay.Close()
+	texts, critical, _ := sink.snapshot()
+	total := 0
+	for _, m := range texts {
+		total += strings.Count(m, "dev_main: line ")
+	}
+	for _, m := range critical {
+		total += strings.Count(m, "dev_main: line ")
+	}
+	if total != n {
+		t.Fatalf("%d lines posted, %d emitted across %d texts and %d critical digests", n, total, len(texts), len(critical))
+	}
+}
+
+// A status row (Notice) is a "[room] …" line in the next digest: a change of
+// speaker gets a blank line, consecutive lines of one speaker stay together.
+func TestRoomRelayNoticeBatchesAsARoomRow(t *testing.T) {
+	sink := &roomRecorderSink{}
+	relay := NewRoomRelay(&fakeRoomBridge{}, sink, ToolLangEn)
+	relay.Post(RoomPost{ID: 1, From: "dev", Role: "main", Kind: "post", Text: "landing it"})
+	relay.Post(RoomPost{ID: 2, From: "dev", Role: "main", Kind: "post", Text: "tests pass"})
+	relay.Notice("dev finished")
+	relay.Notice("reviewer failed: boom")
+	relay.Close()
+	texts, critical, echoes := sink.snapshot()
+	want := "dev_main: landing it\ndev_main: tests pass\n\n[room] dev finished\n[room] reviewer failed: boom"
+	if len(texts) != 1 || texts[0] != want {
+		t.Fatalf("digest = %q, want exactly one message %q", texts, want)
+	}
+	if len(critical) != 0 || len(echoes) != 0 {
+		t.Fatalf("a status row is neither critical nor an echo: critical=%q echoes=%q", critical, echoes)
 	}
 }
 

@@ -48,6 +48,10 @@ type RoomAgent struct {
 // posts from it are never relayed to IM - the human wrote them.
 const RoomHuman = "human"
 
+// RoomHostName is the member name of the Room host (the fleet's peers.NameRoom):
+// the one roster member /all never mentions, as in the TUI.
+const RoomHostName = "room"
+
 // RoomPost is one Room message handed to the relay (the host converts its own
 // message type; Role feeds the name_role prefix, "" when unknown).
 type RoomPost struct {
@@ -93,6 +97,17 @@ const roomRelayMaxBatch = 12
 // (token -> asker) so the human's answer names the asker.
 const roomRelayQuestionMemory = 64
 
+// roomApprovalNumberWindow is how long after the last approval card went out a
+// bare number ("1") is that card's answer. Later it is the human's message
+// again: a "1" typed minutes into a conversation must not allow a pending
+// command silently. A reply that names its decision ("n 2", "2 always") is
+// unambiguous and never expires.
+const roomApprovalNumberWindow = 120 * time.Second
+
+// roomQuestionReplyWindow is how long after an agent asked @human a bare human
+// message is that agent's answer rather than a post for the Room host.
+const roomQuestionReplyWindow = 3 * time.Minute
+
 // replyTokenFormat is the question marker the fleet appends to a peer_ask
 // (peers.replyTokenFormat): " [reply_to=57]". The human answers with the same
 // token to thread the reply under the question.
@@ -106,17 +121,51 @@ type RoomRelay struct {
 
 	mu        sync.Mutex
 	approvals []roomApproval
-	batch     []string
+	// nextNo is the number of the next approval card. Numbers are stable for
+	// the relay session: a resolved card's number is never reused, so a reply
+	// typed against the card the human still sees names the same approval.
+	nextNo int
+	// lastApprovalPromptAt is when the last approval card went out (zero
+	// with nothing pending): a bare number is a reply only within
+	// roomApprovalNumberWindow of it.
+	lastApprovalPromptAt time.Time
+	// lastAsk is the last agent post that mentioned @human (room_say carries
+	// no reply token): a bare human message within
+	// roomQuestionReplyWindow is its answer.
+	lastAsk   roomQuestion
+	batch     []roomLine
 	timer     *time.Timer
 	closed    bool
-	// questions maps a relayed question's reply token to the agent that
-	// asked it, so a token reply without a mention still reaches the asker.
 	questions map[int64]string
+	// emitMu serializes the digests: it is taken before a batch leaves
+	// r.batch and held through the emit, so a timer flush and a question
+	// flush go out in the order they collected their batches and never
+	// overtake each other.
+	emitMu sync.Mutex
 }
 
-// roomApproval is one open approval of an agent, numbered by its position.
+// roomQuestion is an agent's question to the human as the relay saw it: the
+// asker, the post id and when it was relayed.
+type roomQuestion struct {
+	asker string
+	id    int64
+	at    time.Time
+}
+
+// roomApproval is one open approval of an agent, numbered by its card.
 type roomApproval struct {
+	no                         int
 	agent, id, toolName, input string
+}
+
+// roomLine is one relayed Room message inside a digest. A critical line (a
+// question or an urgent post) takes the digest out through
+// EmitCriticalText; consecutive lines of one speaker stay on adjacent lines
+// while a change of speaker gets a blank line.
+type roomLine struct {
+	text     string
+	speaker  string
+	critical bool
 }
 
 // RoomApprovalInfo is the client view of a pending approval (PendingApprovals).
@@ -136,6 +185,8 @@ func (r *RoomRelay) Close() {
 	if r == nil {
 		return
 	}
+	r.emitMu.Lock()
+	defer r.emitMu.Unlock()
 	r.mu.Lock()
 	batch := r.batch
 	r.batch = nil
@@ -147,8 +198,18 @@ func (r *RoomRelay) Close() {
 
 // HandleSlash takes the Room's own slash commands: /agents (the roster) and
 // /all <text> (every agent mentioned). It reports whether text was one of
-// them; everything else is the caller's slash dispatch.
+// them; everything else is the caller's slash dispatch. The chat the command
+// came from is unknown here, so /all's post is not echoed anywhere; a caller
+// that knows it uses HandleSlashFrom and the other bound adapters see the
+// echo, as for any human post.
 func (r *RoomRelay) HandleSlash(text string) bool {
+	return r.HandleSlashFrom(text, "")
+}
+
+// HandleSlashFrom is HandleSlash with the adapter the command came from: the
+// /all post is echoed to the other bound adapters only, never back into the
+// chat that sent it.
+func (r *RoomRelay) HandleSlashFrom(text, sourceAdapter string) bool {
 	if r == nil || r.bridge == nil || r.sink == nil {
 		return false
 	}
@@ -167,7 +228,7 @@ func (r *RoomRelay) HandleSlash(text string) bool {
 			}
 			return true
 		}
-		r.say(mentionAllText(r.bridge.Agents(), arg), "")
+		r.say(mentionAllText(r.bridge.Agents(), arg), sourceAdapter)
 		return true
 	}
 	return false
@@ -194,11 +255,14 @@ func (r *RoomRelay) rosterText() string {
 	return strings.TrimRight(b.String(), "\n")
 }
 
-// mentionAllText prefixes every non-Room agent's @name to text.
+// mentionAllText prefixes every agent's @name to text - the Room host aside,
+// exactly the TUI's /all (a bare message reaches the host anyway, so mentioning
+// it would only add a wake). The host is matched by name: the fleet lists it
+// with role "host", a roster may still say "room".
 func mentionAllText(agents []RoomAgent, text string) string {
 	var names []string
 	for _, a := range agents {
-		if a.Role == "room" {
+		if isRoomHost(a) {
 			continue
 		}
 		names = append(names, "@"+a.Name)
@@ -209,13 +273,21 @@ func mentionAllText(agents []RoomAgent, text string) string {
 	return strings.Join(names, " ") + " " + text
 }
 
+// isRoomHost reports whether a roster row is the Room host.
+func isRoomHost(a RoomAgent) bool {
+	return a.Name == RoomHostName || a.Role == "room" || a.Role == "host"
+}
+
 // HandleInbound routes one human IM message the way the Room composer would
 // and reports whether it was taken (then the caller must not run its legacy
-// approval / prompt paths): a numbered approval reply answers that agent's
-// approval; a reply carrying a question's token is posted as the answer;
-// anything else becomes the human's Room post. Slash and shell commands are
-// the caller's. The text is echoed to the other bound adapters only, like the
-// local prompt echo, so the chat it came from never sees it twice.
+// approval / prompt paths): an approval reply (a decision word, or a number
+// within the prompt window) answers that approval; a reply carrying a
+// question's token is posted as the answer; a bare message within
+// roomQuestionReplyWindow of an agent's @human question is posted as that
+// agent's answer; anything else becomes the human's Room post. Slash and
+// shell commands are the caller's. The text is echoed to the other bound
+// adapters only, like the local prompt echo, so the chat it came from never
+// sees it twice.
 func (r *RoomRelay) HandleInbound(ctx context.Context, msg InboundMessage) bool {
 	if r == nil || r.bridge == nil {
 		return false
@@ -226,9 +298,14 @@ func (r *RoomRelay) HandleInbound(ctx context.Context, msg InboundMessage) bool 
 	}
 	r.mu.Lock()
 	pending := len(r.approvals)
+	numberFresh := pending > 0 && time.Since(r.lastApprovalPromptAt) <= roomApprovalNumberWindow
 	r.mu.Unlock()
 	if pending > 0 {
-		if rp, ok := ParseRoomApprovalReply(text, pending); ok {
+		// The decision words (y / n / a, yes / no / always) always answer; a
+		// bare number only within roomApprovalNumberWindow of the last card.
+		// Anything else - "ok", "好的", a number typed later - is the
+		// human's message, never a silent allow.
+		if rp, ok := ParseRoomApprovalReply(text); ok && (!rp.BareNumber || numberFresh) {
 			r.resolveApproval(rp)
 			return true
 		}
@@ -237,11 +314,19 @@ func (r *RoomRelay) HandleInbound(ctx context.Context, msg InboundMessage) bool 
 		r.reply(body, token, msg.Envelope.Adapter)
 		return true
 	}
-	r.say(BuildInboundText(msg), msg.Envelope.Adapter)
+	body := BuildInboundText(msg)
+	if q, ok := r.recentAsker(); ok && !strings.HasPrefix(text, "/") && len(splitMentions(body)) == 0 {
+		r.answer(q, body, msg.Envelope.Adapter)
+		return true
+	}
+	r.say(body, msg.Envelope.Adapter)
 	return true
 }
 
-// say posts text as the human and echoes it to the other adapters.
+// say posts text as the human and echoes it to the other bound adapters - the
+// local prompt echo's counterpart - so the chat it came from never sees it
+// twice. With the source unknown (sourceAdapter "") nothing is echoed rather
+// than echoing into it.
 func (r *RoomRelay) say(text, sourceAdapter string) {
 	text = strings.TrimSpace(text)
 	if text == "" {
@@ -250,11 +335,26 @@ func (r *RoomRelay) say(text, sourceAdapter string) {
 	id, err := r.bridge.HumanSay(text)
 	if err != nil {
 		debug.Log("im", "room relay: human post failed: %v", err)
-		_ = r.sink.EmitText(roomErrorText(r.lang, err))
+		if r.sink != nil {
+			_ = r.sink.EmitText(roomErrorText(r.lang, err))
+		}
 		return
 	}
 	debug.Log("im", "room relay: human post %d (%d bytes)", id, len(text))
-	r.sink.EmitUserTextExcept(text, sourceAdapter)
+	if sourceAdapter != "" {
+		r.sink.EmitUserTextExcept(text, sourceAdapter)
+	}
+}
+
+// answer routes the human's bare answer to the agent that asked @human: the
+// post names the asker (a bare human post would reach the Room host instead),
+// and the chat the answer came from is told where it went.
+func (r *RoomRelay) answer(q roomQuestion, text, sourceAdapter string) {
+	debug.Log("im", "room relay: bare answer routed to %s (question %d)", q.asker, q.id)
+	r.say("@"+q.asker+" "+text, sourceAdapter)
+	if r.sink != nil {
+		_ = r.sink.EmitText(roomForwardedText(r.lang, q.asker))
+	}
 }
 
 // reply posts the human's answer to question token: in_reply_to carries the
@@ -270,7 +370,9 @@ func (r *RoomRelay) reply(text string, token int64, sourceAdapter string) {
 	id, err := r.bridge.HumanReply(text, token)
 	if err != nil {
 		debug.Log("im", "room relay: human reply to %d failed: %v", token, err)
-		_ = r.sink.EmitText(roomErrorText(r.lang, err))
+		if r.sink != nil {
+			_ = r.sink.EmitText(roomErrorText(r.lang, err))
+		}
 		return
 	}
 	debug.Log("im", "room relay: human reply %d to question %d", id, token)
@@ -337,7 +439,9 @@ func isMentionWordByte(b byte) bool {
 // Post relays one Room message to IM: the human's posts are never echoed,
 // system rows go as "[room] …", agent posts carry a name_role prefix. A
 // question (a peer_ask carrying its reply token) is marked ❓ and flushed at
-// once, like an urgent post; everything else batches into one digest.
+// once, like an urgent post; everything else batches into one digest. A post
+// that mentions @human is remembered as that agent's question, so the bare
+// answer goes back to it.
 func (r *RoomRelay) Post(p RoomPost) {
 	if r == nil || r.sink == nil {
 		return
@@ -346,13 +450,34 @@ func (r *RoomRelay) Post(p RoomPost) {
 	if p.From == RoomHuman || text == "" {
 		return
 	}
+	system := roomSystemKinds[p.Kind] || p.From == "system"
+	if !system && p.From != "" && mentionsName(text, RoomHuman) {
+		r.rememberQuestionAsk(roomQuestion{asker: p.From, id: p.ID, at: time.Now()})
+	}
 	question := p.InReplyTo == 0 && strings.Contains(text, replyTokenFormat)
 	if question {
 		if token, ok := replyTokenIn(text); ok && p.From != "" {
 			r.rememberQuestion(token, p.From)
 		}
 	}
-	r.enqueue(formatRoomLine(p, question), question || p.Urgent)
+	speaker := p.From
+	if system {
+		speaker = RoomHostName
+	}
+	r.enqueue(roomLine{text: formatRoomLine(p, question), speaker: speaker, critical: question || p.Urgent})
+}
+
+// Notice adds a "[room] …" row to the next digest (an agent's finished /
+// failed status): batched like the other rows, never an echo of the human.
+func (r *RoomRelay) Notice(text string) {
+	if r == nil || r.sink == nil {
+		return
+	}
+	text = strings.TrimSpace(text)
+	if text == "" {
+		return
+	}
+	r.enqueue(roomLine{text: "[room] " + text, speaker: RoomHostName})
 }
 
 // replyTokenIn returns the question id a text's token carries.
@@ -368,6 +493,25 @@ func (r *RoomRelay) rememberQuestion(token int64, asker string) {
 		r.questions = map[int64]string{}
 	}
 	r.questions[token] = asker
+}
+
+// rememberQuestionAsk records the agent post that just mentioned @human as
+// the question a bare human answer belongs to.
+func (r *RoomRelay) rememberQuestionAsk(q roomQuestion) {
+	r.mu.Lock()
+	r.lastAsk = q
+	r.mu.Unlock()
+}
+
+// recentAsker is the last @human question when it was relayed within
+// roomQuestionReplyWindow.
+func (r *RoomRelay) recentAsker() (roomQuestion, bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.lastAsk.asker == "" || time.Since(r.lastAsk.at) > roomQuestionReplyWindow {
+		return roomQuestion{}, false
+	}
+	return r.lastAsk, true
 }
 
 // formatRoomLine renders one Room message as the IM line.
@@ -392,28 +536,37 @@ func formatRoomLine(p RoomPost, question bool) string {
 	return mark + p.Text
 }
 
-// enqueue adds line to the batch; urgent lines (and a full batch) flush now.
-func (r *RoomRelay) enqueue(line string, urgent bool) {
+// enqueue adds line to the batch; critical lines (questions, urgent posts)
+// and a full batch flush now.
+func (r *RoomRelay) enqueue(line roomLine) {
 	r.mu.Lock()
 	if r.closed {
 		r.mu.Unlock()
 		return
 	}
 	r.batch = append(r.batch, line)
-	if !urgent && len(r.batch) < roomRelayMaxBatch {
+	if !line.critical && len(r.batch) < roomRelayMaxBatch {
 		if r.timer == nil {
 			r.timer = time.AfterFunc(roomRelayFlushWindow, func() { safego.Run("im.roomRelay.flush", r.flush) })
 		}
 		r.mu.Unlock()
 		return
 	}
-	batch := r.takeBatchLocked()
 	r.mu.Unlock()
-	r.emitBatch(batch)
+	r.flushNow()
 }
 
 // flush is the window timer's action: the batch goes out as it is.
 func (r *RoomRelay) flush() {
+	r.flushNow()
+}
+
+// flushNow emits the batch under emitMu, taken before the batch leaves
+// r.batch: two flushes (the timer and a question) thus go out in the order
+// they collected their batches and never overtake each other.
+func (r *RoomRelay) flushNow() {
+	r.emitMu.Lock()
+	defer r.emitMu.Unlock()
 	r.mu.Lock()
 	batch := r.takeBatchLocked()
 	r.mu.Unlock()
@@ -421,7 +574,7 @@ func (r *RoomRelay) flush() {
 }
 
 // takeBatchLocked returns the batch and stops the timer; the caller holds mu.
-func (r *RoomRelay) takeBatchLocked() []string {
+func (r *RoomRelay) takeBatchLocked() []roomLine {
 	r.stopTimerLocked()
 	batch := r.batch
 	r.batch = nil
@@ -435,15 +588,43 @@ func (r *RoomRelay) stopTimerLocked() {
 	}
 }
 
-func (r *RoomRelay) emitBatch(lines []string) {
-	if len(lines) == 0 {
+// emitBatch sends one digest: through EmitCriticalText when any of its lines
+// is critical (a question or an urgent post then waits for buffer room instead
+// of being dropped on a full one), through EmitText otherwise.
+func (r *RoomRelay) emitBatch(lines []roomLine) {
+	if len(lines) == 0 || r.sink == nil {
 		return
 	}
-	_ = r.sink.EmitText(strings.Join(lines, "\n"))
+	text := joinRoomLines(lines)
+	for _, l := range lines {
+		if l.critical {
+			_ = r.sink.EmitCriticalText(text)
+			return
+		}
+	}
+	_ = r.sink.EmitText(text)
+}
+
+// joinRoomLines renders a digest: a change of speaker gets a blank line,
+// consecutive lines of one speaker stay on adjacent lines.
+func joinRoomLines(lines []roomLine) string {
+	var b strings.Builder
+	for i, l := range lines {
+		if i > 0 {
+			if l.speaker == lines[i-1].speaker {
+				b.WriteByte('\n')
+			} else {
+				b.WriteString("\n\n")
+			}
+		}
+		b.WriteString(l.text)
+	}
+	return b.String()
 }
 
 // ApprovalRequested registers agent's approval id as the next numbered
-// action and sends the prompt naming the agent.
+// action and sends the prompt naming the agent. The number is the card's for
+// the whole relay session.
 func (r *RoomRelay) ApprovalRequested(agent, id, toolName, input string) {
 	if r == nil || r.sink == nil || strings.TrimSpace(id) == "" {
 		return
@@ -456,14 +637,17 @@ func (r *RoomRelay) ApprovalRequested(agent, id, toolName, input string) {
 			return
 		}
 	}
-	r.approvals = append(r.approvals, roomApproval{agent: agent, id: id, toolName: toolName, input: input})
-	n := len(r.approvals)
+	r.nextNo++
+	r.approvals = append(r.approvals, roomApproval{no: r.nextNo, agent: agent, id: id, toolName: toolName, input: input})
+	no := r.nextNo
+	r.lastApprovalPromptAt = time.Now()
+	pending := r.pendingLocked()
 	r.mu.Unlock()
 	prompt := FormatRoomApprovalRequest(r.lang, RoomApprovalPrompt{
-		Label: r.agentLabel(agent), Number: n, ToolName: toolName, RawArgs: input, Pending: r.PendingApprovals(),
+		Label: r.agentLabel(agent), Number: no, ToolName: toolName, RawArgs: input, Pending: pending,
 	})
 	_ = r.sink.EmitCriticalText(prompt)
-	debug.Log("im", "room relay: approval #%d %s %s %s", n, agent, id, toolName)
+	debug.Log("im", "room relay: approval #%d %s %s %s", no, agent, id, toolName)
 }
 
 // agentLabel is "name · role" for the roster, the bare name otherwise.
@@ -492,13 +676,18 @@ func (r *RoomRelay) ApprovalResolved(agent, id, toolName, decision string) {
 	}
 }
 
-// removeApproval drops the entry and reports whether it was pending.
+// removeApproval drops the entry and reports whether it was pending. With
+// nothing left waiting the prompt window ends: a number typed from here on is
+// not a reply.
 func (r *RoomRelay) removeApproval(agent, id string) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	for i, a := range r.approvals {
 		if a.agent == agent && a.id == id {
 			r.approvals = append(r.approvals[:i], r.approvals[i+1:]...)
+			if len(r.approvals) == 0 {
+				r.lastApprovalPromptAt = time.Time{}
+			}
 			return true
 		}
 	}
@@ -509,15 +698,22 @@ func (r *RoomRelay) removeApproval(agent, id string) bool {
 func (r *RoomRelay) PendingApprovals() []RoomApprovalInfo {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	return r.pendingLocked()
+}
+
+// pendingLocked is PendingApprovals; the caller holds mu.
+func (r *RoomRelay) pendingLocked() []RoomApprovalInfo {
 	out := make([]RoomApprovalInfo, 0, len(r.approvals))
-	for i, a := range r.approvals {
-		out = append(out, RoomApprovalInfo{Number: i + 1, Agent: a.agent, ToolName: a.toolName})
+	for _, a := range r.approvals {
+		out = append(out, RoomApprovalInfo{Number: a.no, Agent: a.agent, ToolName: a.toolName})
 	}
 	return out
 }
 
 // resolveApproval answers the numbered approval: the oldest one for a bare
-// y / n / a, the named one for a number. The host's ApprovalResolved callback
+// decision word, the live card with that number for a number. A number that
+// names no live card gets the "no approval #N" line with the pending list -
+// the text is never posted to the Room. The host's ApprovalResolved callback
 // normally runs inside ResolveApproval (the shell resolves on its UI thread)
 // and already removed the entry and reported the result; a host without the
 // callback gets the result here.
@@ -527,50 +723,70 @@ func (r *RoomRelay) resolveApproval(rp RoomApprovalReply) {
 		r.mu.Unlock()
 		return
 	}
-	idx := rp.Index - 1
-	if idx < 0 {
-		idx = 0
+	ap := r.approvals[0]
+	if rp.Number > 0 {
+		i := r.approvalIndexLocked(rp.Number)
+		if i < 0 {
+			n := len(r.approvals)
+			pending := r.pendingLocked()
+			r.mu.Unlock()
+			if r.sink != nil {
+				_ = r.sink.EmitText(roomNoApprovalText(r.lang, rp.Number, n) + roomPendingSuffix(r.lang, pending))
+			}
+			return
+		}
+		ap = r.approvals[i]
 	}
-	if idx >= len(r.approvals) {
-		n := len(r.approvals)
-		r.mu.Unlock()
-		_ = r.sink.EmitText(roomNoApprovalText(r.lang, rp.Index, n))
-		return
-	}
-	ap := r.approvals[idx]
 	r.mu.Unlock()
 	if r.bridge == nil || !r.bridge.ResolveApproval(ap.agent, ap.id, rp.Decision) {
 		if r.removeApproval(ap.agent, ap.id) {
-			_ = r.sink.EmitText(roomExpiredApprovalText(r.lang, ap.agent))
+			if r.sink != nil {
+				_ = r.sink.EmitText(roomExpiredApprovalText(r.lang, ap.agent))
+			}
 		}
 		return
 	}
 	if r.removeApproval(ap.agent, ap.id) {
-		if msg := FormatRoomApprovalResult(r.lang, ap.agent, ap.toolName, rp.Decision); msg != "" {
+		if msg := FormatRoomApprovalResult(r.lang, ap.agent, ap.toolName, rp.Decision); msg != "" && r.sink != nil {
 			_ = r.sink.EmitText(msg)
 		}
 	}
 }
 
-// RoomApprovalReply is a parsed numbered approval reply.
-type RoomApprovalReply struct {
-	Index    int    // 1-based number of the approval; 0 = the oldest pending one
-	Decision string // RoomDecisionAllow | RoomDecisionAlways | RoomDecisionDeny
+// approvalIndexLocked is the position of the live card with number no (-1
+// when none); the caller holds mu.
+func (r *RoomRelay) approvalIndexLocked(no int) int {
+	for i, a := range r.approvals {
+		if a.no == no {
+			return i
+		}
+	}
+	return -1
 }
 
-// ParseRoomApprovalReply reads a reply to the numbered approvals: a number
-// allows that approval ("1"), a decision word answers the oldest one ("y",
-// "n", "a" - today's tokens), and both together name the decision of one
-// approval in either order ("n 2", "2 always"). Any other word makes the text
-// a plain message. A number must be within 1..pending.
-func ParseRoomApprovalReply(text string, pending int) (RoomApprovalReply, bool) {
+// RoomApprovalReply is a parsed numbered approval reply.
+type RoomApprovalReply struct {
+	Number     int    // the card's number as the prompt shows it; 0 = the oldest pending one
+	Decision   string // RoomDecisionAllow | RoomDecisionAlways | RoomDecisionDeny
+	BareNumber bool   // the text was a bare number ("1"): a reply only within the prompt window
+}
+
+// ParseRoomApprovalReply reads a reply to the numbered approvals: a decision
+// word answers the oldest one ("y", "n", "a" - the prompt's tokens - and
+// their spelled-out "yes", "no", "always"), a number allows the approval with
+// that number ("3"), and both together name the decision of one approval in
+// either order ("n 3", "3 always"). Any other token makes the text a plain
+// message: the words of a conversation ("ok", "好的") never answer a card.
+// The number is not checked here - cards keep their numbers for the whole
+// relay session, so the relay resolves it against the live cards.
+func ParseRoomApprovalReply(text string) (RoomApprovalReply, bool) {
 	var rp RoomApprovalReply
 	for _, tok := range strings.Fields(strings.ToLower(strings.TrimSpace(text))) {
 		if n, err := strconv.Atoi(tok); err == nil && strconv.Itoa(n) == tok {
-			if n < 1 || n > pending {
+			if n < 1 || rp.Number != 0 {
 				return RoomApprovalReply{}, false
 			}
-			rp.Index = n
+			rp.Number = n
 			continue
 		}
 		decision, ok := roomDecisionWord(tok)
@@ -582,24 +798,27 @@ func ParseRoomApprovalReply(text string, pending int) (RoomApprovalReply, bool) 
 		}
 		rp.Decision = decision
 	}
-	if rp.Index == 0 && rp.Decision == "" {
+	if rp.Number == 0 && rp.Decision == "" {
 		return RoomApprovalReply{}, false
 	}
+	rp.BareNumber = rp.Number != 0 && rp.Decision == ""
 	if rp.Decision == "" {
 		rp.Decision = RoomDecisionAllow
 	}
 	return rp, true
 }
 
-// roomDecisionWord maps a reply token to a decision word.
+// roomDecisionWord maps a reply token to a decision word: exactly the tokens
+// the prompt names (y / a / n) and their spelled-out forms, nothing a
+// conversation might contain.
 func roomDecisionWord(tok string) (string, bool) {
 	switch tok {
-	case "y", "yes", "ok", "allow", "好", "好的", "允许", "同意", "确认":
+	case "y", "yes":
 		return RoomDecisionAllow, true
-	case "a", "always", "总是允许", "总是", "始终允许":
-		return RoomDecisionAlways, true
-	case "n", "no", "nope", "deny", "拒绝", "取消", "不要":
+	case "n", "no":
 		return RoomDecisionDeny, true
+	case "a", "always":
+		return RoomDecisionAlways, true
 	}
 	return "", false
 }
@@ -618,9 +837,40 @@ func roomNoApprovalText(lang ToolLanguage, asked, pending int) string {
 	return fmt.Sprintf("⚠ There is no approval #%d (%d pending)", asked, pending)
 }
 
+// roomPendingSuffix is the pending listing after the "no approval" line, in
+// the card's own format (" · " between "#N agent" rows); "" with nothing
+// pending.
+func roomPendingSuffix(lang ToolLanguage, pending []RoomApprovalInfo) string {
+	if len(pending) == 0 {
+		return ""
+	}
+	var b strings.Builder
+	b.WriteByte('\n')
+	if lang == ToolLangZhCN {
+		b.WriteString("待审批：")
+	} else {
+		b.WriteString("Pending: ")
+	}
+	for i, a := range pending {
+		if i > 0 {
+			b.WriteString(" · ")
+		}
+		fmt.Fprintf(&b, "#%d %s", a.Number, a.Agent)
+	}
+	return b.String()
+}
+
 func roomExpiredApprovalText(lang ToolLanguage, agent string) string {
 	if lang == ToolLangZhCN {
 		return "⚠ " + agent + " 的这条审批已经不在等待了"
 	}
 	return "⚠ " + agent + "'s approval is no longer waiting"
+}
+
+// roomForwardedText tells the chat where the human's bare answer went.
+func roomForwardedText(lang ToolLanguage, asker string) string {
+	if lang == ToolLangZhCN {
+		return "↳ 已转给 " + asker
+	}
+	return "↳ Forwarded to " + asker
 }

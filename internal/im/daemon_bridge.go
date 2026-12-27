@@ -492,8 +492,9 @@ func (b *DaemonBridge) SubmitInboundMessage(ctx context.Context, msg InboundMess
 
 	// IM = Room (peer-agents US9): with a fleet the chat is the human's Room
 	// composer; the Room's own slash commands (/agents, /all) come before the
-	// IM registry's dispatch.
-	if room := b.manager.Room(); room != nil && route.Kind == InboundRouteSlash && room.HandleSlash(text) {
+	// IM registry's dispatch. The source adapter goes along so /all's post is
+	// echoed to the other bound adapters only, never back into this chat.
+	if room := b.manager.Room(); room != nil && route.Kind == InboundRouteSlash && room.HandleSlashFrom(text, msg.Envelope.Adapter) {
 		return nil
 	}
 

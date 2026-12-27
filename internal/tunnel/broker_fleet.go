@@ -2,12 +2,19 @@ package tunnel
 
 // The Room and its agents on the phone (peer-agents tasks.md #19, US8): the
 // fleet seam of the share broker, the fleet actions a paired phone sends, the
-// connect-time and cursor replay, and the filtered push path. The frames are
-// the fleet's own events (EventRoomPost ... EventFleetFocus, #11) plus
-// agent_approval, fleet_replay_done, notification, session_search_result and
-// fleet_ack; the contract for the app team is docs/guide/mobile.md, "Room and
-// agents". The host injects its *peers.Fleet with SetFleetSource and feeds
-// every peers.FleetEvent to PushFleetFrame; nothing here imports cmd/ggcode.
+// cursor replay and the filtered push path. The frames are the fleet's own
+// events (EventRoomPost ... EventFleetFocus, #11) plus agent_approval,
+// fleet_replay_done, notification, session_search_result and fleet_ack; the
+// contract for the app team is docs/guide/mobile.md, "Room and agents". The
+// host injects its *peers.Fleet with SetFleetSource and feeds every
+// peers.FleetEvent to PushFleetFrame; nothing here imports cmd/ggcode.
+//
+// The Room is opt-in from the phone (fleetWanted): until a client sends its
+// first fleet action - a fleet-aware app sends fleet_resume right after
+// `connected` - PushFleetFrame pushes nothing and nothing is sent on connect.
+// The current app has no case for a fleet frame and drops it without
+// advancing its applied cursor, so the next chat frame looks like an ordinal
+// gap and starts a gap-recovery reconnect loop.
 
 import (
 	"encoding/json"
@@ -78,9 +85,9 @@ var (
 )
 
 // SetFleetSource injects the fleet whose Room the share carries: its events
-// (through PushFleetFrame) are streamed, a (re)connecting phone gets its
-// roster and the fleet actions are answered through it. nil removes it (no
-// fleet frames, every fleet action answers fleet_unavailable).
+// (through PushFleetFrame) are streamed once the client opted in, the fleet
+// actions are answered through it and fleet_resume replays its Room. nil
+// removes it (no fleet frames, every fleet action answers fleet_unavailable).
 func (b *Broker) SetFleetSource(src FleetSource) {
 	b.fleetMu.Lock()
 	b.fleetSrc = src
@@ -165,11 +172,23 @@ func (b *Broker) fleetPendingRemove(id string) {
 // reconnecting client's last_event_id replay carries it), the agent as the
 // stream id, the payload as the data - with the event's cursor and time
 // spliced into the data for room_post / agent_text (fleetFrameData). It also
-// drives the push path: a Room post that mentions the human or is urgent and
-// an approval card produce a notification frame, a plain agent post does not.
-// PushFleetEvent is the cursor-less form for a bare payload.
+// drives the push path: a Room post that mentions the human or is urgent, an
+// approval card, the end of an agent's run and an agent leaving produce a
+// notification frame, a plain agent post does not. PushFleetEvent is the
+// cursor-less form for a bare payload.
+//
+// Opt-in: nothing is pushed until the client sent a fleet action (the first
+// one sets fleetWanted, Stop clears it). A client that never did cannot
+// apply these frames, and a frame it drops without advancing its applied
+// cursor makes the next chat frame look like an ordinal gap.
 func (b *Broker) PushFleetFrame(ev peers.FleetEvent) {
 	if ev.Kind == "" || ev.Data == nil {
+		return
+	}
+	// The home agent's name is learned whatever the gate: the legacy
+	// approval_request notification (not a fleet frame) is named after it.
+	b.noteFleetHome(ev)
+	if !b.fleetWanted.Load() {
 		return
 	}
 	data := fleetFrameData(ev)
@@ -257,13 +276,25 @@ func (b *Broker) PushAgentApprovalResolved(agent, id, decision string) {
 
 // fleetSideEffects is what a pushed fleet frame means beyond the stream: the
 // home agent's name (its agent_spawn), the push path for a mention / urgent
-// post and for an approval card, the ownership of a pending approval.
+// post, for the end of an agent's run and for an agent leaving or failing, the
+// ownership of a pending approval, and the view of a run that the "done"
+// notification is built from (the agent's open tool call and its last line).
 func (b *Broker) fleetSideEffects(ev peers.FleetEvent) {
-	b.noteFleetHome(ev)
 	switch ev.Kind {
 	case peers.EventRoomPost:
 		if p, ok := ev.Data.(RoomPostData); ok {
+			if p.From != peers.Human && p.From != peers.SystemFrom {
+				b.fleetNoteText(p.From, p.Text)
+			}
 			b.notifyRoomPost(p, ev.Cursor)
+		}
+	case peers.EventAgentText:
+		if d, ok := ev.Data.(AgentTextData); ok {
+			b.agentTextPushed(ev.Agent, d)
+		}
+	case peers.EventAgentStatus:
+		if d, ok := ev.Data.(AgentStatusData); ok {
+			b.agentStatusPushed(ev.Agent, d)
 		}
 	case EventAgentApproval:
 		if d, ok := ev.Data.(AgentApprovalData); ok {
@@ -321,6 +352,97 @@ func (b *Broker) agentApprovalPushed(d AgentApprovalData) {
 	}
 	b.fleetPendingAdd(d.ID, d.Agent)
 	b.pushNotification(NotificationData{Kind: NotifyApproval, Agent: d.Agent, ID: d.ID, Text: oneLine(d.ToolName+" "+d.Input, notificationMaxRunes)})
+}
+
+// agentTextPushed watches an agent's transcript for the push path: a text
+// item is the line its "done" notification carries, a tool call is the open
+// work whose end (an agent_status without it) announces the run is over. A
+// tool result does not close it - the run ends with the status, not with the
+// tool.
+func (b *Broker) agentTextPushed(agent string, d AgentTextData) {
+	switch d.Kind {
+	case peers.TextKindText:
+		b.fleetNoteText(agent, d.Text)
+	case peers.TextKindToolCall:
+		if d.Tool != "" {
+			b.fleetSetInflight(agent, d.Tool)
+		}
+	}
+}
+
+// agentStatusPushed is the push path of an agent's status. A working agent's
+// status carries the tool it has open; the status that ends the run (idle,
+// no tool) while one was open is one "done" notification carrying the
+// agent's last line - once per run: a status while still working never closes
+// the open work, even when the tool already returned. An agent that left the
+// roster or failed is one "left" notification carrying the reason; both
+// forget the agent.
+func (b *Broker) agentStatusPushed(agent string, d AgentStatusData) {
+	if agent == "" {
+		return
+	}
+	if d.Status == peers.StatusClosed || d.Status == peers.StatusFailed {
+		text := oneLine(d.Reason, notificationMaxRunes)
+		if text == "" {
+			text = "left the Room"
+			if d.Status == peers.StatusFailed {
+				text = "failed"
+			}
+		}
+		b.pushNotification(NotificationData{Kind: NotifyLeft, Agent: agent, Text: text})
+		b.fleetForget(agent)
+		return
+	}
+	b.fleetMu.Lock()
+	if d.Status == peers.StatusWorking && d.Inflight != "" {
+		if b.fleetInflight == nil {
+			b.fleetInflight = map[string]string{}
+		}
+		b.fleetInflight[agent] = d.Inflight
+	}
+	open, text := b.fleetInflight[agent], b.fleetLastText[agent]
+	if d.Status != peers.StatusWorking {
+		delete(b.fleetInflight, agent)
+	}
+	b.fleetMu.Unlock()
+	if d.Status != peers.StatusIdle || open == "" {
+		return
+	}
+	if text == "" {
+		text = "finished its run"
+	}
+	b.pushNotification(NotificationData{Kind: NotifyDone, Agent: agent, Text: text})
+}
+
+// fleetSetInflight records an agent's open tool call (its agent_text
+// tool_call); fleetNoteText its last line for the "done" notification.
+func (b *Broker) fleetSetInflight(agent, tool string) {
+	b.fleetMu.Lock()
+	if b.fleetInflight == nil {
+		b.fleetInflight = map[string]string{}
+	}
+	b.fleetInflight[agent] = tool
+	b.fleetMu.Unlock()
+}
+
+func (b *Broker) fleetNoteText(agent, text string) {
+	if agent == "" || strings.TrimSpace(text) == "" {
+		return
+	}
+	b.fleetMu.Lock()
+	if b.fleetLastText == nil {
+		b.fleetLastText = map[string]string{}
+	}
+	b.fleetLastText[agent] = oneLine(text, notificationMaxRunes)
+	b.fleetMu.Unlock()
+}
+
+// fleetForget drops the push path's view of an agent that left the roster.
+func (b *Broker) fleetForget(agent string) {
+	b.fleetMu.Lock()
+	delete(b.fleetInflight, agent)
+	delete(b.fleetLastText, agent)
+	b.fleetMu.Unlock()
 }
 
 // pushNotification sends one notification frame. It is never recorded for the
@@ -387,11 +509,19 @@ func isFleetCommand(cmdType string) bool {
 
 // handleFleetAction dispatches the fleet actions of a client and reports
 // whether the message was one; every outcome answers the client on the spot
-// (fleet_ack, session_search_result or error).
+// (fleet_ack, session_search_result or error). The first fleet action is the
+// client's opt-in to the Room.
+// FleetWanted reports whether a client opted into the Room (sent a fleet
+// action); until then no fleet frame leaves the broker.
+func (b *Broker) FleetWanted() bool { return b.fleetWanted.Load() }
+
 func (b *Broker) handleFleetAction(msg GatewayMessage) bool {
 	if !isFleetCommand(msg.Type) {
 		return false
 	}
+	// Opt-in before the action runs: a replay the action builds must never
+	// race a live frame that the gate drops meanwhile.
+	b.fleetWanted.Store(true)
 	if msg.Type == CmdSessionSearch {
 		b.fleetSessionSearch(msg.Data)
 		return true
@@ -603,6 +733,23 @@ func (b *Broker) fleetApprove(src FleetSource, cmdType string, raw json.RawMessa
 // it doubles as the default name.
 var agentRoleRE = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,31}$`)
 
+// maxPhoneSpawnRoster caps the roster a phone builds up with agent_spawn
+// (SpawnBuilt itself has no limit): with this many agents in it the action is
+// refused until one is closed.
+const maxPhoneSpawnRoster = 8
+
+// fleetRosterSize counts the roster through the source's replay (an
+// agent_spawn per agent; the page bounds keep the content at one item each).
+func fleetRosterSize(src FleetSource) int {
+	n := 0
+	for _, ev := range src.Replay(peers.FleetCursor{Room: math.MaxInt64, Text: map[string]uint64{}}, 1, 1) {
+		if ev.Kind == peers.EventAgentSpawn {
+			n++
+		}
+	}
+	return n
+}
+
 // fleetSpawn validates the spawn sheet and builds the agent off the relay
 // read goroutine (a runtime takes seconds); the ack or the error follows when
 // it is done, the agent_spawn / agent_status events through the host's sink.
@@ -635,6 +782,10 @@ func (b *Broker) fleetSpawn(src FleetSource, raw json.RawMessage) {
 		b.fleetInvalid(CmdAgentSpawn, fmt.Sprintf("agent %s already exists", name), name)
 		return
 	}
+	if n := fleetRosterSize(src); n >= maxPhoneSpawnRoster {
+		b.fleetInvalid(CmdAgentSpawn, fmt.Sprintf("the roster is full (%d agents; the phone spawns up to %d) - close an agent first", n, maxPhoneSpawnRoster), "")
+		return
+	}
 	spawner, ok := src.(FleetSpawner)
 	if !ok {
 		b.fleetError(ErrCodeFeatureUnavailable, "this host cannot spawn agents from the share", name)
@@ -651,8 +802,11 @@ func (b *Broker) fleetSpawn(src FleetSource, raw json.RawMessage) {
 	})
 }
 
-// fleetClose removes an agent as the human: a working agent closes only with
-// force; otherwise the Room is asked and the action is pending.
+// fleetClose removes an agent as the human: an idle agent closes at once. A
+// working one is held back unless force is set - Fleet.Close only asks the
+// Room for callers that are neither the spawner nor the human, so from the
+// phone this check is the pending path; its note asks for force, which
+// cancels the run.
 func (b *Broker) fleetClose(src FleetSource, raw json.RawMessage) {
 	var act AgentCloseActionData
 	if err := json.Unmarshal(raw, &act); err != nil {
@@ -664,8 +818,14 @@ func (b *Broker) fleetClose(src FleetSource, raw json.RawMessage) {
 		b.fleetInvalid(CmdAgentClose, "agent_close needs an agent", "")
 		return
 	}
-	if _, ok := src.Agent(agent); !ok {
+	a, ok := src.Agent(agent)
+	if !ok {
 		b.fleetUnknownAgent(agent)
+		return
+	}
+	if a.Busy() && !act.Force {
+		b.fleetAck(FleetAckData{Action: CmdAgentClose, Agent: agent, Pending: true,
+			Note: "working - resend with force:true to cancel its run"})
 		return
 	}
 	closer, ok := src.(FleetCloser)
@@ -691,6 +851,8 @@ func (b *Broker) fleetClose(src FleetSource, raw json.RawMessage) {
 // fleetResume replays the Room stream and the per-agent text after the
 // client's cursor ("" = the newest page): roster, Room messages, ring items,
 // board digest, focus, then fleet_replay_done with the cursor to resume from.
+// It is the only replay - nothing of the Room is sent on connect - so a
+// (re)connecting app sees exactly one marker per resume.
 func (b *Broker) fleetResume(src FleetSource, raw json.RawMessage) {
 	var act FleetResumeActionData
 	if err := json.Unmarshal(raw, &act); err != nil {
@@ -702,37 +864,17 @@ func (b *Broker) fleetResume(src FleetSource, raw json.RawMessage) {
 		debug.Log("tunnel", "broker: fleet cursor %q: %v (replaying from the start)", act.Cursor, err)
 		cursor = peers.FleetCursor{Text: map[string]uint64{}}
 	}
-	b.replayFleet(src, cursor, true)
+	b.replayFleet(src, cursor)
 }
 
-// fleetOnConnect is the (re)connect half: the roster (agent_spawn /
-// agent_status for every agent), the board digest and the focus, then
-// fleet_replay_done with the host's cursor - the phone sends fleet_resume
-// with its own cursor for the Room stream and the per-agent text it lacks.
-func (b *Broker) fleetOnConnect() {
-	src := b.fleetSource()
-	if src == nil {
-		return
-	}
-	b.replayFleet(src, peers.FleetCursor{Text: map[string]uint64{}}, false)
-}
-
-// replayFleet sends src.Replay(cursor) and the fleet_replay_done marker; a
-// roster-only pass (content false) skips the Room messages and ring items.
-// The replayed frames are not recorded: the live events were.
-func (b *Broker) replayFleet(src FleetSource, cursor peers.FleetCursor, content bool) {
+// replayFleet sends src.Replay(cursor) and the fleet_replay_done marker. The
+// replayed frames are not recorded: the live events were.
+func (b *Broker) replayFleet(src FleetSource, cursor peers.FleetCursor) {
 	// Read before the page is built: everything up to this cursor is then
 	// either in the page or was seen live, so a client resuming from it never
 	// loses an event (it may see a duplicate, which it dedupes).
 	done := src.Cursor().String()
-	maxRoom, maxText := 1, 1
-	if content {
-		maxRoom, maxText = 0, 0
-	}
-	for _, ev := range src.Replay(cursor, maxRoom, maxText) {
-		if !content && (ev.Kind == peers.EventRoomPost || ev.Kind == peers.EventAgentText) {
-			continue
-		}
+	for _, ev := range src.Replay(cursor, 0, 0) {
 		b.noteFleetHome(ev)
 		b.pushFleetFrameUnrecorded(ev)
 	}
@@ -752,7 +894,9 @@ const (
 
 // fleetSessionSearch answers the picker's keyword search over the persisted
 // sessions of every workspace off the relay read goroutine (it reads every
-// transcript); the result frame follows when it is done.
+// transcript); the result frame follows when it is done and echoes the
+// action's request id - each search is its own goroutine, so a type-ahead
+// client matches results by that id, not by order.
 func (b *Broker) fleetSessionSearch(raw json.RawMessage) {
 	var act SessionSearchActionData
 	if err := json.Unmarshal(raw, &act); err != nil {
@@ -764,12 +908,14 @@ func (b *Broker) fleetSessionSearch(raw json.RawMessage) {
 		b.fleetError(ErrCodeFeatureUnavailable, "this share cannot search sessions", "")
 		return
 	}
+	requestID := strings.TrimSpace(act.RequestID)
 	safego.Go("tunnel.broker.sessionSearch", func() {
 		res, err := searchFleetSessions(lister, act.Query, act.Workspace, act.Limit)
 		if err != nil {
 			b.fleetInvalid(CmdSessionSearch, err.Error(), "")
 			return
 		}
+		res.RequestID = requestID
 		b.pushUnrecorded(EventSessionSearchResult, "", res)
 	})
 }

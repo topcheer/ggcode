@@ -89,6 +89,7 @@ func TestFleetEventDataJSON(t *testing.T) {
 func TestBrokerPushFleetEvent(t *testing.T) {
 	b, d := newBrokerForTest()
 	defer b.Stop()
+	b.fleetWanted.Store(true) // the phone opted in (TestFleetOptInGate covers the action path)
 
 	var recorded []GatewayMessage
 	b.SetEventRecorder(func(msg GatewayMessage) {

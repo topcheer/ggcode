@@ -273,7 +273,8 @@ first one, as today).
 token from the line: the reply is posted as the answer to that question
 (threaded under it in every client) and the asker is mentioned so it wakes; a
 mention is added for you when you leave it out. Without the token the same text
-is a plain Room post.
+is a plain Room post - unless an agent asked you (`@human …`) in the last three
+minutes: then a plain answer goes to that agent (`↳ 已转给 alice_dev`).
 
 **Approvals are numbered actions.** When any agent needs one - home, a spawned
 agent, the Room agent's own tools - the chat gets the request with the agent's
@@ -289,20 +290,33 @@ Pending: #1 alice_dev · #2 bob_qa
 
 - `1` allows approval #1 - **that agent's** request, never another's; `n 1`
   denies it and `a 1` always allows it (`n 2` / `2 always` work in either order).
-- A bare `y` / `n` / `a` keeps its meaning: it answers the **oldest** pending
-  approval, so the single-agent habit still works.
-- A number with nothing pending is a plain message again. The outcome comes back
-  naming the agent: `✅ Allowed: Write README.md — alice_dev`.
+  Numbers are stable: `#2` stays `#2` after `#1` is resolved.
+- The words that count as an approval reply are exactly `y` / `n` / `a` (also
+  `yes` / `no` / `always`): they answer the **oldest** pending approval, so the
+  single-agent habit still works. Anything else - `ok`, `好的`, `允许` - is a
+  message, never a decision.
+- A bare number is an approval reply only within two minutes of the last card;
+  `n 1` / `1 always` always are. A number that names no pending approval
+  answers `⚠ There is no approval #7 (2 pending)` with the list instead of
+  posting.
+- The outcome comes back naming the agent: `✅ Allowed: Write README.md —
+  alice_dev`.
 - The terminal shows the same request in that agent's panel (its `⚠` badge),
   and answering it on either side resolves it on both.
+
+**Working and finished.** Agents' posts, questions (`❓`) and urgent lines are
+relayed as they come; a turn that ends arrives as `[room] alice_dev finished`
+(or `[room] alice_dev failed: <reason>`) with the next digest, so a long run is
+not minutes of silence.
 
 An `ask_user` questionnaire still works as before: replying from IM while one
 is open answers it instead of starting a turn.
 
 **Not relayed:** your own posts (the terminal shows them), tool calls and tool
 results of agents that are not the home agent (open the agent's panel or the
-WebUI for those), and the conversation guard's refusal (post or `/continue` in
-the Room to reset it).
+WebUI for those), images (the Room gets `[Attached image from remote IM]` -
+describe the picture in text), and the conversation guard's refusal (post or
+`/continue` in the Room to reset it).
 
 ## Sharing Sessions
 

@@ -124,14 +124,24 @@ type Broker struct {
 	// the session lister behind the spawn sheet's picker, the per-agent
 	// approval resolver, the home agent's Room name (learned from its
 	// agent_spawn, names the legacy approval_request notifications and routes
-	// a decision to the host's legacy approval_response path) and the pending
-	// agent approvals by id (a decision is applied to its own agent only).
+	// a decision to the host's legacy approval_response path), the pending
+	// agent approvals by id (a decision is applied to its own agent only),
+	// and the push path's view of a run: each working agent's open tool call
+	// (a run that ends is one "done" notification) and its last line.
 	fleetMu        sync.RWMutex
 	fleetSrc       FleetSource
 	fleetSessions  SessionLister
 	fleetApprovals ApprovalResolver
 	fleetHome      string
 	fleetPending   map[string]string // approval id -> agent
+	fleetInflight  map[string]string // agent -> its open tool call while working
+	fleetLastText  map[string]string // agent -> its last post / text line (one line)
+
+	// fleetWanted is the client's opt-in to the Room: set by its first fleet
+	// action, cleared by Stop. Until then no fleet frame is pushed (the
+	// current app drops an unknown frame without advancing its applied
+	// cursor, which starts a gap-recovery reconnect loop; broker_fleet.go).
+	fleetWanted atomic.Bool
 }
 
 type subagentToolMeta struct {
@@ -810,6 +820,7 @@ func (b *Broker) Stop() {
 		close(b.textDone)
 		close(b.outDone)
 		b.outCond.Broadcast()
+		b.fleetWanted.Store(false)
 	})
 }
 
@@ -1109,12 +1120,12 @@ func (b *Broker) handleRelayConnected(info RelayConnectedState) {
 			debug.Log("tunnel", "broker: rejecting unsupported relay client protocol=%d session=%q", info.ProtocolVersion, currentSessionID)
 			return
 		}
-		// A (re)connecting phone gets the roster first (agent_spawn / agent_status,
-		// the board, the focus) and the cursor to resume from: the Room stream and
-		// the per-agent text it asks for with fleet_resume (peer-agents #19). The
-		// relay consumes resume_hello, so the fleet cursor cannot ride the
-		// connect handshake.
-		b.fleetOnConnect()
+		// Nothing of the Room is sent on connect (peer-agents #19): the relay
+		// consumes resume_hello, so the fleet cursor cannot ride the connect
+		// handshake, and a client that never asked for the Room must not see
+		// its frames at all (fleetWanted, broker_fleet.go). A fleet-aware app
+		// sends fleet_resume with its own cursor right after `connected` and
+		// gets the roster, the Room stream and one fleet_replay_done from it.
 
 		if b.clientProjectionSeeded.Load() && b.trustRelayHistory(info, currentSessionID) {
 			b.bumpNextEvent(info.LastEventID)

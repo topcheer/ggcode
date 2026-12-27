@@ -446,15 +446,18 @@ const (
 	NotifyMention  = "mention"  // a Room post that @mentions the human
 	NotifyUrgent   = "urgent"   // a Room post flagged urgent
 	NotifyApproval = "approval" // an approval is waiting (agent_approval or approval_request)
+	NotifyDone     = "done"     // an agent's run ended while a tool call was open (text: its last line)
+	NotifyLeft     = "left"     // an agent left the roster or failed (text: the reason)
 )
 
 // NotificationData is the payload of the notification frame: the broker's
-// push path. It is emitted only for a mention of the human, an urgent post
-// and an approval - a plain agent post stays in the stream - and carries the
-// agent's name. The phone shows it as a local notification; a relay with
-// APNs / FCM forwards it as a remote push. It is never recorded for replay.
+// push path. It is emitted for a mention of the human, an urgent post, an
+// approval, the end of an agent's run and an agent leaving or failing - a
+// plain agent post stays in the stream - and carries the agent's name. The
+// phone shows it as a local notification; a relay with APNs / FCM forwards it
+// as a remote push. It is never recorded for replay.
 type NotificationData struct {
-	Kind   string `json:"kind"`             // mention | urgent | approval
+	Kind   string `json:"kind"`             // mention | urgent | approval | done | left
 	Agent  string `json:"agent"`            // the agent it is about ("" = the host itself)
 	Text   string `json:"text"`             // one line for the banner
 	ID     string `json:"id,omitempty"`     // the approval id (approval)
@@ -469,8 +472,8 @@ type FleetReplayDoneData struct {
 
 // FleetAckData acknowledges a fleet action: the action's name, the agent it
 // addressed, the Room cursor a room_post got, the approval id, the workspace
-// a spawn settled on, and the pending note of an agent_close the Room must
-// confirm.
+// a spawn settled on, and the pending note of an agent_close that was held
+// back (a working agent needs force) or that the Room must confirm.
 type FleetAckData struct {
 	Action    string `json:"action"`
 	Agent     string `json:"agent,omitempty"`
@@ -500,10 +503,14 @@ type ApprovalActionData struct {
 // SessionSearchActionData is the session picker's search (the session_search
 // tool's arguments): keywords ANDed on titles and transcripts, title hits
 // first; workspace filters by a path substring; limit caps the rows.
+// RequestID is the client's own tag for the search (type-ahead): every search
+// runs on its own goroutine, so results may come back out of order and each
+// result echoes the id of the search it answers.
 type SessionSearchActionData struct {
 	Query     string `json:"query,omitempty"`
 	Workspace string `json:"workspace,omitempty"`
 	Limit     int    `json:"limit,omitempty"`
+	RequestID string `json:"request_id,omitempty"`
 }
 
 // SessionRow is one session of a session_search_result (the session_search
@@ -516,11 +523,13 @@ type SessionRow struct {
 	Snippet   string    `json:"snippet"`
 }
 
-// SessionSearchResultData answers session_search.
+// SessionSearchResultData answers session_search; RequestID is the echo of
+// the action's ("" when the client sent none).
 type SessionSearchResultData struct {
-	Query    string       `json:"query,omitempty"`
-	Sessions []SessionRow `json:"sessions"`
-	Count    int          `json:"count"`
+	Query     string       `json:"query,omitempty"`
+	Sessions  []SessionRow `json:"sessions"`
+	Count     int          `json:"count"`
+	RequestID string       `json:"request_id,omitempty"`
 }
 
 // AgentSpawnActionData is the agent_spawn action (the spawn sheet). Role
@@ -536,7 +545,8 @@ type AgentSpawnActionData struct {
 }
 
 // AgentCloseActionData is the agent_close action: force cancels a working
-// agent's run; without it the Room is asked and the action is pending.
+// agent's run. Without it an idle agent closes at once; a working one is
+// held back - the ack is pending and asks for force, nothing is closed.
 type AgentCloseActionData struct {
 	Agent string `json:"agent"`
 	Force bool   `json:"force,omitempty"`
