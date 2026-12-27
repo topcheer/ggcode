@@ -20,14 +20,20 @@ mirror it in P3).
   standalone instance (transcript, composer, sessions sidebar, `/model`,
   settings, approvals) with a `← Room` button in the status bar. `Alt+R`
   switches between the Room and the last panel. Hidden panels keep running
-  their turns.
+  their turns; the status bar of every panel carries the fleet summary
+  (`◆ 2 working · ① 3 unread · ⚠ 1 approvals · Alt+R Room`).
+- **Approvals** open one dialog at a time and name the agent in the title
+  (`Permission required · reviewer`). A request on a hidden panel only raises
+  its `⚠` badge (and the summary); open the panel and it comes up.
 - Posting a message **without an @mention** reaches the **Room host** - a small
   agent (`room`) that answers fleet questions, hands work to the right agent by
   @mention, spawns agents when none fits and creates plans. With exactly one
   agent, bare messages go straight to it (today's chat).
-- Posting `@name text` wakes that agent with the message. An @ to a **busy**
-  agent is inserted at its next LLM round (like typing in its panel) - a
-  running tool call is never interrupted; only you can cancel it.
+- Posting `@name text` wakes that agent with the message. **`Tab` completes
+  the `@` you are typing** (agent names, then `human` and `all`; `Shift+Tab`
+  cycles back). An @ to a **busy** agent is inserted at its next LLM round
+  (like typing in its panel) - a running tool call is never interrupted; only
+  you can cancel it.
 - **Conversation guard**: when agents talk to each other for 6 messages without
   anyone doing any tool or board work, agent posts stop and the Room asks for
   your input. `/continue` lifts it. Working conversations are never stopped.
@@ -39,7 +45,7 @@ Typed in the Room's compose box or in any agent panel:
 
 | Command | Effect |
 | --- | --- |
-| `/agent spawn <role> [--workspace W] [--model M] [--session ID] [--charter C]` | creates a main agent named `<role>` (letters, digits, `-`). Without `--workspace` it gets a **fresh worktree** of the host repository at `.ggcode/worktrees/<role>` (branch `<role>`). `--workspace ../other` takes a relative path (resolved against the host workspace). `--session ID` resumes a persisted session of that workspace; `--new` starts a fresh one. `--model` sets the agent's model (it can change it later with its own `/model`). `--charter` is the agent's standing instructions. |
+| `/agent spawn <role> [--workspace W] [--model M] [--session ID] [--charter C]` | creates a main agent named `<role>` (letters, digits, `-`). Without `--workspace` it gets a **fresh worktree** of the host repository at `.ggcode/worktrees/<role>` (branch `<role>`). `--workspace ../other` takes a relative path (resolved against the host workspace); **`Tab` completes directories** after `--workspace` (`./`, `../`, `/` or `~` - first match, then cycling through the candidates shown above the composer). `--session ID` resumes a persisted session of that workspace; `--new` starts a fresh one. With neither, a **picker lists that workspace's sessions** (keyword search over titles and previews; *New session* on top) and the spawn runs with your pick. `--model` sets the agent's model (it can change it later with its own `/model`). `--charter` is the agent's standing instructions. |
 | `/agent close <name> [force]` | closes an agent. A working agent is only closed by its spawner or with `force`; otherwise the Room asks it to wrap up. |
 | `/agent list` | roster with status, workspace and model. |
 | `/agent subscribe <name> mentions\|all\|none` | changes when the agent is woken: mentions only (default), every message, or never. |

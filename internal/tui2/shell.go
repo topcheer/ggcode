@@ -499,7 +499,9 @@ type Shell struct {
 	statusText            *widgets.Text
 	// fleetBadge is the status-bar segment with the fleet summary (working,
 	// unread, approvals, Alt+R hint); hidden while a shell runs alone.
-	fleetBadge        *widgets.Text
+	fleetBadge *widgets.Text
+	// pathCycle is the --workspace directory completion in progress.
+	pathCycle         pathCycle
 	sidebarToggleHint *widgets.Text
 	// statusRaw is the status line's exact catalog key - a literal ("Ready")
 	// through SetStatus, or a key with one %d verb through SetStatusf, which
@@ -1505,6 +1507,9 @@ func (s *Shell) buildComposer(root *core.Node) {
 			return true
 		}
 		if s.handleSlashNavKey(ev) {
+			return true
+		}
+		if s.handlePathCompleteKey(ev) {
 			return true
 		}
 		if s.handleComposerHistoryKey(ev) {
