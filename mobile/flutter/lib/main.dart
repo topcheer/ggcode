@@ -315,6 +315,19 @@ class _AppShellState extends ConsumerState<AppShell>
         workspaceCache.initialized &&
         !_bootstrapSelectionEvaluated) {
       _bootstrapSelectionEvaluated = true;
+      // E2E hook (test builds only, --dart-define=E2E_CONNECT_URL=<url>): the
+      // given share replaces whatever session the store would restore, so a
+      // relaunch on a used simulator connects to the new share instead of
+      // the stale one. Production builds never define it.
+      const e2eUrl = String.fromEnvironment('E2E_CONNECT_URL');
+      if (e2eUrl.isNotEmpty && !_bootstrapReconnectIssued) {
+        // Issuing it also marks the reconnect issued, so the restore of the
+        // stored session below is skipped.
+        _bootstrapReconnectIssued = true;
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          ref.read(connectionProvider.notifier).connect(e2eUrl, force: true);
+        });
+      }
       final selectedSessionId = workspaceCache.selectedSessionId;
       final selectedWorkspaceKey = workspaceCache.selectedWorkspaceKey;
       if (((selectedSessionId != null && selectedSessionId.isNotEmpty) ||
@@ -387,13 +400,40 @@ class _ConnectedShellState extends ConsumerState<ConnectedShell> {
   int _shownNotice = 0;
   int _shownError = 0;
   int _shownAck = 0;
+  // E2E hook (test builds only): `--dart-define=E2E_ROOM_POST=<text>` posts
+  // the text to the Room once the roster is in, so a simulator run can be
+  // scripted without taps. Production builds never define it (the define
+  // reads as an empty string there, which is "unset" here).
+  static const _e2ePostDefine = String.fromEnvironment('E2E_ROOM_POST');
+  String? _e2ePost = _e2ePostDefine.isEmpty ? null : _e2ePostDefine;
 
   @override
   void initState() {
     super.initState();
     // The Room tab's badge counts posts that arrive while the tab is not
     // the one shown; the shell is where that is known.
-    WidgetsBinding.instance.addPostFrameCallback((_) => _syncSeen());
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _syncSeen();
+      // The replay may have landed before this shell mounted, so the
+      // listener below never sees the transition: check once here too.
+      _e2eMaybePost(ref.read(fleetProvider));
+    });
+  }
+
+  // _e2eMaybePost is the E2E_ROOM_POST hook (see _e2ePost): it fires once the
+  // roster is in, from whichever of the two places sees that first.
+  void _e2eMaybePost(FleetState next) {
+    if (!mounted) return;
+    if (_e2ePost == null ||
+        next.available != true ||
+        next.resuming ||
+        next.agents.isEmpty) {
+      return;
+    }
+    final text = _e2ePost!;
+    _e2ePost = null;
+    _select(1);
+    ref.read(fleetProvider.notifier).post(text);
   }
 
   void _syncSeen() {
@@ -426,6 +466,7 @@ class _ConnectedShellState extends ConsumerState<ConnectedShell> {
     final fleet = ref.watch(fleetProvider);
     final showRoom = fleet.available != false;
     ref.listen<FleetState>(fleetProvider, (prev, next) {
+      _e2eMaybePost(next);
       final notice = next.notice;
       if (notice != null && notice.seq != _shownNotice) {
         _shownNotice = notice.seq;

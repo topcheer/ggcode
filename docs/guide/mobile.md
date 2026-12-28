@@ -81,6 +81,38 @@ first use) and Android through `adb`; see [Driving simulators with
 `mobile_device`](mobile-device-tool.md) for coordinates, element refs and the
 paste-based text input that works with CJK keyboards.
 
+#### End to end: a real share and a real phone
+
+`cmd/ggcode/room_e2e_pty_test.go` (`TestRoomShareE2E`, opt-in) runs the whole
+chain with nothing faked: it starts the **real relay** locally, drives the
+**real TUI binary** on a pty (`/share`, then `/agent spawn reviewer`), prints
+the connect URL, and passes once the **real Flutter app** on a simulator has
+posted the marker into the Room and the TUI shows it:
+
+```sh
+(cd ggcode-relay && PORT=18080 ./run-local.sh) &          # the real relay, share v2 enabled
+GGCODE_E2E_ROOM=1 GGCODE_SHARE_RELAY_URL=ws://127.0.0.1:18080 \
+GGCODE_E2E_URL_OUT=/tmp/share-url.txt \
+go test -tags goolm ./cmd/ggcode -run TestRoomShareE2E -v -timeout 35m &
+# once /tmp/share-url.txt exists, build the app for a simulator with the
+# share baked in and launch it:
+flutter build ios --simulator --debug \
+  --dart-define="E2E_CONNECT_URL=$(cat /tmp/share-url.txt)" \
+  --dart-define=E2E_ROOM_POST=e2e-phone-ping
+```
+
+`E2E_CONNECT_URL` and `E2E_ROOM_POST` are test-build hooks only (a production
+build never defines them): the first connects on launch instead of waiting
+for the QR, the second posts its text to the Room once the roster is in, so a
+headless simulator - where taps may not work - still exercises the real UI
+path. The TUI runs with a copy of `GGCODE_E2E_HOME/.ggcode` (default: your
+own) in a throwaway workspace, so no real session or Room state is touched.
+Two things the run teaches: a connect URL's `auth_ticket` admits **one**
+phone (a second device gets `401`, or a `Share key exchange is still pending`
+if it joins while the first is still on), and the TUI's composer only takes
+keys on a pty after the focus is cycled to it (the harness Tabs until a probe
+rune lands in it).
+
 ## Room and agents
 
 When the host runs a peer-agents fleet ([Multi-Agent Room](peer-agents.md)),

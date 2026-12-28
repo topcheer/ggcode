@@ -45,6 +45,7 @@ ggcode reads configuration from `GGCODE_*` environment variables. Unless noted o
 | `GGCODE_MEMRECLAIM_INTERVAL` | Cadence of the slow freed-heap-to-OS pass (`debug.FreeOSMemory` when idle spans exceed `GGCODE_MEMRECLAIM_THRESHOLD`). A faster idle pass runs every minute once the TUI is up: it reclaims above 64 MB only while no agent turn is running and at most every 2 minutes. | Seconds (integer); default 1800; `0` disables the whole loop. |
 | `GGCODE_MEMRECLAIM_THRESHOLD` | Idle (freed, not yet returned) span bytes that trigger a reclaim on the slow pass. | Bytes (integer); default 536870912; a value of 67108864 (64 MiB) or less, or unparsable, falls back to the default. |
 | `GGCODE_MEM_SAMPLE` | Appends one JSONL memory record (MemStats summary, top heap allocation sites, native malloc and footprint) to `~/.ggcode/memstats-<pid>.jsonl` on every slow (`GGCODE_MEMRECLAIM_INTERVAL`) tick; the once-a-minute idle pass does not sample. Diagnostic; off by default. | `1` enables; unset off. |
+| `GGCODE_SHARE_RELAY_URL` | Relay the `/share` command (and `start_share`) issues the mobile share on, instead of the public `wss://gateway.ggcode.dev`. For end-to-end runs against a local relay (`ggcode-relay/run-local.sh`); see [Testing the app itself](mobile.md#testing-the-app-itself). | `ws://127.0.0.1:<port>` for a local relay. |
 
 ### Browser profiles
 

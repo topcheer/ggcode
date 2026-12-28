@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"fmt"
+	"os"
 	"strings"
 	"sync"
 	"time"
@@ -179,6 +180,12 @@ func (h *TunnelHost) StartShare(cfg ShareConfig) (*ShareResult, error) {
 	defer cancel()
 
 	relayURL := cfg.RelayURL
+	if relayURL == "" {
+		// E2E hook: point the share at a local relay (ggcode-relay/run-local.sh)
+		// so the real issue/dial path runs against a real relay process
+		// without the public one. Empty keeps the default.
+		relayURL = os.Getenv("GGCODE_SHARE_RELAY_URL")
+	}
 	if relayURL == "" {
 		relayURL = tunnel.DefaultRelayURL
 	}
