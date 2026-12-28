@@ -10,15 +10,21 @@ import (
 )
 
 func TestMain(m *testing.M) {
-
+	// The throwaway HOME is removed after the run, not deferred: a deferred
+	// call never runs past os.Exit (leftover plugin-test-home-* dirs piled
+	// up in $TMPDIR).
+	home := ""
 	if os.Getenv("GGCODE_TEST_ALLOW_REAL_HOME") == "" {
-		dir, err := os.MkdirTemp("", "plugin-test-home-*")
-		if err == nil {
+		if dir, err := os.MkdirTemp("", "plugin-test-home-*"); err == nil {
+			home = dir
 			_ = os.Setenv("HOME", dir)
-			defer os.RemoveAll(dir)
 		}
 	}
-	os.Exit(m.Run())
+	code := m.Run()
+	if home != "" {
+		_ = os.RemoveAll(home)
+	}
+	os.Exit(code)
 }
 
 func TestToolBaselineStore_Roundtrip(t *testing.T) {
