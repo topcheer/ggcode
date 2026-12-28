@@ -52,6 +52,7 @@ const (
 	wsActSessionSearch    = "session_search"
 	wsActBoardAction      = "board_action"
 	wsActCatchUp          = "catch_up"
+	wsActRoomMode         = "room_mode"
 	wsSessionSearchResult = "session_search_result"
 )
 
@@ -65,6 +66,7 @@ var fleetActionTypes = map[string]bool{
 	wsActSessionSearch:   true,
 	wsActBoardAction:     true,
 	wsActCatchUp:         true,
+	wsActRoomMode:        true,
 }
 
 // FleetRoster is the read face of the roster: the agents in roster order and
@@ -171,10 +173,74 @@ func (s *Server) handleFleetConsoleAction(src FleetSource, typ string, msgBytes 
 		s.fleetBoardAction(src, msgBytes, send)
 	case wsActCatchUp:
 		s.fleetCatchUp(src, msgBytes, send)
+	case wsActRoomMode:
+		s.fleetRoomMode(src, msgBytes, send)
 	default:
 		return false
 	}
 	return true
+}
+
+// ---------------------------------------------------------------------------
+
+// FleetRoomController switches Room mode and names the Room - the WebUI's
+// Room mode switch, close and rename. *peers.Fleet.
+type FleetRoomController interface {
+	StartRoom() (*peers.Agent, error)
+	CloseRoom() error
+	SetRoomName(name string) error
+	RoomOn() bool
+}
+
+// fleetRoomMode applies the room_mode action (the TUI's /room, /room close
+// and /room setname): on turns Room mode on (a no-op when on) or off (the
+// Room closes and its persisted state goes - only when it is on), name
+// renames the Room. The room_meta event that follows reaches every client;
+// the ack carries what was done in its note.
+func (s *Server) fleetRoomMode(src FleetSource, msgBytes []byte, send func(interface{})) {
+	var act tunnel.RoomModeActionData
+	if err := json.Unmarshal(msgBytes, &act); err != nil {
+		send(fleetErrorFrame(wsActRoomMode, "", "invalid room_mode action"))
+		return
+	}
+	if act.On == nil && strings.TrimSpace(act.Name) == "" {
+		send(fleetErrorFrame(wsActRoomMode, "", "room_mode needs on or name"))
+		return
+	}
+	ctrl, ok := src.(FleetRoomController)
+	if !ok {
+		send(fleetErrorFrame(wsActRoomMode, "", "room mode not available"))
+		return
+	}
+	note := ""
+	if act.On != nil {
+		switch {
+		case *act.On && !ctrl.RoomOn():
+			if _, err := ctrl.StartRoom(); err != nil {
+				send(fleetErrorFrame(wsActRoomMode, "", err.Error()))
+				return
+			}
+			note = "room mode on"
+		case *act.On:
+			note = "room mode on"
+		case ctrl.RoomOn():
+			if err := ctrl.CloseRoom(); err != nil {
+				send(fleetErrorFrame(wsActRoomMode, "", err.Error()))
+				return
+			}
+			note = "room closed"
+		default:
+			note = "room mode is off"
+		}
+	}
+	if name := strings.TrimSpace(act.Name); name != "" {
+		if err := ctrl.SetRoomName(name); err != nil {
+			send(fleetErrorFrame(wsActRoomMode, "", err.Error()))
+			return
+		}
+		note = strings.TrimSpace(note + " named " + name)
+	}
+	send(map[string]interface{}{"type": wsFleetAck, "action": wsActRoomMode, "note": note})
 }
 
 // ---------------------------------------------------------------------------

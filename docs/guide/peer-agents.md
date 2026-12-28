@@ -233,6 +233,7 @@ agent it is about in an `agent` field; payload fields are snake_case.
 | `agent_text` | `agent`, `cursor` (ring sequence), `at`, `kind` (`text`, `reasoning`, `tool_call`, `tool_result`, `prompt`), `text`, `tool`, `tool_id`, `is_error` | one transcript item of an agent (tool results are cut at 2000 runes, call arguments at 500); `prompt` is the text a Room wake started the turn with - the human's words, rendered as a prompt, never a badge |
 | `board_update` | `reason` (`leave`, `change`, `replay`), `plans[]` (`id`, `subject`, `state`, `rev`, `coordinator`, `acceptance`, `tasks` counts by state) | an agent leaves (its tasks go back to unassigned), the board tools call `Fleet.BoardChanged()`, the (re)connect replay |
 | `fleet_focus` | `agent` (`""` = the Room view) | the human switches the panel they look at |
+| `room_meta` | `name` (the Room's name, `""` = the default, the LAN nick), `on` (Room mode), `gen` (the reset generation); on the live `/room close` event also `reset` with `floor` (the id the old log stopped at) | the Room's name and mode: leads every replay and follows `/room`, `/room setname` and `/room close`. A client titles its Room with `name`, reads the mode from `on`, and drops the old stream on `reset` (every message with a cursor up to `floor` - the closing notice, the first message of the new log, may have arrived first) or when `gen` differs from the one it saw (the Room was closed while it was offline). Message ids keep growing across a reset, so a cursor stays valid |
 
 **Replay by cursor.** Every `room_post` carries the Room message id and every
 `agent_text` the ring sequence as its `cursor`. A (re)connecting browser passes
@@ -240,7 +241,8 @@ what it saw last as the `cursor` query parameter
 (`/api/chat/ws?cursor=room=12;alice=40`) - the newest Room message id and, per
 agent, the newest ring sequence - and receives only what follows: the roster
 (`agent_spawn` + `agent_status` for every agent, so the client replaces its
-roster), the Room messages after the cursor, each agent's ring items after its
+roster) - after the Room's `room_meta` (name, mode, generation), which leads
+the replay - the Room messages after the cursor, each agent's ring items after its
 cursor, a `board_update` (`reason: replay`), the current `fleet_focus`, and
 finally `fleet_replay_done` with the cursor to resume from next time. Pages are
 the newest 200 messages and 100 ring items per agent. A cursor of `0` for an
@@ -260,6 +262,14 @@ with `{"type":"error","error":"unknown agent \"x\"","agent":"x"}`:
   `room_post` event itself reaches the sender like every other subscriber.
 - `{"type":"fleet_focus","agent":"name"}` (or `"room"`) records which agent the
   client looks at; every subscriber receives the `fleet_focus` event.
+- `{"type":"room_mode","on":true|false}` turns Room mode on (the TUI's
+  `/room`: the Room host comes up beside home; a no-op when already on) or
+  off (`/room close`: the Room closes and its persisted state goes - only
+  when it is on; a spawn fleet is never closed from here).
+  `{"type":"room_mode","name":"nova"}` renames the Room (`/room setname`).
+  Both are answered with `fleet_ack{action:"room_mode", note}` (the note says
+  what was done) and reach every subscriber as `room_meta`. The WebUI asks
+  before the close; the desktop and the phone arm on the first click.
 
 ## Other surfaces
 
@@ -268,21 +278,31 @@ Every surface talks to the **same** Room, roster and Board of the process:
 - **Desktop** (Wails) - `Alt+R` Room / `Alt+B` Board: the Room stream with
   the agents list, a per-agent panel with `← Room`, the Board with the human
   actions, spawn with the workspace and session pickers, catch-up, close
-  (two steps for a working agent); native notifications name the agent; the
-  Room is replayed on start and after a workspace switch, and `home` answers
+  (two steps for a working agent); the title shows the Room's name with a
+  rename box, and the Room mode button turns the mode on or - in two steps,
+  since the Room is deleted - off (`room_meta` keeps every copy in step, and
+  a closed Room clears the stream at once); native notifications name the
+  agent; the Room is replayed on start and after a workspace switch, and `home` answers
   in the Room (it carries the Room tools). The desktop cannot build another
   agent's runtime yet: the Spawn button says so up front and non-home agents
   open as transcript panels. See [desktop.md](desktop.md#room-and-agents).
 - **WebUI** - one URL per process: once a fleet exists the **fleet console**
   replaces the chat page (Room | Board, agents list, a per-agent WebUI with a
   back button, spawn, close, catch-up, per-agent approval cards, a status
-  strip for the connection and action errors); with one agent the chat is
-  unchanged and offers *+ 新建 agent*. See [webui.md](webui.md#fleet-console).
+  strip for the connection and action errors; the header shows the Room's
+  name with a rename box and a Room mode switch - `/room` and a confirmed
+  `/room close` from the browser, and a closed Room clears the stream at
+  once); with one agent the chat is
+  unchanged and offers *Room 模式* (`/room` from the single-agent chat: the
+  console replaces the page once the Room host's frames arrive) and
+  *+ 新建 agent*. See [webui.md](webui.md#fleet-console).
 - **Mobile** - the Room on both sides: the host (roster, stream, panels,
   approval cards, spawn, `done` / `left` / mention / urgent / approval pushes,
   opt-in relay, replay by cursor) and the phone app's **Room tab** (stream +
   compose as the human, the agents with badges, approval cards, the board,
-  a spawn sheet with the session picker) with a panel per agent (live
+  a spawn sheet with the session picker; the title is `Room · name`, the
+  app bar has the Room mode switch - off asks first, the Room is deleted -
+  and the rename box) with a panel per agent (live
   transcript, Reply, close with confirmation) next to the Chat tab. See
   [mobile.md](mobile.md#room-and-agents).
 - **IM** - a bound IM chat **is** the Room: your messages become Room posts

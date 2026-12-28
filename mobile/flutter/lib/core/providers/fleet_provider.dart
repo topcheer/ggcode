@@ -24,8 +24,8 @@ const fleetCursorPrefKey = 'fleet_cursor';
 /// Tests override it with a recorder.
 final fleetTransportProvider =
     Provider<void Function(Map<String, dynamic> data)>((ref) {
-  return (data) => ref.read(connectionProvider.notifier).send(data);
-});
+      return (data) => ref.read(connectionProvider.notifier).send(data);
+    });
 
 /// A notification plus the sequence number that makes each one distinct to
 /// a listener (two identical banners in a row must both show).
@@ -53,6 +53,13 @@ class FleetState {
 
   /// The Room stream, oldest first.
   final List<RoomPost> posts;
+
+  /// The Room's name ("" = the default, the LAN nick) and whether Room mode
+  /// is on (room_meta); `roomGen` is the reset generation - the stream is
+  /// dropped when it moves.
+  final String roomName;
+  final bool roomOn;
+  final int roomGen;
 
   /// Each agent's ring items, oldest first, deduped by cursor.
   final Map<String, List<AgentTextItem>> transcripts;
@@ -90,6 +97,9 @@ class FleetState {
     this.cursor = '',
     this.agents = const [],
     this.posts = const [],
+    this.roomName = '',
+    this.roomOn = false,
+    this.roomGen = 0,
     this.transcripts = const {},
     this.approvals = const [],
     this.focus = '',
@@ -111,6 +121,9 @@ class FleetState {
     String? cursor,
     List<FleetAgent>? agents,
     List<RoomPost>? posts,
+    String? roomName,
+    bool? roomOn,
+    int? roomGen,
     Map<String, List<AgentTextItem>>? transcripts,
     List<AgentApprovalCard>? approvals,
     String? focus,
@@ -129,6 +142,9 @@ class FleetState {
       cursor: cursor ?? this.cursor,
       agents: agents ?? this.agents,
       posts: posts ?? this.posts,
+      roomName: roomName ?? this.roomName,
+      roomOn: roomOn ?? this.roomOn,
+      roomGen: roomGen ?? this.roomGen,
       transcripts: transcripts ?? this.transcripts,
       approvals: approvals ?? this.approvals,
       focus: focus ?? this.focus,
@@ -157,7 +173,8 @@ class FleetState {
 
   /// The host's unread count over the roster (the Room host's own output is
   /// never unread).
-  int get unread => agents.where((a) => !a.isRoom).fold(0, (n, a) => n + a.unread);
+  int get unread =>
+      agents.where((a) => !a.isRoom).fold(0, (n, a) => n + a.unread);
 
   /// The tab badge: approvals are always worth a look, plus the posts that
   /// arrived while the Room tab was not the one shown.
@@ -232,10 +249,19 @@ class FleetNotifier extends Notifier<FleetState> {
   void post(String text, {String agent = ''}) {
     final t = text.trim();
     if (t.isEmpty) return;
-    _send('room_post', {
-      'text': t,
-      if (agent.isNotEmpty) 'agent': agent,
-    });
+    _send('room_post', {'text': t, if (agent.isNotEmpty) 'agent': agent});
+  }
+
+  /// Turns Room mode on (/room) or off (/room close: the Room's persisted
+  /// state goes); the host answers with a fleet_ack and a room_meta frame.
+  void roomMode({required bool on}) => _send('room_mode', {'on': on});
+
+  /// Names the Room (/room setname); the room_meta frame that follows
+  /// reaches every surface.
+  void renameRoom(String name) {
+    final n = name.trim();
+    if (n.isEmpty) return;
+    _send('room_mode', {'name': n});
   }
 
   /// Opens an agent's panel ("" = back to the Room view). The host pages the
@@ -252,8 +278,7 @@ class FleetNotifier extends Notifier<FleetState> {
     _send('prompt', {
       'agent': agent,
       'text': t,
-      'message_id':
-          'user-${DateTime.now().millisecondsSinceEpoch}-${_seq++}',
+      'message_id': 'user-${DateTime.now().millisecondsSinceEpoch}-${_seq++}',
     });
   }
 
@@ -293,8 +318,11 @@ class FleetNotifier extends Notifier<FleetState> {
   /// The session picker's search over the persisted sessions of every
   /// workspace; the answer lands in [FleetState.searchResults] under
   /// [requestId].
-  void searchSessions(String query,
-      {String workspace = '', required String requestId}) {
+  void searchSessions(
+    String query, {
+    String workspace = '',
+    required String requestId,
+  }) {
     _send('session_search', {
       'query': query.trim(),
       if (workspace.trim().isNotEmpty) 'workspace': workspace.trim(),
@@ -349,6 +377,8 @@ class FleetNotifier extends Notifier<FleetState> {
     switch (msg.type) {
       case 'room_post':
         _applyRoomPost(RoomPost.fromFrame(msg.streamId ?? '', d));
+      case 'room_meta':
+        _applyRoomMeta(RoomMeta.fromFrame(d));
       case 'agent_spawn':
         _applySpawn(FleetAgent.fromSpawn(msg.streamId ?? '', d));
       case 'agent_status':
@@ -360,26 +390,35 @@ class FleetNotifier extends Notifier<FleetState> {
         state = state.copyWith(
           board: plans is List
               ? plans
-                  .whereType<Map>()
-                  .map((p) => BoardPlan.fromJson(Map<String, dynamic>.from(p)))
-                  .toList(growable: false)
+                    .whereType<Map>()
+                    .map(
+                      (p) => BoardPlan.fromJson(Map<String, dynamic>.from(p)),
+                    )
+                    .toList(growable: false)
               : const [],
         );
       case 'fleet_focus':
         state = state.copyWith(
-            focus: d['agent'] == 'room' ? '' : _str(d['agent']));
+          focus: d['agent'] == 'room' ? '' : _str(d['agent']),
+        );
       case 'agent_approval':
         _applyApproval(AgentApprovalCard.fromFrame(msg.streamId ?? '', d));
       case 'notification':
         state = state.copyWith(
-            notice: FleetNotice(++_seq, FleetNotification.fromFrame(msg.streamId ?? '', d)));
+          notice: FleetNotice(
+            ++_seq,
+            FleetNotification.fromFrame(msg.streamId ?? '', d),
+          ),
+        );
       case 'fleet_replay_done':
         _applyReplayDone(_str(d['cursor']));
       case 'session_search_result':
         _applySearchResult(d);
       case 'fleet_ack':
         state = state.copyWith(
-            ack: FleetAck.fromFrame(msg.streamId ?? '', d), ackSeq: ++_seq);
+          ack: FleetAck.fromFrame(msg.streamId ?? '', d),
+          ackSeq: ++_seq,
+        );
       case 'error':
         state = state.copyWith(
           available: d['code'] == 'fleet_unavailable' ? false : state.available,
@@ -391,6 +430,26 @@ class FleetNotifier extends Notifier<FleetState> {
   }
 
   static String _str(dynamic v) => v == null ? '' : v.toString();
+
+  void _applyRoomMeta(RoomMeta meta) {
+    // The old stream goes on the reset itself (up to its floor: the closing
+    // notice may have reached the phone first) and on a generation learnt
+    // from a replay (the Room was closed while the phone was offline).
+    final genMoved = meta.gen != state.roomGen;
+    final posts = meta.reset
+        ? state.posts
+              .where((p) => p.cursor > meta.floor)
+              .toList(growable: false)
+        : genMoved
+        ? const <RoomPost>[]
+        : state.posts;
+    state = state.copyWith(
+      roomName: meta.name,
+      roomOn: meta.on,
+      roomGen: meta.gen,
+      posts: posts,
+    );
+  }
 
   void _applyRoomPost(RoomPost post) {
     final posts = state.posts;
@@ -409,7 +468,9 @@ class FleetNotifier extends Notifier<FleetState> {
       return;
     }
     final next = [...posts, post];
-    if (post.cursor > 0 && posts.isNotEmpty && posts.last.cursor > post.cursor) {
+    if (post.cursor > 0 &&
+        posts.isNotEmpty &&
+        posts.last.cursor > post.cursor) {
       next.sort((a, b) => a.cursor.compareTo(b.cursor));
     }
     if (next.length > 400) next.removeRange(0, next.length - 400);
@@ -438,8 +499,12 @@ class FleetNotifier extends Notifier<FleetState> {
             ? agent.status
             : known.status,
         model: agent.model.isNotEmpty ? agent.model : known.model,
-        workspace: agent.workspace.isNotEmpty ? agent.workspace : known.workspace,
-        sessionId: agent.sessionId.isNotEmpty ? agent.sessionId : known.sessionId,
+        workspace: agent.workspace.isNotEmpty
+            ? agent.workspace
+            : known.workspace,
+        sessionId: agent.sessionId.isNotEmpty
+            ? agent.sessionId
+            : known.sessionId,
         charter: agent.charter.isNotEmpty ? agent.charter : known.charter,
         spawnedBy: agent.spawnedBy,
         home: agent.home || known.home,
@@ -460,8 +525,9 @@ class FleetNotifier extends Notifier<FleetState> {
     if (_str(d['status']) == 'closed') {
       if (idx < 0) return;
       agents.removeAt(idx);
-      final transcripts = Map<String, List<AgentTextItem>>.from(state.transcripts)
-        ..remove(name);
+      final transcripts = Map<String, List<AgentTextItem>>.from(
+        state.transcripts,
+      )..remove(name);
       state = state.copyWith(
         agents: agents,
         transcripts: transcripts,
@@ -481,7 +547,8 @@ class FleetNotifier extends Notifier<FleetState> {
   void _applyAgentText(String agent, AgentTextItem item) {
     if (agent.isEmpty) return;
     final list = state.transcripts[agent] ?? const [];
-    if (item.cursor > 0 && list.any((i) => i.cursor == item.cursor && i.kind == item.kind)) {
+    if (item.cursor > 0 &&
+        list.any((i) => i.cursor == item.cursor && i.kind == item.kind)) {
       return;
     }
     var next = [...list, item];
@@ -523,11 +590,13 @@ class FleetNotifier extends Notifier<FleetState> {
     final rows = d['sessions'];
     final hits = rows is List
         ? rows
-            .whereType<Map>()
-            .map((r) => SessionHit.fromJson(Map<String, dynamic>.from(r)))
-            .toList(growable: false)
+              .whereType<Map>()
+              .map((r) => SessionHit.fromJson(Map<String, dynamic>.from(r)))
+              .toList(growable: false)
         : const <SessionHit>[];
-    state = state.copyWith(searchResults: {...state.searchResults, requestId: hits});
+    state = state.copyWith(
+      searchResults: {...state.searchResults, requestId: hits},
+    );
   }
 }
 
@@ -537,8 +606,11 @@ final fleetProvider = NotifierProvider<FleetNotifier, FleetState>(
 
 /// Decodes a frame the way [FleetNotifier.apply] does, for tests and for a
 /// host that sends a fleet frame as plain JSON.
-proto.WsMessage fleetFrame(String type, Map<String, dynamic> data,
-    {String streamId = ''}) {
+proto.WsMessage fleetFrame(
+  String type,
+  Map<String, dynamic> data, {
+  String streamId = '',
+}) {
   return proto.WsMessage(type: type, streamId: streamId, data: data);
 }
 

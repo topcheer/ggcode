@@ -260,9 +260,14 @@ question is DM'd to the asked member, the answer DM'd back with the token.
 
 One `FleetView`, one event contract (`room_post`, `agent_spawn`, `agent_status`
 (name, role, model, workspace, status word, inflight head, unread),
-`agent_text` (ring item, cursor-paged), `board_update`, `fleet_focus`); actions
+`agent_text` (ring item, cursor-paged), `board_update`, `fleet_focus`,
+`room_meta` - the Room's name and mode, leading every replay and following
+`/room`, `/room setname` and `/room close`; on the close it carries the reset
+and the id floor, so every copy drops the old stream at once while message
+ids stay monotonic - a cursor survives the reset); actions
 carry an `agent` field on the existing interaction channel (prompt, room post,
-approve / reject, assign).
+approve / reject, assign) and `room_mode` (`on` / `name`: the Room mode
+switch and the rename from every surface).
 
 - **WebUI** (`internal/webui`): the same fleet console as the TUI in the browser -
   one URL per process: Room landing view (stream + compose, agents list with status /

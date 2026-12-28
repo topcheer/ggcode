@@ -1103,3 +1103,68 @@ func TestFleetHTTPSnapshotAndBoard(t *testing.T) {
 		t.Fatalf("task = %v", tasks[0])
 	}
 }
+
+// room_mode from the UI (the Room mode switch and the rename box): the
+// replay leads with room_meta; on brings the Room host up beside home and
+// the on-meta reaches the client, name renames the Room, off closes it and
+// the reset meta leads the closing notice; neither field is refused.
+func TestE2EFleetConsoleRoomMode(t *testing.T) {
+	s := NewServer(config.DefaultConfig())
+	s.SetChatBridge(&mockChatBridge{})
+	f := newConsoleFleet(t)
+	f.Build = func(peers.AgentSpec) (peers.Runner, error) { return &consoleRunner{}, nil }
+	s.SetFleetSource(f)
+	f.SetEventSink(s.EmitFleetEvent)
+	srv := httptest.NewServer(s.mux)
+	defer srv.Close()
+
+	ws := dialFleetWS(t, srv, s, "")
+	defer ws.Close()
+	expectFrame(t, ws, "queue")
+	replay := framesUntilAll(t, ws, wsFleetReplayDone)
+	if first := replay[0]; first["type"] != "room_meta" || first["gen"] != float64(0) || first["on"] == true {
+		t.Fatalf("the replay must lead with room_meta: %v", first)
+	}
+
+	writeWS(t, ws, map[string]interface{}{"type": "room_mode", "on": true})
+	frames := framesUntilAll(t, ws, wsFleetAck, "room_meta")
+	ack := lastOf(frames, wsFleetAck)
+	if ack["action"] != "room_mode" || frameString(ack, "note") != "room mode on" || !f.RoomOn() {
+		t.Fatalf("on ack = %v (on %v)", ack, f.RoomOn())
+	}
+	assertFrameIn(t, frames, "room_meta", func(fr map[string]interface{}) bool { return fr["on"] == true })
+
+	writeWS(t, ws, map[string]interface{}{"type": "room_mode", "name": "nova"})
+	frames = framesUntilAll(t, ws, wsFleetAck, "room_meta")
+	ack = lastOf(frames, wsFleetAck)
+	if frameString(ack, "note") != "named nova" || f.RoomName() != "nova" {
+		t.Fatalf("rename ack = %v (name %q)", ack, f.RoomName())
+	}
+	assertFrameIn(t, frames, "room_meta", func(fr map[string]interface{}) bool { return fr["name"] == "nova" && fr["on"] == true })
+
+	writeWS(t, ws, map[string]interface{}{"type": "room_mode", "on": false})
+	frames = framesUntilAll(t, ws, wsFleetAck, "room_meta", "room_post")
+	ack = lastOf(frames, wsFleetAck)
+	if frameString(ack, "note") != "room closed" || f.RoomOn() {
+		t.Fatalf("off ack = %v (on %v)", ack, f.RoomOn())
+	}
+	reset := findFrame(frames, "room_meta", func(fr map[string]interface{}) bool { return fr["reset"] == true })
+	if reset == nil || reset["gen"] != float64(1) || reset["on"] == true || reset["name"] != nil || reset["floor"].(float64) < 1 {
+		t.Fatalf("reset meta = %v", reset)
+	}
+	// The closing notice is the first message of the new log: its cursor is
+	// above the reset's floor, whatever order the frames arrived in (the
+	// socket delivers each state frame from its own goroutine).
+	notice := findFrame(frames, "room_post", func(fr map[string]interface{}) bool {
+		return strings.Contains(frameString(fr, "text"), "Room 模式已关闭")
+	})
+	if notice == nil || notice["cursor"].(float64) <= reset["floor"].(float64) {
+		t.Fatalf("the closing notice = %v (floor %v)", notice, reset["floor"])
+	}
+
+	writeWS(t, ws, map[string]interface{}{"type": "room_mode"})
+	errFrame := expectError(t, ws)
+	if !strings.Contains(frameString(errFrame, "error"), "needs on or name") {
+		t.Fatalf("empty room_mode = %v", errFrame)
+	}
+}

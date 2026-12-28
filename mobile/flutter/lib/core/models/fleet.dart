@@ -84,8 +84,9 @@ class FleetAgent {
       role: _asStr(d['role']).isNotEmpty ? _asStr(d['role']) : role,
       status: _asStr(d['status']),
       model: _asStr(d['model']).isNotEmpty ? _asStr(d['model']) : model,
-      workspace:
-          _asStr(d['workspace']).isNotEmpty ? _asStr(d['workspace']) : workspace,
+      workspace: _asStr(d['workspace']).isNotEmpty
+          ? _asStr(d['workspace'])
+          : workspace,
       sessionId: sessionId,
       charter: charter,
       spawnedBy: spawnedBy,
@@ -386,10 +387,39 @@ class FleetError {
   }
 }
 
+/// A `room_meta` frame: the Room's name ("" = the default, the LAN nick),
+/// whether Room mode is on (/room), the reset generation (one more per
+/// /room close) and - on the live reset itself - `reset` with `floor`, the
+/// id the old log stopped at.
+class RoomMeta {
+  final String name;
+  final bool on;
+  final int gen;
+  final bool reset;
+  final int floor;
+
+  const RoomMeta({
+    this.name = '',
+    this.on = false,
+    this.gen = 0,
+    this.reset = false,
+    this.floor = 0,
+  });
+
+  factory RoomMeta.fromFrame(Map<String, dynamic> d) => RoomMeta(
+    name: _asStr(d['name']),
+    on: d['on'] == true,
+    gen: _asInt(d['gen']),
+    reset: d['reset'] == true,
+    floor: _asInt(d['floor']),
+  );
+}
+
 /// The frame types the Room renders; everything else on the socket is the
 /// chat's.
 const fleetFrameTypes = {
   'room_post',
+  'room_meta',
   'agent_spawn',
   'agent_status',
   'agent_text',

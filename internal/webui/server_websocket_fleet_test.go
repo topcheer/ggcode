@@ -101,8 +101,8 @@ func TestConnectFleetFramesNilSafe(t *testing.T) {
 	f := newFleetForWebUITest(t)
 	s.SetFleetSource(f)
 	got := s.connectFleetFrames("")
-	if len(got) != 4 {
-		t.Fatalf("one agent: spawn + status + board + replay_done = %d frames: %v", len(got), got)
+	if len(got) != 5 || got[0]["type"] != "room_meta" || got[0]["gen"] != float64(0) {
+		t.Fatalf("one agent: room_meta + spawn + status + board + replay_done = %d frames: %v", len(got), got)
 	}
 	done := got[len(got)-1]
 	if done["type"] != wsFleetReplayDone || done["cursor"] != "" {
@@ -115,12 +115,12 @@ func TestConnectFleetFramesNilSafe(t *testing.T) {
 		t.Fatal(err)
 	}
 	got = s.connectFleetFrames("room=1")
-	if len(got) != 5 || got[2]["type"] != "room_post" || !cursorIs(got[2], 2) || got[4]["cursor"] != "room=2" {
+	if len(got) != 6 || got[3]["type"] != "room_post" || !cursorIs(got[3], 2) || got[5]["cursor"] != "room=2" {
 		t.Fatalf("replay after room=1 = %v", got)
 	}
 	got = s.connectFleetFrames("garbage")
-	if len(got) != 6 {
-		t.Fatalf("a malformed cursor replays from the start: %d frames, want 6", len(got))
+	if len(got) != 7 {
+		t.Fatalf("a malformed cursor replays from the start: %d frames, want 7", len(got))
 	}
 	s.SetFleetSource(nil)
 	if got := s.connectFleetFrames(""); got != nil {
@@ -154,9 +154,13 @@ func TestE2EFleetReplayByCursor(t *testing.T) {
 	ws := dialFleetWS(t, srv, s, "room=2;alice=1")
 	defer ws.Close()
 
-	// Replay: queue, roster (spawn + status), only m3 (cursor 3), only a2
-	// (after seq 1), the board, the focus, the marker with the resume point.
+	// Replay: queue, the Room's meta (name, mode, generation), the roster
+	// (spawn + status), only m3 (cursor 3), only a2 (after seq 1), the board,
+	// the focus, the marker with the resume point.
 	expectFrame(t, ws, "queue")
+	if meta := expectFrame(t, ws, "room_meta"); meta["on"] == true || meta["name"] != nil || meta["gen"] != float64(0) {
+		t.Fatalf("room_meta = %v", meta)
+	}
 	if spawn := expectFrame(t, ws, "agent_spawn"); spawn["agent"] != "alice" || spawn["role"] != "dev" {
 		t.Fatalf("spawn = %v", spawn)
 	}

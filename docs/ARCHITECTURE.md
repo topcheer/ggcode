@@ -643,7 +643,7 @@ tasks and takes the human actions: accept, reopen with a note, reassign, drop, d
 Every other surface talks to the same Room through one fleet event sink (`Fleet.SetEventSink`,
 `cmd/ggcode/fleet_ui.go`): the hosted WebUI (`internal/webui/server_websocket_fleet*.go`: replay by
 cursor plus the validated actions `room_post` / `fleet_focus` / `agent_spawn` / `agent_close` /
-`session_search` / `board_action` / `catch_up`, served by type-asserted optional faces of the
+`session_search` / `board_action` / `catch_up` / `room_mode`, served by type-asserted optional faces of the
 fleet; the React console in `web/src/fleet/`), the mobile share (`internal/tunnel/broker_fleet.go`:
 the same actions over the tunnel protocol, filtered `notification` pushes, replay after a cursor;
 host side `cmd/ggcode/fleet_tunnel_hooks.go`), IM (`internal/im/room_bridge.go`: the bound chat is

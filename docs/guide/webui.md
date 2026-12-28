@@ -44,13 +44,14 @@ go build -tags goolm ./cmd/ggcode   # 重新编译使新 dist 生效
 - **落地视图 = Room**：左侧讨论流（`room_post` 帧：human / agent / system 行，分配、拒绝、进出行以标签呈现）+ 底部 compose（以 human 身份发 `room_post`；下拉选中某个 agent 时文本变成 `@name` 提及，由 Room 自身路由叫醒它，消息仍留在 Room 日志里）；右侧 **agents 列表**（状态灯 idle / working / failed / unavailable、当前工具、model、workspace、未读 `①` 与审批 `⚠` 徽章），点击一行打开该 agent 的面板。只有 home 一个 agent 时沿用今天的聊天页（控制台不出现，聊天控件里提供「+ 新建 agent」）；第二个 agent 出现后控制台自动打开。**连接与回放**：重连 / 刷新时控制台显示「同步中…」，回放完成后以服务端 roster 为准——不在 roster 里的 agent 及其转录、焦点一并清除（不再出现幽灵 agent）；游标存在 sessionStorage，刷新后只补游标之后的帧。顶部状态条显示连接状态（断开时「发送」禁用）与最近一次动作错误（8 秒自动消失）。
 - **Board 标签**：计划按任务分组（`GET /api/fleet/board` 拉全量计划，每个 `board_update` 帧到达时刷新——帧只带任务计数）。human 的操作：对 delivered 任务 **验收** / **重开（附说明）**、对 unassigned / assigned / declined 任务 **改派**（下拉选 agent，Room 里以 `@owner` 提及叫醒它）、计划级 **委托验收** 给协调者、**放弃计划**（先确认）。结果以 `fleet_ack` / `error` 行显示，Board 自己的拒绝文案（非法状态迁移、修订冲突、未知任务）原样透出。
 - **agent 面板 = 该 agent 的完整 WebUI**：顶栏 `← Room` 返回 + 名字 / 角色 / 状态 / 当前工具 / model / workspace + Catch up / 关闭。home agent 仍是今天的聊天（历史、流式、会话、设置、审批）；其他 agent 显示其 `agent_text` 实时转录（文本 / 思考 / 工具卡，与聊天同一套卡片渲染，工具卡标题用工具的人话名；`kind: prompt`——Room 叫醒它的那条人类消息——渲染为用户侧的 prompt 块，不再以 agent 口吻出现 `[wake]` 原文，长摘要折叠成首行 + 「展开全文」），Composer 直送该 agent（`user_message` 带 `agent`，服务端走 fleet 的 Direct 路径即 `/agent <name>`，**不进 Room**；图片需发到 Room），审批卡片只显示该 agent 的（`interaction` 帧带 `agent`，应答也回显 `agent`）。转录只在贴底时自动跟随，滚上去后显示「↓ N 条新消息」（点击跳到底）。焦点是 fleet 自己的状态（`fleet_focus`）：TUI 切面板，浏览器跟着切，反之亦然。
+- **Room 模式 / Room 名**：单 agent 聊天页头部有 `Room 模式` 按钮（= `/room`：room + home 两个在房间里，宿主起来后页面切成 fleet 控制台）；控制台头部显示 `Room · 名字`，`改名` 弹出输入框（= `/room setname`，与 LAN nick 联动），`Room 模式` / `关闭 Room 模式` 切换开关（关闭先确认：Room、看板和名单的持久化数据删除，只剩 home）。这些都走 `room_mode` 动作，各端通过 `room_meta` 帧同步，关闭后旧消息立刻清空。
 - **新建 agent**：`+ 新建 agent` 弹层——角色（即名字：字母、数字、`-`、`_`）、charter、工作区（相对宿主的路径；留空 = 新建 worktree）、model、**会话选择器**（关键字搜索所有工作区的持久化会话 `session_search`，输入 400 ms 防抖、至少 2 个字符，标题命中优先、其次转录命中；「新会话」置顶；选中会话自动带出其工作区；搜索失败在弹层内显示）。构建运行时要几秒，回执 `fleet_ack` 到达后弹层关闭；错误（名字非法、agent 已存在、会话不存在 / 属于别的工作区、无 builder……）原样显示在弹层里。
 - **关闭 / Catch up**：agents 列表与面板上的「关闭」（home 不可关）分两步：**工作中的 agent 第一次点击只是确认**——该行 / 面板显示「再点一次关闭」（5 秒内有效），第二次才带 `force` 发送并取消它的运行；空闲 agent 一次点击即关闭。「Catch up」= TUI 的 `c`：有 Room 主持人时请它给进展摘要，否则请每个 agent 三行汇报；面板里的 Catch up 只问该 agent，回答出现在 Room 与该面板的转录里。
 - **没有 fleet 的宿主**（daemon、未启用 peer agents）不会收到任何 fleet 帧，界面与以前完全一致；重连时带上次回放的游标（`?cursor=room=12;alice=40`），只补游标之后的帧。
 
 ### 帧与动作契约（`/api/chat/ws`）
 
-帧（载荷平铺在信封旁：`type`、`agent`、游标类带 `cursor`、`at`；去重键 `(type, agent, cursor)`）：`room_post` / `agent_spawn` / `agent_status`（`status: closed` = 离开 roster）/ `agent_text` / `board_update{reason: leave|change|replay, plans[]}` / `fleet_focus{agent}`（`""` = Room）/ `fleet_replay_done{cursor}`。连接回放顺序：roster（每个 agent 的 `agent_spawn` + `agent_status`，客户端整体替换 roster）→ 游标之后的 Room 消息 → 各 agent 游标之后的 ring 项 → `board_update(reason: replay)` → 当前 `fleet_focus` → `fleet_replay_done`。按需加载：`GET /api/fleet`（`{available, agents[], focus, cursor, host_workspace}`）、`GET /api/fleet/board`（`{plans[]}`，全量计划含任务）。
+帧（载荷平铺在信封旁：`type`、`agent`、游标类带 `cursor`、`at`；去重键 `(type, agent, cursor)`）：`room_post` / `agent_spawn` / `agent_status`（`status: closed` = 离开 roster）/ `agent_text` / `board_update{reason: leave|change|replay, plans[]}` / `fleet_focus{agent}`（`""` = Room）/ `room_meta{name,on,gen,reset?,floor?}`（Room 名与 Room 模式；回放的第一帧，`/room`、`/room setname`、`/room close` 后各发一次）/ `fleet_replay_done{cursor}`。连接回放顺序：`room_meta` → roster（每个 agent 的 `agent_spawn` + `agent_status`，客户端整体替换 roster）→ 游标之后的 Room 消息 → 各 agent 游标之后的 ring 项 → `board_update(reason: replay)` → 当前 `fleet_focus` → `fleet_replay_done`。按需加载：`GET /api/fleet`（`{available, agents[], focus, cursor, host_workspace}`）、`GET /api/fleet/board`（`{plans[]}`，全量计划含任务）。
 
 动作（客户端 → 宿主；统一回执 `{"type":"fleet_ack","action":...}` 或 `{"type":"error","action":...,"agent":...,"error":...}`，未知 agent 一律 `unknown agent "x"`）：
 
@@ -58,6 +59,7 @@ go build -tags goolm ./cmd/ggcode   # 重新编译使新 dist 生效
 | --- | --- | --- |
 | `room_post` | `text`，`agent?`（变成 @mention） | `cursor`（消息 id） |
 | `fleet_focus` / `agent_focus` | `agent`（`""` 或 `"room"` = Room 视图） | `agent` |
+| `room_mode` | `on`（开 = `/room`：room + home 两个在房间里；关 = `/room close`：Room、看板和名单的持久化数据删除，浏览器先确认），`name`（= `/room setname`） | `note`（做了什么）；随后 `room_meta` 事件到达所有订阅者 |
 | `agent_spawn` | `role`（= 名字），`charter?`，`workspace?`，`model?`，`session_id?` | `agent`，`workspace`，`session_id`，`status`（运行时构建完成后才回） |
 | `agent_close` | `agent`，`force?` | `agent`，`pending` |
 | `session_search` | `query?`，`workspace?`，`limit?`，`request_id?` | `{"type":"session_search_result","sessions":[{session_id,title,workspace,updated,snippet}],"count","request_id"}` |

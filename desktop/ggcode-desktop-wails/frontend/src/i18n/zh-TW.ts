@@ -782,6 +782,16 @@ const zh: Record<TranslationKey, string> = {
   'spawn.error.charter': '請先填寫職責（或名稱）',
   'spawn.error.workspace': '請選擇工作區或工作階段',
   'spawn.unavailable': '桌面端暫時無法在這裡啟動另一個 agent（無法在本程序構建它的執行環境）。請在同一工作區的 ggcode TUI 會話中啟動。',
+  'room.namedTitle': 'Room 名(與 LAN nick 連動;「改名」可改)',
+  'room.renameTitle': '給 Room 起名(/room setname);沒起名時跟隨 LAN nick',
+  'room.rename': '改名',
+  'room.namePlaceholder': 'Room 名',
+  'room.save': '儲存',
+  'room.modeOn': 'Room 模式',
+  'room.modeOnTitle': '開啟 Room 模式:room + home 兩個在房間裡(/room)',
+  'room.modeOff': '關閉 Room 模式',
+  'room.modeOffTitle': '關閉 Room 模式(/room close):再點一次確認 - Room、看板和名單的持久化資料刪除,只剩 home',
+  'room.modeOffArmed': '再點一次:Room 將被刪除',
 }
 
 export default zh

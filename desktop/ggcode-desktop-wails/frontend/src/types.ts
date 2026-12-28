@@ -125,6 +125,13 @@ export interface FleetFrame {
   approvals?: number
   // board_update / replay_done
   plans?: FleetPlanDigest[]
+  // room_meta: the Room's name and mode (on = Room mode, /room), the reset
+  // generation, the live reset itself and the id floor it dropped up to
+  name?: string
+  on?: boolean
+  gen?: number
+  reset?: boolean
+  floor?: number
   // fleet_reset: a replay follows (the frames of the new Room stream in)
   replay?: boolean
 }

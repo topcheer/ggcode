@@ -74,6 +74,7 @@ vi.mock('../../wailsjs/go/main/App', async (importOriginal) => {
   stubbed.FleetPost = vi.fn(async (text: string, agent: string) => { harness.calls.push(['FleetPost', text, agent]) })
   stubbed.FleetClose = vi.fn(async (name: string) => { harness.calls.push(['FleetClose', name]) })
   stubbed.FleetCatchUp = vi.fn(async (agent: string, prompt: string, roomPrompt: string) => { harness.calls.push(['FleetCatchUp', agent, prompt, roomPrompt]) })
+  stubbed.FleetAction = vi.fn(async (action: string, payload: string) => { harness.calls.push(['FleetAction', action, payload]); return '' })
   stubbed.GetAvailableModels = vi.fn(async () => ['glm-5'])
   return stubbed
 })
@@ -283,6 +284,36 @@ describe('FleetShell landing rule', () => {
     expect((screen.getByTestId('spawn-submit') as HTMLButtonElement).disabled).toBe(true)
     fireEvent.click(screen.getByTestId('spawn-submit'))
     expect(harness.calls.some(c => c[0] === 'FleetSpawn')).toBe(false)
+  })
+
+  it('titles the Room with its name from room_meta, switches Room mode (a two-step off) and renames through FleetAction', async () => {
+    harness.roster = roster(homeRow, { name: 'alice', role: 'dev', workspace: '/host/.ggcode/worktrees/alice' })
+    render(<FleetShell />)
+    await waitFor(() => expect(screen.getByTestId('room-view')).toBeTruthy())
+    act(() => { fire({ type: 'room_meta', gen: 0 }); fire(replayDone) })
+    expect(screen.getByTestId('room-title').textContent).toBe('Room')
+    act(() => { fire({ type: 'room_meta', gen: 0, name: 'nova', on: true }) })
+    await waitFor(() => expect(screen.getByTestId('room-title').textContent).toContain('nova'))
+    expect(screen.getByTestId('room-mode').textContent).toMatch(/Turn off Room mode|关闭 Room 模式|關閉 Room 模式/)
+    // Turning Room mode off deletes the Room: the first click arms, the second sends.
+    fireEvent.click(screen.getByTestId('room-mode'))
+    expect(harness.calls.some(c => c[0] === 'FleetAction')).toBe(false)
+    fireEvent.click(screen.getByTestId('room-mode'))
+    await waitFor(() => expect(harness.calls.some(c => c[0] === 'FleetAction' && c[1] === 'room_mode')).toBe(true))
+    expect(harness.calls.find(c => c[0] === 'FleetAction')![2]).toBe(JSON.stringify({ on: false }))
+    // Rename: the name box replaces the button; Enter sends the name.
+    fireEvent.click(screen.getByTestId('room-rename'))
+    const input = screen.getByTestId('room-name-input') as HTMLInputElement
+    fireEvent.change(input, { target: { value: 'orbit' } })
+    fireEvent.keyDown(input, { key: 'Enter' })
+    await waitFor(() => expect(harness.calls.filter(c => c[0] === 'FleetAction').length).toBe(2))
+    expect(harness.calls.filter(c => c[0] === 'FleetAction')[1][2]).toBe(JSON.stringify({ name: 'orbit' }))
+    // With Room mode off (the reset meta) the button offers to turn it on, and a single click sends.
+    act(() => { fire({ type: 'room_meta', gen: 1, reset: true, floor: 0 }) })
+    await waitFor(() => expect(screen.getByTestId('room-mode').textContent).toMatch(/^\s*Room mode|Room 模式/))
+    fireEvent.click(screen.getByTestId('room-mode'))
+    await waitFor(() => expect(harness.calls.filter(c => c[0] === 'FleetAction').length).toBe(3))
+    expect(harness.calls.filter(c => c[0] === 'FleetAction')[2][2]).toBe(JSON.stringify({ on: true }))
   })
 
   it('sends the translated catch-up prompts', async () => {

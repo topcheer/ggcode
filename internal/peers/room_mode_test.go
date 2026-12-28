@@ -132,10 +132,12 @@ func TestCloseRoomDeletesThePersistedState(t *testing.T) {
 	if len(posts) != 0 {
 		t.Fatalf("the log must be empty: %+v", posts)
 	}
-	// On disk the log holds that one system line only.
+	// On disk the log holds the reset tombstone (the id floor and the
+	// generation, so ids stay monotonic) and that one system line.
 	raw, err := os.ReadFile(filepath.Join(dir, "room.jsonl"))
-	if err != nil || strings.Count(string(raw), "\n") != 1 || !strings.Contains(string(raw), "system") {
-		t.Fatalf("room.jsonl must hold only the closing notice: %q %v", raw, err)
+	lines := strings.Split(strings.TrimSuffix(string(raw), "\n"), "\n")
+	if err != nil || len(lines) != 2 || !strings.HasPrefix(lines[0], "{\"reset\":") || !strings.Contains(lines[0], "\"gen\":1") || !strings.Contains(lines[1], "system") {
+		t.Fatalf("room.jsonl must hold the reset mark and the closing notice only: %q %v", raw, err)
 	}
 	if plans := f.board.Plans(); len(plans) != 0 {
 		t.Fatalf("the board must be empty: %v", plans)
@@ -204,5 +206,100 @@ func TestRoomNamePersists(t *testing.T) {
 	}
 	if f2, _, _ := roomFleet(t, false); f2.RoomDisplay("") != DefaultRoomName || f2.RoomDisplay("nick") != "nick" {
 		t.Fatal("the display falls back to the host's default")
+	}
+}
+
+// The clients' Room (WebUI, phone, desktop) learns the name and the mode
+// through room_meta: on /room (on), on /room setname (the name), on
+// /room close (off, reset - and before the closing notice, which then
+// arrives as the first room_post of the new log); the replay leads with
+// the current meta so a (re)connecting client titles its Room.
+func TestRoomMetaEvent(t *testing.T) {
+	f, _, _ := roomFleet(t, false)
+	sink := &recordingSink{}
+	f.SetEventSink(sink.record)
+	if _, err := f.StartRoom(); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.SetRoomName("nova"); err != nil {
+		t.Fatal(err)
+	}
+	var seen []RoomMetaData
+	for _, ev := range sink.take() {
+		if ev.Kind != EventRoomMeta {
+			continue
+		}
+		seen = append(seen, ev.Data.(RoomMetaData))
+	}
+	if len(seen) != 2 || !seen[0].On || seen[0].Name != "" || !seen[1].On || seen[1].Name != "nova" || seen[1].Reset || seen[1].Gen != 0 {
+		t.Fatalf("room_meta on /room and /room setname: %+v", seen)
+	}
+	replay := f.Replay(FleetCursor{}, 0, 0)
+	if len(replay) == 0 || replay[0].Kind != EventRoomMeta {
+		t.Fatalf("the replay must lead with room_meta: %s", kinds(replay))
+	}
+	if d := replay[0].Data.(RoomMetaData); !d.On || d.Name != "nova" || d.Reset || d.Gen != 0 {
+		t.Fatalf("replayed meta: %+v", d)
+	}
+	if err := f.CloseRoom(); err != nil {
+		t.Fatal(err)
+	}
+	evs := sink.take()
+	if len(evs) < 2 || evs[0].Kind != EventRoomMeta || evs[1].Kind != EventRoomPost {
+		t.Fatalf("the reset meta leads, the closing notice follows: %s", kinds(evs))
+	}
+	d := evs[0].Data.(RoomMetaData)
+	if d.On || d.Name != "" || !d.Reset || d.Gen != 1 {
+		t.Fatalf("the reset meta: %+v", d)
+	}
+	msgs := f.room.Messages() // the notice is the newest row of the new log
+	if evs[1].Cursor != msgs[len(msgs)-1].ID {
+		t.Fatalf("the closing notice is not the newest message: %s", kinds(evs))
+	}
+}
+
+// A reset keeps the message ids monotonic - a client's cursor ("room=3")
+// keeps meaning "after 3" - and the id floor and the generation survive a
+// restart through the tombstone in the fresh log.
+func TestRoomResetKeepsIDsMonotonic(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "room.jsonl")
+	r, err := OpenRoomAt(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 3; i++ {
+		if _, err := r.Post("human", "before", KindPost); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := r.Reset(); err != nil {
+		t.Fatal(err)
+	}
+	if len(r.Messages()) != 0 || r.Generation() != 1 {
+		t.Fatalf("after the reset: %d messages, generation %d", len(r.Messages()), r.Generation())
+	}
+	m, err := r.Post("human", "after", KindPost)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m.ID != 4 {
+		t.Fatalf("the ids continue after a reset: got %d, want 4", m.ID)
+	}
+	if err := r.Close(); err != nil {
+		t.Fatal(err)
+	}
+	r2, err := OpenRoomAt(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r2.Close()
+	if r2.Generation() != 1 || len(r2.Messages()) != 1 {
+		t.Fatalf("reopened: generation %d, %d messages", r2.Generation(), len(r2.Messages()))
+	}
+	if len(r2.Since(3)) != 1 {
+		t.Fatal("a client that saw the third message of the old log resumes at the new one")
+	}
+	if m2, _ := r2.Post("human", "next", KindPost); m2.ID != 5 {
+		t.Fatalf("the ids continue after a restart: got %d, want 5", m2.ID)
 	}
 }

@@ -237,9 +237,10 @@ func TestFleetSinkEmitsEvents(t *testing.T) {
 }
 
 // 钉测(#11):Replay returns what a client that saw a cursor missed - the
-// roster always, the Room messages after the cursor, each agent's ring items
-// after its cursor, the board digest and the focus - bounded to the newest
-// page; a zero cursor replays everything the stores hold, within the bounds.
+// Room's meta (name, mode, generation) first, the roster always, the Room
+// messages after the cursor, each agent's ring items after its cursor, the
+// board digest and the focus - bounded to the newest page; a zero cursor
+// replays everything the stores hold, within the bounds.
 func TestFleetReplayAfterCursor(t *testing.T) {
 	f, _, _ := newTestFleet(t, 6)
 	for _, name := range []string{"alice", "bob"} {
@@ -265,7 +266,7 @@ func TestFleetReplayAfterCursor(t *testing.T) {
 	// replay must still be complete without a focus frame.
 	events := f.Replay(FleetCursor{Text: map[string]uint64{}}, 0, 0)
 	got := kinds(events)
-	want := "agent_spawn:alice agent_status:alice agent_spawn:bob agent_status:bob " +
+	want := "room_meta: agent_spawn:alice agent_status:alice agent_spawn:bob agent_status:bob " +
 		"room_post:human:1 room_post:human:2 room_post:human:3 room_post:human:4 " +
 		"agent_text:alice:0 agent_text:alice:1 agent_text:alice:3 agent_text:bob:0 " +
 		"board_update:"
@@ -284,7 +285,7 @@ func TestFleetReplayAfterCursor(t *testing.T) {
 	cursor := FleetCursor{Room: 2, Text: map[string]uint64{"alice": 1}}
 	events = f.Replay(cursor, 0, 0)
 	got = kinds(events)
-	want = "agent_spawn:alice agent_status:alice agent_spawn:bob agent_status:bob " +
+	want = "room_meta: agent_spawn:alice agent_status:alice agent_spawn:bob agent_status:bob " +
 		"room_post:human:3 room_post:human:4 agent_text:alice:3 agent_text:bob:0 board_update:"
 	if got != want {
 		t.Fatalf("replay after cursor =\n  %q\nwant\n  %q", got, want)
@@ -293,7 +294,7 @@ func TestFleetReplayAfterCursor(t *testing.T) {
 	// Bounds: the newest 2 messages and 1 ring item per agent.
 	events = f.Replay(FleetCursor{Text: map[string]uint64{}}, 2, 1)
 	got = kinds(events)
-	want = "agent_spawn:alice agent_status:alice agent_spawn:bob agent_status:bob " +
+	want = "room_meta: agent_spawn:alice agent_status:alice agent_spawn:bob agent_status:bob " +
 		"room_post:human:3 room_post:human:4 agent_text:alice:3 agent_text:bob:0 board_update:"
 	if got != want {
 		t.Fatalf("bounded replay =\n  %q\nwant\n  %q", got, want)

@@ -104,11 +104,15 @@ func RoomDirIn(ggcodeHome, hostWorkspace string) (string, error) {
 // every member (the human and every agent) reads, with per-agent read cursors
 // and subscriptions. It has no intelligence; wake decisions are made by Fleet.
 type Room struct {
-	mu       sync.Mutex
-	path     string // "" for an in-memory room
-	f        *os.File
-	msgs     []Message
-	nextID   int64
+	mu     sync.Mutex
+	path   string // "" for an in-memory room
+	f      *os.File
+	msgs   []Message
+	nextID int64
+	// gen is the Room's generation: 0 until the first Reset, then one more
+	// per Reset (a client clears what it shows when it changes). Persisted
+	// through the reset tombstone (see Reset / replay).
+	gen      int64
 	lastRead map[string]int64
 	subs     map[string]Subscription
 	OnPost   func(Message) // called (outside the lock) after every appended message
@@ -164,12 +168,19 @@ func (r *Room) Close() error {
 }
 
 // Reset empties the Room and deletes its log (/room close): the file is
-// removed and reopened empty; the replayed messages, read cursors,
-// subscriptions and pending questions are dropped. An in-memory Room is
-// just cleared. The hooks (OnPost, OnLateReply) stay installed.
+// removed and reopened with one reset tombstone; the replayed messages,
+// read cursors, subscriptions and pending questions are dropped. An
+// in-memory Room is just cleared. The hooks (OnPost, OnLateReply) stay
+// installed.
+//
+// Message ids stay monotonic: a client's cursor ("room=37") keeps meaning
+// "everything after 37" - across the reset and across a restart, because
+// the tombstone ({"reset":37,"gen":1}) carries the id floor and the
+// generation into the fresh file.
 func (r *Room) Reset() error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	r.gen++
 	if r.path != "" {
 		if r.f != nil {
 			_ = r.f.Close()
@@ -183,12 +194,34 @@ func (r *Room) Reset() error {
 			return fmt.Errorf("peers: opening room log %s: %w", r.path, err)
 		}
 		r.f = f
+		if r.nextID > 1 {
+			if _, err := fmt.Fprintf(f, "{\"reset\":%d,\"gen\":%d}\n", r.nextID-1, r.gen); err != nil {
+				return fmt.Errorf("peers: writing the reset mark of %s: %w", r.path, err)
+			}
+		}
 	}
-	r.msgs, r.nextID = nil, 1
+	r.msgs = nil
 	r.lastRead = map[string]int64{}
 	r.subs = map[string]Subscription{}
 	r.waiters = nil
 	return nil
+}
+
+// Generation is the Room's generation (0 until the first Reset, then one
+// more per Reset).
+func (r *Room) Generation() int64 {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.gen
+}
+
+// IDFloor is the newest message id the Room ever handed out (0 before the
+// first message). After a Reset it is the id the old log stopped at: every
+// message of the new log gets a higher id.
+func (r *Room) IDFloor() int64 {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.nextID - 1
 }
 
 func (r *Room) replay() error {
@@ -207,11 +240,27 @@ func (r *Room) replay() error {
 		if line == "" {
 			continue
 		}
-		var m Message
-		if err := json.Unmarshal([]byte(line), &m); err != nil {
+		var row struct {
+			Message
+			Reset *int64 `json:"reset"` // a reset tombstone (Room.Reset): the id floor
+			Gen   int64  `json:"gen"`
+		}
+		if err := json.Unmarshal([]byte(line), &row); err != nil {
 			// A corrupt line never stops the Room; it is skipped.
 			continue
 		}
+		if row.Reset != nil {
+			// Not a message: where the previous log stopped and which
+			// generation the Room is in.
+			if *row.Reset >= r.nextID {
+				r.nextID = *row.Reset + 1
+			}
+			if row.Gen > r.gen {
+				r.gen = row.Gen
+			}
+			continue
+		}
+		m := row.Message
 		if m.ID >= r.nextID {
 			r.nextID = m.ID + 1
 		}

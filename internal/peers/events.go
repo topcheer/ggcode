@@ -31,6 +31,7 @@ const (
 	EventAgentText   = "agent_text"   // one transcript item of an agent (its ring)
 	EventBoardUpdate = "board_update" // the plan / task board digest
 	EventFleetFocus  = "fleet_focus"  // which agent panel the human looks at ("" = the Room)
+	EventRoomMeta    = "room_meta"    // the Room's name and mode (Room mode on/off, a reset)
 )
 
 // Kinds of an agent_text item.
@@ -142,6 +143,44 @@ type BoardUpdateData struct {
 type FleetFocusData struct {
 	Agent string `json:"agent"` // "" = the Room view
 }
+
+// RoomMetaData is the payload of a room_meta event: what the Room is called
+// ("" = the default, the LAN nick), whether Room mode is on (/room; the
+// host runs beside home until /room close), the Room's generation (one more
+// per reset - a client clears its Room when it differs from the one it saw)
+// and Reset, set on the live event of the reset itself (/room close) with
+// Floor, the id the old log stopped at: a client drops every message with an
+// id up to Floor (and keeps a newer one that reached it first - the frames
+// travel separate paths). Sent at the head of every replay, so a
+// (re)connecting client learns the name.
+type RoomMetaData struct {
+	Name  string `json:"name,omitempty"`
+	On    bool   `json:"on,omitempty"`
+	Gen   int64  `json:"gen"`
+	Reset bool   `json:"reset,omitempty"`
+	Floor int64  `json:"floor,omitempty"`
+}
+
+// roomMetaEvent is the room_meta event of the Room's current name, mode and
+// generation.
+func (f *Fleet) roomMetaEvent(reset bool) FleetEvent {
+	f.mu.Lock()
+	name, on := f.roomName, f.roomOn
+	f.mu.Unlock()
+	data := RoomMetaData{Name: name, On: on, Gen: f.room.Generation()}
+	if reset {
+		data.Reset, data.Floor = true, f.room.IDFloor()
+	}
+	return FleetEvent{Kind: EventRoomMeta, Data: data}
+}
+
+// RoomMetaEvent is the room_meta event for the Room right now (reset=false):
+// what the host sinks hand a client that asks for the Room's state.
+func (f *Fleet) RoomMetaEvent() FleetEvent { return f.roomMetaEvent(false) }
+
+// emitRoomMeta publishes the Room's name / mode (after a change on this
+// host); reset marks the event of the reset itself.
+func (f *Fleet) emitRoomMeta(reset bool) { f.emit(f.roomMetaEvent(reset)) }
 
 // FleetCursor is what a (re)connecting client saw last: the newest Room
 // message id and, per agent, the newest ring sequence. Zero values mean
@@ -601,7 +640,11 @@ func (f *Fleet) Replay(cursor FleetCursor, maxRoom, maxText int) []FleetEvent {
 		maxText = DefaultReplayText
 	}
 	snaps := f.snapshot()
-	out := make([]FleetEvent, 0, len(snaps)*2+8)
+	out := make([]FleetEvent, 0, len(snaps)*2+9)
+	// The Room's name and mode lead: a client titles its Room with them and
+	// clears its stream when the generation is not the one it saw (the Room
+	// was closed while it was offline).
+	out = append(out, f.roomMetaEvent(false))
 	for _, s := range snaps {
 		out = append(out, spawnEvent(s), statusEvent(s))
 	}

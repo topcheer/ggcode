@@ -156,6 +156,9 @@ function FleetShellInner() {
           const home = state.agents.find(a => a.home) ?? state.agents[0]
           if (home) void fleet.openAgent(home.name)
         }}
+        room={state.room}
+        onRoomMode={on => { void fleet.fleetAction('room_mode', { on }) }}
+        onRenameRoom={name => { void fleet.fleetAction('room_mode', { name }) }}
         board={<BoardView plans={plans} agents={state.agents} onAction={fleet.boardAction} />}
         workspace={hostWorkspace}
         error={state.error}

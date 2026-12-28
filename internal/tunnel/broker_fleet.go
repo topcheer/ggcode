@@ -65,6 +65,15 @@ type FleetCloser interface {
 	Close(name, by string, force bool) (bool, error)
 }
 
+// FleetRoomController switches Room mode and names the Room - the phone's
+// Room mode switch and rename. *peers.Fleet.
+type FleetRoomController interface {
+	StartRoom() (*peers.Agent, error)
+	CloseRoom() error
+	SetRoomName(name string) error
+	RoomOn() bool
+}
+
 // ApprovalResolver applies a decision (DecisionAllow / DecisionDeny) to ONE
 // agent's pending approval and reports whether that agent had it. The host
 // implements it over the seats' approval dialogs; a card of another agent is
@@ -501,7 +510,7 @@ func (b *Broker) dispatchInbound(msg GatewayMessage) {
 
 func isFleetCommand(cmdType string) bool {
 	switch cmdType {
-	case CmdRoomPost, CmdFleetFocus, CmdPrompt, CmdApprove, CmdReject, CmdSessionSearch, CmdAgentSpawn, CmdAgentClose, CmdFleetResume:
+	case CmdRoomPost, CmdFleetFocus, CmdPrompt, CmdApprove, CmdReject, CmdSessionSearch, CmdAgentSpawn, CmdAgentClose, CmdFleetResume, CmdRoomMode:
 		return true
 	}
 	return false
@@ -546,8 +555,63 @@ func (b *Broker) handleFleetAction(msg GatewayMessage) bool {
 		b.fleetClose(src, msg.Data)
 	case CmdFleetResume:
 		b.fleetResume(src, msg.Data)
+	case CmdRoomMode:
+		b.fleetRoomMode(src, msg.Data)
 	}
 	return true
+}
+
+// fleetRoomMode applies the room_mode action: on turns Room mode on (the
+// host comes up beside home; on when already on is a no-op) or off (the
+// Room closes and its persisted state goes - only when it is on: a spawn
+// fleet is never closed from here), name renames the Room. The host takes a
+// moment to build, so the work runs off the socket's read loop; the
+// room_meta event that follows reaches every client.
+func (b *Broker) fleetRoomMode(src FleetSource, raw json.RawMessage) {
+	var act RoomModeActionData
+	if err := json.Unmarshal(raw, &act); err != nil {
+		b.fleetInvalid(CmdRoomMode, "invalid room_mode action", "")
+		return
+	}
+	if act.On == nil && strings.TrimSpace(act.Name) == "" {
+		b.fleetInvalid(CmdRoomMode, "room_mode needs on or name", "")
+		return
+	}
+	ctrl, ok := src.(FleetRoomController)
+	if !ok {
+		b.fleetError(ErrCodeFeatureUnavailable, "this host cannot switch Room mode from the share", "")
+		return
+	}
+	safego.Go("tunnel.broker.roomMode", func() {
+		ack := FleetAckData{Action: CmdRoomMode}
+		if act.On != nil {
+			if *act.On {
+				if !ctrl.RoomOn() {
+					if _, err := ctrl.StartRoom(); err != nil {
+						b.fleetInvalid(CmdRoomMode, err.Error(), "")
+						return
+					}
+				}
+				ack.Note = "room mode on"
+			} else if ctrl.RoomOn() {
+				if err := ctrl.CloseRoom(); err != nil {
+					b.fleetInvalid(CmdRoomMode, err.Error(), "")
+					return
+				}
+				ack.Note = "room closed"
+			} else {
+				ack.Note = "room mode is off"
+			}
+		}
+		if name := strings.TrimSpace(act.Name); name != "" {
+			if err := ctrl.SetRoomName(name); err != nil {
+				b.fleetInvalid(CmdRoomMode, err.Error(), "")
+				return
+			}
+			ack.Note = strings.TrimSpace(ack.Note + " named " + name)
+		}
+		b.fleetAck(ack)
+	})
 }
 
 func (b *Broker) fleetError(code, message, agent string) {

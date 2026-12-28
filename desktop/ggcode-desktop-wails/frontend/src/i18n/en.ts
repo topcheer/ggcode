@@ -782,6 +782,16 @@ const en = {
   'spawn.error.charter': 'Describe the charter (or name the agent) first',
   'spawn.error.workspace': 'Pick a workspace or a session',
   'spawn.unavailable': "This desktop cannot start another agent yet - it cannot build the agent's runtime in this process. Start it from a ggcode TUI session on this workspace.",
+  'room.namedTitle': "The Room's name (linked with the LAN nick; Rename changes it)",
+  'room.renameTitle': 'Name the Room (/room setname); until then it follows the LAN nick',
+  'room.rename': 'Rename',
+  'room.namePlaceholder': 'Room name',
+  'room.save': 'Save',
+  'room.modeOn': 'Room mode',
+  'room.modeOnTitle': 'Turn on Room mode: the Room host and home both sit in the Room (/room)',
+  'room.modeOff': 'Turn off Room mode',
+  'room.modeOffTitle': 'Turn off Room mode (/room close): click again to confirm - the Room, its board and roster are deleted, only home stays',
+  'room.modeOffArmed': 'Click again: the Room is deleted',
 } as const
 
 export type TranslationKey = keyof typeof en

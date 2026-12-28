@@ -130,6 +130,23 @@ describe('fleetState reducer', () => {
     expect(s.messages[1].kind).toBe('notice')
   })
 
+  it('room_meta: the name and the mode land; the reset drops the old stream up to its floor, a moved generation from a replay wipes it', () => {
+    let s = applyFleetFrame(emptyFleetState, { type: 'room_meta', gen: 0 })
+    expect(s.room).toEqual({ name: '', on: false, gen: 0 })
+    expect(s.active).toBe(false) // a frame alone never makes a fleet present
+    s = applyFleetFrame(s, { type: 'room_meta', gen: 0, name: 'nova', on: true })
+    expect(s.room).toEqual({ name: 'nova', on: true, gen: 0 })
+    s = applyFleetFrame(s, { type: 'room_post', agent: 'human', cursor: 1, at: '2026-12-27T10:00:00Z', kind: 'post', text: 'before' })
+    s = applyFleetFrame(s, { type: 'room_post', agent: 'system', cursor: 3, at: '2026-12-27T10:00:01Z', from: 'system', kind: 'notice', text: 'Room closed' }) // reached the app before the reset
+    s = applyFleetFrame(s, { type: 'room_meta', gen: 1, reset: true, floor: 2 })
+    expect(s.messages.map(m => m.id)).toEqual([3])
+    expect(s.room).toEqual({ name: '', on: false, gen: 1 })
+    s = applyFleetFrame(s, { type: 'room_post', agent: 'human', cursor: 4, at: '2026-12-27T10:00:02Z', kind: 'post', text: 'later' })
+    s = applyFleetFrame(s, { type: 'room_meta', gen: 2 }) // a replay after the Room was closed while the app was offline
+    expect(s.messages).toEqual([])
+    expect(s.room.gen).toBe(2)
+  })
+
   it('ignores unknown frame types and malformed frames', () => {
     const s = applyFleetFrame(emptyFleetState, spawn('alice'))
     expect(applyFleetFrame(s, { type: 'teleport' })).toBe(s)

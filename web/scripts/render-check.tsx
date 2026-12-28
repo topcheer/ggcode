@@ -14,6 +14,7 @@ import { confirmDropPlan } from "../src/fleet/BoardView";
 import ChatControls from "../src/chat/ChatControls";
 import ConsoleStatus, { ERROR_DISMISS_MS, errorLine } from "../src/fleet/ConsoleStatus";
 import RoomView from "../src/fleet/RoomView";
+import FleetConsole from "../src/fleet/FleetConsole";
 import { SEARCH_DEBOUNCE_MS, searchWanted } from "../src/fleet/SpawnDialog";
 import { ARM_CLOSE_MS, closeCopy, closeStep } from "../src/fleet/closeConfirm";
 import { NewMessagesPill, STICK_PX } from "../src/fleet/useStick";
@@ -413,7 +414,7 @@ function syncSSR() {
   st.applyMsg({ type: "agent_status", agent: "alice", status: "closed" });
   check("p1-6: closing it turns the console off again", useFleet.getState().present === false && useFleet.getState().order.join() === "home");
   const controls = renderToStaticMarkup(<ChatControls />);
-  must("p1-6: the plain chat offers + 新建 agent", controls, "+ 新建 agent");
+  must("p1-6: the plain chat offers Room mode and + 新建 agent", controls, "Room 模式", "+ 新建 agent");
 }
 
 // P2: the picker's search debounce (400 ms, >= 2 chars) and the drop-plan confirm.
@@ -426,6 +427,70 @@ function syncSSR() {
   g.window = { confirm: () => true };
   check("p2: drop plan proceeds on a yes", confirmDropPlan("Plan X") === true);
   delete g.window;
+}
+
+// Room mode and the Room's name (room_meta). The replay leads with the meta:
+// the name and the mode land in the store; the live reset drops the old
+// stream up to its floor but keeps the closing notice that reached the tab
+// first (the frames travel separate paths); a generation learnt from a replay
+// wipes the stream (the Room was closed while the tab was offline). The two
+// actions go out as room_mode; the header shows the name and the mode's
+// button copy, with the rename box.
+{
+  const noop = () => {};
+  useFleet.setState({
+    present: true,
+    replayDone: true,
+    cursor: "",
+    focus: "",
+    conn: "open",
+    agents: {
+      home: { name: "home", role: "main", status: "idle", workspace: "/host/ws", home: true, unread: 0, approvals: 0 },
+      room: { name: "room", role: "room", status: "idle", workspace: "/host/ws", unread: 0, approvals: 0 },
+    },
+    order: ["home", "room"],
+    posts: [
+      { cursor: 1, agent: "human", from: "human", kind: "post", text: "before" },
+      { cursor: 2, agent: "system", from: "system", kind: "notice", text: "Room 模式已开启" },
+    ],
+    transcripts: {},
+    room: { name: "", on: false, gen: 0 },
+    ws: { sendFleetAction: noop } as never,
+  });
+  const st = useFleet.getState();
+  st.applyMsg({ type: "room_meta", gen: 0 });
+  let room = useFleet.getState().room;
+  check("room_meta: the replay head without a name keeps the defaults and the stream", room.name === "" && !room.on && useFleet.getState().posts.length === 2, JSON.stringify(room));
+  st.applyMsg({ type: "room_meta", gen: 0, name: "nova", on: true });
+  room = useFleet.getState().room;
+  check("room_meta: the name and the mode land without touching the stream", room.name === "nova" && room.on && useFleet.getState().posts.length === 2, JSON.stringify(room));
+  // The live reset: the closing notice (cursor 3) arrived before the meta.
+  st.applyMsg({ type: "room_post", agent: "system", cursor: 3, from: "system", kind: "notice", text: "Room 模式已关闭" });
+  st.applyMsg({ type: "room_meta", gen: 1, reset: true, floor: 2 });
+  const after = useFleet.getState();
+  check(
+    "room_meta: the reset drops the old stream up to the floor and keeps the closing notice",
+    after.posts.map((p) => p.cursor).join() === "3" && after.room.gen === 1 && !after.room.on && after.room.name === "",
+    JSON.stringify({ posts: after.posts.map((p) => p.cursor), room: after.room }),
+  );
+  // A moved generation learnt from a replay wipes everything shown.
+  st.applyMsg({ type: "room_post", agent: "human", cursor: 4, text: "later" });
+  st.applyMsg({ type: "room_meta", gen: 2 });
+  check("room_meta: a moved generation from a replay wipes the stream", useFleet.getState().posts.length === 0 && useFleet.getState().room.gen === 2, JSON.stringify(useFleet.getState().posts));
+  const sent: unknown[] = [];
+  useFleet.setState({ ws: { sendFleetAction: (a: unknown) => { sent.push(a); } } as never });
+  st.roomMode(true);
+  st.setRoomName("nova");
+  check("room_mode: on and name go out as the room_mode action", JSON.stringify(sent) === JSON.stringify([{ type: "room_mode", on: true }, { type: "room_mode", name: "nova" }]), JSON.stringify(sent));
+  useFleet.setState({ room: { name: "nova", on: true, gen: 2 }, replayDone: true, focus: "", conn: "open" });
+  syncSSR();
+  const console1 = renderToStaticMarkup(<FleetConsole chat={() => null} />);
+  must("fleet console: the header shows the Room's name, the rename and the mode button", console1, "Room · nova", "改名", "关闭 Room 模式");
+  useFleet.setState({ room: { name: "", on: false, gen: 2 }, posts: [] });
+  syncSSR();
+  const console2 = renderToStaticMarkup(<FleetConsole chat={() => null} />);
+  mustNot("fleet console: no name, no mode copy when Room mode is off", console2, "关闭 Room 模式", "Room ·");
+  must("fleet console: Room mode can be switched on", console2, "Room 模式");
 }
 
 if (failures) {

@@ -6,7 +6,7 @@
 //       fleet_ack{action,...} | session_search_result{sessions,count,request_id?}
 // 上行: {type:"user_message", text, images?, files?, agent?}  （agent = 面板范围:直送该 agent,不经宿主 chatBridge）
 //       {type:"interaction_response", id, decision, answers?, agent?}  （应答待处理的审批/问卷）
-//       fleet 动作: room_post | fleet_focus / agent_focus | agent_spawn | agent_close | session_search | board_action | catch_up
+//       fleet 动作: room_post | fleet_focus / agent_focus | agent_spawn | agent_close | session_search | board_action | catch_up | room_mode
 // 服务端 30s ping(浏览器自动 pong), 90s 读超时, busy 时回 error;重连带 ?cursor= 只补游标之后的 fleet 帧
 
 export type BoardPlanDigest = { id: string; subject: string; state: string; rev: number; coordinator: string; acceptance: string; tasks: Record<string, number> };
@@ -43,6 +43,7 @@ export type StreamMsg =
   | { type: "agent_text"; agent: string; cursor: number; at?: string; kind: "text" | "reasoning" | "tool_call" | "tool_result" | "prompt"; text: string; tool?: string; tool_id?: string; is_error?: boolean }
   | { type: "board_update"; reason?: string; plans: BoardPlanDigest[] }
   | { type: "fleet_focus"; agent: string }
+  | { type: "room_meta"; name?: string; on?: boolean; gen: number; reset?: boolean; floor?: number; at?: string }
   | { type: "fleet_replay_done"; cursor: string }
   // fleet 动作回执 / 错误(fleet_ack 的字段随 action 而异,见 docs/guide/webui.md)
   | { type: "fleet_ack"; action: string; agent?: string; cursor?: number; pending?: boolean; op?: string; plan_id?: string; task_id?: string; rev?: number; workspace?: string; session_id?: string; status?: string; asked?: string[] }

@@ -71,8 +71,75 @@ class _RoomScreenState extends ConsumerState<RoomScreen> {
 
   void _openAgent(FleetAgent agent) {
     Navigator.of(context).push(
-      MaterialPageRoute(builder: (_) => AgentPanelScreen(agentName: agent.name)),
+      MaterialPageRoute(
+        builder: (_) => AgentPanelScreen(agentName: agent.name),
+      ),
     );
+  }
+
+  /// Room mode on (/room) at once; off (/room close) only after a confirm -
+  /// the Room, its board and roster are deleted.
+  Future<void> _toggleRoomMode() async {
+    final fleet = ref.read(fleetProvider);
+    if (!fleet.roomOn) {
+      ref.read(fleetProvider.notifier).roomMode(on: true);
+      return;
+    }
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(t('room.mode.off')),
+        content: Text(t('room.mode.off_confirm')),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: Text(t('common.cancel')),
+          ),
+          FilledButton(
+            key: const ValueKey('room-mode-confirm'),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: Text(t('room.mode.off')),
+          ),
+        ],
+      ),
+    );
+    if (ok == true) ref.read(fleetProvider.notifier).roomMode(on: false);
+  }
+
+  /// Names the Room (/room setname): the name box opens prefilled with the
+  /// current name; an empty answer changes nothing.
+  Future<void> _renameRoom() async {
+    final controller = TextEditingController(
+      text: ref.read(fleetProvider).roomName,
+    );
+    final name = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(t('room.rename')),
+        content: TextField(
+          key: const ValueKey('room-name-field'),
+          controller: controller,
+          autofocus: true,
+          maxLength: 64,
+          decoration: InputDecoration(labelText: t('room.name_label')),
+          onSubmitted: (v) => Navigator.pop(ctx, v),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: Text(t('common.cancel')),
+          ),
+          FilledButton(
+            key: const ValueKey('room-name-save'),
+            onPressed: () => Navigator.pop(ctx, controller.text),
+            child: Text(t('room.rename_save')),
+          ),
+        ],
+      ),
+    );
+    if (name != null && name.trim().isNotEmpty) {
+      ref.read(fleetProvider.notifier).renameRoom(name);
+    }
   }
 
   @override
@@ -89,14 +156,17 @@ class _RoomScreenState extends ConsumerState<RoomScreen> {
     final subtitle = StringBuffer();
     subtitle.write(t('room.agents', args: {'n': '${fleet.agents.length}'}));
     if (fleet.working > 0) {
-      subtitle.write(' · ${t('room.working', args: {'n': '${fleet.working}'})}');
+      subtitle.write(
+        ' · ${t('room.working', args: {'n': '${fleet.working}'})}',
+      );
     }
     if (fleet.unread > 0) {
       subtitle.write(' · ${t('room.unread', args: {'n': '${fleet.unread}'})}');
     }
     if (fleet.approvals.isNotEmpty) {
       subtitle.write(
-          ' · ${t('room.approvals', args: {'n': '${fleet.approvals.length}'})}');
+        ' · ${t('room.approvals', args: {'n': '${fleet.approvals.length}'})}',
+      );
     }
 
     return Scaffold(
@@ -105,7 +175,12 @@ class _RoomScreenState extends ConsumerState<RoomScreen> {
           crossAxisAlignment: CrossAxisAlignment.start,
           mainAxisSize: MainAxisSize.min,
           children: [
-            Text(t('room.title')),
+            Text(
+              fleet.roomName.isEmpty
+                  ? t('room.title')
+                  : '${t('room.title')} · ${fleet.roomName}',
+              key: const ValueKey('room-title'),
+            ),
             Text(
               subtitle.toString(),
               style: TextStyle(fontSize: 12, color: AppColors.textMuted),
@@ -114,6 +189,20 @@ class _RoomScreenState extends ConsumerState<RoomScreen> {
           ],
         ),
         actions: [
+          IconButton(
+            key: const ValueKey('room-mode'),
+            tooltip: fleet.roomOn ? t('room.mode.off') : t('room.mode.on'),
+            icon: Icon(
+              fleet.roomOn ? Icons.meeting_room : Icons.meeting_room_outlined,
+            ),
+            onPressed: online ? _toggleRoomMode : null,
+          ),
+          IconButton(
+            key: const ValueKey('room-rename'),
+            tooltip: t('room.rename'),
+            icon: const Icon(Icons.edit_outlined),
+            onPressed: online ? _renameRoom : null,
+          ),
           IconButton(
             key: const ValueKey('room-spawn'),
             tooltip: t('room.spawn'),
@@ -127,10 +216,7 @@ class _RoomScreenState extends ConsumerState<RoomScreen> {
           if (!online) const _OfflineStrip(),
           AgentsRail(agents: fleet.agents, onTap: _openAgent),
           if (fleet.approvals.isNotEmpty)
-            ApprovalCards(
-              approvals: fleet.approvals,
-              agents: fleet.agents,
-            ),
+            ApprovalCards(approvals: fleet.approvals, agents: fleet.agents),
           if (fleet.board.isNotEmpty) BoardCard(plans: fleet.board),
           Expanded(child: _buildStream(fleet)),
           SafeArea(
@@ -241,7 +327,8 @@ class AgentsRail extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     if (agents.isEmpty) return const SizedBox.shrink();
-    final ordered = [...agents]..sort((a, b) {
+    final ordered = [...agents]
+      ..sort((a, b) {
         final ra = a.isRoom ? 0 : (a.home ? 1 : 2);
         final rb = b.isRoom ? 0 : (b.home ? 1 : 2);
         return ra != rb ? ra.compareTo(rb) : a.name.compareTo(b.name);
@@ -294,7 +381,9 @@ class _AgentChip extends StatelessWidget {
                 label,
                 style: TextStyle(
                   fontSize: 13,
-                  color: agent.working ? AppColors.textPrimary : AppColors.textSecondary,
+                  color: agent.working
+                      ? AppColors.textPrimary
+                      : AppColors.textSecondary,
                   fontWeight: agent.working ? FontWeight.w600 : FontWeight.w500,
                 ),
               ),
@@ -344,7 +433,9 @@ class ApprovalCards extends ConsumerWidget {
             padding: const EdgeInsets.all(12),
             decoration: BoxDecoration(
               color: AppColors.surface,
-              border: Border.all(color: AppColors.warning.withValues(alpha: 0.6)),
+              border: Border.all(
+                color: AppColors.warning.withValues(alpha: 0.6),
+              ),
               borderRadius: BorderRadius.circular(12),
             ),
             child: Column(
@@ -352,7 +443,11 @@ class ApprovalCards extends ConsumerWidget {
               children: [
                 Row(
                   children: [
-                    Icon(Icons.shield_outlined, size: 16, color: AppColors.warning),
+                    Icon(
+                      Icons.shield_outlined,
+                      size: 16,
+                      color: AppColors.warning,
+                    ),
                     const SizedBox(width: 6),
                     Expanded(
                       child: Text(
@@ -370,9 +465,10 @@ class ApprovalCards extends ConsumerWidget {
                 Text(
                   c.toolName,
                   style: TextStyle(
-                      fontSize: 13,
-                      fontFamily: AppFonts.mono,
-                      color: AppColors.textPrimary),
+                    fontSize: 13,
+                    fontFamily: AppFonts.mono,
+                    color: AppColors.textPrimary,
+                  ),
                 ),
                 if (c.input.isNotEmpty)
                   Padding(
@@ -382,9 +478,10 @@ class ApprovalCards extends ConsumerWidget {
                       maxLines: 4,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
-                          fontSize: 12,
-                          fontFamily: AppFonts.mono,
-                          color: AppColors.textSecondary),
+                        fontSize: 12,
+                        fontFamily: AppFonts.mono,
+                        color: AppColors.textSecondary,
+                      ),
                     ),
                   ),
                 const SizedBox(height: 8),
@@ -438,10 +535,11 @@ class BoardCard extends StatelessWidget {
           Text(
             t('room.board'),
             style: TextStyle(
-                fontSize: 11,
-                fontWeight: FontWeight.w700,
-                letterSpacing: 0.8,
-                color: AppColors.textMuted),
+              fontSize: 11,
+              fontWeight: FontWeight.w700,
+              letterSpacing: 0.8,
+              color: AppColors.textMuted,
+            ),
           ),
           for (final p in plans)
             Padding(
@@ -453,7 +551,10 @@ class BoardCard extends StatelessWidget {
                       p.subject.isEmpty ? p.id : p.subject,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: TextStyle(fontSize: 13, color: AppColors.textPrimary),
+                      style: TextStyle(
+                        fontSize: 13,
+                        color: AppColors.textPrimary,
+                      ),
                     ),
                   ),
                   const SizedBox(width: 8),
@@ -485,9 +586,10 @@ class RoomPostTile extends StatelessWidget {
         child: Text(
           post.text,
           style: TextStyle(
-              fontSize: 12,
-              fontStyle: FontStyle.italic,
-              color: AppColors.textMuted),
+            fontSize: 12,
+            fontStyle: FontStyle.italic,
+            color: AppColors.textMuted,
+          ),
         ),
       );
     }
@@ -531,11 +633,16 @@ class RoomPostTile extends StatelessWidget {
             selectable: true,
             shrinkWrap: true,
             styleSheet: MarkdownStyleSheet(
-              p: TextStyle(fontSize: 14, color: AppColors.textPrimary, height: 1.4),
+              p: TextStyle(
+                fontSize: 14,
+                color: AppColors.textPrimary,
+                height: 1.4,
+              ),
               code: TextStyle(
-                  fontFamily: AppFonts.mono,
-                  fontSize: 12,
-                  backgroundColor: AppColors.surfaceMuted),
+                fontFamily: AppFonts.mono,
+                fontSize: 12,
+                backgroundColor: AppColors.surfaceMuted,
+              ),
               a: TextStyle(color: AppColors.accent),
             ),
           ),
@@ -556,7 +663,10 @@ class _TimeText extends StatelessWidget {
     final text = local == null
         ? ''
         : '${local.hour.toString().padLeft(2, '0')}:${local.minute.toString().padLeft(2, '0')}';
-    return Text(text, style: TextStyle(fontSize: 11, color: AppColors.textMuted));
+    return Text(
+      text,
+      style: TextStyle(fontSize: 11, color: AppColors.textMuted),
+    );
   }
 }
 
@@ -597,15 +707,9 @@ class RoomComposer extends StatelessWidget {
               tooltip: t('room.to'),
               onSelected: onToChanged,
               itemBuilder: (_) => [
-                PopupMenuItem(
-                  value: '',
-                  child: Text(t('room.everyone')),
-                ),
+                PopupMenuItem(value: '', child: Text(t('room.everyone'))),
                 for (final a in targets)
-                  PopupMenuItem(
-                    value: a.name,
-                    child: Text('@${a.name}'),
-                  ),
+                  PopupMenuItem(value: a.name, child: Text('@${a.name}')),
               ],
               child: Padding(
                 padding: const EdgeInsets.all(8),

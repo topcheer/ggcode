@@ -144,6 +144,7 @@ even when it is `0`.
 | `agent_text` | agent | `cursor`, `at`, `kind`, `text`, `tool`, `tool_id`, `is_error` | a transcript item of that agent's panel |
 | `board_update` | `board` | `reason`, `plans[]` | the Board tab |
 | `fleet_focus` | `focus` | `agent` (`""` = the Room view) | which panel the human looks at (mirrors the desktop) |
+| `room_meta` | `room` | `name`, `on`, `gen`; `reset` + `floor` on the close itself | the title `Room · name` and the Room mode button; on `reset` (or a `gen` the phone has not seen) the old stream goes - on the reset every message up to `floor`, since the closing notice may have arrived first |
 | `agent_approval` | agent | `agent`, `id`, `tool_name`, `input`; `resolved: true` + `decision` when it ended | the per-agent approval card; a resolved card is dismissed |
 | `notification` | agent | `kind` (`mention` / `urgent` / `approval` / `done` / `left`), `agent`, `text`, `id` (approval), `cursor` (Room) | a local / push notification (below) |
 | `fleet_replay_done` | - | `cursor` | the end of a replay; the cursor to resume from next time |
@@ -172,6 +173,12 @@ the agent against the roster and answers `fleet_ack` or `error` on the spot
   client gets the `fleet_focus` event; the phone then receives that agent's
   newest transcript page (`agent_text`, 100 items) and its live text.
   `"room"` (or `""`) is the back button. Answered with `fleet_ack{action:"fleet_focus", agent}`.
+- `{"type":"room_mode","data":{"on":true|false}}` - the app bar's Room mode
+  button: on is the TUI's `/room` (the Room host and home both in the Room);
+  off is `/room close` - the phone asks first, the Room's persisted state is
+  deleted. `{"type":"room_mode","data":{"name":"nova"}}` is the rename box
+  (`/room setname`). Answered with `fleet_ack{action:"room_mode", note}`; the
+  `room_meta` event reaches every client.
 - `{"type":"prompt","data":{"agent":"name","text":"...","message_id":"user-..."}}` -
   the panel's Reply box: the text goes to that agent **directly** (the
   `/agent <name>` path, not through the Room). Answered with
@@ -270,7 +277,11 @@ notifications are not wired yet, and a relay with APNs / FCM can key on
   above the stream with Allow / Deny; the board digest is one line per plan
   (`done/total · state`). The composer has an `@` addressee picker (the
   `room_post` action's `agent`) and posts as the human. Offline, a strip says
-  so and the last state stays on screen.
+  so and the last state stays on screen. The title is `Room · <name>` (the
+  `room_meta` frame; the name follows the host's LAN nick until someone names
+  the Room), the app bar has the Room mode button (on at once; off asks
+  first - `/room close` deletes the Room) and a rename box, both through the
+  `room_mode` action.
 - **Agent panel.** Opening it sends `fleet_focus{agent}` (the host pages the
   agent's newest transcript right after), the back button returns the focus
   to the Room. The ring items are folded into blocks the way the WebUI folds

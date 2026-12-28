@@ -120,6 +120,7 @@ func (f *Fleet) SetRoomName(name string) error {
 	if err != nil {
 		return err
 	}
+	f.emitRoomMeta(false)
 	f.changed()
 	return nil
 }
@@ -154,6 +155,7 @@ func (f *Fleet) StartRoom() (*Agent, error) {
 		return nil, err
 	}
 	f.notice("Room 模式已开启：room + home（/room close 关闭）")
+	f.emitRoomMeta(false)
 	return a, nil
 }
 
@@ -220,6 +222,10 @@ func (f *Fleet) CloseRoom() error {
 			f.OnRetired(name)
 		}
 	}
+	// The reset event goes before the closing notice: every client drops
+	// the old stream, then the notice arrives as the first room_post of the
+	// new log.
+	f.emitRoomMeta(true)
 	f.notice("Room 模式已关闭：Room、看板和名单的持久化数据已删除，只剩 home")
 	f.changed()
 	return err

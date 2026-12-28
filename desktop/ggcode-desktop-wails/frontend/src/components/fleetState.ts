@@ -33,6 +33,8 @@ export interface FleetState {
   board: FleetPlanDigest[]
   /** Which agent the human looks at ("" = the Room). */
   focus: string
+  /** The Room's name and mode (room_meta): on = Room mode (/room); gen is the reset generation - the stream goes when it moves. */
+  room: { name: string; on: boolean; gen: number }
   /** The resume cursor of the last replay. */
   cursor: string
   /** The last action error text (an unknown action, a refused spawn...). */
@@ -47,6 +49,7 @@ export const emptyFleetState: FleetState = {
   texts: {},
   board: [],
   focus: '',
+  room: { name: '', on: false, gen: 0 },
   cursor: '',
   error: null,
 }
@@ -167,6 +170,17 @@ export function applyFleetFrame(state: FleetState, frame: FleetFrame): FleetStat
           tool: frame.tool, tool_id: frame.tool_id, is_error: !!frame.is_error,
         }),
       }
+    }
+    case 'room_meta': {
+      // The Room's name and mode lead every replay and follow /room,
+      // /room setname and /room close. The old stream goes on the reset (up to
+      // its floor - the closing notice may have arrived first) and on a
+      // generation learnt from a replay (the Room was closed while this app
+      // was offline). A frame alone does not make a fleet present.
+      const gen = frame.gen ?? 0
+      const genMoved = gen !== state.room.gen
+      const messages = frame.reset ? state.messages.filter(m => m.id > (frame.floor ?? 0)) : genMoved ? [] : state.messages
+      return { ...state, room: { name: frame.name ?? '', on: !!frame.on, gen }, messages }
     }
     case 'board_update':
       return { ...state, active: true, board: Array.isArray(frame.plans) ? frame.plans : [] }

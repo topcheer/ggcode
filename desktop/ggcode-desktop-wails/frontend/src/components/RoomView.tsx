@@ -5,7 +5,7 @@
 // the state and the actions come from useFleet.
 
 import React, { useEffect, useRef, useState } from 'react'
-import { ArrowLeft, MessageSquarePlus, KanbanSquare, RefreshCw, X, Home, AlertTriangle, Inbox } from 'lucide-react'
+import { ArrowLeft, MessageSquarePlus, KanbanSquare, RefreshCw, X, Home, AlertTriangle, Inbox, Pencil, Power } from 'lucide-react'
 import { useTranslation, type TranslationKey } from '../i18n'
 import type { FleetAgent, FleetRoomMessage } from '../types'
 import { mentionsHuman, nonRoomAgents, statusColor, timeLabel, workspaceLabel } from './fleetState'
@@ -28,6 +28,12 @@ interface Props {
   onCatchUp: (agent?: string) => void
   onPost: (text: string) => void
   onOpenHome: () => void
+  /** The Room's name and mode (room_meta); the title shows the name. */
+  room?: { name: string; on: boolean }
+  /** Turns Room mode on (/room) or off (/room close - a two-step click here, the Room is deleted). */
+  onRoomMode?: (on: boolean) => void
+  /** Names the Room (/room setname). */
+  onRenameRoom?: (name: string) => void
   board: React.ReactNode
   workspace?: string
   error?: string | null
@@ -184,6 +190,30 @@ export function RoomView(props: Props) {
   const approvals = props.agents.reduce((n, a) => n + (a.approvals || 0), 0)
   const unread = props.agents.reduce((n, a) => n + (a.unread || 0), 0)
   const canSpawn = props.canSpawn !== false
+  const room = props.room ?? { name: '', on: false }
+  // Renaming: the name box replaces the button until saved or escaped.
+  const [renaming, setRenaming] = useState(false)
+  const [nameDraft, setNameDraft] = useState('')
+  // Turning Room mode off deletes the Room: the first click arms, the second
+  // within 5 s sends (like a working agent's close).
+  const [roomArmed, setRoomArmed] = useState(false)
+  useEffect(() => {
+    if (!roomArmed) return
+    const id = setTimeout(() => setRoomArmed(false), 5000)
+    return () => clearTimeout(id)
+  }, [roomArmed])
+  const toggleRoomMode = () => {
+    if (!room.on) {
+      props.onRoomMode?.(true)
+      return
+    }
+    if (roomArmed) {
+      setRoomArmed(false)
+      props.onRoomMode?.(false)
+      return
+    }
+    setRoomArmed(true)
+  }
 
   useEffect(() => {
     const el = streamRef.current
@@ -234,7 +264,7 @@ export function RoomView(props: Props) {
     <div data-testid="room-view" style={{ display: 'flex', flexDirection: 'column', width: '100%', height: '100%' }}>
       <TopDragBar subtitle={props.workspace?.split('/').filter(Boolean).slice(-2).join(' / ') || undefined} />
       <div style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '6px 12px', borderBottom: '1px solid var(--color-border)' }}>
-        <span data-testid="room-title" style={{ fontWeight: 700, color: 'var(--text-primary)', marginRight: 4 }}>{t('room.title')}</span>
+        <span data-testid="room-title" title={room.name ? t('room.namedTitle') : t('room.renameTitle')} style={{ fontWeight: 700, color: 'var(--text-primary)', marginRight: 4 }}>{t('room.title')}{room.name ? ` · ${room.name}` : ''}</span>
         <div role="tablist" style={{ display: 'flex', gap: 4 }}>
           <button role="tab" aria-selected={props.tab === 'room'} style={tabBtn('room')} onClick={() => props.onTab('room')}>{t('room.tab.room')}</button>
           <button role="tab" aria-selected={props.tab === 'board'} style={tabBtn('board')} onClick={() => props.onTab('board')}><KanbanSquare size={13} /> {t('room.tab.board')}</button>
@@ -245,6 +275,39 @@ export function RoomView(props: Props) {
           <span>① {unread} {t('room.unreadShort')}</span>
           <span style={{ color: approvals ? 'var(--color-warning)' : undefined }}>⚠ {approvals} {t('room.approvalsShort')}</span>
         </span>
+        {props.onRenameRoom && (renaming ? (
+          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+            <input
+              autoFocus
+              data-testid="room-name-input"
+              value={nameDraft}
+              maxLength={64}
+              placeholder={t('room.namePlaceholder')}
+              onChange={e => setNameDraft(e.target.value)}
+              onKeyDown={e => {
+                if (e.key === 'Enter') {
+                  if (nameDraft.trim()) props.onRenameRoom?.(nameDraft.trim())
+                  setRenaming(false)
+                }
+                if (e.key === 'Escape') setRenaming(false)
+              }}
+              style={{ fontSize: 12, padding: '2px 8px', width: 150, borderRadius: 'var(--radius-sm, 6px)', border: '1px solid var(--color-border)', background: 'var(--color-bg)', color: 'var(--text-primary)', fontFamily: 'inherit' }}
+            />
+            <button data-testid="room-name-save" onClick={() => { if (nameDraft.trim()) props.onRenameRoom?.(nameDraft.trim()); setRenaming(false) }} style={{ ...miniBtn, fontSize: 12 }}>{t('room.save')}</button>
+          </span>
+        ) : (
+          <button data-testid="room-rename" onClick={() => { setNameDraft(room.name); setRenaming(true) }} title={t('room.renameTitle')} style={{ ...miniBtn, fontSize: 12 }}><Pencil size={13} /> {t('room.rename')}</button>
+        ))}
+        {props.onRoomMode && (
+          <button
+            data-testid="room-mode"
+            onClick={toggleRoomMode}
+            title={room.on ? (roomArmed ? t('room.modeOffArmed') : t('room.modeOffTitle')) : t('room.modeOnTitle')}
+            style={{ ...miniBtn, fontSize: 12, ...(room.on ? { border: `1px solid ${roomArmed ? 'var(--color-error)' : 'var(--color-warning)'}`, color: roomArmed ? 'var(--color-error)' : 'var(--color-warning)' } : {}) }}
+          >
+            <Power size={13} /> {room.on ? (roomArmed ? t('room.modeOffArmed') : t('room.modeOff')) : t('room.modeOn')}
+          </button>
+        )}
         <button onClick={props.onOpenHome} title={t('room.home')} style={{ ...miniBtn, fontSize: 12 }}><Home size={13} /> {t('room.home')}</button>
         <button onClick={() => props.onCatchUp()} title={t('room.catchUp')} style={{ ...miniBtn, fontSize: 12 }}><RefreshCw size={13} /> {t('room.catchUp')}</button>
         <button data-testid="room-spawn" onClick={props.onSpawn} title={canSpawn ? t('room.spawn') : t('spawn.unavailable')} aria-disabled={!canSpawn} style={{ ...miniBtn, fontSize: 12, background: canSpawn ? 'var(--color-primary)' : 'transparent', color: canSpawn ? '#fff' : 'var(--text-tertiary)', borderColor: canSpawn ? 'var(--color-primary)' : 'var(--color-border)' }}><MessageSquarePlus size={13} /> {canSpawn ? t('room.spawn') : t('room.spawnUnavailable')}</button>

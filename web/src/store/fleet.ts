@@ -146,6 +146,10 @@ type FleetStore = {
   board: { reason?: string; plans: BoardPlanDigest[]; seq: number }; // seq bumps on every board_update
   plans: BoardPlan[] | null; // the detail of GET /api/fleet/board
   focus: string; // "" = the Room view
+  // The Room's name and mode (room_meta): on = Room mode (/room: the Room host
+  // runs beside home); gen is the Room's reset generation (one more per
+  // /room close) - the stream is dropped when it moves.
+  room: { name: string; on: boolean; gen: number };
   cursor: string; // the resume point of the last replay (kept in sessionStorage: readCursor)
   replayDone: boolean; // false while a (re)connect's replay runs: the console shows 同步中… instead of stale rows
   conn: ConnState;
@@ -168,6 +172,10 @@ type FleetStore = {
   close: (agent: string, force?: boolean) => void;
   catchUp: (agent?: string) => void;
   boardAction: (a: BoardActionFields) => void;
+  /** Turns Room mode on (/room) or off (/room close: the Room's persisted state goes). */
+  roomMode: (on: boolean) => void;
+  /** Names the Room (/room setname). */
+  setRoomName: (name: string) => void;
   /** Keyword search over the persisted sessions of every workspace; returns the request id. */
   searchSessions: (query: string, workspace?: string, limit?: number) => string;
   dismissError: () => void;
@@ -197,6 +205,7 @@ export const useFleet = create<FleetStore>((set, get) => ({
   board: { plans: [], seq: 0 },
   plans: null,
   focus: "",
+  room: { name: "", on: false, gen: 0 },
   cursor: readCursor(),
   replayDone: false,
   conn: "closed",
@@ -272,6 +281,24 @@ export const useFleet = create<FleetStore>((set, get) => ({
           return { present: consolePresent(st.order, st.agents), board: { reason: m.reason, plans: m.plans ?? [], seq: st.board.seq + 1 } };
         case "fleet_focus":
           return { present: consolePresent(st.order, st.agents), focus: m.agent };
+        case "room_meta": {
+          // The Room's name and mode lead every replay and follow every
+          // /room, /room setname and /room close. The old stream is dropped on
+          // the reset itself and whenever the generation moved since this tab
+          // saw it (the Room was closed while the tab was offline): up to the
+          // reset's floor on the live event (the closing notice may have
+          // arrived first - the frames travel separate paths), everything on a
+          // generation change learnt from a replay. The message ids keep
+          // growing across a reset, so the cursor stays valid.
+          const gen = m.gen ?? 0;
+          const genMoved = gen !== st.room.gen;
+          const posts = m.reset ? st.posts.filter((p) => p.cursor > (m.floor ?? 0)) : genMoved ? [] : st.posts;
+          return {
+            present: consolePresent(st.order, st.agents),
+            room: { name: m.name ?? "", on: !!m.on, gen },
+            posts,
+          };
+        }
         case "fleet_replay_done": {
           // Reconcile with the roster the replay announced (P1-1): the rows and
           // transcripts it did not name are agents that left while this tab was
@@ -368,6 +395,14 @@ export const useFleet = create<FleetStore>((set, get) => ({
 
   boardAction: (a) => {
     get().ws?.sendFleetAction({ type: "board_action", ...a });
+  },
+
+  roomMode: (on) => {
+    get().ws?.sendFleetAction({ type: "room_mode", on });
+  },
+
+  setRoomName: (name) => {
+    get().ws?.sendFleetAction({ type: "room_mode", name });
   },
 
   searchSessions: (query, workspace, limit) => {

@@ -55,6 +55,7 @@ const (
 	EventAgentText   = peers.EventAgentText
 	EventBoardUpdate = peers.EventBoardUpdate
 	EventFleetFocus  = peers.EventFleetFocus
+	EventRoomMeta    = peers.EventRoomMeta
 	// Fleet frames of the mobile share (peer-agents #19). agent_approval is the
 	// per-agent approval card; fleet_replay_done closes a fleet replay and
 	// carries the cursor a client resumes from; notification is the filtered
@@ -109,6 +110,10 @@ const (
 	// events only.
 	CmdRoomPost   = peers.EventRoomPost
 	CmdFleetFocus = peers.EventFleetFocus
+	// room_mode switches Room mode and names the Room (the TUI's /room,
+	// /room close and /room setname): on turns it on or off, name renames.
+	// The room_meta event that follows reaches every client.
+	CmdRoomMode = "room_mode"
 	// Fleet actions of the mobile share (peer-agents #19), answered by the
 	// broker through its FleetSource (fleet_ack or error on the spot):
 	// prompt is the Reply box of an agent's panel (Direct, not the Room);
@@ -407,6 +412,7 @@ type (
 	BoardUpdateData = peers.BoardUpdateData
 	BoardPlanDigest = peers.BoardPlanDigest
 	FleetFocusData  = peers.FleetFocusData
+	RoomMetaData    = peers.RoomMetaData
 )
 
 // RoomPostActionData is the room_post action of a client: Text is posted to
@@ -482,6 +488,15 @@ type FleetAckData struct {
 	Workspace string `json:"workspace,omitempty"`
 	Pending   bool   `json:"pending,omitempty"`
 	Note      string `json:"note,omitempty"`
+}
+
+// RoomModeActionData is the room_mode action: `on` turns Room mode on or
+// off (absent: unchanged), `name` renames the Room (absent or empty:
+// unchanged). Room mode on brings the Room host up beside the home agent;
+// off closes the Room and deletes its persisted state, as /room close.
+type RoomModeActionData struct {
+	On   *bool  `json:"on,omitempty"`
+	Name string `json:"name,omitempty"`
 }
 
 // PromptActionData is the prompt action: the Reply box of an agent's panel.
