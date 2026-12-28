@@ -208,6 +208,50 @@ func fleetErrorOf(t *testing.T, msgs []GatewayMessage) ErrorData {
 	return e
 }
 
+// 钉测(room view audit 2026-12-28): a slash typed in the phone's Room composer
+// is a command for the host, never a prompt for the Room host LLM - with the
+// host's runner installed the action runs it and only acks.
+func TestFleetRoomPostSlashRunsTheHostCommand(t *testing.T) {
+	b, d, fl, runners := newFleetBroker(t, "alice")
+	var mu sync.Mutex
+	var ran []string
+	b.SetFleetCommandFn(func(text string) error {
+		mu.Lock()
+		ran = append(ran, text)
+		mu.Unlock()
+		return nil
+	})
+	b.sendAction(t, CmdRoomPost, RoomPostActionData{Text: "/webui"})
+	msgs := waitFleetFrame(t, d, EventFleetAck)
+	var ad FleetAckData
+	decodeFrame(t, mustFind(t, msgs, EventFleetAck), &ad)
+	if ad.Action != CmdRoomPost {
+		t.Errorf("ack = %+v", ad)
+	}
+	for _, m := range msgs {
+		if m.Type == EventRoomPost {
+			t.Fatalf("a slash must not be posted to the Room, got %s", m.Type)
+		}
+	}
+	if got := fl.Room().Messages(); len(got) != 0 {
+		t.Fatalf("the Room log must stay empty of the command, got %+v", got)
+	}
+	mu.Lock()
+	got := append([]string(nil), ran...)
+	mu.Unlock()
+	if len(got) != 1 || got[0] != "/webui" {
+		t.Errorf("the host runner got %v, want [/webui]", got)
+	}
+	if got := runners["alice"].texts(); len(got) != 0 {
+		t.Errorf("no agent may be woken by a slash: %q", got)
+	}
+	// Without a runner the slash is posted as text, as before.
+	b.SetFleetCommandFn(nil)
+	b.sendAction(t, CmdRoomPost, RoomPostActionData{Text: "/legacy"})
+	msgs = waitFleetFrame(t, d, EventFleetAck)
+	mustFind(t, msgs, EventRoomPost) // fails the test when the slash was not posted
+}
+
 // 钉测(#19):a Room post from a paired phone reaches the Room as the human -
 // addressed through the Room's own routing so the @mention wakes that agent
 // only - and the ack names the cursor the message got.
@@ -906,6 +950,12 @@ func TestFleetSpawnAndCloseFromPhone(t *testing.T) {
 	if _, ok := fl.Agent("dev"); !ok {
 		t.Fatal("dev was not registered")
 	}
+	// The Room host comes up with the second agent, as after a spawn from the
+	// terminal or the browser (room view audit 2026-12-28: the phone's spawn
+	// left the Room without a host, so bare posts fell back to home).
+	if host, ok := fl.Agent(peers.NameRoom); !ok || host == nil {
+		t.Fatal("a spawn from the phone must bring up the Room host")
+	}
 
 	// Validation is synchronous and builds nothing.
 	for _, act := range []AgentSpawnActionData{
@@ -1418,7 +1468,18 @@ func TestFleetSpawnCap(t *testing.T) {
 	if ack.Action != CmdAgentSpawn || ack.Agent != "dev" {
 		t.Errorf("spawn into the freed slot ack = %+v", ack)
 	}
-	if got := len(fl.Agents()); got != maxPhoneSpawnRoster {
-		t.Errorf("roster = %d agents, want %d", got, maxPhoneSpawnRoster)
+	// The cap counts workers: the Room host that came up with the second
+	// agent (room view audit 2026-12-28, as the WebUI's spawn does) is extra.
+	workers := 0
+	for _, a := range fl.Agents() {
+		if a.Name != peers.NameRoom {
+			workers++
+		}
+	}
+	if _, ok := fl.Agent(peers.NameRoom); !ok {
+		t.Errorf("a spawn from the phone must bring up the Room host, roster = %+v", fl.Agents())
+	}
+	if workers != maxPhoneSpawnRoster {
+		t.Errorf("roster = %d workers, want %d", workers, maxPhoneSpawnRoster)
 	}
 }

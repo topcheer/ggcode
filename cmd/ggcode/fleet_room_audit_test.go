@@ -1,0 +1,200 @@
+package main
+
+// Room view audit 2026-12-28 (TUI side): the stream wraps long rows so
+// /agent list and /help are readable; "/agent <name>" typed in a panel keeps
+// that panel open; a seat panel's process commands run on the home shell and
+// their failure reaches the Room; the home panel's own output is not mirrored
+// while it is on screen; a remote surface's slash (browser, phone) runs on the
+// host with its answer echoed to the Room ring.
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/topcheer/ggcode/internal/peers"
+	"github.com/topcheer/ggcode/internal/tui2"
+	"github.com/topcheer/go-opentui/core"
+)
+
+// uiCommand / uiSay / uiShowAgent / uiShowRoom run the UI mutations on the
+// app goroutine and wait for them: the Room tests used to call them from the
+// test goroutine while the app rendered, a data race on the stream list
+// (VirtualList.ensureHeights crashed 1 run in 3 - room view audit P20).
+func uiCommandHandled(ui *fleetUI, text string) bool {
+	var handled bool
+	ui.callOnUI(func() { handled = ui.Command(text) })
+	return handled
+}
+func uiCommand(ui *fleetUI, text string)   { ui.callOnUI(func() { ui.Command(text) }) }
+func uiSay(ui *fleetUI, text string)       { ui.callOnUI(func() { ui.onSay(text) }) }
+func uiShowAgent(ui *fleetUI, name string) { ui.callOnUI(func() { ui.ShowAgent(name) }) }
+func uiShowRoom(ui *fleetUI)               { ui.callOnUI(func() { ui.ShowRoom() }) }
+
+// addRoomPanel registers an idle agent and its panel with the Room UI.
+func addRoomPanel(t *testing.T, fleet *peers.Fleet, ui *fleetUI, name string) *tui2.Shell {
+	t.Helper()
+	if err := fleet.Add(&peers.Agent{Name: name, Role: "developer", Workspace: fleet.HostWorkspace(),
+		Status: peers.StatusIdle, Ring: peers.NewRing(10)}, &fakeRunner{}); err != nil {
+		t.Fatal(err)
+	}
+	frame := core.NewNode("tui2.frame.peer." + name)
+	sh := tui2.New(tui2.Options{App: ui.app, FrameHost: frame, NoFocus: true, OnSubmit: func(string) {},
+		ActiveSessionID: "s-" + name, Sessions: []tui2.SessionSummary{{ID: "s-" + name, Title: strings.ToUpper(name)}}})
+	ui.callOnUI(func() { ui.RegisterAgent(name, frame, sh) })
+	return sh
+}
+
+// TestFleetUIRoomAgentListIsReadable: every agent's row of /agent list shows
+// whole (wrapped over several lines) instead of one truncated line.
+func TestFleetUIRoomAgentListIsReadable(t *testing.T) {
+	fleet, ui, _, sim := roomUI(t)
+	uiCommand(ui, "/room")
+	waitScreen(t, ui.app, sim, "Alt+B board")
+	addRoomPanel(t, fleet, ui, "alice")
+	addRoomPanel(t, fleet, ui, "bob")
+	uiSay(ui, "/agent list")
+	text := waitScreen(t, ui.app, sim, "- bob")
+	if !strings.Contains(text, "- alice") || !strings.Contains(text, "- bob") || !strings.Contains(text, "- home") {
+		t.Fatalf("every agent has its list row:\n%s", text)
+	}
+	// The workspace path of a row shows whole: no ellipsis on a list row.
+	for _, line := range strings.Split(text, "\n") {
+		if strings.HasPrefix(strings.TrimSpace(line), "- ") && strings.Contains(line, "…") {
+			t.Fatalf("a list row is still truncated: %q", line)
+		}
+	}
+	// The workspace path is whole across the wrapped lines of a row (a long
+	// path breaks mid-word): the alice row and its continuation, joined.
+	lines := strings.Split(text, "\n")
+	joined := ""
+	for i, line := range lines {
+		if !strings.HasPrefix(strings.TrimSpace(line), "- alice") {
+			continue
+		}
+		// The row and its continuation lines, up to the next list row.
+		for j := i; j < len(lines); j++ {
+			row := strings.TrimSpace(strings.Split(lines[j], "│")[0])
+			if j > i && strings.HasPrefix(row, "- ") {
+				break
+			}
+			joined += strings.ReplaceAll(row, " ", "")
+		}
+	}
+	if !strings.Contains(joined, fleet.HostWorkspace()) {
+		t.Fatalf("the wrapped row must carry the whole workspace path %s:\n%s", fleet.HostWorkspace(), text)
+	}
+}
+
+// TestFleetUIAgentNameCommandKeepsThePanel: "/agent <name>" typed in a panel
+// opens that agent's panel and stays on it (the Room jump is for commands
+// whose answer is a Room row).
+func TestFleetUIAgentNameCommandKeepsThePanel(t *testing.T) {
+	fleet, ui, _, sim := roomUI(t)
+	uiCommand(ui, "/room")
+	waitScreen(t, ui.app, sim, "Alt+B board")
+	addRoomPanel(t, fleet, ui, "alice")
+	uiShowAgent(ui, homeAgentName)
+	waitScreen(t, ui.app, sim, "AI CODING CLI TOOL")
+	if !uiCommandHandled(ui, "/agent alice") {
+		t.Fatal("/agent alice is a fleet command")
+	}
+	ui.showRoomAfterCommand("/agent alice")
+	ui.callOnUI(func() {}) // the posted navigation ran
+	if ui.screens.Current() != ui.frames["alice"] {
+		t.Fatalf("/agent alice must leave the alice panel on screen, got %p", ui.screens.Current())
+	}
+	// /agent list, whose answer is a Room row, does bring the Room back.
+	if !uiCommandHandled(ui, "/agent list") {
+		t.Fatal("/agent list is a fleet command")
+	}
+	ui.showRoomAfterCommand("/agent list")
+	ui.callOnUI(func() {}) // the posted navigation ran
+	if ui.screens.Current() != ui.roomFrame {
+		t.Fatalf("/agent list must show the Room, got %p", ui.screens.Current())
+	}
+}
+
+// TestFleetUISeatProcessCommandRunsOnHome: a process command typed in an
+// agent panel (/unshare here) is forwarded to the home shell; what the home
+// shell says about it - an error row included - shows in the Room.
+func TestFleetUISeatProcessCommandRunsOnHome(t *testing.T) {
+	fleet, ui, _, sim := roomUI(t)
+	uiCommand(ui, "/room")
+	waitScreen(t, ui.app, sim, "Alt+B board")
+	addRoomPanel(t, fleet, ui, "alice")
+	if !isProcessCommand("/unshare") || isProcessCommand("/model") || isProcessCommand("/agent") {
+		t.Fatal("the process command set is the lifecycle-only group")
+	}
+	before := len(fleet.Room().Messages())
+	if !ui.runOnHome("alice", "/unshare") {
+		t.Fatal("runOnHome takes the command")
+	}
+	// The fixture's home shell has no share hooks: it answers with an error
+	// row, which must reach the Room like a success row would.
+	waitScreen(t, ui.app, sim, "Sharing is not available in this session.")
+	if len(fleet.Room().Messages()) != before {
+		t.Fatalf("the command itself is not posted to the ring, got %d new rows", len(fleet.Room().Messages())-before)
+	}
+	// A command the fleet owns is not a process command: runOnHome is not for it.
+	if isProcessCommand("/room") {
+		t.Fatal("/room belongs to the fleet")
+	}
+}
+
+// TestFleetUIConsoleMirrorSkipsTheVisibleHomePanel: while the human looks at
+// the home panel its own output is not copied into the Room stream; from any
+// other screen it is (the Room-issued command's answer).
+func TestFleetUIConsoleMirrorSkipsTheVisibleHomePanel(t *testing.T) {
+	_, ui, _, sim := roomUI(t)
+	uiCommand(ui, "/room")
+	waitScreen(t, ui.app, sim, "Alt+B board")
+	uiShowAgent(ui, homeAgentName)
+	waitScreen(t, ui.app, sim, "AI CODING CLI TOOL")
+	n := len(ui.consoleSnapshot())
+	ui.callOnUI(func() { ui.consoleLine("switched while home is visible") })
+	if len(ui.consoleSnapshot()) != n {
+		t.Fatal("the home panel's own output must not be mirrored while it is on screen")
+	}
+	uiShowRoom(ui)
+	waitScreen(t, ui.app, sim, "Alt+B board")
+	ui.callOnUI(func() { ui.consoleLine("answer for the Room") })
+	waitScreen(t, ui.app, sim, "⌂ answer for the Room")
+}
+
+// TestFleetUIRemoteCommandRunsOnHost: a slash typed in a browser's or the
+// phone's Room composer runs on the host (/room on the fleet, the rest on the
+// home shell) and the home shell's answer is echoed to the Room ring, so the
+// remote surface reads it; a spawn without --new/--session is refused with a
+// hint instead of opening a picker nobody can see.
+func TestFleetUIRemoteCommandRunsOnHost(t *testing.T) {
+	fleet, ui, _, sim := roomUI(t)
+	if err := ui.CommandFromRemote("webui", "/room"); err != nil {
+		t.Fatalf("/room from the browser: %v", err)
+	}
+	waitScreen(t, ui.app, sim, "Alt+B board")
+	if !fleet.RoomActive() {
+		t.Fatal("/room from the browser turns Room mode on")
+	}
+	err := ui.CommandFromRemote("tunnel", "/agent spawn dev")
+	if err == nil || !strings.Contains(err.Error(), "--new") {
+		t.Fatalf("a picker-opening spawn must be refused with a hint, got %v", err)
+	}
+	before := len(fleet.Room().Messages())
+	if err := ui.CommandFromRemote("tunnel", "/unshare"); err != nil {
+		t.Fatalf("/unshare from the phone: %v", err)
+	}
+	waitScreen(t, ui.app, sim, "Sharing is not available in this session.")
+	// The echo is a ring row (redacted), so every remote surface gets it.
+	var echoed bool
+	for _, m := range fleet.Room().Messages()[before:] {
+		if m.From == peers.SystemFrom && strings.Contains(m.Text, "Sharing is not available") {
+			echoed = true
+		}
+	}
+	if !echoed {
+		t.Fatalf("the home shell's answer must be echoed to the Room ring, rows: %+v", fleet.Room().Messages()[before:])
+	}
+	if err := ui.CommandFromRemote("webui", "hello"); err == nil {
+		t.Fatal("a non-command text is refused by the dispatcher (it is a post)")
+	}
+}

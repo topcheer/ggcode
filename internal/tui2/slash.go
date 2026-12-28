@@ -361,6 +361,7 @@ func (s *Shell) handleEffortSlash(arg string) {
 		label = "auto (adaptive)"
 	}
 	s.toast("Reasoning effort: "+label, s.theme.Cyan)
+	s.ProjectSystemLine("Reasoning effort: " + label)
 	s.SetStatus("Reasoning effort: " + label)
 }
 

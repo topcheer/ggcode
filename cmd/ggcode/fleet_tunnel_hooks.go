@@ -1,6 +1,8 @@
 package main
 
 import (
+	"fmt"
+
 	"github.com/topcheer/ggcode/internal/permission"
 	toolpkg "github.com/topcheer/ggcode/internal/tool"
 	"github.com/topcheer/ggcode/internal/tunnel"
@@ -31,6 +33,15 @@ func (h *peerHost) wireFleetTunnel(broker *tunnel.Broker) {
 	h.wiredTunnel = broker
 	h.tunnelMu.Unlock()
 	broker.SetFleetSource(h.fleet)
+	// A slash typed in the phone's Room composer runs on the host as in the
+	// TUI: the fleet's commands, then the home shell, whose answer is echoed
+	// to the Room (never a prompt for the Room host LLM).
+	broker.SetFleetCommandFn(func(text string) error {
+		if h.ui == nil {
+			return fmt.Errorf("fleet UI not ready")
+		}
+		return h.ui.CommandFromRemote("tunnel", text)
+	})
 	if lister, ok := h.store.(toolpkg.SessionLister); ok {
 		broker.SetFleetSessionLister(lister)
 	}

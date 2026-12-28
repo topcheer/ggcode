@@ -120,6 +120,13 @@ the share carries the **Room** to the phone: a Room tab (stream + compose as
 the human, agents list with status / model / workspace), a panel per agent
 (live transcript, Reply box bound to that agent, status card, back button),
 per-agent approval cards, pushes, and a spawn sheet with the session picker.
+A post that starts with `/` is a **command for the host**, never a message the
+Room host LLM reads: the fleet's commands run on the fleet, every other slash
+on the terminal's `home` agent, whose answer comes back as a Room notice row
+(tokens redacted); a refused command (`/agent spawn` needs `--new` or
+`--session <id>` from the phone - the session picker exists only in the
+terminal) answers with the `room_post` error. A spawn from the phone brings
+up the Room host like one from the terminal, the browser or the desktop.
 **Status: shipped on both sides** - the broker (`internal/tunnel/broker_fleet.go`,
 pinned by `broker_fleet_test.go`) and the Flutter app (`lib/core/models/fleet.dart`
 + `lib/core/providers/fleet_provider.dart` for the state and the actions,

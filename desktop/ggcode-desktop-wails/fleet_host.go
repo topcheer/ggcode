@@ -170,6 +170,19 @@ func (a *App) startFleet(workDir string, chat *wailskit.ChatBridge) {
 	// of the home runtime (chatRunner.Submit) whose reply reaches the Room
 	// through room_say.
 	fleet.OnWake = fleetWakeMirror(fleet)
+	// A slash typed in the Room composer runs on the home runtime's chat (the
+	// desktop's home shell): its answer - a dialog, a panel, a URL - appears
+	// there, so the UI opens that chat (room view audit 2026-12-28: the text
+	// used to be posted to the Room and the host LLM read the command).
+	a.fleet.SetCommandFn(func(text string) (bool, error) {
+		if chat == nil {
+			return false, fmt.Errorf("chat not available")
+		}
+		if err := chat.SendMessage(text); err != nil {
+			return false, err
+		}
+		return true, nil
+	})
 	a.fleet.Attach(fleet)
 }
 

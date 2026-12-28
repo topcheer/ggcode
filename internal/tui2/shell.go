@@ -693,6 +693,13 @@ type Shell struct {
 	// goroutine by appendEntry.
 	systemRowMu   sync.Mutex
 	systemRowSink func(text string)
+	// systemRowMirror is the local twin of systemRowSink (same funnel, same
+	// mutex): it gets the line unredacted, for the host's own surfaces only -
+	// the fleet UI shows the home shell's process-level rows (/webui, /share,
+	// /et, "Switched model to") in the Room stream when a Room command ran
+	// them on the hidden home panel. Never wire it to anything that leaves
+	// the process: the share credentials are intact here.
+	systemRowMirror func(text string)
 	// tailCache is the newest bounded transcript tail, computed on the UI
 	// goroutine (transcript_tail.go): TranscriptTail serves it fresh instead of
 	// hopping to the UI goroutine, which stalls when that goroutine is the
@@ -2070,6 +2077,10 @@ func (s *Shell) appendEntry(e *Entry, scroll bool) *Entry {
 	// are excluded because they are rewritten in place, never a real row.
 	if e.Kind == EntrySystem && !e.notice {
 		s.projectSystemRow(e.Text)
+	} else if e.Kind == EntryError && !e.notice {
+		// A failed Room command ("Invalid reasoning effort") is an error row:
+		// the Room must learn the failure too, not only the success path.
+		s.mirrorConsoleRow(e.Text)
 	}
 	if scroll {
 		s.list.ScrollToBottom()
@@ -3267,6 +3278,7 @@ func (s *Shell) cycleReasoningEffort() {
 		label = "auto (adaptive)"
 	}
 	s.toast("Reasoning effort: "+label, s.theme.Cyan)
+	s.ProjectSystemLine("Reasoning effort: " + label)
 	s.SetStatus("Reasoning effort: " + label)
 }
 

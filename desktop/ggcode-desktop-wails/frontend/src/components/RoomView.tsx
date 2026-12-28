@@ -27,6 +27,8 @@ interface Props {
   canSpawn?: boolean
   onCatchUp: (agent?: string) => void
   onPost: (text: string) => void
+  /** A slash command typed in the composer (/room, /model...): the host runs it instead of posting it to the Room. */
+  onCommand?: (text: string) => void
   onOpenHome: () => void
   /** The Room's name and mode (room_meta); the title shows the name. */
   room?: { name: string; on: boolean }
@@ -250,8 +252,14 @@ export function RoomView(props: Props) {
   const submit = () => {
     const text = draft.trim()
     if (!text) return
-    props.onPost(text)
     setDraft('')
+    // A slash is a command for the host (as in the terminal), never a
+    // prompt for the Room host LLM.
+    if (text.startsWith('/') && props.onCommand) {
+      props.onCommand(text)
+      return
+    }
+    props.onPost(text)
   }
 
   const tabBtn = (id: RoomTab): React.CSSProperties => ({

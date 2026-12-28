@@ -706,7 +706,7 @@ const zh: Record<TranslationKey, string> = {
   'room.home': 'Home 面板',
   'room.back': 'Room',
   'room.dismiss': '关闭',
-  'room.empty': '还没有消息。在 Room 里发言即可开始 - 消息会到达 home agent，它在这里回复；@name 指定 agent。',
+  'room.empty': '还没有消息。在 Room 里发言即可开始 - 消息由 room 主持人分发给 agent，它们在这里回复；@name 指定 agent；/ 开头的是命令，由主机执行。',
   'room.placeholder': '以人类身份在 Room 发言（@name 指定 agent）',
   'room.send': '发送',
   'room.working': '工作中',

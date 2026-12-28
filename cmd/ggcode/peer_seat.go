@@ -298,11 +298,33 @@ func (h *peerHost) buildPeerSeat(spec peers.AgentSpec) (*peerSeat, error) {
 	// thread; only attaching it (Screens.Show) touches the tree.
 	s.frame = core.NewNode("tui2.frame.peer." + spec.Name)
 	opts := tui2.Options{
-		App:                  h.app,
-		FrameHost:            s.frame,
-		NoFocus:              true,
-		BackLabel:            "← Room",
-		OnBack:               func() { h.ui.ShowRoom() },
+		App:       h.app,
+		FrameHost: s.frame,
+		NoFocus:   true,
+		BackLabel: "← Room",
+		OnBack:    func() { h.ui.ShowRoom() },
+		// The fleet's commands work from every panel's composer, not only
+		// the home one (/room, /agent, /all, /continue used to end as
+		// "Unknown command" here); the rest stay this agent's own. Their
+		// answers are Room rows, so the Room is shown (Alt+R comes back).
+		OnCommand: func(text string) bool {
+			if h.ui == nil {
+				return false
+			}
+			if h.ui.Command(text) {
+				h.ui.showRoomAfterCommand(text)
+				return true
+			}
+			// /webui, /share, /et, /im, /model... act on the process, not on
+			// this agent's session: run them on the home shell as the Room
+			// does, instead of refusing them as "not available in this
+			// session".
+			if isProcessCommand(text) {
+				h.ui.runOnHome(name, text)
+				return true
+			}
+			return false
+		},
 		Theme:                &theme,
 		ThemeName:            themeName,
 		Language:             cfg.Language,

@@ -76,10 +76,49 @@ Typed in the Room's compose box or in any agent panel. **`Tab` completes** the c
 | `/agent <name> <text>` | sends `text` straight to the agent (not posted in the Room). |
 | `/all <text>` | posts `text` mentioning every agent. |
 | `/continue` | lifts the conversation guard. |
-| `/room` | turns **Room mode** on from a single-agent session: the Room host comes up beside `home`, so the two of them are in the Room and the Room is the landing screen (`Alt+R` still toggles). Already in Room mode: the command is ignored. |
+| `/room` | turns **Room mode** on from a single-agent session: the Room host comes up beside `home`, so the two of them are in the Room and the Room is the landing screen (`Alt+R` still toggles). Already in Room mode: nothing is rebuilt, the Room is shown (typed from a panel it is a jump). |
 | `/room close` | turns Room mode off: every agent but `home` leaves (a working one is cancelled) and the saved Room is deleted - the log, the roster rows, the board's plans, the claims and the Room's name. The next start is a plain single-agent session. |
 | `/room setname <name>` | names the Room (shown in the Room header: `Room · <name>`). The name is **one with the seat's LAN chat nick**: `/room setname nova` also makes the process `nova_<role>` on the LAN, and `/nick zen` (or the agent's `set_identity`) renames the Room `zen`. Unnamed, the Room shows the LAN nick. Up to 64 characters, no control characters. |
 | `Alt+R` | toggles Room / last panel. |
+| `/help` (Room) | lists the Room's own commands and the rule below. |
+
+**Every other slash command typed in the Room is the process's, and `home`
+runs it** - `/webui`, `/share`, `/et`, `/im`, `/model`, `/effort`, `/config`,
+`/mcp`, `/keys`, `/new`, `/compact`... exactly as if it were typed in the
+home panel's composer (the WebUI, IM, mobile and etunnel integrations belong
+to the process, not to an agent). A slash is never posted to the Room. What
+the command makes `home` say shows in the Room stream at once as a dim row
+starting with `⌂` (the WebUI / share / tunnel URL, `Switched model to`,
+`Unknown command /x`, and the error rows too); a command that opens a panel
+or dialog (`/model`, `/config`, `/keys`...) switches to the home panel so you
+see it, `Alt+R` returns. The `⌂` rows are local to this TUI, show only what
+`home` says while its panel is not on screen, and are cleared by `/room close`.
+
+From an agent panel the fleet's commands (`/room`, `/agent`, `/all`,
+`/continue`) work the same way and show the Room where their answer lands -
+except `/agent <name>`, which opens that agent's panel and stays on it, and
+`/agent spawn`, whose session picker overlays the screen. The process commands
+an agent panel cannot run itself (`/webui`, `/share`, `/et`, `/im`,
+`/restart`, `/update`...) are forwarded to `home` instead of being refused as
+*not available in this session*; every other slash stays that agent's own
+(`/help` there is the shell's help). Room notices - a refused command, a mode
+switch, a join - render the moment they are appended.
+
+**The same holds for the remote surfaces.** A slash typed in the Room composer
+of the WebUI, the desktop or the phone is a command for the host, never a
+prompt for the Room host LLM: the fleet's commands run on the fleet, every
+other one on `home`, and what `home` says is echoed into the Room as a notice
+row (tokens redacted), so the browser, the phone and the TUI all read the
+answer; a command that fails answers with an error in that surface. From a
+remote surface `/agent spawn` needs `--new` or `--session <id>` (the session
+picker exists only in the terminal); on the desktop `/agent`, `/all` and
+`/continue` are terminal-only, and a command such as `/model` opens the home
+chat where its dialog appears. A phone's spawn brings up the Room host like a
+spawn from the terminal or the browser does.
+
+The Room stream wraps a long message over several lines (`/agent list`, the
+`/help` rows, a long reply): every line is readable, nothing is cut to one
+row.
 
 Spawning builds a full runtime (config, provider, MCP servers, session) and
 takes a few seconds; the Room shows `正在创建 <name> …` meanwhile.

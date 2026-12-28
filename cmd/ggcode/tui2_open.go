@@ -721,7 +721,13 @@ func runOpenTUI(
 	sh = tui2.New(tui2.Options{
 		FrameHost: homeFrame,
 		OnCommand: func(text string) bool {
-			return deps.fleetUI != nil && deps.fleetUI.Command(text)
+			if deps.fleetUI == nil || !deps.fleetUI.Command(text) {
+				return false
+			}
+			// The fleet's answers are Room rows: show the Room (Alt+R
+			// returns to this panel), as every agent panel does.
+			deps.fleetUI.showRoomAfterCommand(text)
+			return true
 		},
 		IsForeground: func() bool {
 			// fleet_im (US9) / mobile (US8) / WebUI (US10): while a remote

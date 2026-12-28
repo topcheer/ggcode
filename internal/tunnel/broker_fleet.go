@@ -58,6 +58,10 @@ type FleetPrompter interface {
 // FleetSpawner builds and registers an agent - the spawn sheet. *peers.Fleet.
 type FleetSpawner interface {
 	SpawnBuilt(spec peers.AgentSpec, model string) (*peers.Agent, error)
+	// EnsureHost brings up the Room host once two or more agents exist (the
+	// TUI's afterSpawn): a spawn from the phone gets the same Room as one
+	// from the terminal, the browser or the desktop.
+	EnsureHost() (*peers.Agent, error)
 }
 
 // FleetCloser removes an agent - the close action. *peers.Fleet.
@@ -100,6 +104,17 @@ var (
 func (b *Broker) SetFleetSource(src FleetSource) {
 	b.fleetMu.Lock()
 	b.fleetSrc = src
+	b.fleetMu.Unlock()
+}
+
+// SetFleetCommandFn installs the host's runner for slash commands typed in
+// the phone's Room composer (/room, /agent, /webui...): without it the text
+// is posted to the Room as a human message and the host LLM reads a command
+// the human meant for the process. The runner's answer reaches the phone as
+// a Room notice row (the host echoes the home shell's output).
+func (b *Broker) SetFleetCommandFn(fn func(text string) error) {
+	b.fleetMu.Lock()
+	b.fleetCommand = fn
 	b.fleetMu.Unlock()
 }
 
@@ -651,6 +666,22 @@ func (b *Broker) fleetRoomPost(src FleetSource, raw json.RawMessage) {
 		b.fleetInvalid(CmdRoomPost, fmt.Sprintf("message too long (max %d characters)", maxRoomPostRunes), "")
 		return
 	}
+	// A slash command is for the host, never a prompt for the Room host LLM
+	// (the TUI composer does the same). Without a runner the text is posted
+	// as before, so a host without the fleet command set keeps working.
+	if strings.HasPrefix(text, "/") && strings.TrimSpace(act.Agent) == "" {
+		b.fleetMu.RLock()
+		command := b.fleetCommand
+		b.fleetMu.RUnlock()
+		if command != nil {
+			if err := command(text); err != nil {
+				b.fleetInvalid(CmdRoomPost, err.Error(), "")
+				return
+			}
+			b.fleetAck(FleetAckData{Action: CmdRoomPost, Cursor: src.Cursor().Room})
+			return
+		}
+	}
 	agent := strings.TrimSpace(act.Agent)
 	if agent != "" {
 		if _, ok := src.Agent(agent); !ok {
@@ -861,6 +892,12 @@ func (b *Broker) fleetSpawn(src FleetSource, raw json.RawMessage) {
 			// Verbatim: invalid name, duplicate, unknown session, build failure.
 			b.fleetError(ErrCodeSpawnFailed, err.Error(), name)
 			return
+		}
+		// The Room host exists once two or more agents do (the TUI's afterSpawn,
+		// the WebUI's spawn): without it bare posts from the phone fall back to
+		// home and the Room shows no host.
+		if _, err := spawner.EnsureHost(); err != nil {
+			debug.Log("tunnel", "room host after spawning %q: %v", a.Name, err)
 		}
 		b.fleetAck(FleetAckData{Action: CmdAgentSpawn, Agent: a.Name, Workspace: a.Workspace})
 	})

@@ -45,6 +45,34 @@ func (s *Shell) SetSystemRowSink(fn func(text string)) {
 	s.systemRowMu.Unlock()
 }
 
+// SetConsoleMirror installs the host's local mirror of the same funnel: the
+// line arrives unredacted, so it is for surfaces inside this process only
+// (the fleet UI's Room stream shows what a Room-issued command made the
+// hidden home shell say). A nil fn clears it.
+func (s *Shell) SetConsoleMirror(fn func(text string)) {
+	if s == nil {
+		return
+	}
+	s.systemRowMu.Lock()
+	s.systemRowMirror = fn
+	s.systemRowMu.Unlock()
+}
+
+// mirrorConsoleRow hands one line to the console mirror only (not to the
+// mobile sink): the host's local twin of a row the share must not carry, such
+// as an error entry.
+func (s *Shell) mirrorConsoleRow(text string) {
+	if s == nil || text == "" {
+		return
+	}
+	s.systemRowMu.Lock()
+	mirror := s.systemRowMirror
+	s.systemRowMu.Unlock()
+	if mirror != nil {
+		mirror(text)
+	}
+}
+
 // ProjectSystemLine sends one system line to the mobile projection through the
 // same sink and redaction as transcript system rows, but writes no transcript
 // row. It is for host notices that exist only as toasts or status text - the
@@ -77,7 +105,11 @@ func (s *Shell) projectSystemRow(text string) {
 	}
 	s.systemRowMu.Lock()
 	sink := s.systemRowSink
+	mirror := s.systemRowMirror
 	s.systemRowMu.Unlock()
+	if mirror != nil {
+		mirror(text)
+	}
 	if sink == nil {
 		return
 	}

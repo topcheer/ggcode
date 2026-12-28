@@ -706,7 +706,7 @@ const en = {
   'room.home': 'Home panel',
   'room.back': 'Room',
   'room.dismiss': 'Dismiss',
-  'room.empty': 'No messages yet. Post to the Room - posts reach the home agent, and it answers here. @name addresses an agent.',
+  'room.empty': 'No messages yet. Post to the Room - the Room host routes a post to the agents and they answer here; @name addresses one agent. A /command runs on the host.',
   'room.placeholder': 'Post to the Room as the human (@name to address an agent)',
   'room.send': 'Send',
   'room.working': 'working',

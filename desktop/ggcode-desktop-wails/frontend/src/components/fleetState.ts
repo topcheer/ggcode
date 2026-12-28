@@ -75,10 +75,12 @@ export function sortAgents(agents: FleetAgent[]): FleetAgent[] {
 /**
  * roomLanding is the landing rule of US7 / US3: with two or more workers the
  * Room is the landing view; with only the home agent the desktop behaves as
- * the single-instance UI (the Room stays one keypress away).
+ * the single-instance UI (the Room stays one keypress away). Room mode turned
+ * on (/room) lands on the Room too, as the terminal and the browser do: the
+ * human asked for it.
  */
 export function roomLanding(state: FleetState): boolean {
-  return state.active && nonRoomAgents(state.agents).length >= 2
+  return state.active && (state.room.on || nonRoomAgents(state.agents).length >= 2)
 }
 
 /** defaultView is where the desktop lands for a state. */

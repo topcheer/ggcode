@@ -155,6 +155,19 @@ function FleetShellInner() {
         canSpawn={canSpawn}
         onCatchUp={agent => { void fleet.catchUp(agent) }}
         onPost={text => { void fleet.post(text) }}
+        onCommand={async text => {
+          // The host runs the command (/room on the fleet, the rest on the
+          // home runtime); open_home asks for the home chat, where the
+          // answer or dialog appears.
+          const home = state.agents.find(a => a.home) ?? state.agents[0]
+          try {
+            const reply = await fleet.fleetAction('command', { text })
+            const parsed = JSON.parse(reply) as { result?: { open_home?: boolean } }
+            if (parsed?.result?.open_home && home) void fleet.openAgent(home.name)
+          } catch {
+            /* the error frame reaches state.error */
+          }
+        }}
         onOpenHome={() => {
           const home = state.agents.find(a => a.home) ?? state.agents[0]
           if (home) void fleet.openAgent(home.name)

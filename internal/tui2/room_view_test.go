@@ -248,7 +248,7 @@ func TestRoomViewRendersStreamAgentsAndHeader(t *testing.T) {
 	roomWantAll(t, strings.ReplaceAll(text, " ", ""),
 		// Header: title, counts, right-aligned short key hint.
 		"Room · 3 agents", "◆ 1 working", "① 2 unread", "⚠ 1 approvals",
-		"enter 打开 · Alt+B board",
+		"Tab 选 agent · enter 打开 · Alt+B board",
 		// Stream: "name_role  text" (the host reads as "host").
 		"room_host  welcome to the room",
 		"human  @alpha please check the build",
@@ -832,8 +832,12 @@ func TestRoomViewReplyThreading(t *testing.T) {
 	v, app, sim, _ := newRoomView(t, snap)
 	text := waitText(t, app, sim, "AGENTS")
 	got := strings.ReplaceAll(text, " ", "")
+	// A newline inside the text breaks the row: the second line starts at the
+	// text column (room view audit 2026-12-28: rows wrap instead of being
+	// cut to one line).
 	roomWantAll(t, got,
-		"alpha_dev↳onit,runninggotestnow",
+		"alpha_dev↳onit,",
+		"runninggotestnow",
 		"beta_dev↳plaintoken,nothreadingfield",
 		"humanpleasecheckthebuild",
 		"room_hostnotareply",
@@ -841,10 +845,18 @@ func TestRoomViewReplyThreading(t *testing.T) {
 	if strings.Contains(got, "reply_to") {
 		t.Fatalf("the raw reply token must not render:\n%s", text)
 	}
-	y := roomRowContaining(text, "on it, running go test now")
+	y := roomRowContaining(text, "↳ on it,")
 	line := strings.Split(text, "\n")[y]
 	if r, _ := roomCellColor(sim, strings.Index(line, "↳"), y); r != '↳' {
 		t.Fatalf("reply row must start with ↳, got %q:\n%s", r, text)
+	}
+	lines := strings.Split(text, "\n")
+	if y+1 >= len(lines) {
+		t.Fatalf("the reply must continue on the next row:\n%s", text)
+	}
+	trimmed := strings.TrimLeft(lines[y+1], " ")
+	if !strings.HasPrefix(trimmed, "running go test now") || len(trimmed) == len(lines[y+1]) {
+		t.Fatalf("the continuation line must sit at the text column:\n%s", text)
 	}
 	// The model text is untouched.
 	if v.snap.Messages[1].Text != "[reply_to=1] on it,\nrunning go test now" {
@@ -869,7 +881,7 @@ func TestRoomViewReplyThreading(t *testing.T) {
 // roomTestEN maps the view's zh strings to English for the Tr test.
 var roomTestEN = map[string]string{
 	roomComposerPlaceholder: "post to the Room (@agent names one)…",
-	roomHeaderHint:          "enter open · Alt+B board",
+	roomHeaderHint:          "Tab agent · enter open · Alt+B board",
 	roomStatusHint:          "Tab agent · enter open · x close · c progress · Alt+B board · Shift+Enter newline",
 	roomMentionHint:         "Tab cycle · Enter complete · Esc close",
 	roomCloseArmNotice:      "press x again to close %s",

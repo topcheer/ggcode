@@ -61,7 +61,7 @@ const (
 	roomAgentsTitle         = "AGENTS"
 	roomComposerPlaceholder = "发到 Room（@agent 点名，不 @ 交给 room 主持人）…"
 	roomHeaderSummary       = " · %d agents · ◆ %d working · ① %d unread · ⚠ %d approvals"
-	roomHeaderHint          = "enter 打开 · Alt+B board"
+	roomHeaderHint          = "Tab 选 agent · enter 打开 · Alt+B board"
 	roomStatusHint          = "Tab 选 agent · enter 打开 · x 关闭 · c 进度 · Alt+B board · Shift+Enter 换行"
 	roomMentionHint         = "Tab 切换 · Enter 补全 · Esc 关闭"
 	roomCloseArmNotice      = "再按 x 关闭 %s"
@@ -372,7 +372,9 @@ func (v *RoomView) buildHeader(root *core.Node) {
 		}
 		y := n.Bounds.Y
 		title := v.tr(roomTitle)
-		if name := roomDisplayName(v.snap.Name); name != "" {
+		// A Room still carrying the default name adds nothing to the title
+		// ("Room · Room" read as a bug - owner report 2026-12-28).
+		if name := roomDisplayName(v.snap.Name); name != "" && !strings.EqualFold(name, title) {
 			title += " · " + name
 		}
 		titleW := textutil.Width(title)
@@ -431,7 +433,7 @@ func (v *RoomView) buildMain(root *core.Node) {
 		StickyBottom:  true,
 		ShowScrollbar: true,
 		Scrollbar:     core.Style{Fg: th.Border, Dim: true},
-		HeightFor:     func(index, width int) int { return 1 },
+		HeightFor:     v.heightFor,
 		Build:         v.buildMessageRow,
 	})
 	v.stream.Node.Style.FlexGrow = 1
@@ -460,7 +462,7 @@ func roomSidebarWidthFor(w int) int {
 	return min(max(w*roomSidebarPercent/100, roomSidebarMinWidth), roomSidebarWidth)
 }
 
-// buildMessageRow returns the node of one stream line; the text is drawn
+// buildMessageRow returns the node of one stream row; the text is drawn
 // live from the snapshot so Update never has to touch cached rows.
 func (v *RoomView) buildMessageRow(index int) *core.Node {
 	row := core.NewNode(fmt.Sprintf("tui2.room.msg.%d", index))
@@ -468,15 +470,53 @@ func (v *RoomView) buildMessageRow(index int) *core.Node {
 	return row
 }
 
-// messageText is a stream row's rendered text: newlines read as spaces, a raw
-// "[reply_to=N]" token is dropped (the model keeps it) and a reply gets the
-// "↳ " arrow, from RoomRow.InReplyTo or from the token the host still sends.
+// rowColumns splits a row's width into the speaker column and the text
+// column: the name ("from_role", truncated to roomNameMaxWidth) and the rest
+// behind a two-space gutter. Both the height estimate and the draw use it,
+// so a wrapped row never outgrows its slot.
+func (v *RoomView) rowColumns(from string, w int) (name string, textW int) {
+	name = from
+	if role := v.roleOf(from); role != "" {
+		name += "_" + role
+	}
+	name = textutil.Truncate(name, min(roomNameMaxWidth, w), "…")
+	return name, w - textutil.Width(name) - 2
+}
+
+// messageLines is a stream row's text wrapped to the text column: a newline
+// inside the text breaks the line, a long paragraph wraps at words. One row
+// per line (room view audit 2026-12-28: a /agent list, the /help rows and a
+// long reply were one truncated line each, unreadable anywhere).
+func (v *RoomView) messageLines(m RoomRow, textW int) []string {
+	return textutil.Wrap(messageText(m), max(textW, 4), textutil.WrapWord)
+}
+
+// heightFor is the VirtualList's row height: as many lines as the wrapped
+// text takes at the stream width (never less than one).
+func (v *RoomView) heightFor(index, width int) int {
+	if index < 0 || index >= len(v.snap.Messages) {
+		return 1
+	}
+	_, textW := v.rowColumns(v.snap.Messages[index].From, width)
+	return max(1, len(v.messageLines(v.snap.Messages[index], textW)))
+}
+
+// messageText is a stream row's rendered text: line ends are normalised to
+// "\n" (the draw wraps on them), a raw "[reply_to=N]" token is dropped (the
+// model keeps it) and a reply gets the "↳ " arrow, from RoomRow.InReplyTo or
+// from the token the host still sends.
 func messageText(m RoomRow) string {
-	text := strings.ReplaceAll(m.Text, "\n", " ")
+	text := strings.ReplaceAll(strings.ReplaceAll(m.Text, "\r\n", "\n"), "\r", "\n")
 	reply := m.InReplyTo != 0
 	if roomReplyTokenRE.MatchString(text) {
 		reply = true
-		text = strings.Join(strings.Fields(roomReplyTokenRE.ReplaceAllString(text, "")), " ")
+		// Only the token goes: the line breaks stay (the row wraps on them);
+		// the blanks it left behind collapse.
+		lines := strings.Split(roomReplyTokenRE.ReplaceAllString(text, ""), "\n")
+		for i := range lines {
+			lines[i] = strings.Join(strings.Fields(lines[i]), " ")
+		}
+		text = strings.Join(lines, "\n")
 	}
 	if reply {
 		text = "↳ " + text
@@ -484,8 +524,10 @@ func messageText(m RoomRow) string {
 	return text
 }
 
-// drawMessage paints one message as "name_role  text": the speaker in its
-// palette colour, system rows dim, @mentioned text in the warning colour.
+// drawMessage paints one message as "name_role  text" over as many lines as
+// the wrapped text takes (continuation lines start at the text column): the
+// speaker in its palette colour, system rows dim, @mentioned text in the
+// warning colour.
 func (v *RoomView) drawMessage(n *core.Node, ctx *core.DrawContext, index int) {
 	th := v.theme
 	ctx.Fill(n.Bounds, core.Style{Bg: th.Bg})
@@ -495,11 +537,7 @@ func (v *RoomView) drawMessage(n *core.Node, ctx *core.DrawContext, index int) {
 	m := v.snap.Messages[index]
 	x, y, w := n.Bounds.X, n.Bounds.Y, n.Bounds.W
 	system := m.From == "system" || m.Kind == peers.KindJoin || m.Kind == peers.KindLeave || m.Kind == peers.KindNotice
-	name := m.From
-	if role := v.roleOf(m.From); role != "" {
-		name += "_" + role
-	}
-	name = textutil.Truncate(name, min(roomNameMaxWidth, w), "…")
+	name, textW := v.rowColumns(m.From, w)
 	nameStyle := core.Style{Fg: v.speakerColor(m.From), Bold: true, Bg: th.Bg}
 	textStyle := core.Style{Fg: th.Text, Bg: th.Bg}
 	if system {
@@ -509,10 +547,17 @@ func (v *RoomView) drawMessage(n *core.Node, ctx *core.DrawContext, index int) {
 	if m.Mentioned {
 		textStyle = core.Style{Fg: th.Warning, Bg: th.Bg}
 	}
-	x = ctx.Text(x, y, name, nameStyle, "")
-	if rest := n.Bounds.X + w - x; rest > 2 {
-		// One line per message: a newline inside the text reads as a space.
-		ctx.Text(x, y, textutil.Truncate("  "+messageText(m), rest, "…"), textStyle, "")
+	ctx.Text(x, y, name, nameStyle, "")
+	if textW <= 2 {
+		return
+	}
+	textX := n.Bounds.X + w - textW
+	bottom := n.Bounds.Y + n.Bounds.H
+	for i, line := range v.messageLines(m, textW) {
+		if y+i >= bottom {
+			break
+		}
+		ctx.Text(textX, y+i, line, textStyle, "")
 	}
 }
 

@@ -54,6 +54,8 @@ const (
 	actionSessionSearch = "session_search"
 	actionBoardAction   = "board_action"
 	actionCatchUp       = "catch_up"
+	actionRoomMode      = "room_mode"
+	actionCommand       = "command"
 )
 
 // homeAgentName is the roster name of the agent the desktop process runs
@@ -119,6 +121,30 @@ type AgentBridge struct {
 	mu        sync.Mutex
 	src       FleetSource
 	approvals map[string]int // agent -> approvals announced last (a rising edge notifies)
+	// command runs a slash command on the desktop's home runtime (its
+	// ChatBridge); openHome tells the UI to show that runtime's chat, where
+	// the command's answer or dialog appears. nil: no runtime to run on.
+	command func(text string) (openHome bool, err error)
+}
+
+// SetCommandFn installs the runner for slash commands typed in the Room
+// composer (fleet_host.go: the home runtime's chat).
+func (b *AgentBridge) SetCommandFn(fn func(text string) (bool, error)) {
+	if b == nil {
+		return
+	}
+	b.mu.Lock()
+	b.command = fn
+	b.mu.Unlock()
+}
+
+// FleetRoomController is the Room mode face *peers.Fleet has; a source
+// without it keeps every other action (Room mode is then refused).
+type FleetRoomController interface {
+	RoomActive() bool
+	StartRoom() (*peers.Agent, error)
+	CloseRoom() error
+	SetRoomName(name string) error
 }
 
 // NewAgentBridge returns a bridge that emits Wails events through emit and
@@ -492,11 +518,18 @@ func (b *AgentBridge) Back() error {
 // mentions it, so the agent wakes.
 func (a *App) FleetPost(text, agent string) error { return a.fleet.Post(text, agent) }
 
-// Post posts text to the Room as the human, addressed to agent when given.
+// Post posts text to the Room as the human, addressed to agent when given. A
+// slash command without an addressee is not posted: the Room host LLM would
+// read a command the human meant for the process - it runs through Command.
 func (b *AgentBridge) Post(text, agent string) error {
 	src := b.Source()
 	if src == nil {
 		return errNoFleet
+	}
+	text = strings.TrimSpace(text)
+	if strings.HasPrefix(text, "/") && strings.TrimSpace(agent) == "" {
+		_, err := b.Command(text)
+		return err
 	}
 	text = strings.TrimSpace(text)
 	if text == "" {
@@ -508,6 +541,65 @@ func (b *AgentBridge) Post(text, agent string) error {
 	}
 	_, err := src.HumanSay(text)
 	return err
+}
+
+// Command runs a slash command typed in the Room composer: /room (and its
+// close / setname forms) on the fleet, every other one on the home runtime.
+// openHome asks the UI to show the home chat, where the answer (a dialog, a
+// panel, a URL) appears. The fleet's agent commands are terminal-only here:
+// the desktop has the spawn dialog and the agent menu for them.
+func (b *AgentBridge) Command(text string) (openHome bool, err error) {
+	text = strings.TrimSpace(text)
+	if text == "" || !strings.HasPrefix(text, "/") {
+		return false, fmt.Errorf("fleet: not a command")
+	}
+	fields := strings.Fields(text)
+	switch strings.ToLower(fields[0]) {
+	case "/room":
+		arg := strings.TrimSpace(text[len(fields[0]):])
+		lower := strings.ToLower(arg)
+		switch {
+		case strings.HasPrefix(lower, "close"):
+			err = b.RoomMode(false, "")
+		case strings.HasPrefix(lower, "setname"):
+			err = b.RoomMode(true, strings.TrimSpace(arg[len("setname"):]))
+		default:
+			err = b.RoomMode(true, "")
+		}
+		return false, err
+	case "/agent", "/all", "/continue":
+		return false, fmt.Errorf("fleet: %s runs in the terminal; here use the spawn button, @mentions and the agent menu", fields[0])
+	}
+	b.mu.Lock()
+	command := b.command
+	b.mu.Unlock()
+	if command == nil {
+		return false, fmt.Errorf("fleet: commands cannot run without the home runtime")
+	}
+	return command(text)
+}
+
+// RoomMode turns Room mode on or off, or renames the Room (name != "").
+func (b *AgentBridge) RoomMode(on bool, name string) error {
+	src := b.Source()
+	if src == nil {
+		return errNoFleet
+	}
+	rc, ok := src.(FleetRoomController)
+	if !ok {
+		return fmt.Errorf("fleet: this host has no Room mode")
+	}
+	if name != "" {
+		return rc.SetRoomName(name)
+	}
+	if on && !rc.RoomActive() {
+		_, err := rc.StartRoom()
+		return err
+	}
+	if !on && rc.RoomActive() {
+		return rc.CloseRoom()
+	}
+	return nil
 }
 
 func mentionsAgent(text, agent string) bool {
@@ -753,6 +845,25 @@ func (b *AgentBridge) Action(action string, payload json.RawMessage) (string, er
 		}
 		if err = decode(&p); err == nil {
 			err = b.CatchUp(p.Agent, p.Prompt, p.RoomPrompt)
+		}
+	case actionRoomMode:
+		var p struct {
+			On   bool   `json:"on"`
+			Name string `json:"name"`
+		}
+		if err = decode(&p); err == nil {
+			err = b.RoomMode(p.On, p.Name)
+		}
+	case actionCommand:
+		var p struct {
+			Text string `json:"text"`
+		}
+		if err = decode(&p); err == nil {
+			var openHome bool
+			openHome, err = b.Command(p.Text)
+			if err == nil {
+				result = map[string]interface{}{"open_home": openHome}
+			}
 		}
 	default:
 		return "", fmt.Errorf("fleet: unknown action %q", action)

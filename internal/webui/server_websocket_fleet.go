@@ -81,6 +81,9 @@ type fleetHub struct {
 	src    FleetSource
 	lister SessionLister
 	sinks  map[*wsOutbound]struct{}
+	// command runs a slash command typed in a browser's Room composer on the
+	// host (nil: slashes are posted as text, the pre-Room behaviour).
+	command func(text string) error
 }
 
 func (s *Server) fleet() *fleetHub {
@@ -105,6 +108,18 @@ func (s *Server) SetFleetSource(src FleetSource) {
 	h := s.fleet()
 	h.mu.Lock()
 	h.src = src
+	h.mu.Unlock()
+}
+
+// SetFleetCommandFn installs the host's runner for slash commands typed in a
+// browser's Room composer (/room, /agent, /webui...): without it the text is
+// posted to the Room as a human message and the host LLM reads a command the
+// human meant for the process. The runner posts its answer to the Room
+// itself (a notice row, or the home shell's output echoed by the host).
+func (s *Server) SetFleetCommandFn(fn func(text string) error) {
+	h := s.fleet()
+	h.mu.Lock()
+	h.command = fn
 	h.mu.Unlock()
 }
 
@@ -260,6 +275,23 @@ func (s *Server) fleetRoomPost(src FleetSource, msgBytes []byte, send func(inter
 	if text == "" {
 		send(fleetErrorFrame(tunnel.CmdRoomPost, "", "message must contain text"))
 		return
+	}
+	// A slash command is for the host, never a prompt for the Room host LLM
+	// (the TUI composer does the same). Without a runner the text is posted
+	// as before, so a host without the fleet command set keeps working.
+	if strings.HasPrefix(text, "/") && strings.TrimSpace(act.Agent) == "" {
+		h := s.fleet()
+		h.mu.Lock()
+		command := h.command
+		h.mu.Unlock()
+		if command != nil {
+			if err := command(text); err != nil {
+				send(fleetErrorFrame(tunnel.CmdRoomPost, "", err.Error()))
+				return
+			}
+			send(map[string]interface{}{"type": wsFleetAck, "action": tunnel.CmdRoomPost, "cursor": src.Cursor().Room})
+			return
+		}
 	}
 	if agent := strings.TrimSpace(act.Agent); agent != "" {
 		if _, ok := src.Agent(agent); !ok {

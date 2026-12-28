@@ -38,6 +38,8 @@ func roomUI(t *testing.T) (*peers.Fleet, *fleetUI, map[string]*fakeRunner, tcell
 		t.Fatal(err)
 	}
 	ui.RegisterAgent(homeAgentName, homeFrame, home)
+	host.homeShell = func() *tui2.Shell { return home }
+	home.SetConsoleMirror(func(text string) { ui.consoleLine(text) })
 	ui.refresh()
 	stop := runCmdApp(t, app, sim, 120, 30)
 	t.Cleanup(stop)
@@ -53,7 +55,7 @@ func TestFleetUIRoomTurnsRoomModeOn(t *testing.T) {
 	if ui.landing || fleet.RoomActive() {
 		t.Fatal("one agent: the home panel is the screen")
 	}
-	if !ui.Command("/room") {
+	if !uiCommandHandled(ui, "/room") {
 		t.Fatal("/room must be owned by the fleet UI")
 	}
 	if !fleet.RoomActive() || !fleet.RoomOn() || !ui.landing {
@@ -65,9 +67,9 @@ func TestFleetUIRoomTurnsRoomModeOn(t *testing.T) {
 	if cur := ui.screens.Current(); cur != ui.roomFrame {
 		t.Fatal("the Room must be the screen after /room")
 	}
-	// Already on: ignored (no rebuild, no new notice).
+	// Already on: no rebuild, no new notice (the Room is shown, nothing else).
 	before := len(fleet.Room().Messages())
-	ui.Command("/room")
+	uiCommand(ui, "/room")
 	if len(fleet.Room().Messages()) != before || len(fleet.Agents()) != 2 {
 		t.Fatal("a second /room must be ignored")
 	}
@@ -84,7 +86,7 @@ func TestFleetUIRoomTurnsRoomModeOn(t *testing.T) {
 // the name and the persisted files, and the home panel is the screen.
 func TestFleetUIRoomCloseDeletesTheRoom(t *testing.T) {
 	fleet, ui, _, _ := roomUI(t)
-	ui.Command("/room")
+	uiCommand(ui, "/room")
 	if err := fleet.SetRoomName("nova"); err != nil {
 		t.Fatal(err)
 	}
@@ -92,7 +94,7 @@ func TestFleetUIRoomCloseDeletesTheRoom(t *testing.T) {
 		t.Fatal(err)
 	}
 	dir := filepath.Join(fleet.HostWorkspace(), "room")
-	ui.Command("/room close")
+	uiCommand(ui, "/room close")
 	if fleet.RoomActive() || fleet.RoomOn() || fleet.RoomName() != "" || ui.landing {
 		t.Fatalf("Room mode must be off: active=%v on=%v name=%q landing=%v", fleet.RoomActive(), fleet.RoomOn(), fleet.RoomName(), ui.landing)
 	}
@@ -103,7 +105,7 @@ func TestFleetUIRoomCloseDeletesTheRoom(t *testing.T) {
 		t.Fatalf("meta.json must be deleted: %v", err)
 	}
 	// Closing again is refused politely (nothing to close).
-	ui.Command("/room close")
+	uiCommand(ui, "/room close")
 	if strings.Contains(strings.Join(roomTexts(fleet), "\n"), "room 主持人已退出") {
 		t.Fatal("a no-op close must not claim the host left")
 	}
@@ -137,10 +139,10 @@ func TestFleetUIRoomNameFollowsTheLANNick(t *testing.T) {
 	if got := ui.roomName(); got != "eager" {
 		t.Fatalf("the default Room name is the LAN nick: %q", got)
 	}
-	ui.Command("/room")
+	uiCommand(ui, "/room")
 	waitScreen(t, ui.app, sim, "Room · eager")
 
-	ui.Command("/room setname  nova ")
+	uiCommand(ui, "/room setname  nova ")
 	if fleet.RoomName() != "nova" {
 		t.Fatalf("RoomName = %q", fleet.RoomName())
 	}
@@ -161,8 +163,8 @@ func TestFleetUIRoomNameFollowsTheLANNick(t *testing.T) {
 		t.Fatalf("a /nick change must rename the Room: %q", fleet.RoomName())
 	}
 	// Invalid names are refused with a notice and change nothing.
-	ui.Command("/room setname")
-	ui.Command("/room setname bad\x1bname")
+	uiCommand(ui, "/room setname")
+	uiCommand(ui, "/room setname bad\x1bname")
 	if fleet.RoomName() != "zen" || hub.HumanNick() != "zen_developer" {
 		t.Fatalf("an invalid name must change nothing: %q %q", fleet.RoomName(), hub.HumanNick())
 	}
@@ -171,7 +173,7 @@ func TestFleetUIRoomNameFollowsTheLANNick(t *testing.T) {
 // TestFleetUICompletions pins what /agent and /room offer at each word.
 func TestFleetUICompletions(t *testing.T) {
 	fleet, ui, _, _ := roomUI(t)
-	ui.Command("/room")
+	uiCommand(ui, "/room")
 	if err := fleet.Add(&peers.Agent{Name: "alice", Role: "developer", Workspace: fleet.HostWorkspace(), Status: peers.StatusIdle, Ring: peers.NewRing(10)}, &fakeRunner{}); err != nil {
 		t.Fatal(err)
 	}
@@ -217,4 +219,68 @@ func TestFleetUICompletions(t *testing.T) {
 	if got := names(ui.roomCompletions([]string{"close"}, "")); got != "" {
 		t.Fatalf("/room close takes no argument: %q", got)
 	}
+}
+
+// TestFleetUINoticeShowsAtOnce: a Room notice (a refused command, a mode
+// switch) is on the screen at once - not after the human switches to an
+// agent panel and back (owner report 2026-12-28).
+func TestFleetUINoticeShowsAtOnce(t *testing.T) {
+	fleet, ui, _, sim := roomUI(t)
+	uiCommand(ui, "/room")
+	waitScreen(t, ui.app, sim, "Alt+B board")
+	before := len(fleet.Room().Messages())
+	uiCommand(ui, "/continue")
+	waitScreen(t, ui.app, sim, "已解除对话限制")
+	if len(fleet.Room().Messages()) != before+1 {
+		t.Fatalf("the notice must be one Room row, got %d new", len(fleet.Room().Messages())-before)
+	}
+	if ui.screens.Current() != ui.roomFrame {
+		t.Fatal("a notice keeps the Room on screen")
+	}
+}
+
+// TestFleetUIRoomRoutesProcessCommandsToHome: webui, share, et, model,
+// effort, config, MCP... are the process's commands - the home shell runs
+// them when typed in the Room, and its answer shows in the Room stream as a
+// "⌂" row at once (owner report 2026-12-28: "在room里面这些命令现在是完全不可用的").
+func TestFleetUIRoomRoutesProcessCommandsToHome(t *testing.T) {
+	fleet, ui, _, sim := roomUI(t)
+	uiCommand(ui, "/room")
+	waitScreen(t, ui.app, sim, "Alt+B board")
+	before := len(fleet.Room().Messages())
+	uiSay(ui, "/nosuchcommand")
+	waitScreen(t, ui.app, sim, "⌂ Unknown command /nosuchcommand")
+	if len(fleet.Room().Messages()) != before {
+		t.Fatalf("a slash typed in the Room is never posted to the ring, got %d new rows", len(fleet.Room().Messages())-before)
+	}
+	if ui.screens.Current() != ui.roomFrame {
+		t.Fatal("a reply-only command keeps the Room on screen")
+	}
+	// The Room's own help names the split.
+	uiSay(ui, "/help")
+	waitScreen(t, ui.app, sim, "由 home agent 执行")
+}
+
+// TestFleetUIRoomDialogCommandShowsHome: a command that opens a dialog on
+// the home panel (/keys here) shows that panel, so the human sees what they
+// asked for; the Room stays one Alt+R away.
+func TestFleetUIRoomDialogCommandShowsHome(t *testing.T) {
+	_, ui, _, sim := roomUI(t)
+	uiCommand(ui, "/room")
+	waitScreen(t, ui.app, sim, "Alt+B board")
+	if ui.screens.Current() == ui.frames[homeAgentName] {
+		t.Fatal("precondition: the Room is the screen")
+	}
+	uiSay(ui, "/keys")
+	home := ui.host.homeShell()
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		ok := make(chan bool, 1)
+		ui.app.Post(func() { ok <- ui.screens.Current() == ui.frames[homeAgentName] && home.DialogOpen() })
+		if <-ok {
+			return
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	t.Fatal("the home panel with its dialog must be shown")
 }

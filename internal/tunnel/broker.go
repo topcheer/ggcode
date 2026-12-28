@@ -133,9 +133,12 @@ type Broker struct {
 	fleetSessions  SessionLister
 	fleetApprovals ApprovalResolver
 	fleetHome      string
-	fleetPending   map[string]string // approval id -> agent
-	fleetInflight  map[string]string // agent -> its open tool call while working
-	fleetLastText  map[string]string // agent -> its last post / text line (one line)
+	// fleetCommand runs a slash command typed in the phone's Room composer on
+	// the host (nil: slashes are posted as text).
+	fleetCommand  func(text string) error
+	fleetPending  map[string]string // approval id -> agent
+	fleetInflight map[string]string // agent -> its open tool call while working
+	fleetLastText map[string]string // agent -> its last post / text line (one line)
 
 	// fleetWanted is the client's opt-in to the Room: set by its first fleet
 	// action, cleared by Stop. Until then no fleet frame is pushed (the

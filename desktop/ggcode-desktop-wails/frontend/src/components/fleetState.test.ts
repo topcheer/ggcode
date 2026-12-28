@@ -182,6 +182,20 @@ describe('fleetState reducer', () => {
     expect(defaultView(s)).toBe('room')
   })
 
+  it('lands on the Room when Room mode is on, even with the home agent and the host only', () => {
+    // /room turned the mode on: the human asked for the Room (as the terminal
+    // and the browser land on it); /room close returns to the single view.
+    let s = applyFleetFrame(emptyFleetState, { type: 'fleet_replay_done', cursor: 'room=0' })
+    s = applyFleetFrame(s, spawn('home', { home: true }))
+    s = applyFleetFrame(s, spawn('room', { role: 'room' }))
+    s = applyFleetFrame(s, { type: 'room_meta', gen: 1, on: true })
+    expect(roomLanding(s)).toBe(true)
+    expect(defaultView(s)).toBe('room')
+    s = applyFleetFrame(s, { type: 'room_meta', gen: 2, on: false, reset: true })
+    expect(roomLanding(s)).toBe(false)
+    expect(defaultView(s)).toBe('single')
+  })
+
   it('tracks the focus and the board digest', () => {
     let s = applyFleetFrame(emptyFleetState, { type: 'fleet_focus', agent: 'alice' })
     expect(s.focus).toBe('alice')

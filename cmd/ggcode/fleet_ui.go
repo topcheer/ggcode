@@ -61,7 +61,34 @@ type fleetUI struct {
 	// roomPending: the Room is the landing screen but the switch was deferred
 	// (a typed draft or an open dialog); retried on every refresh.
 	roomPending bool
+	// console is what the hidden home shell said while the human was in the
+	// Room: the system rows of the process-level commands a Room composer
+	// routed to it (/webui, /share, /et, "Switched model to") and the host
+	// notices projected beside their toasts. Local to this TUI - never a
+	// Room ring row, so the share credentials stay in the process. Newest
+	// last, bounded to consoleMax lines; emptied by /room close.
+	console []consoleLine
+
+	// remoteEchoUntil bounds the window in which the home shell's output is
+	// posted to the Room ring (redacted) instead of the local console: it
+	// opens when a remote surface's Room composer ran a command, so the
+	// browser or phone that typed it reads the answer (CommandFromRemote).
+	// UI goroutine only.
+	remoteEchoUntil time.Time
 }
+
+// remoteEchoWindow is how long after a remote-issued command the home shell's
+// output keeps flowing to the Room ring (a /webui prints its URL a moment
+// after the submit returned).
+const remoteEchoWindow = 20 * time.Second
+
+type consoleLine struct {
+	at   time.Time
+	text string
+}
+
+// consoleMax bounds the Room stream's local console tail.
+const consoleMax = 100
 
 // startFleet wires the fleet into a running home shell: the fleet on the host
 // workspace, the UI (screens, Room view, keys), the home agent and the roster
@@ -95,6 +122,10 @@ func startFleet(sh *tui2.Shell, ag *agent.Agent, cfg *config.Config, store sessi
 		}
 	})
 	fleet.Notice = func(text string) { ui.notice(text) }
+	// The home shell's process-level output (unredacted, local only) is shown
+	// in the Room stream: a /webui, /share or /et typed in the Room runs on
+	// the home panel, which is hidden, so its answer would be invisible there.
+	sh.SetConsoleMirror(func(text string) { ui.consoleLine(text) })
 	// fleet_im hook (peer-agents US9): the bound IM chat is the Room for the
 	// human - one relay per process on the IM manager, fed from the fleet sink
 	// below. nil without an IM manager: nothing can be bound, nothing changes.
@@ -110,6 +141,10 @@ func startFleet(sh *tui2.Shell, ag *agent.Agent, cfg *config.Config, store sessi
 	// sink chains it, so the chain is never written while a change runs.
 	if deps.webuiSrv != nil {
 		deps.webuiSrv.SetFleetSource(fleet)
+		// A slash typed in a browser's Room composer runs on the host as in the
+		// TUI (fleet commands, then the home shell) - never a prompt for the
+		// Room host LLM; the answer comes back as Room rows.
+		deps.webuiSrv.SetFleetCommandFn(func(text string) error { return ui.CommandFromRemote("webui", text) })
 	}
 	// LAN relay of the Room (design §3.7, addressed only): with a Room host,
 	// a LAN message addressed to our agent enters the Room and the Room's
@@ -543,6 +578,67 @@ func (ui *fleetUI) Command(text string) bool {
 	return false
 }
 
+// roomHelp lists what the Room composer runs itself; every other slash
+// command is handed to the home shell (see onSay).
+func (ui *fleetUI) roomHelp() {
+	// One row per line: the stream shows a message as a single line.
+	ui.notice("Room 命令：/room · /room close · /room setname <名字> · /agent · /all <内容> · /continue")
+	ui.notice("其余命令（/webui /share /et /im /model /effort …）由 home agent 执行")
+	ui.notice("⌂ 开头的行是 home 的输出；/model 等会打开面板的命令切到 home 面板，Alt+R 返回")
+}
+
+// showRoomAfterCommand is what a panel's composer does after the fleet took
+// its command: the answer is a Room row, so the Room is shown (Alt+R comes
+// back to the panel). Not for /room, which decides its own screen (on shows
+// the Room, close shows home), and not while the Room is no screen at all
+// (one agent, mode off).
+func (ui *fleetUI) showRoomAfterCommand(text string) {
+	fields := strings.Fields(text)
+	if len(fields) == 0 {
+		return
+	}
+	switch strings.ToLower(fields[0]) {
+	case "/room":
+		// Decides its own screen: on shows the Room, close shows home.
+		return
+	case "/agent":
+		if len(fields) >= 2 {
+			switch strings.ToLower(fields[1]) {
+			case "spawn", "add", "new":
+				// The session picker overlays the screen; afterSpawn shows the Room.
+				return
+			case "close", "remove", "rm", "list", "ls", "subscribe":
+				// Their answer is a Room row: fall through to the Room.
+			default:
+				// "/agent <name>" opens that agent's panel: stay on it.
+				if len(fields) == 2 {
+					return
+				}
+			}
+		}
+	}
+	ui.app.Post(func() {
+		if ui.homeDialogOpen() {
+			ui.ShowAgent(homeAgentName)
+			return
+		}
+		if ui.landing || ui.fleet.RoomActive() {
+			ui.ShowRoom()
+		}
+	})
+}
+
+// homeDialogOpen reports whether the home shell shows a dialog or panel layer
+// (the /model picker, the config panel...) that the human cannot see from the
+// screen they are on. Runs on the UI goroutine.
+func (ui *fleetUI) homeDialogOpen() bool {
+	if ui.host == nil || ui.host.homeShell == nil {
+		return false
+	}
+	sh := ui.host.homeShell()
+	return sh != nil && sh.DialogOpen() && ui.screens.Current() != sh.MountRoot()
+}
+
 func (ui *fleetUI) mentionAll(text string) string {
 	var names []string
 	for _, a := range ui.fleet.Agents() {
@@ -636,6 +732,9 @@ func (ui *fleetUI) roomCommand(arg string) {
 // is ignored, as the owner asked.
 func (ui *fleetUI) startRoom() {
 	if ui.fleet.RoomActive() {
+		// Already on: nothing to rebuild, but typed from a panel the human
+		// wants the Room in front of them.
+		ui.ShowRoom()
 		return
 	}
 	if _, err := ui.fleet.StartRoom(); err != nil {
@@ -657,6 +756,9 @@ func (ui *fleetUI) closeRoom() {
 	if err := ui.fleet.CloseRoom(); err != nil {
 		ui.notice("关闭 Room 模式时出错：" + err.Error())
 	}
+	ui.mu.Lock()
+	ui.console = nil
+	ui.mu.Unlock()
 	if ui.last == peers.NameRoom {
 		ui.last = ""
 	}
@@ -1011,12 +1113,20 @@ func (ui *fleetUI) onSay(text string) {
 		return
 	}
 	if strings.HasPrefix(text, "/") {
+		if first := strings.Fields(text)[0]; first == "/help" || first == "/?" || first == "/commands" {
+			ui.roomHelp()
+			return
+		}
 		if ui.Command(text) {
 			return
 		}
-		// An unknown slash is refused, never posted: the agents would read a
-		// command the human meant for the Room.
-		ui.notice("未知命令 " + strings.Fields(text)[0] + " · 可用：/agent spawn|close|list · /all <内容> · /continue · /room · /help")
+		// WebUI, IM, mobile, etunnel, model, effort, config, MCP... are the
+		// process's, not an agent's: the home shell owns those commands and
+		// runs the text exactly as if it were typed in its own composer. A
+		// slash is never posted: the agents would read a command the human
+		// meant for the process. The home shell reports an unknown one itself
+		// ("Unknown command /x"), mirrored into the Room by the console.
+		ui.runOnHome("room", text)
 		return
 	}
 	if _, err := ui.fleet.HumanSay(text); err != nil {
@@ -1024,12 +1134,177 @@ func (ui *fleetUI) onSay(text string) {
 	}
 }
 
-// notice appends a system row to the Room (shown in the stream).
+// processCommands are the home shell's commands a spawned agent's panel
+// cannot run itself (they need the lifecycle hooks only the home shell has:
+// slash.go falls through to "not available in this session"). Typed in an
+// agent panel they are forwarded to the home shell instead. Every other
+// slash (/model, /effort, /mcp, /help...) is the panel's own and stays.
+var processCommands = map[string]bool{
+	"/webui": true, "/share": true, "/unshare": true, "/tunnel": true,
+	"/et": true, "/etunnel": true, "/im": true, "/restart": true,
+	"/update": true, "/mobile": true,
+}
+
+// isProcessCommand reports whether text is one of those process commands.
+func isProcessCommand(text string) bool {
+	fields := strings.Fields(text)
+	return len(fields) > 0 && processCommands[strings.ToLower(fields[0])]
+}
+
+// runOnHome runs a process command on the home shell exactly as if it were
+// typed in its own composer, and shows the home panel when the command opened
+// something there (a picker, a panel) that the human cannot see from the
+// screen they are on. from names the composer the text came from ("room" or
+// an agent's name) for the command's output routing.
+func (ui *fleetUI) runOnHome(from, text string) bool {
+	var sh *tui2.Shell
+	if ui.host != nil && ui.host.homeShell != nil {
+		sh = ui.host.homeShell()
+	}
+	if sh == nil {
+		ui.notice("无法执行 " + strings.Fields(text)[0] + "：home agent 不可用")
+		return true
+	}
+	sh.SubmitExternalFrom(from, text)
+	// The submit is posted to the UI loop, so the check runs behind it.
+	ui.app.Post(func() {
+		if ui.homeDialogOpen() {
+			ui.ShowAgent(homeAgentName)
+		}
+	})
+	return true
+}
+
+// CommandFromRemote runs a slash command typed in a remote surface's Room
+// composer (browser, phone) on the UI thread: the fleet's commands as the
+// TUI composer does, every other one on the home shell with its answer
+// echoed to the Room (see consoleLine). It returns an error for a spawn
+// that would open a session picker nobody can see. Safe off the UI goroutine.
+func (ui *fleetUI) CommandFromRemote(surface, text string) error {
+	text = strings.TrimSpace(text)
+	if !strings.HasPrefix(text, "/") {
+		return fmt.Errorf("not a command")
+	}
+	fields := strings.Fields(text)
+	if strings.EqualFold(fields[0], "/agent") && len(fields) >= 2 && strings.EqualFold(fields[1], "spawn") &&
+		!strings.Contains(text, "--new") && !strings.Contains(text, "--session") {
+		return fmt.Errorf("从远端创建 agent 需要指定 --new 或 --session <id>（会话选择器只在终端可用）")
+	}
+	if strings.EqualFold(fields[0], "/help") || fields[0] == "/?" || fields[0] == "/commands" {
+		ui.callOnUI(func() { ui.roomHelp() })
+		return nil
+	}
+	var handled bool
+	ui.callOnUI(func() {
+		// The answer arrives behind the submit (a /webui prints its URL from
+		// a goroutine): mirror the next seconds of home output into the Room.
+		ui.remoteEchoUntil = time.Now().Add(remoteEchoWindow)
+		if ui.Command(text) {
+			handled = true
+			return
+		}
+		ui.runOnHome(surface, text)
+		handled = true
+	})
+	if !handled {
+		return fmt.Errorf("command could not run")
+	}
+	return nil
+}
+
+// callOnUI runs fn on the UI goroutine and waits for it (bounded: a stuck
+// UI loop must not hang a websocket handler forever).
+func (ui *fleetUI) callOnUI(fn func()) {
+	done := make(chan struct{})
+	ui.app.Post(func() {
+		defer close(done)
+		fn()
+	})
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+	}
+}
+
+// consoleLine records one line of the home shell's output for the Room
+// stream and redraws (the line is the answer to a Room-issued command: it
+// must show at once, not on the next unrelated refresh - owner report
+// 2026-12-28). Runs on the UI goroutine (appendEntry's caller).
+//
+// While a remote surface's command is answering (remoteEchoUntil, see
+// CommandFromRemote), the line is posted to the Room ring instead - redacted:
+// tokens and the URLs carrying them never leave the process unredacted - so
+// the browser, the phone and the TUI all read what the command said. The
+// home panel's own output is not mirrored while the human looks at it.
+func (ui *fleetUI) consoleLine(text string) {
+	text = strings.TrimSpace(text)
+	if text == "" {
+		return
+	}
+	if time.Now().Before(ui.remoteEchoUntil) {
+		ui.notice(tui2.RedactProjection(text))
+		return
+	}
+	if ui.host != nil && ui.host.homeShell != nil {
+		if sh := ui.host.homeShell(); sh != nil && ui.screens.Current() == sh.MountRoot() {
+			return
+		}
+	}
+	ui.mu.Lock()
+	ui.console = append(ui.console, consoleLine{at: time.Now(), text: text})
+	if len(ui.console) > consoleMax {
+		ui.console = append([]consoleLine(nil), ui.console[len(ui.console)-consoleMax:]...)
+	}
+	ui.mu.Unlock()
+	ui.refreshAsync()
+}
+
+// consoleSnapshot copies the local console lines (tests and debugging).
+func (ui *fleetUI) consoleSnapshot() []consoleLine {
+	ui.mu.Lock()
+	defer ui.mu.Unlock()
+	return append([]consoleLine(nil), ui.console...)
+}
+
+// withConsole merges the local console into the stream by time: both lists
+// are chronological, so one pass interleaves them. A console line reads as
+// a dim home row prefixed "⌂" (what the hidden home shell said).
+func (ui *fleetUI) withConsole(rows []tui2.RoomRow) []tui2.RoomRow {
+	ui.mu.Lock()
+	console := append([]consoleLine(nil), ui.console...)
+	ui.mu.Unlock()
+	if len(console) == 0 {
+		return rows
+	}
+	out := make([]tui2.RoomRow, 0, len(rows)+len(console))
+	i := 0
+	for _, r := range rows {
+		for i < len(console) && !console[i].at.After(r.At) {
+			out = append(out, consoleRow(console[i]))
+			i++
+		}
+		out = append(out, r)
+	}
+	for ; i < len(console); i++ {
+		out = append(out, consoleRow(console[i]))
+	}
+	return out
+}
+
+func consoleRow(c consoleLine) tui2.RoomRow {
+	return tui2.RoomRow{From: homeAgentName, Kind: peers.KindNotice, Text: "⌂ " + c.text, At: c.at}
+}
+
+// notice appends a system row to the Room (shown in the stream) and redraws:
+// a system row does not pass onPost's wake path, so without the refresh the
+// row stayed invisible until the next unrelated change (owner report
+// 2026-12-28: the "未知命令" reply showed only after switching panels).
 func (ui *fleetUI) notice(text string) {
 	if strings.TrimSpace(text) == "" {
 		return
 	}
 	_, _ = ui.fleet.Room().Append(peers.Message{From: peers.SystemFrom, Kind: peers.KindNotice, Text: text})
+	ui.refreshAsync()
 }
 
 func (ui *fleetUI) refreshAsync() { ui.app.Post(ui.refresh) }
@@ -1115,6 +1390,7 @@ func (ui *fleetUI) refresh() {
 	for _, m := range msgs[start:] {
 		rows = append(rows, tui2.RoomRow{From: m.From, Text: m.Text, At: m.At, Kind: m.Kind, Mentioned: mentionsHuman(m.Text), InReplyTo: m.InReplyTo})
 	}
+	rows = ui.withConsole(rows)
 	agentRows := make([]tui2.AgentRow, 0, len(agents))
 	working, unread, approvals := 0, 0, 0
 	hostWs := ui.fleet.HostWorkspace()
