@@ -181,8 +181,11 @@ func (f *Fleet) clearRoomOn() {
 // roster keeps the home agent only. The next start is a plain single-agent
 // session.
 func (f *Fleet) CloseRoom() error {
+	// Ends the pre-restore window (roster.go) and aborts a restore that is
+	// still building runtimes: nothing the human just deleted comes back.
 	f.mu.Lock()
 	f.restored = true
+	f.removals++
 	f.roomOn, f.roomName = false, ""
 	var runners []Runner
 	var left []string

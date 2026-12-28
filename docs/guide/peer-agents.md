@@ -102,7 +102,11 @@ reason on its row; a message that would wake it is answered with a notice
 instead of vanishing. A Room host that cannot be
 rebuilt is dropped and the next spawn brings a new one up. The roster on disk
 is left untouched until the restore has run, so starting the process never
-erases the Room it is about to bring back.
+erases the Room it is about to bring back. The restore builds the runtimes one
+by one, off the UI thread (seconds each); a live removal in that window -
+`/room close`, `/agent close` - cancels the rest of the restore and releases
+the runtime that was still building (`恢复已取消…` in the stream), so nothing
+the human just deleted comes back after a new `/room`.
 
 ## Tools the agents get
 

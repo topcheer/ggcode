@@ -128,6 +128,10 @@ type Fleet struct {
 	// restored is set once Restore has run: until then persistLocked keeps
 	// the records that are on disk but not yet in memory (see roster.go).
 	restored bool
+	// removals counts the live removals (Close, CloseRoom): a restore that
+	// is still building a runtime when one lands must not add it back - the
+	// human already reshaped the Room and the roster was rewritten.
+	removals uint64
 	agents   []*Agent
 	byName   map[string]*Agent
 	guard    *Guard
@@ -293,6 +297,14 @@ func (f *Fleet) Home() *Agent {
 	return nil
 }
 
+// liveRemovals is how many live removals (Close, CloseRoom) happened so
+// far: Restore compares it around every runtime it builds.
+func (f *Fleet) liveRemovals() uint64 {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.removals
+}
+
 // Count returns the number of agents including the Room agent.
 func (f *Fleet) Count() int {
 	f.mu.Lock()
@@ -405,6 +417,10 @@ func (f *Fleet) Restore() error {
 	}
 	var errs []error
 	restored := 0
+	// A live removal (Close, CloseRoom) while a runtime was building means
+	// the human already reshaped the Room and the roster was rewritten
+	// without what is left: the rest is not brought back.
+	epoch := f.liveRemovals()
 	for _, a := range specs {
 		if a.Home {
 			continue
@@ -422,6 +438,17 @@ func (f *Fleet) Restore() error {
 					continue
 				}
 			}
+		}
+		if f.liveRemovals() != epoch {
+			if r != nil {
+				if f.OnRetired != nil {
+					f.OnRetired(a.Name)
+				} else {
+					_ = r.Close()
+				}
+			}
+			f.notice(fmt.Sprintf("恢复已取消：名单在恢复期间被修改，%s 及其余 agent 未恢复", a.Name))
+			break
 		}
 		if err := f.Add(a, r); err != nil {
 			errs = append(errs, fmt.Errorf("peers: restoring %q: %w", a.Name, err))
@@ -450,9 +477,11 @@ func (f *Fleet) Restore() error {
 // the human, or with force; otherwise the Fleet asks in the Room and returns
 // pending=true.
 func (f *Fleet) Close(name, by string, force bool) (bool, error) {
-	// A live removal ends the pre-restore window (roster.go).
+	// A live removal ends the pre-restore window (roster.go) and aborts a
+	// restore that is still building runtimes.
 	f.mu.Lock()
 	f.restored = true
+	f.removals++
 	f.mu.Unlock()
 	f.mu.Lock()
 	a, ok := f.byName[name]
