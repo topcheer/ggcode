@@ -15,6 +15,9 @@ func TestMain(m *testing.M) {
 		os.Setenv("HOME", home)
 	}
 	code := m.Run()
+	if home != "" {
+		_ = os.RemoveAll(home)
+	}
 	os.Unsetenv("GGCODE_WAILSKIT_DISABLE_A2A")
 	os.Exit(code)
 }
