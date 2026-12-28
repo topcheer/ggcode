@@ -12,19 +12,24 @@ import (
 	toolpkg "github.com/topcheer/ggcode/internal/tool"
 )
 
-// LAN relay of the Room (peer-agents design §3.7, tasks.md #22).
+// LAN relay of the Room (peer-agents design §3.7, tasks.md #22, revised:
+// addressed only).
 //
-// The LAN identity belongs to the process (one nick_role in the hub). With a
-// fleet, the Room is what LAN chat talks to: an inbound LAN message enters
-// the Room as a post of the remote member ("nick/role" for a human,
-// "nick/agent" for another process's agent) and the Room routes it - a bare
-// human post reaches the Room agent, an @mention wakes that agent; the local
-// posts go out under the process identity ("<agent> text" for an agent's
-// post). peer_ask across machines rides the Room's reply token (peers.LANRelay).
+// The LAN identity belongs to the process (one nick_role in the hub), and so
+// does the Room: no Room post is broadcast. With a fleet, the Room is what
+// an ADDRESSED LAN message talks to - the hub's two approval paths (a human's
+// DM to our agent after approval, another process's agent once verified)
+// deliver into the Room as a post of the remote member ("nick/role" for a
+// human, "nick/agent" for another process's agent) and the Room routes it:
+// a bare human post reaches the Room agent, an @mention wakes that agent.
+// The Room's answer goes back to that member only, as a DM to its node
+// (peers.LANRelay); the process's agents are published in its LAN presence
+// so a peer knows which one to address (hub.SetFleetRoster).
 //
-// The hub's approval flow is unchanged: a message that needs approval still
-// waits for it; only the delivery of an approved message changes (the Room
-// instead of a home-agent turn). Without a fleet the legacy path is taken.
+// The hub's approval rule is unchanged: a human's message to our agent still
+// waits for approval, a verified agent's does not. Broadcasts and human-to-
+// human DMs never enter the Room (the legacy human inbox shows them).
+// Without a fleet the legacy path is taken.
 
 type fleetLAN struct {
 	hub   *lanchat.Hub
@@ -43,16 +48,12 @@ func newFleetLAN(hub *lanchat.Hub, fleet *peers.Fleet) *fleetLAN {
 	return l
 }
 
-// hubSender adapts the hub to peers.LANSender (the hub's broadcast takes
-// attachments).
+// hubSender adapts the hub to peers.LANSender: one direct message per
+// relayed item, to the member's node and role (its agent named when known).
 type hubSender struct{ hub *lanchat.Hub }
 
-func (s hubSender) SendBroadcast(ctx context.Context, content string) error {
-	return s.hub.SendBroadcast(ctx, content, nil)
-}
-
-func (s hubSender) BroadcastAsAgent(ctx context.Context, content string) error {
-	return s.hub.BroadcastAsAgent(ctx, content)
+func (s hubSender) SendTo(ctx context.Context, target peers.LANTarget, content string, asAgent bool) error {
+	return s.hub.SendTo(ctx, lanchat.DirectTarget{NodeID: target.Node, Role: target.Role, Agent: target.Agent}, content, asAgent)
 }
 
 // procNick is the process's LAN name: the nick without its _role suffix.
@@ -74,7 +75,7 @@ var fleetLANChatBlocked = map[string]bool{
 	"send": true, "broadcast": true, "broadcast_all": true, "send_team": true, "set_identity": true,
 }
 
-const fleetLANChatRefused = "refused: agents in a Room do not use the LAN chat themselves - the Room is already relayed to the LAN. " +
+const fleetLANChatRefused = "refused: agents in a Room do not use the LAN chat themselves - the Room answers the LAN for them (an addressed message enters the Room; its reply goes back to the sender). " +
 	"Ask the human to relay, or to start the process with GGCODE_FLEET_LANCHAT=1."
 
 // fleetLANChatAllowed reports whether the human lifted the guard for this
@@ -119,22 +120,45 @@ func guardFleetLanChat(reg *toolpkg.Registry) {
 	}
 }
 
-// room takes one LAN message into the Room. It reports false (the caller
-// keeps the legacy path) without a fleet, for a message the relay refuses,
+// room takes one LAN message into the Room - only a message the hub addressed
+// to THIS process's agent (a DM to its agent role: the approval paths call
+// here after their decision). It reports false (the caller keeps the legacy
+// path) for anything else, without a fleet, for a message the relay refuses,
 // and while the fleet has no Room host yet - a single-agent process keeps
 // today's behaviour.
 func (l *fleetLAN) room(msg lanchat.Message) bool {
 	if l == nil || l.relay == nil || l.fleet == nil || strings.TrimSpace(msg.FromNick) == "" {
 		return false
 	}
+	if !msg.IsDirectToAgent() || (l.hub != nil && msg.ToNodeID != l.hub.NodeID()) {
+		return false // not addressed to our agent: a broadcast or a human-to-human DM
+	}
 	if _, ok := l.fleet.AgentInfo(peers.NameRoom); !ok {
 		return false // no Room host yet: nothing routes a bare post
 	}
-	if _, err := l.relay.Inbound(context.Background(), procNick(msg.FromNick), msg.FromRole, msg.Content); err != nil {
+	if _, err := l.relay.Inbound(context.Background(), peers.LANInbound{
+		Nick: procNick(msg.FromNick), NodeID: msg.FromNodeID, Role: msg.FromRole, Content: msg.Content, ToAgent: msg.ToAgent,
+	}); err != nil {
 		debug.Log("peers", "lan inbound from %s: %v", msg.FromNick, err)
 		return false
 	}
 	return true
+}
+
+// publishRoster announces the fleet's agents in this process's LAN presence
+// (Participant.Agents): a peer's `lanchat list` shows which agents run here
+// and a sender may name one (to_agent / "@<nick>-<agent>"). Called on every
+// roster change; the hub re-announces only when the roster differs.
+func (l *fleetLAN) publishRoster() {
+	if l == nil || l.hub == nil || l.fleet == nil {
+		return
+	}
+	roster := l.fleet.Roster()
+	agents := make([]lanchat.AgentInfo, 0, len(roster))
+	for _, a := range roster {
+		agents = append(agents, lanchat.AgentInfo{Name: a.Name, Role: a.Role, Status: a.Status, Model: a.Model, Workspace: a.Workspace})
+	}
+	l.hub.SetFleetRoster(agents)
 }
 
 // remoteHook is the room function the LAN wiring consults (nil without a

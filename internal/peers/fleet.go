@@ -73,6 +73,7 @@ type Agent struct {
 	Ring         *Ring     `json:"-"`
 	roomWake     bool      // woken by a Room message/digest or /agent: a turn that ends without a Room post gets a notice
 	roomSaid     bool      // posted to the Room since that wake
+	remoteFrom   string    // the remote (LAN) member whose post woke the agent this turn: the relay answers it only; "" when a local source did
 	runner       Runner
 }
 
@@ -785,9 +786,10 @@ func (f *Fleet) onPost(msg Message) {
 
 // plainForLocked reports whether a human message is "talking to the one
 // agent" (no mentions, single agent): it is delivered verbatim, exactly like
-// today's chat.
+// today's chat. Mentions are the message's (the Room parsed them, or the LAN
+// relay declared them - a bare name in a remote agent's words is not one).
 func (f *Fleet) plainForLocked(msg Message) bool {
-	return f.humanLike(msg.From) && len(f.agents) == 1 && len(ParseMentions(msg.Text)) == 0
+	return f.humanLike(msg.From) && len(f.agents) == 1 && len(msg.Mentions) == 0
 }
 
 // humanLike reports whether from's posts route like the human's: the human,
@@ -844,7 +846,7 @@ func (f *Fleet) recipientsLocked(msg Message) []*Agent {
 		}
 		return nil
 	}
-	if f.humanLike(msg.From) && len(ParseMentions(msg.Text)) == 0 {
+	if f.humanLike(msg.From) && len(msg.Mentions) == 0 {
 		// A bare human message: the Room agent routes it (or the home agent
 		// when there is no host yet - or the host cannot run).
 		if host, ok := f.byName[NameRoom]; ok && host.runner != nil && host.Status != StatusUnavailable {
@@ -869,6 +871,19 @@ func (f *Fleet) recipientsLocked(msg Message) []*Agent {
 	return out
 }
 
+// remoteReplyTo names the remote (LAN) member whose post woke agent in its
+// current turn, "" when a local source did or the agent is unknown: the LAN
+// relay sends the agent's Room words to that member only.
+func (f *Fleet) remoteReplyTo(agent string) string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	a := f.byName[agent]
+	if a == nil {
+		return ""
+	}
+	return a.remoteFrom
+}
+
 // Direct delivers a prompt to one agent without the Room (the /agent <name>
 // command): it goes through the same wake path, verbatim.
 func (f *Fleet) Direct(name, text string) error {
@@ -884,8 +899,17 @@ func (f *Fleet) Direct(name, text string) error {
 
 // wake submits the message (plain) or the unread Room slice (digest) to the
 // agent; the runner starts a turn when idle and inserts at the next LLM
-// round when busy.
+// round when busy. A remote (LAN) member's post is remembered as the one the
+// agent's Room words answer; a local source clears it.
 func (f *Fleet) wake(a *Agent, msg Message, plain bool) {
+	// Read before the fleet lock: the relay's lock nests inside f.mu (the
+	// routing below takes r.mu under f.mu), never the other way round.
+	remote := ""
+	if msg.From != Human {
+		if r := f.lan.Load(); r != nil && r.IsRemote(msg.From) {
+			remote = msg.From
+		}
+	}
 	f.mu.Lock()
 	r := a.runner
 	if r == nil {
@@ -895,7 +919,7 @@ func (f *Fleet) wake(a *Agent, msg Message, plain bool) {
 		f.notice(fmt.Sprintf("%s 无法唤醒：%s", a.Name, reason))
 		return
 	}
-	a.roomWake, a.roomSaid = true, false
+	a.roomWake, a.roomSaid, a.remoteFrom = true, false, remote
 	f.mu.Unlock()
 	text := msg.Text
 	if !plain {

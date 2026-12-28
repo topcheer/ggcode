@@ -110,10 +110,23 @@ func startFleet(sh *tui2.Shell, ag *agent.Agent, cfg *config.Config, store sessi
 	if deps.webuiSrv != nil {
 		deps.webuiSrv.SetFleetSource(fleet)
 	}
-	// LAN relay of the Room (design §3.7): with a Room host, LAN chat talks
-	// to the Room - inbound messages enter it, local posts go out under the
-	// process identity. nil without LAN chat: the legacy path stays.
+	// LAN relay of the Room (design §3.7, addressed only): with a Room host,
+	// a LAN message addressed to our agent enters the Room and the Room's
+	// answer goes back to its sender; the roster rides our presence so a peer
+	// knows which agent to address. nil without LAN chat: the legacy path stays.
 	deps.fleetLAN = newFleetLAN(deps.lanchat, fleet)
+	if deps.fleetLAN != nil {
+		// Roster changes (spawn, close, restore, a status flip) re-announce
+		// the agents; chained behind the UI refresh newFleetUI installed.
+		prev := fleet.OnChange
+		fleet.OnChange = func() {
+			if prev != nil {
+				prev()
+			}
+			deps.fleetLAN.publishRoster()
+		}
+		deps.fleetLAN.publishRoster()
+	}
 	// Mobile share (#19): a broker created later (the /share command) is
 	// wired when it appears; one that exists now (online mode) right away.
 	deps.onShareBroker = host.wireFleetTunnel

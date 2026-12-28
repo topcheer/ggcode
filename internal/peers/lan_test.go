@@ -8,28 +8,34 @@ import (
 	"time"
 )
 
+// lanDM is one relayed item as the fake hub received it: nothing else leaves
+// the process any more (the relay has no broadcast).
+type lanDM struct {
+	target  LANTarget
+	content string
+	asAgent bool
+}
+
 // fakeLAN records the relay's outbound items.
 type fakeLAN struct {
 	mu    sync.Mutex
-	items []string // "<agent> text" for agent posts, text for human posts
-	agent []bool
+	items []lanDM
 }
 
-func (l *fakeLAN) send(_ context.Context, content string, agent bool) error {
+func (l *fakeLAN) send(_ context.Context, target LANTarget, content string, asAgent bool) error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	l.items = append(l.items, content)
-	l.agent = append(l.agent, agent)
+	l.items = append(l.items, lanDM{target: target, content: content, asAgent: asAgent})
 	return nil
 }
 
-func (l *fakeLAN) last() (string, bool) {
+func (l *fakeLAN) last() lanDM {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if len(l.items) == 0 {
-		return "", false
+		return lanDM{}
 	}
-	return l.items[len(l.items)-1], l.agent[len(l.agent)-1]
+	return l.items[len(l.items)-1]
 }
 
 func (l *fakeLAN) count() int {
@@ -62,19 +68,26 @@ func lanFleet(t *testing.T, self string) (*Fleet, map[string]*fakeRunner, *fakeL
 	return f, runners, lan, r
 }
 
-// TestLANRelayInboundHumanRoutesLikeTheHuman: a bare remote human post reaches
-// the Room agent, an @mention wakes that agent, and nothing is relayed back.
-func TestLANRelayInboundHumanRoutesLikeTheHuman(t *testing.T) {
-	f, runners, lan, _ := lanFleet(t, "me")
-	if _, err := f.LAN().Inbound(context.Background(), "zoe", "human", "please refactor the login"); err != nil {
+// in is one LAN message the hub delivered to this process's agent.
+func in(t *testing.T, r *LANRelay, nick, node, role, content, toAgent string) Message {
+	t.Helper()
+	m, err := r.Inbound(context.Background(), LANInbound{Nick: nick, NodeID: node, Role: role, Content: content, ToAgent: toAgent})
+	if err != nil {
 		t.Fatal(err)
 	}
+	return m
+}
+
+// TestLANRelayInboundHumanRoutesLikeTheHuman: an approved remote human post
+// reaches the Room agent, an @mention wakes that agent, and nothing is
+// relayed back for the inbound posts themselves.
+func TestLANRelayInboundHumanRoutesLikeTheHuman(t *testing.T) {
+	f, runners, lan, r := lanFleet(t, "me")
+	in(t, r, "zoe", "n-zoe", RoleHuman, "please refactor the login", "")
 	if got := waitSubmitted(t, runners[NameRoom], 1); !strings.Contains(got[0], "please refactor the login") {
 		t.Fatalf("Room agent must get the bare remote post, got %q", got[0])
 	}
-	if _, err := f.LAN().Inbound(context.Background(), "zoe", "human", "@alice check the login form"); err != nil {
-		t.Fatal(err)
-	}
+	in(t, r, "zoe", "n-zoe", RoleHuman, "@alice check the login form", "")
 	waitSubmitted(t, runners["alice"], 1)
 	if n := waitSubmitted(t, runners["alice"], 1); !strings.Contains(n[0], "check the login form") {
 		t.Fatalf("alice must get the mention, got %q", n[0])
@@ -97,60 +110,123 @@ func TestLANRelayInboundHumanRoutesLikeTheHuman(t *testing.T) {
 	}
 }
 
+// TestLANRelayToAgentRoutesToTheNamedAgent: the agent the sender named
+// (Message.ToAgent) receives the post without a text mention.
+func TestLANRelayToAgentRoutesToTheNamedAgent(t *testing.T) {
+	f, runners, _, r := lanFleet(t, "me")
+	in(t, r, "zoe", "n-zoe", RoleHuman, "status?", "bob")
+	if got := waitSubmitted(t, runners["bob"], 1); !strings.Contains(got[0], "status?") {
+		t.Fatalf("bob must get the post named for him, got %q", got[0])
+	}
+	hist := f.room.Since(0)
+	last := hist[len(hist)-1]
+	if len(last.Mentions) != 1 || last.Mentions[0] != "bob" {
+		t.Fatalf("the post must mention bob only: %+v", last)
+	}
+}
+
 // TestLANRelayInboundAgentPost: another process's agent posts as
-// "nick/agent"; our alias "@me-alice" is routed to our alice.
+// "nick/agent"; our alias "@me-alice" is routed to our alice, but a bare
+// "@alice" in a remote agent's words names ITS alice and wakes nobody here.
 func TestLANRelayInboundAgentPost(t *testing.T) {
 	_, runners, _, r := lanFleet(t, "me")
-	if _, err := r.Inbound(context.Background(), "box", "agent", "<builder> the API is up"); err != nil {
-		t.Fatal(err)
-	}
+	in(t, r, "box", "n-box", RoleAgent, "<builder> the API is up", "")
 	if !r.IsRemote("box/builder") || !r.IsRemote("box-builder") || r.AddressOf("box-builder") != "box/builder" {
 		t.Fatalf("remote agent must be a member and addressable: members=%v", r.Members())
 	}
 	// A human post that addresses our alice by her LAN alias wakes alice.
-	if _, err := r.Inbound(context.Background(), "zoe", "human", "@me-bob ship it"); err != nil {
-		t.Fatal(err)
-	}
+	in(t, r, "zoe", "n-zoe", RoleHuman, "@me-bob ship it", "")
 	got := waitSubmitted(t, runners["bob"], 1)
 	if !strings.Contains(got[0], "ship it") {
 		t.Fatalf("bob must get the aliased mention, got %q", got[0])
 	}
 	// Our own process's posts echoed back are dropped (no loop).
-	if m, err := r.Inbound(context.Background(), "me", "human", "<bob> echo"); err != nil || m.ID != 0 {
-		t.Fatalf("own echo must be dropped: %v %v", m, err)
+	if m := in(t, r, "me", "n-me", RoleHuman, "<bob> echo", ""); m.ID != 0 {
+		t.Fatalf("own echo must be dropped: %+v", m)
+	}
+	// A remote agent's bare "@alice" is its own agent's name: alice is not
+	// woken and the Room post carries no mention.
+	m := in(t, r, "box", "n-box", RoleAgent, "<builder> @alice fyi, the API is up", "")
+	if len(m.Mentions) != 0 {
+		t.Fatalf("a remote agent's bare @name must not address our agent: %+v", m)
+	}
+	if n := len(runners["alice"].texts()); n != 0 {
+		t.Fatalf("alice must not be woken by a remote agent's bare @alice, got %v", runners["alice"].texts())
 	}
 }
 
-// TestLANRelayOutbound: the human's post goes out verbatim, an agent's post
-// with "<agent> ", and the relay's own injected posts never.
-func TestLANRelayOutbound(t *testing.T) {
-	f, _, lan, _ := lanFleet(t, "me")
+// TestLANRelayAnswersOnlyTheRemoteMember: nothing is broadcast. The human's
+// Room words never leave; an agent's Room words leave only as the answer to
+// the remote member whose post woke it - a DM to that member's node (the
+// human's inbox for a human, the agent role named with ToAgent for an agent).
+func TestLANRelayAnswersOnlyTheRemoteMember(t *testing.T) {
+	f, runners, lan, r := lanFleet(t, "me")
 	if _, err := f.HumanSay("alice, status?"); err != nil {
 		t.Fatal(err)
-	}
-	if got, agent := lan.last(); got != "alice, status?" || agent {
-		t.Fatalf("human post must go out verbatim as the human: %q %v", got, agent)
 	}
 	if _, err := f.Say("alice", "60% done"); err != nil {
 		t.Fatal(err)
 	}
-	if got, agent := lan.last(); got != "<alice> 60% done" || !agent {
-		t.Fatalf("agent post must go out as \"<agent> text\": %q %v", got, agent)
+	if lan.count() != 0 {
+		t.Fatalf("a human's post and an agent's unprompted words must stay in the Room: %v", lan.items)
 	}
-	before := lan.count()
-	if _, err := f.LAN().Inbound(context.Background(), "zoe", "human", "hi all"); err != nil {
+	// Zoe (a remote human, approved by our human) asks; the Room agent
+	// answers her - and only her.
+	in(t, r, "zoe", "n-zoe", RoleHuman, "what is the status?", "")
+	waitSubmitted(t, runners[NameRoom], 1)
+	if lan.count() != 0 {
+		t.Fatalf("the inbound post itself must not be relayed: %v", lan.items)
+	}
+	if _, err := f.Say(NameRoom, "alice is 60% done"); err != nil {
 		t.Fatal(err)
 	}
-	if lan.count() != before {
-		t.Fatalf("inbound posts must not be relayed: %v", lan.items)
+	got := lan.last()
+	if got.target != (LANTarget{Node: "n-zoe", Role: RoleHuman}) || got.content != "<room> alice is 60% done" || !got.asAgent {
+		t.Fatalf("the Room agent's answer must be a DM to zoe's inbox as our agent: %+v", got)
+	}
+	if lan.count() != 1 {
+		t.Fatalf("exactly one DM expected: %v", lan.items)
+	}
+	// An agent that was not woken by zoe still says nothing to her.
+	if _, err := f.Say("alice", "also 60%"); err != nil {
+		t.Fatal(err)
+	}
+	if lan.count() != 1 {
+		t.Fatalf("an agent the remote member did not wake must not reach the LAN: %v", lan.items)
+	}
+	// The agent zoe addressed by name answers her too (the named agent is
+	// the one woken).
+	in(t, r, "zoe", "n-zoe", RoleHuman, "bob, the login form?", "bob")
+	waitSubmitted(t, runners["bob"], 1)
+	if _, err := f.Say("bob", "the form is ready"); err != nil {
+		t.Fatal(err)
+	}
+	if got := lan.last(); got.target.Node != "n-zoe" || got.target.Role != RoleHuman || got.content != "<bob> the form is ready" {
+		t.Fatalf("bob's answer must go to zoe only: %+v", got)
+	}
+	// A remote agent's post wakes our agent through its alias; the answer is
+	// a DM to that process's agent role, naming the agent.
+	in(t, r, "box", "n-box", RoleAgent, "<builder> @me-bob is the form ready?", "")
+	waitSubmitted(t, runners["bob"], 2)
+	if _, err := f.Say("bob", "yes, shipped"); err != nil {
+		t.Fatal(err)
+	}
+	if got := lan.last(); got.target != (LANTarget{Node: "n-box", Role: RoleAgent, Agent: "builder"}) || got.content != "<bob> yes, shipped" || !got.asAgent {
+		t.Fatalf("bob's answer to box's builder must be a DM to its agent role: %+v", got)
 	}
 }
 
-// TestLANCrossProcessAskReply: our agent's question goes out with our token,
-// the remote answer comes back with it and reaches the waiting Ask; and the
-// other way round our agent's answer carries the asker's token back.
+// TestLANCrossProcessAskReply: our agent's question is DM'd to the asked
+// member with our token, the remote answer comes back with it and reaches the
+// waiting Ask; and the other way round our agent's answer carries the asker's
+// token back to the asker's node.
 func TestLANCrossProcessAskReply(t *testing.T) {
 	f, runners, lan, r := lanFleet(t, "me")
+	// The asked member must be known (its node from a message or presence).
+	in(t, r, "box", "n-box", RoleAgent, "<builder> ready for work", "")
+	if n := len(runners[NameRoom].texts()); n != 0 {
+		t.Fatalf("a remote agent post without an alias wakes nobody, got %v", runners[NameRoom].texts())
+	}
 
 	// Asking side: alice asks the remote builder.
 	asked := make(chan AskOutcome, 1)
@@ -162,29 +238,27 @@ func TestLANCrossProcessAskReply(t *testing.T) {
 		asked <- out
 	}()
 	deadline := time.Now().Add(3 * time.Second)
-	var outbound string
+	var outbound lanDM
 	for time.Now().Before(deadline) {
-		lan.mu.Lock()
-		for _, it := range lan.items {
-			if strings.Contains(it, "[reply_to=me#") {
-				outbound = it
-			}
-		}
-		lan.mu.Unlock()
-		if outbound != "" {
+		if last := lan.last(); strings.Contains(last.content, "[reply_to=me#") {
+			outbound = last
 			break
 		}
 		time.Sleep(5 * time.Millisecond)
 	}
-	if outbound == "" {
+	if outbound.content == "" {
 		t.Fatalf("the question must go out with our token: %v", lan.items)
 	}
-	token := outbound[strings.Index(outbound, "[reply_to=me#"):]
+	if outbound.target != (LANTarget{Node: "n-box", Role: RoleAgent, Agent: "builder"}) || !outbound.asAgent {
+		t.Fatalf("the question must be a DM to box's builder: %+v", outbound)
+	}
+	if !strings.Contains(outbound.content, "@box-builder is the API up?") {
+		t.Fatalf("the question must address the alias on the wire: %q", outbound.content)
+	}
+	token := outbound.content[strings.Index(outbound.content, "[reply_to=me#"):]
 	token = token[:strings.Index(token, "]")+1]
 	// The remote builder answers with the token: the waiting Ask receives it.
-	if _, err := r.Inbound(context.Background(), "box", "agent", "<builder> yes, since noon "+token); err != nil {
-		t.Fatal(err)
-	}
+	in(t, r, "box", "n-box", RoleAgent, "<builder> yes, since noon "+token, "")
 	select {
 	case out := <-asked:
 		if out.Reply == nil || out.Reply.Text != "yes, since noon" || out.Reply.From != "box/builder" {
@@ -195,18 +269,16 @@ func TestLANCrossProcessAskReply(t *testing.T) {
 	}
 
 	// Answering side: a remote question for bob carries the asker's token;
-	// bob's reply goes out with that token.
-	q, err := r.Inbound(context.Background(), "box", "agent", "<builder> @me-bob is the form ready? [reply_to=box#7]")
-	if err != nil {
-		t.Fatal(err)
-	}
+	// bob's reply goes back with that token, to the asker's node.
+	q := in(t, r, "box", "n-box", RoleAgent, "<builder> @me-bob is the form ready? [reply_to=box#7]", "")
 	waitSubmitted(t, runners["bob"], 1)
 	if _, err := f.Reply("bob", "yes, shipped", q.ID); err != nil {
 		t.Fatal(err)
 	}
-	got, agent := lan.last()
-	if !strings.Contains(got, "yes, shipped") || !strings.Contains(got, "[reply_to=box#7]") || !agent {
-		t.Fatalf("bob's reply must carry the asker's token: %q %v", got, agent)
+	got := lan.last()
+	if got.target != (LANTarget{Node: "n-box", Role: RoleAgent, Agent: "builder"}) ||
+		!strings.Contains(got.content, "yes, shipped") || !strings.Contains(got.content, "[reply_to=box#7]") || !got.asAgent {
+		t.Fatalf("bob's reply must carry the asker's token back to its node: %+v", got)
 	}
 }
 
@@ -225,9 +297,7 @@ func TestLANRelayRemoteHumanResetsGuard(t *testing.T) {
 	if !f.guard.Tripped() {
 		t.Fatal("the guard must trip after the ping-pong")
 	}
-	if _, err := r.Inbound(context.Background(), "zoe", "human", "/continue working"); err != nil {
-		t.Fatal(err)
-	}
+	in(t, r, "zoe", "n-zoe", RoleHuman, "/continue working", "")
 	if f.guard.Tripped() {
 		t.Fatal("a remote human's post must reset the guard")
 	}
@@ -254,79 +324,105 @@ func lanFleetNamed(t *testing.T, self string, names ...string) (*Fleet, map[stri
 }
 
 // connect wires two processes' relays like the LAN would: what one side
-// sends, the other receives under the sender's nick (an agent's post arrives
-// with the agent role).
-func connect(a, b *LANRelay, aNick, bNick string) {
-	a.Send = func(ctx context.Context, content string, agent bool) error {
-		role := "human"
-		if agent {
-			role = "agent"
+// sends, the other receives from the sender's nick and node (an agent's post
+// arrives with the agent role). As on the real hub, only a DM to the agent
+// role enters the peer's Room; one to its human role lands in that human's
+// inbox (dropped here).
+func connect(a, b *LANRelay, aNick, aNode, bNick, bNode string) {
+	// wire(from, nick, selfNode, to, toNode): what from sends to toNode is
+	// received by to as a post of nick, answerable at selfNode.
+	wire := func(from *LANRelay, nick, selfNode string, to *LANRelay, toNode string) {
+		from.Send = func(ctx context.Context, target LANTarget, content string, asAgent bool) error {
+			if target.Node != toNode {
+				return nil // not this peer
+			}
+			if target.Role == RoleHuman {
+				return nil // the human's inbox, not the Room
+			}
+			_, err := to.Inbound(ctx, LANInbound{Nick: nick, NodeID: selfNode, Role: RoleAgent, Content: content, ToAgent: target.Agent})
+			return err
 		}
-		_, err := b.Inbound(ctx, aNick, role, content)
-		return err
 	}
-	b.Send = func(ctx context.Context, content string, agent bool) error {
-		role := "human"
-		if agent {
-			role = "agent"
-		}
-		_, err := a.Inbound(ctx, bNick, role, content)
-		return err
-	}
+	wire(a, aNick, aNode, b, bNode)
+	wire(b, bNick, bNode, a, aNode)
 }
 
-// TestLANTwoProcesses is the two-process e2e of tasks.md #22 (in-process):
-// a remote bare post is routed by the other process's Room agent, a remote
-// @agent post wakes that agent, and a cross-machine ask is answered through
-// the reply token.
+// TestLANTwoProcesses is the two-process e2e of tasks.md #22 (in-process,
+// addressed only): box's human asks me's Room (an approved DM) and gets the
+// Room agent's answer back in his inbox; a remote agent's post shows in our
+// Room under nick/agent and reaches our agent as a mention of "me-alice";
+// and a cross-machine ask is answered through the reply token, both hops DMs.
 func TestLANTwoProcesses(t *testing.T) {
 	// Process "me": alice (home) and bob; process "box": builder and tester.
-	_, meRunners, me := lanFleetNamed(t, "me", "alice", "bob")
-	_, boxRunners, box := lanFleetNamed(t, "box", "builder", "tester")
-	connect(me, box, "me", "box")
+	meFleet, meRunners, me := lanFleetNamed(t, "me", "alice", "bob")
+	boxFleet, boxRunners, box := lanFleetNamed(t, "box", "builder", "tester")
+	connect(me, box, "me", "n-me", "box", "n-box")
 
-	// A bare post of our human reaches box's Room agent.
-	if _, err := me.fleet.HumanSay("please build the login API"); err != nil {
+	// Box's human asks me's Room (approved on my side): the Room agent
+	// routes it and its answer goes back to box's human inbox only.
+	in(t, me, "box", "n-box", RoleHuman, "please build the login API", "")
+	if got := waitSubmitted(t, meRunners[NameRoom], 1); !strings.Contains(got[0], "please build the login API") {
+		t.Fatalf("me's Room agent must route the remote human's post, got %q", got[0])
+	}
+	if _, err := meFleet.Say(NameRoom, "builder is on it"); err != nil {
 		t.Fatal(err)
 	}
-	if got := waitSubmitted(t, boxRunners[NameRoom], 1); !strings.Contains(got[0], "please build the login API") {
-		t.Fatalf("box's Room agent must route the remote bare post, got %q", got[0])
+	if n := len(roomPosts(boxFleet)); n != 0 {
+		t.Fatalf("an answer to box's human must not enter box's Room: %+v", boxFleet.room.Since(0))
 	}
-	// A remote agent's post shows in our Room under nick/agent and reaches
-	// our human as a mention of "me-alice".
-	if _, err := box.fleet.Say("builder", "@me-alice the API is up"); err != nil {
+	// Me's human's own Room words never reach box.
+	if _, err := meFleet.HumanSay("please build the login API"); err != nil {
 		t.Fatal(err)
 	}
+	if n := len(roomPosts(boxFleet)); n != 0 {
+		t.Fatalf("a human's Room post must not leave the process: %+v", boxFleet.room.Since(0))
+	}
+
+	// Box's builder addresses me's alice by her LAN alias; alice answers,
+	// and the answer is a DM to box's builder (not a Room post there).
+	in(t, me, "box", "n-box", RoleAgent, "<builder> @me-alice the API is up", "")
 	got := waitSubmitted(t, meRunners["alice"], 1)
 	if !strings.Contains(got[0], "the API is up") {
 		t.Fatalf("alice must be woken by the remote mention, got %q", got[0])
 	}
-	if hist := me.fleet.room.Since(0); hist[len(hist)-1].From != "box/builder" {
+	if hist := meFleet.room.Since(0); hist[len(hist)-1].From != "box/builder" {
 		t.Fatalf("remote agent post must be in the Room as nick/agent: %+v", hist[len(hist)-1])
 	}
+	if _, err := meFleet.Say("alice", "thanks, wiring the client now"); err != nil {
+		t.Fatal(err)
+	}
+	if n := len(boxRunners[NameRoom].texts()); n != 0 {
+		t.Fatalf("an agent's answer to box's builder must not wake box's Room agent: %v", boxRunners[NameRoom].texts())
+	}
+	if got := waitSubmitted(t, boxRunners["builder"], 1); !strings.Contains(got[0], "thanks, wiring the client now") {
+		t.Fatalf("box's builder must receive alice's answer, got %q", got[0])
+	}
 
-	// Cross-machine ask: our bob asks box's builder through the Room and the
-	// answer comes back through the token.
+	// Cross-machine ask: me's bob asks box's builder through the Room and
+	// the answer comes back through the token - both hops DMs.
 	asked := make(chan AskOutcome, 1)
 	go func() {
-		out, err := me.fleet.room.Ask(context.Background(), "bob", "box/builder", "is the form ready?", 5*time.Second)
+		out, err := meFleet.room.Ask(context.Background(), "bob", "box/builder", "is the form ready?", 5*time.Second)
 		if err != nil {
 			t.Errorf("Ask: %v", err)
 		}
 		asked <- out
 	}()
-	// box's builder was woken by the question (as @builder) and replies.
-	q := waitSubmitted(t, boxRunners["builder"], 1)
-	if !strings.Contains(q[0], "is the form ready?") {
-		t.Fatalf("builder must get the question, got %q", q[0])
+	// box's builder was woken by the question (@builder, named with ToAgent).
+	q := waitSubmitted(t, boxRunners["builder"], 2)
+	if !strings.Contains(q[1], "is the form ready?") {
+		t.Fatalf("builder must get the question, got %q", q[1])
 	}
 	var question Message
-	for _, m := range box.fleet.room.Since(0) {
+	for _, m := range boxFleet.room.Since(0) {
 		if strings.Contains(m.Text, "is the form ready?") {
 			question = m
 		}
 	}
-	if _, err := box.fleet.Reply("builder", "yes, shipped", question.ID); err != nil {
+	if question.From != "me/bob" {
+		t.Fatalf("the question must be in box's Room as me/bob: %+v", question)
+	}
+	if _, err := boxFleet.Reply("builder", "yes, shipped", question.ID); err != nil {
 		t.Fatal(err)
 	}
 	select {
@@ -336,5 +432,31 @@ func TestLANTwoProcesses(t *testing.T) {
 		}
 	case <-time.After(3 * time.Second):
 		t.Fatal("the cross-machine ask did not return")
+	}
+}
+
+// roomPosts is the Room's non-system messages (join notices excluded).
+func roomPosts(f *Fleet) []Message {
+	var out []Message
+	for _, m := range f.room.Since(0) {
+		if !IsSystem(m) {
+			out = append(out, m)
+		}
+	}
+	return out
+}
+
+// TestLANRosterListsTheAgents pins what the host publishes in the process's
+// presence: every agent in roster order with its announced fields.
+func TestLANRosterListsTheAgents(t *testing.T) {
+	f, _, _, _ := lanFleet(t, "me")
+	var names []string
+	for _, a := range f.Roster() {
+		names = append(names, a.Name+":"+a.Role)
+	}
+	// The Room host is created after the spawns, so it is the last row.
+	want := "alice:developer,bob:developer,room:" + string(RoleRoom)
+	if got := strings.Join(names, ","); got != want {
+		t.Fatalf("Roster = %q, want %q", got, want)
 	}
 }

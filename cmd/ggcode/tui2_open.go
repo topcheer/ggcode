@@ -2070,7 +2070,10 @@ Heuristically detected hints (VERIFY each against the repository; discard anythi
 	if deps.lanchat != nil {
 		room := deps.fleetLAN.remoteHook()
 		wireOpenTUILanChatTracked(deps.lanchat, sh.SubmitExternal, lanSink.noteApproved, room)
-		wireOpenTUILanChatInbox(deps.lanchat, sh, room)
+		// Only the hub's approval paths deliver into the Room (a message
+		// addressed to our agent); broadcasts and human-to-human DMs stay in
+		// the human's inbox, as before the fleet.
+		wireOpenTUILanChatInbox(deps.lanchat, sh)
 		if lanSink != nil {
 			lanSink.submit = sh.SubmitExternal
 			lanSink.room = room
@@ -4431,21 +4434,16 @@ func wireOpenTUILanChatTracked(hub *lanchat.Hub, submit func(string), approved f
 // wireOpenTUILanChatInbox registers the hub callbacks the legacy TUI had:
 // inbound human messages reach the transcript with the unread counter, and a
 // peer agent's approval request opens the approval dialog instead of expiring
-// unseen (tui2-retirement audit S4#33, S4#35, F7).
-//
-// room (optional) is the fleet's LAN relay: a human message it takes enters
-// the Room as the remote human's post instead of the shell's LAN inbox.
-func wireOpenTUILanChatInbox(hub *lanchat.Hub, sh *tui2.Shell, room ...func(lanchat.Message) bool) {
+// unseen (tui2-retirement audit S4#33, S4#35, F7). Nothing here enters the
+// Room: the Room takes only what the hub addressed to this process's agent,
+// through the approval paths (wireOpenTUILanChatTracked, the sink's approve).
+func wireOpenTUILanChatInbox(hub *lanchat.Hub, sh *tui2.Shell) {
 	if hub == nil || sh == nil {
 		return
 	}
 	// SetCallbacks replaces all six slots, so the receipt/presence wiring
 	// registers the message and approval callbacks too.
-	var toRoom func(lanchat.Message) bool
-	if len(room) > 0 {
-		toRoom = room[0]
-	}
-	wireOpenTUILanChatEvents(hub, sh, toRoom)
+	wireOpenTUILanChatEvents(hub, sh)
 }
 
 // lanChatDisplay strips control runes from network-supplied display fields
@@ -4472,12 +4470,9 @@ func lanChatDisplay(s string) string {
 // roster and the status bar's peer count; the hub still tracks joins and
 // leaves (its notifiedJoin / notifiedLeave flags), only the three callback
 // slots are no-ops.
-func wireOpenTUILanChatEvents(hub *lanchat.Hub, sh *tui2.Shell, room func(lanchat.Message) bool) {
+func wireOpenTUILanChatEvents(hub *lanchat.Hub, sh *tui2.Shell) {
 	hub.SetCallbacks(
 		func(msg lanchat.Message) {
-			if room != nil && room(msg) {
-				return
-			}
 			sh.InboundLANChat(tui2.LANChatInboundMessage{
 				FromNick: msg.FromNick, FromNodeID: msg.FromNodeID, FromRole: msg.FromRole, Content: msg.Content,
 				ToAgent: msg.IsDirectToAgent() && msg.ToNodeID == hub.NodeID(),

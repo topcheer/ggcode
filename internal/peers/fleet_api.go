@@ -331,6 +331,21 @@ func (f *Fleet) AgentInfo(name string) (AgentInfo, bool) {
 	return AgentInfo{}, false
 }
 
+// Roster lists every agent's announced fields in the roster's order: what
+// the host publishes in the process's LAN presence (which agents run here,
+// so a peer knows which one to address) - not a live Agent, so a reader
+// outside the fleet lock is safe.
+func (f *Fleet) Roster() []AgentInfo {
+	snap := f.snapshot()
+	out := make([]AgentInfo, 0, len(snap))
+	for _, s := range snap {
+		out = append(out, AgentInfo{Name: s.name, Role: s.role, Status: s.status, Reason: s.reason, Model: s.model,
+			Workspace: s.workspace, Charter: s.charter, SpawnedBy: s.spawnedBy, Home: s.home,
+			Unread: s.unread, Approvals: s.approvals})
+	}
+	return out
+}
+
 // TranscriptItem is one transcript item of an agent's ring: the client form
 // of the event (AgentTextData) with its sequence and time.
 type TranscriptItem struct {

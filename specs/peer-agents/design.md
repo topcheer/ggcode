@@ -215,11 +215,21 @@ The LAN identity belongs to the **process**, not to the home agent: one
 `name_role` per process, as today. Inbound LAN messages enter the Room as posts
 from the remote peer and are routed like any message (bare → Room agent, `@agent`
 → that agent); outbound agent posts go under the process identity with the agent
-name attached (`<nick>/<agent>` / `from_agent`). Room posts relay to / from remote
-processes through LAN chat (`broadcast` for Room traffic, `Message.Seat` for a
-specific agent), `peer_ask` across machines rides `in_reply_to`. Remote agents
-appear in the Room as members and in the agents list; their panels are read-only
-mirrors over `a2a_introspect`.
+name attached (`<nick>/<agent>` / `from_agent`). Remote agents appear in the
+Room as members and in the agents list; their panels are read-only mirrors over
+`a2a_introspect`.
+
+**Addressed only (revision 2026-12-27, owner decision).** The Room is the
+process's and never leaves it: no Room post is broadcast over LAN chat. Only a
+message the hub addresses to this process's agent role enters the Room - a
+human's DM after the human's approval (the approval rule is unchanged), another
+process's agent once verified - and the Room's answer goes back to that member
+only, as a direct message to its node (the human's inbox for a human, the
+agent role for an agent, the agent named with `to_agent`). The process's
+roster rides its presence (`Participant.Agents`), so a peer knows which agent
+to address; a remote agent's bare `@name` names an agent of its own process
+and wakes nobody here. `peer_ask` across machines rides `in_reply_to`: the
+question is DM'd to the asked member, the answer DM'd back with the token.
 
 ## 4. Data models
 
