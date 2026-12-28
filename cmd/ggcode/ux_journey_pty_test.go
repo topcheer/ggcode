@@ -474,6 +474,13 @@ func TestUXJourneyRoomFromScratch(t *testing.T) {
 	j.expect("the worktree path in the list", 20*time.Second, j.has(".ggcode/worktrees/dev"))
 	txt = j.shot("worktree-agent")
 	j.note("worktree agent listed relatively: %v", strings.Contains(txt, ".ggcode/worktrees/dev"))
+	// The join row in the stream reads the same way, not as an absolute
+	// temp path wrapping the Room.
+	for _, l := range j.rows() {
+		if strings.Contains(l, "dev 加入：/") {
+			j.note("the join row prints an absolute path: %s", strings.TrimSpace(l))
+		}
+	}
 	j.command("/agent close dev")
 	j.expect("dev left", 60*time.Second, j.has("dev 离开"))
 	j.pause(1000 * time.Millisecond)
@@ -502,6 +509,17 @@ func TestUXJourneyRoomFromScratch(t *testing.T) {
 	// 7. /room close lands on the home panel (skipped on the restart run:
 	//    the human quits with the Room on and expects it back).
 	restart := os.Getenv("GGCODE_UX_RESTART") == "1" && sess != ""
+	if restart {
+		// A human redoes a closed agent under the same name before quitting:
+		// the respawn must work with the old worktree still on disk, and the
+		// restart brings the worktree agent back with the others.
+		j.focusComposer()
+		j.command(`/agent spawn dev --new --charter "You are dev, a test agent. Reply in one short line."`)
+		j.expect("dev respawned", 180*time.Second, func(s string) bool { return j.has("dev 加入")(s) || j.has("dev ")(s) && j.has("失败")(s) })
+		txt = j.shot("respawn")
+		j.note("respawn after close: joined=%v error=%v", strings.Contains(txt, "dev 加入"), strings.Contains(txt, "失败") || strings.Contains(txt, "已存在"))
+		j.focusComposer()
+	}
 	if !restart {
 		j.focusComposer()
 		j.command("/room close")
@@ -726,7 +744,12 @@ func (j *uxJourney) restart(sess, bin, ws, home string) {
 	})
 	j.pause(4000 * time.Millisecond)
 	txt := j.shot("restart")
-	j.note("restart lands on the Room: %v (agents restored: ux-worker=%v)", strings.Contains(txt, "Tab 选 agent"), strings.Contains(txt, "ux-worker"))
+	j.note("restart lands on the Room: %v (agents restored: ux-worker=%v dev=%v)", strings.Contains(txt, "Tab 选 agent"), strings.Contains(txt, "ux-worker"), strings.Contains(txt, " dev"))
+	// The returning human posts into the restored Room right away.
+	j.focusComposer()
+	j.command("/agent list")
+	j.expect("the roster after restart", 30*time.Second, j.has("ux-worker"))
+	j.shot("restart-roster")
 	j.focusComposer()
 	_ = exec.Command("tmux", "send-keys", "-t", sess2, "C-c").Run()
 	time.Sleep(500 * time.Millisecond)

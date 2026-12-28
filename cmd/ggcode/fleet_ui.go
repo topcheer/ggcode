@@ -139,6 +139,9 @@ func startFleet(sh *tui2.Shell, ag *agent.Agent, cfg *config.Config, store sessi
 		}
 	})
 	fleet.Notice = func(text string) { ui.notice(text) }
+	// Join notices read the way the agents column does ("." / "./.ggcode/
+	// worktrees/x"), not as absolute temp paths wrapping the Room stream.
+	fleet.FormatWorkspace = func(ws string) string { return displayWorkspace(fleet.HostWorkspace(), ws) }
 	// The home shell's process-level output (unredacted, local only) is shown
 	// in the Room stream: a /webui, /share or /et typed in the Room runs on
 	// the home panel, which is hidden, so its answer would be invisible there.

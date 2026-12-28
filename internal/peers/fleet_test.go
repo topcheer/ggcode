@@ -334,3 +334,45 @@ func TestFleetStatusBadgesAndFail(t *testing.T) {
 		t.Fatal("a failed agent stays failed until a new prompt or close")
 	}
 }
+
+// A join notice reads the workspace the way the human does: the host's
+// FormatWorkspace hook ("." / "./.ggcode/worktrees/x") is applied, and
+// without the hook the path prints as it is (UX journey 2026-12-29: the
+// Room stream wrapped on absolute temp paths while the agents column next
+// to it said "./.ggcode/worktrees/dev").
+func TestFleetJoinNoticeFormatsWorkspace(t *testing.T) {
+	f, _, _ := newTestFleet(t, 6)
+	var notices []string
+	f.Notice = func(text string) { notices = append(notices, text) }
+	f.FormatWorkspace = func(ws string) string { return "./" + filepath.Base(ws) }
+	if _, err := f.Spawn(AgentSpec{Name: "dev", Role: "developer", Workspace: "/host/ws/.ggcode/worktrees/dev"}, &fakeRunner{}, "m"); err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, n := range notices {
+		if strings.Contains(n, "dev 加入：./dev ·") {
+			found = true
+		}
+		if strings.Contains(n, "/host/ws/.ggcode") {
+			t.Fatalf("join notice prints the raw path: %q", n)
+		}
+	}
+	if !found {
+		t.Fatalf("no formatted join notice in %v", notices)
+	}
+	// Without the hook the path is printed as it is.
+	f.FormatWorkspace = nil
+	notices = nil
+	if _, err := f.Spawn(AgentSpec{Name: "qa", Role: "tester", Workspace: "/host/ws/.ggcode/worktrees/qa"}, &fakeRunner{}, "m"); err != nil {
+		t.Fatal(err)
+	}
+	joined := false
+	for _, n := range notices {
+		if strings.Contains(n, "qa 加入：/host/ws/.ggcode/worktrees/qa ·") {
+			joined = true
+		}
+	}
+	if !joined {
+		t.Fatalf("raw join notice missing in %v", notices)
+	}
+}

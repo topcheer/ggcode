@@ -171,6 +171,10 @@ type Fleet struct {
 	OnFocusChange func(name string)
 	// Notice posts a system row in the Room (join / leave / guard).
 	Notice func(text string)
+	// FormatWorkspace renders an agent's workspace the way the human reads
+	// it in notices ("." the host workspace, "./.ggcode/worktrees/x" a
+	// worktree of it); nil prints the path as it is.
+	FormatWorkspace func(ws string) string
 
 	unreadMsgs  int
 	unreadBytes int
@@ -389,7 +393,11 @@ func (f *Fleet) Spawn(spec AgentSpec, runner Runner, model string) (*Agent, erro
 	// must not wake it.
 	f.room.MarkRead(a.Name)
 	if !spec.Home {
-		f.notice(fmt.Sprintf("%s 加入：%s · %s", a.Name, a.Workspace, modelLabel(model)))
+		ws := a.Workspace
+		if f.FormatWorkspace != nil {
+			ws = f.FormatWorkspace(ws)
+		}
+		f.notice(fmt.Sprintf("%s 加入：%s · %s", a.Name, ws, modelLabel(model)))
 	}
 	return a, nil
 }
