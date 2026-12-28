@@ -6,6 +6,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/topcheer/ggcode/internal/util"
 	"github.com/topcheer/go-opentui/core"
 )
 
@@ -106,7 +107,8 @@ func completeWorkspaceDir(base, word string) ([]string, bool) {
 	abs := dirPart
 	switch {
 	case strings.HasPrefix(dirPart, "~/"):
-		if home, err := os.UserHomeDir(); err == nil {
+		// util.HomeDir honours the HOME override (the direct call is linted).
+		if home := util.HomeDir(); home != "" {
 			abs = filepath.Join(home, dirPart[2:])
 		}
 	case strings.HasPrefix(dirPart, "/"):

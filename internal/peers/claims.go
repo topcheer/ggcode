@@ -10,6 +10,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/topcheer/ggcode/internal/util"
 )
 
 // Claim TTL bounds (peer-agents design 3.6): a claim lasts DefaultClaimTTL
@@ -395,8 +397,9 @@ func expandClaimPath(path string) string {
 	if path != "~" && !strings.HasPrefix(path, "~"+string(filepath.Separator)) {
 		return path
 	}
-	home, err := os.UserHomeDir()
-	if err != nil || home == "" {
+	// util.HomeDir honours the HOME override (the direct call is linted).
+	home := util.HomeDir()
+	if home == "" {
 		return path
 	}
 	if path == "~" {
