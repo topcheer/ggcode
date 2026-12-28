@@ -202,7 +202,9 @@ func (h *peerHost) buildPeerSeat(spec peers.AgentSpec) (*peerSeat, error) {
 	}
 	agentruntime.RegisterCompactContextTool(registry, ag)
 	agentruntime.RegisterRecallCompactedTool(registry, ag)
-	agentruntime.RegisterSetGoalTool(registry, ag)
+	// No autopilot goal tools on a seat: it is driven by the Room, not by a
+	// goal loop, and a woken worker once called complete_goal to "finish"
+	// its reply instead of room_say (UX journey 2026-12-29).
 	agentruntime.RegisterRefusalRuleTools(registry, ag)
 	rt.SetConfigAgent(ag)
 	leaderInboxStore := toolpkg.NewLeaderInboxStore()

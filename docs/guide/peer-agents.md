@@ -380,9 +380,13 @@ a reviewer reads the experience instead of the code:
 - `cmd/ggcode/ux_journey_pty_test.go` starts the binary in a detached tmux
   session (a real terminal's view; a bare pty is the fallback) with a copy of
   the configured `~/.ggcode` in a throwaway HOME and a fresh git workspace,
-  then walks a journey rune by rune with human pauses: `/room`, `/webui`,
-  `/agent spawn`, `/agent list`, `/help`, the AGENTS list keys, a post the
-  host answers, `/room close`, Ctrl+C. It probes keyboard focus before every
+  then walks a journey rune by rune with human pauses: `/room`, `/webui`, a
+  terminal resize, `/agent spawn` (and a worktree agent spawned, listed,
+  `@`-mentioned from the Room - its answer must come back as its own row -
+  closed), `/agent list`, `/help`, `Ctrl+P`, the Board, the AGENTS
+  list keys, a post the host answers, the spawn session picker, `/room close`,
+  Ctrl+C, and with `GGCODE_UX_RESTART=1` a relaunch in the same HOME that
+  must land on the restored Room. It probes keyboard focus before every
   command (a human's first keystrokes must land in the composer), checks the
   chat WebSocket the browser depends on, and writes `NN-step.txt` screens
   plus `journey.log` to `GGCODE_UX_OUT`.
@@ -408,10 +412,19 @@ the UI thread, which then waited for itself); the composer had no keyboard
 focus at startup and after `/room close` (first keystrokes went nowhere); a
 hidden panel's finished turn pulled the keyboard off the Room into its own
 composer (a shell focuses itself only when it is the foreground screen), and
-a dialog closing or a terminal resize could leave nothing focused at all (a
-watchdog hands the keys back to the shown screen's composer; a focus
-anything holds is left alone);
-`/agent list` printed absolute temp paths; an agent panel's sidebar said
-"WebUI unavailable / IM unavailable" while the process was running them; the
+a remote-bound seat's finished turn did the same (foreground for approvals is
+not the right to the keyboard - only the screen on display takes it); a
+dialog closing or a terminal resize could leave nothing focused at all, and
+a closed panel's sidebar filter could keep the keys (a watchdog hands them
+back to the shown screen's composer; a focus inside the shown screen stays);
+`Ctrl+P` did nothing on the Room while every panel advertises its palette
+(it opens the Room's command strip now);
+`/agent list` and the join notices printed absolute temp paths; an agent
+panel's sidebar said "WebUI unavailable / IM unavailable" while the process
+was running them; the spawn picker offered the Room host's own locked
+session to a newcomer; a woken worker had the autopilot goal tools on its
+belt and called `complete_goal` to "finish" its reply (a seat is driven by
+the Room, not by a goal loop - the tools are not registered on seats any
+more); the
 browser's panel click was undone by the next snapshot (one focus for every
 surface now, `Fleet.OnFocusChange`).

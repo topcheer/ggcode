@@ -418,13 +418,11 @@ func TestUXJourneyRoomFromScratch(t *testing.T) {
 	j.key("Enter")
 	j.pause(1500 * time.Millisecond)
 	j.shot("posted")
-	j.expect("an agent working", 60*time.Second, func(s string) bool {
-		return strings.Contains(s, "working") || strings.Contains(s, "thinking")
-	})
+	// "working" is read from the header only: the stream keeps older
+	// `/agent list` rows that say "working" too.
+	j.expect("an agent working", 60*time.Second, j.has("◆ 1 working"))
 	j.shot("working")
-	j.expect("the agents idle again (answer arrived)", 240*time.Second, func(s string) bool {
-		return !strings.Contains(s, "◆ 1 working") && !strings.Contains(s, "◆ 2 working") && !strings.Contains(s, "thinking")
-	})
+	j.expect("the agents idle again (answer arrived)", 240*time.Second, j.has("◆ 0 working"))
 	j.pause(1500 * time.Millisecond)
 	j.shot("answered")
 
@@ -481,6 +479,27 @@ func TestUXJourneyRoomFromScratch(t *testing.T) {
 			j.note("the join row prints an absolute path: %s", strings.TrimSpace(l))
 		}
 	}
+	// @dev from the Room wakes exactly that agent; its answer is a row
+	// with dev's own name as the speaker.
+	j.focusComposer()
+	j.typeText("@dev hello dev, please reply in one short line")
+	j.pause(400 * time.Millisecond)
+	j.key("Enter")
+	j.expect("dev working after the mention", 60*time.Second, j.has("◆ 1 working"))
+	j.shot("mention-dev-working")
+	j.expect("dev idle again (answer arrived)", 240*time.Second, j.has("◆ 0 working"))
+	j.pause(1500 * time.Millisecond)
+	txt = j.shot("mention-dev-answered")
+	// dev's own words reach the Room as its speaker rows (dev via room_say,
+	// dev_main via the panel mirror), not only into its own panel.
+	answered := false
+	for _, l := range j.rows() {
+		l = strings.TrimSpace(l)
+		if (strings.HasPrefix(l, "dev ") || strings.HasPrefix(l, "dev_main ")) && !strings.Contains(l, "hello dev") {
+			answered = true
+		}
+	}
+	j.note("dev's answer in the stream as its own row: %v", answered)
 	j.command("/agent close dev")
 	j.expect("dev left", 60*time.Second, j.has("dev 离开"))
 	j.pause(1000 * time.Millisecond)
