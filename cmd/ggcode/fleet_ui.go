@@ -280,6 +280,12 @@ func newFleetUI(app *opentui.App, fleet *peers.Fleet, host *peerHost, cfg *confi
 	km.Bind("alt+r", "fleet.room")
 	km.On("fleet.room", func() { app.Post(ui.toggle) })
 	fleet.OnChange = ui.refreshAsync
+	// One focus for every surface: a client (browser, phone) that looks at an
+	// agent moves the TUI there too, as the TUI's focus moves the clients
+	// (UX journey 2026-12-29: the browser's panel click was undone by the
+	// next snapshot mirroring the TUI's Room). The TUI's own focus changes
+	// arrive here too and find the screen already shown, so nothing loops.
+	fleet.OnFocusChange = func(name string) { app.Post(func() { ui.followFocus(name) }) }
 	// Every removal path (the agent_close tool, Room host pruning) releases
 	// the seat and panel, not only the human's /agent close.
 	fleet.OnRetired = func(name string) {
@@ -1151,6 +1157,35 @@ func (ui *fleetUI) retirePanel(name string) {
 	// opentui; the screen that stays up must take the keys back (UX journey
 	// 2026-12-29: after /room close the first keystrokes went nowhere).
 	ui.refocus()
+}
+
+// followFocus shows what a client looked at: the Room (""), or an agent's
+// panel; a name without a panel (home before its frame, a retired seat)
+// leaves the screen alone - and so does the Board, which the human opened
+// on purpose (ShowBoard itself records the focus as the Room's).
+func (ui *fleetUI) followFocus(name string) {
+	cur := ui.screens.Current()
+	if ui.boardFrame != nil && cur == ui.boardFrame {
+		return
+	}
+	if cur != nil && cur != ui.roomFrame && !ui.canSwitchToRoom() {
+		// A draft in the composer or a dialog on the panel the human is on:
+		// their work wins over a client's click (the clients still follow
+		// each other); the next focus change asks again.
+		return
+	}
+	if name == "" {
+		if ui.roomFrame != nil && cur != ui.roomFrame {
+			ui.ShowRoom()
+		}
+		return
+	}
+	ui.mu.Lock()
+	frame := ui.frames[name]
+	ui.mu.Unlock()
+	if frame != nil && cur != frame {
+		ui.ShowAgent(name)
+	}
 }
 
 // refocus gives the keyboard to the shown screen's composer (a panel's, or

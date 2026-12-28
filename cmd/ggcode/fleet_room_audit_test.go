@@ -12,9 +12,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/topcheer/ggcode/internal/config"
 	"github.com/topcheer/ggcode/internal/peers"
 	"github.com/topcheer/ggcode/internal/tui2"
 	"github.com/topcheer/go-opentui/core"
+	"github.com/topcheer/go-opentui/opentui"
 )
 
 // uiCommand / uiSay / uiShowAgent / uiShowRoom run the UI mutations on the
@@ -230,5 +232,80 @@ func TestFleetUIRemoteCommandRunsOnHost(t *testing.T) {
 	}
 	if err := ui.CommandFromRemote("webui", "hello"); err == nil {
 		t.Fatal("a non-command text is refused by the dispatcher (it is a post)")
+	}
+}
+
+// One focus for every surface: a client's fleet_focus (the browser's panel
+// click, the phone's) moves the TUI to that screen, as the TUI's own focus
+// moves the clients (UX journey 2026-12-29: the click used to be undone by
+// the next snapshot mirroring the TUI's Room).
+func TestFleetUIFollowsRemoteFocus(t *testing.T) {
+	hostWs := t.TempDir()
+	fleet := newTestFleet(t, hostWs)
+	fleet.Build = func(spec peers.AgentSpec) (peers.Runner, error) { return &fakeRunner{}, nil }
+	sim := newCmdSim(t, 120, 30)
+	app := opentui.New(opentui.Options{Screen: sim, Mouse: true})
+	homeFrame := core.NewNode("tui2.frame.home")
+	home := tui2.New(tui2.Options{App: app, FrameHost: homeFrame, NoFocus: true, OnSubmit: func(string) {}, ActiveSessionID: "s-home"})
+	host := &peerHost{fleet: fleet, app: app, homeShell: func() *tui2.Shell { return home }}
+	ui := newFleetUI(app, fleet, host, config.DefaultConfig())
+	_ = fleet.Add(&peers.Agent{Name: homeAgentName, Role: "main", Workspace: hostWs, Home: true, Status: peers.StatusIdle, Ring: peers.NewRing(10)}, &fakeRunner{})
+	ui.RegisterAgent(homeAgentName, homeFrame, home)
+	ui.screens.Show(homeFrame)
+	stop := runCmdApp(t, app, sim, 120, 30)
+	defer stop()
+	app.Post(func() { ui.Command("/room") })
+	waitScreen(t, app, sim, "Alt+B board")
+	if ui.screens.Current() != ui.roomFrame {
+		t.Fatal("precondition: the Room is the screen")
+	}
+	// The browser looks at the home agent's panel.
+	if err := fleet.SetFocus(homeAgentName); err != nil {
+		t.Fatal(err)
+	}
+	waitScreen(t, app, sim, "← Room")
+	if ui.screens.Current() != ui.frames[homeAgentName] {
+		t.Fatal("the TUI must show the panel the client looked at")
+	}
+	// And back to the Room.
+	if err := fleet.SetFocus(""); err != nil {
+		t.Fatal(err)
+	}
+	waitScreen(t, app, sim, "Alt+B board")
+	if ui.screens.Current() != ui.roomFrame {
+		t.Fatal("the TUI must be back on the Room")
+	}
+	// An unknown name never moves the screen (and is refused by the fleet).
+	if err := fleet.SetFocus("ghost"); err == nil {
+		t.Fatal("unknown agent must be refused")
+	}
+	if ui.screens.Current() != ui.roomFrame {
+		t.Fatal("a refused focus must not move the screen")
+	}
+	// The Board is the human's own choice: a client's focus does not close it.
+	app.Post(ui.ShowBoard)
+	waitScreen(t, app, sim, "Board")
+	if err := fleet.SetFocus(homeAgentName); err != nil {
+		t.Fatal(err)
+	}
+	app.Post(func() { app.RequestRender() })
+	time.Sleep(150 * time.Millisecond)
+	if ui.screens.Current() != ui.boardFrame {
+		t.Fatal("a client's focus must not close the Board the human opened")
+	}
+	// A draft in the panel's composer: the human's typing wins.
+	app.Post(func() {
+		ui.boardBack()
+		home.SetComposerText("half-written")
+		ui.ShowAgent(homeAgentName)
+	})
+	waitScreen(t, app, sim, "← Room")
+	if err := fleet.SetFocus(""); err != nil {
+		t.Fatal(err)
+	}
+	app.Post(func() { app.RequestRender() })
+	time.Sleep(150 * time.Millisecond)
+	if ui.screens.Current() != ui.frames[homeAgentName] {
+		t.Fatal("a client's focus must not pull the human off a half-written draft")
 	}
 }

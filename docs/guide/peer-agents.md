@@ -275,7 +275,7 @@ agent it is about in an `agent` field; payload fields are snake_case.
 | `agent_status` | `agent`, `status` (or `closed` when the agent left), `reason`, `inflight` (the agent's current tool: the latest open tool call of its ring), `unread`, `approvals`, `model`, `workspace`, `role` | status, unread, approval or model changes; an agent leaving |
 | `agent_text` | `agent`, `cursor` (ring sequence), `at`, `kind` (`text`, `reasoning`, `tool_call`, `tool_result`, `prompt`), `text`, `tool`, `tool_id`, `is_error` | one transcript item of an agent (tool results are cut at 2000 runes, call arguments at 500); `prompt` is the text a Room wake started the turn with - the human's words, rendered as a prompt, never a badge |
 | `board_update` | `reason` (`leave`, `change`, `replay`), `plans[]` (`id`, `subject`, `state`, `rev`, `coordinator`, `acceptance`, `tasks` counts by state) | an agent leaves (its tasks go back to unassigned), the board tools call `Fleet.BoardChanged()`, the (re)connect replay |
-| `fleet_focus` | `agent` (`""` = the Room view) | the human switches the panel they look at |
+| `fleet_focus` | `agent` (`""` = the Room view) | the human switches the panel they look at, from any surface: the TUI's Tab / Alt+R moves the clients, and a client's `fleet_focus` action (the browser's panel click) moves the TUI to that panel too. The Board is the TUI human's own screen: a client's focus does not close it |
 | `room_meta` | `name` (the Room's name, `""` = the default, the LAN nick), `on` (Room mode), `gen` (the reset generation); on the live `/room close` event also `reset` with `floor` (the id the old log stopped at) | the Room's name and mode: leads every replay and follows `/room`, `/room setname` and `/room close`. A client titles its Room with `name`, reads the mode from `on`, and drops the old stream on `reset` (every message with a cursor up to `floor` - the closing notice, the first message of the new log, may have arrived first) or when `gen` differs from the one it saw (the Room was closed while it was offline). Message ids keep growing across a reset, so a cursor stays valid |
 
 **Replay by cursor.** Every `room_post` carries the Room message id and every
@@ -397,6 +397,10 @@ The loop that produced the current Room: run the journey, read the screens,
 fix what a person would trip on, run it again. Found this way and fixed:
 `/room` from a single-agent session froze the TUI (the Room host was built on
 the UI thread, which then waited for itself); the composer had no keyboard
-focus at startup and after `/room close` (first keystrokes went nowhere);
+focus at startup and after `/room close` (first keystrokes went nowhere); a
+hidden panel's finished turn pulled the keyboard off the Room into its own
+composer (a shell focuses itself only when it is the foreground screen);
 `/agent list` printed absolute temp paths; an agent panel's sidebar said
-"WebUI unavailable / IM unavailable" while the process was running them.
+"WebUI unavailable / IM unavailable" while the process was running them; the
+browser's panel click was undone by the next snapshot (one focus for every
+surface now, `Fleet.OnFocusChange`).

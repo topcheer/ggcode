@@ -164,6 +164,11 @@ type Fleet struct {
 	// OnWake is called (outside the lock) after a wake was submitted, with
 	// the agent and the digest text (for the transcript ring / clients).
 	OnWake func(a *Agent, text string)
+	// OnFocusChange is called (outside the lock) when the human's focus
+	// moved to another agent panel or the Room (""), whatever surface asked
+	// for it - the TUI follows a client's focus the way the clients follow
+	// the TUI's.
+	OnFocusChange func(name string)
 	// Notice posts a system row in the Room (join / leave / guard).
 	Notice func(text string)
 

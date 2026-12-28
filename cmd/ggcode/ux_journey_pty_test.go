@@ -132,25 +132,61 @@ func (j *uxJourney) key(name string) {
 
 func (j *uxJourney) pause(d time.Duration) { time.Sleep(d) }
 
-// command types a slash command the way a human does - and glances at the
-// composer before pressing Enter: under load the terminal can deliver only
-// part of the text, and a half command is worse than none (UX journey run
-// 10: "--workspace . --new --charter ..." arrived cut, the spawn failed on a
-// bogus workspace). The missing tail is typed again before submitting.
+// command types a slash command the way a careful human does: in pieces,
+// glancing at the composer after each one. Under load the terminal can
+// deliver only part of a piece, or the composer can lose the keyboard
+// mid-way (UX journey runs 10, 13, 14, 17: a spawn command cut at 40-88
+// runes, the rest never arriving); a human looks, clicks back into the
+// composer and types what is missing. Then Enter, and the composer must be
+// empty - otherwise Enter again, as a human would.
 func (j *uxJourney) command(cmd string) {
-	j.typeText(cmd)
-	j.pause(400 * time.Millisecond)
-	typed := j.composerText()
-	if !strings.HasPrefix(cmd, typed) {
-		j.note("composer holds %q, not the typed %q: submitting anyway", typed, cmd)
-	} else if typed != cmd {
-		j.note("composer received only %d of %d runes; typing the rest", len([]rune(typed)), len([]rune(cmd)))
-		j.typeText(cmd[len(typed):])
-		typed = j.composerText()
+	for attempt := 0; attempt < 4; attempt++ {
+		cur := j.composerText()
+		if cur == cmd {
+			break
+		}
+		if !strings.HasPrefix(cmd, cur) {
+			j.note("composer holds %q, not a prefix of %q: clearing with C-u and typing again", cur, cmd)
+			j.key("C-u")
+			j.pause(300 * time.Millisecond)
+			cur = j.composerText()
+			if cur != "" {
+				j.note("composer still holds %q after C-u", cur)
+			}
+		}
+		j.typeText(cmd[len(cur):])
+		if j.waitComposer(len([]rune(cmd)), 4*time.Second) {
+			break
+		}
+		now := j.composerText()
+		j.note("composer received %d of %d runes (attempt %d): focusing the composer again", len([]rune(now)), len([]rune(cmd)), attempt+1)
+		j.focusComposer()
 	}
 	j.pause(350 * time.Millisecond)
 	j.key("Enter")
 	j.pause(900 * time.Millisecond)
+	// A human sees whether Enter went through: the composer empties.
+	if cur := j.composerText(); cur != "" && strings.HasPrefix(cmd, cur) {
+		j.note("composer still holds %d runes after Enter; pressing Enter again", len([]rune(cur)))
+		j.key("Enter")
+		j.pause(900 * time.Millisecond)
+		if cur = j.composerText(); cur != "" {
+			j.note("composer not cleared: %q", cur)
+		}
+	}
+}
+
+// waitComposer waits for the composer to show at least n runes (of the
+// command being typed) and reports whether it did.
+func (j *uxJourney) waitComposer(n int, timeout time.Duration) bool {
+	deadline := time.Now().Add(timeout)
+	for time.Now().Before(deadline) {
+		if len([]rune(j.composerText())) >= n {
+			return true
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	return false
 }
 
 // composerText is the composer row without the prompt ("" when no row).
@@ -328,7 +364,14 @@ func TestUXJourneyRoomFromScratch(t *testing.T) {
 		j.pause(800 * time.Millisecond)
 		j.key("M-r")
 		j.pause(1200 * time.Millisecond)
-		j.shot("after-web-journey")
+		txt := j.shot("after-web-journey")
+		if !strings.Contains(txt, "Tab 选 agent") {
+			// Still on the home panel: a human presses Alt+R again.
+			j.note("after the browser's /webui: Escape + Alt+R left the home panel on screen; pressing Alt+R again")
+			j.key("M-r")
+			j.pause(1200 * time.Millisecond)
+			j.shot("after-web-journey-2")
+		}
 	}
 
 	// 3. Spawn an agent from the Room composer.

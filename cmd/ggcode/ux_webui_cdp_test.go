@@ -398,12 +398,17 @@ func TestUXJourneyWebUI(t *testing.T) {
 	txt := shot("landing")
 	note("landing view: Room console=%v home panel=%v", strings.Contains(txt, "关闭 Room 模式"), strings.Contains(txt, "有什么可以帮你的") || strings.Contains(txt, "Catch up") && !strings.Contains(txt, "关闭 Room 模式"))
 
+	// Page errors, for the log (a hook installed now catches what follows).
+	_, _ = c.eval(`(() => { window.__errors = window.__errors || []; if (!window.__errHook) { window.__errHook = true; window.addEventListener('error', e => window.__errors.push(String(e.message))); window.addEventListener('unhandledrejection', e => window.__errors.push('rejection: ' + String(e.reason))); } return 'ok'; })()`)
+
 	// 2. A slash command typed in the Room composer.
 	if err := c.focusComposer(); err != nil {
 		t.Fatal(err)
 	}
 	_ = c.typeText("/agent list")
+	note("composer before Enter: %s", c.state())
 	_ = c.key("Meta+Enter")
+	note("composer after Enter: %s", c.state())
 	waitText("the agent list reply", 20*time.Second, func(s string) bool {
 		return strings.Contains(s, "- ux-worker") || strings.Contains(s, "- room")
 	})
@@ -432,11 +437,17 @@ func TestUXJourneyWebUI(t *testing.T) {
 
 	// 6. The home agent's panel (its "打开 home 的面板" button): a fleet
 	//    command typed there is dispatched by the host too, never sent to the
-	//    agent - the answer shows in the panel as a system line.
+	//    agent - the answer shows in the panel as a system line, and the TUI
+	//    follows the browser's focus onto that panel.
 	if err := c.clickButton("打开 home 的面板"); err != nil {
 		note("home panel button: %v", err)
 	} else {
-		time.Sleep(1200 * time.Millisecond)
+		for i := 0; i < 6; i++ {
+			time.Sleep(250 * time.Millisecond)
+			txt = c.pageText()
+			note("after the panel click +%dms: panel=%v room=%v", (i+1)*250, strings.Contains(txt, "← Room"), strings.Contains(txt, "发给 Room"))
+		}
+		time.Sleep(600 * time.Millisecond)
 		if err := c.focusComposer(); err != nil {
 			t.Fatal(err)
 		}
@@ -444,7 +455,7 @@ func TestUXJourneyWebUI(t *testing.T) {
 		_ = c.key("Meta+Enter")
 		time.Sleep(3000 * time.Millisecond)
 		txt = shot("home-panel-command")
-		note("home panel shows the list: %v, no 'Unknown command': %v", strings.Contains(txt, "- room") || strings.Contains(txt, "- ux-worker"), !strings.Contains(txt, "Unknown command"))
+		note("home panel shows the list: %v", strings.Contains(txt, "- room") || strings.Contains(txt, "- ux-worker"))
 	}
 
 	// 7. A process command the home shell runs (/webui): the host dispatches
@@ -470,4 +481,11 @@ func (c *cdpClient) clickButton(want string) error {
 		return fmt.Errorf("%s: %s", want, r)
 	}
 	return nil
+}
+
+// state is what a human sees around the composer: its text, the focused
+// element and the page errors so far.
+func (c *cdpClient) state() string {
+	r, _ := c.eval(`(() => { const t = document.querySelector('main textarea'); return JSON.stringify({ value: t ? t.value : null, active: document.activeElement ? document.activeElement.tagName + (document.activeElement.className || '') : null, conn: (document.body.innerText.match(/连接[^\\n]{0,12}/) || [''])[0], errors: window.__errors || [] }); })()`)
+	return r
 }

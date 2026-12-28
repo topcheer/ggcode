@@ -463,6 +463,11 @@ func (f *Fleet) SetFocus(name string) error {
 	}
 	st := fleetSinkOf(f)
 	if st == nil {
+		// No clients to tell (a fleet without its event sink); the host's
+		// own screen still follows the focus.
+		if f.OnFocusChange != nil {
+			f.OnFocusChange(name)
+		}
 		return nil
 	}
 	st.mu.Lock()
@@ -471,6 +476,9 @@ func (f *Fleet) SetFocus(name string) error {
 	st.mu.Unlock()
 	if changed {
 		f.emit(focusEvent(name))
+		if f.OnFocusChange != nil {
+			f.OnFocusChange(name)
+		}
 	}
 	// Looking at an agent is reading it.
 	if name != "" {
