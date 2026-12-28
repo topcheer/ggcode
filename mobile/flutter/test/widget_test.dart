@@ -14,7 +14,9 @@ import 'dart:io';
 import 'package:ggcode_mobile/core/secure_storage.dart';
 import 'package:ggcode_mobile/core/models/protocol.dart' as proto;
 import 'package:ggcode_mobile/core/l10n/app_localizations.dart';
+import 'package:ggcode_mobile/core/providers/fleet_provider.dart';
 import 'package:ggcode_mobile/core/providers/session_provider.dart';
+import 'package:ggcode_mobile/features/room/room_screen.dart';
 import 'package:ggcode_mobile/core/theme/app_theme.dart';
 import 'package:ggcode_mobile/features/chat/approval_sheet.dart';
 import 'package:ggcode_mobile/features/chat/ask_user_screen.dart';
@@ -224,6 +226,53 @@ void main() {
     await tester.pump();
     expect(find.byType(ConnectScreen), findsOneWidget);
     expect(find.byType(ChatScreen), findsNothing);
+  });
+
+  testWidgets('the connected shell shows the Room tab, badges it and switches to it',
+      (WidgetTester tester) async {
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          connectionProvider.overrideWith(_ConnectedConnectionNotifier.new),
+          workspaceCacheProvider.overrideWith(_EmptyWorkspaceCacheNotifier.new),
+          fleetTransportProvider.overrideWithValue((_) {}),
+        ],
+        child: const GGCodeApp(),
+      ),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
+    await tester.pump();
+    expect(find.byType(ConnectedShell), findsOneWidget);
+    expect(find.byType(ChatScreen), findsOneWidget);
+    expect(find.byType(RoomScreen, skipOffstage: false), findsOneWidget,
+        reason: 'both tabs stay alive in the IndexedStack');
+
+    final container = ProviderScope.containerOf(
+        tester.element(find.byType(GGCodeApp)),
+        listen: false);
+    final fleet = container.read(fleetProvider.notifier);
+    fleet.apply(fleetFrame('agent_spawn',
+        {'name': 'home', 'role': 'main', 'workspace': '/ws', 'home': true},
+        streamId: 'home'));
+    fleet.apply(fleetFrame('agent_approval',
+        {'agent': 'home', 'id': 'p1', 'tool_name': 'bash', 'input': 'ls'},
+        streamId: 'home'));
+    fleet.apply(fleetFrame('room_post',
+        {'cursor': 1, 'at': '', 'from': 'home', 'kind': 'text', 'text': 'done'},
+        streamId: 'home'));
+    await tester.pump();
+    // On the Chat tab an agent post and an approval both count toward the badge.
+    expect(container.read(fleetProvider).badge, 2);
+    expect(find.text('2'), findsOneWidget);
+
+    await tester.tap(find.byIcon(Icons.groups_outlined));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
+    // The Room tab is the one shown: its posts are seen, the badge drops to
+    // the approval that is still open.
+    expect(container.read(fleetProvider).badge, 1);
+    expect(find.text('1'), findsOneWidget);
   });
 
   testWidgets(

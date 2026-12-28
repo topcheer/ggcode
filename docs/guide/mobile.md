@@ -49,7 +49,7 @@ In the terminal frontend, `/share` shows the same invite as a QR code in the dia
 - **Notifications** — receive push alerts for task completions, errors, and review requests
 
 ### Room and agents (peer agents)
-- **Room and agents** — the host side of a peer-agents fleet is complete and pinned by broker tests (roster, Room stream, per-agent panels, approval cards, spawn, pushes); the phone app's Room tab is **not built yet** (the current app shows the Chat tab and skips fleet frames). The wire contract is in [Room and agents](#room-and-agents).
+- **Room and agents** — once the host runs a peer-agents fleet the app has a second tab next to Chat: the **Room** (stream, compose as the human, the agents with status and badges, approval cards, the board digest, a spawn sheet), and tapping an agent opens its panel (live transcript, Reply, close). The host side is pinned by broker tests (roster, Room stream, per-agent panels, approval cards, spawn, pushes); the app side by `mobile/flutter/test` (frame decoding and the Room state, the folded transcript, the Room screen and the shell's tab). The wire contract is in [Room and agents](#room-and-agents).
 
 ### Input and motion (v1.3.297)
 
@@ -88,11 +88,11 @@ the share carries the **Room** to the phone: a Room tab (stream + compose as
 the human, agents list with status / model / workspace), a panel per agent
 (live transcript, Reply box bound to that agent, status card, back button),
 per-agent approval cards, pushes, and a spawn sheet with the session picker.
-**Status: the wire contract below is complete on the host; the app's Room tab
-is pending** (the current Flutter app has no Room screens and ignores fleet
-frames). This section is the contract for the app team; the broker side lives
-in `internal/tunnel/broker_fleet.go` and is pinned by
-`internal/tunnel/broker_fleet_test.go`.
+**Status: shipped on both sides** - the broker (`internal/tunnel/broker_fleet.go`,
+pinned by `broker_fleet_test.go`) and the Flutter app (`lib/core/models/fleet.dart`
++ `lib/core/providers/fleet_provider.dart` for the state and the actions,
+`lib/features/room/` for the screens, `ConnectedShell` in `main.dart` for the
+Chat / Room tabs). This section is the contract both halves follow.
 
 Everything travels over the existing gateway socket as `GatewayMessage` frames
 (`type`, `stream_id`, `event_id`, `data`). The fleet's events are the WebUI's
@@ -216,10 +216,48 @@ characters):
 Everything else stays in the stream: a plain agent post, the human's own posts
 (even urgent ones), system rows, agent text, board and roster updates.
 Notifications are never recorded for replay, so a reconnecting phone is not
-re-notified about old events (the stream still carries them). An app with the
-Room tab shows a `notification` frame as a local notification (and suppresses
-the banner while that agent's panel is open); a relay with APNs / FCM can key on
+re-notified about old events (the stream still carries them). The app shows a
+`notification` frame as an in-app banner (with a *Room* action when the Chat
+tab is the one shown) and counts it toward the Room tab's badge; OS-level
+notifications are not wired yet, and a relay with APNs / FCM can key on
 `type == "notification"` for a remote push.
+
+### What the app does with it
+
+- **Tabs.** The connected app is a two-destination shell, Chat and Room (both
+  kept alive, so a draft or a scroll position survives the switch). The Room
+  destination carries a badge: the open approvals plus the agent posts that
+  arrived while the Room tab was not shown; opening the tab clears the posts.
+  A share whose host has no Room (`error{code: fleet_unavailable}`) hides the
+  tab.
+- **Room tab.** The app bar counts agents, working, unread and approvals; the
+  roster is a rail (the Room host first, then home, then the others - status
+  dot, name, `① unread` / `⚠ approvals` from the host, so every surface shows
+  the same badges); the stream shows human, agent (markdown) and system rows
+  with `↳ id` reply markers and an urgent mark; the open approval cards sit
+  above the stream with Allow / Deny; the board digest is one line per plan
+  (`done/total · state`). The composer has an `@` addressee picker (the
+  `room_post` action's `agent`) and posts as the human. Offline, a strip says
+  so and the last state stays on screen.
+- **Agent panel.** Opening it sends `fleet_focus{agent}` (the host pages the
+  agent's newest transcript right after), the back button returns the focus
+  to the Room. The ring items are folded into blocks the way the WebUI folds
+  them (consecutive text / reasoning deltas join, a tool call opens a card
+  that its result closes, a wake is the human's prompt shown aside). The Reply
+  box is the `prompt` action (direct, not through the Room). Close asks for
+  confirmation on a working agent and then sends `force: true`; the home
+  agent has no close action.
+- **Spawn sheet.** `role` (validated: lowercase, digits, `-`; refused when the
+  name is taken), `charter`, optional model and workspace (the hint says `.` is
+  the same directory as home, empty a fresh worktree), and a session picker
+  (`session_search`, results keyed by request id) whose pick fills the session
+  and its workspace. The answer is a banner: `{agent} joined the Room`, the
+  host's `error{spawn_failed}` reason, or the close confirmation note.
+- **Replay.** `fleet_resume{cursor}` goes out right after the relay's
+  `connected` notice (after the stored cursor resolved); the frames it brings
+  are deduped by cursor and the roster is replaced with what the replay
+  re-announced at `fleet_replay_done`, whose cursor is stored for the next
+  time (`fleet_cursor` in the app's preferences).
 
 ### Host side
 

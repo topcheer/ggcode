@@ -8,11 +8,13 @@ import 'core/wakelock.dart';
 
 import 'core/l10n/app_localizations.dart';
 import 'core/models/protocol.dart' as proto;
+import 'core/providers/fleet_provider.dart';
 import 'core/providers/session_provider.dart';
 import 'core/theme/app_theme.dart';
 import 'features/connect/connect_screen.dart';
 import 'features/chat/chat_screen.dart';
 import 'features/chat/ask_user_screen.dart';
+import 'features/room/room_screen.dart';
 
 const bool _demoMode = bool.fromEnvironment('DEMO', defaultValue: false);
 
@@ -360,7 +362,128 @@ class _AppShellState extends ConsumerState<AppShell>
       ),
       child: showConnect
           ? const ConnectScreen(key: ValueKey('connect'))
-          : const ChatScreen(key: ValueKey('chat')),
+          : (_demoMode
+              ? const ChatScreen(key: ValueKey('chat'))
+              : const ConnectedShell(key: ValueKey('shell'))),
+    );
+  }
+}
+
+/// The connected app: the Chat tab and - when the host runs a Room - the
+/// Room tab (peer agents: the Room stream, the agents, approval cards, spawn).
+/// Both tabs stay alive (an IndexedStack) so a chat draft or a scroll position
+/// survives the switch. A fleet notification (a mention, an urgent post, an
+/// approval, a finished run) and the answer to a fleet action are shown as a
+/// banner here, whichever tab is shown.
+class ConnectedShell extends ConsumerStatefulWidget {
+  const ConnectedShell({super.key});
+
+  @override
+  ConsumerState<ConnectedShell> createState() => _ConnectedShellState();
+}
+
+class _ConnectedShellState extends ConsumerState<ConnectedShell> {
+  int _index = 0;
+  int _shownNotice = 0;
+  int _shownError = 0;
+  int _shownAck = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    // The Room tab's badge counts posts that arrive while the tab is not
+    // the one shown; the shell is where that is known.
+    WidgetsBinding.instance.addPostFrameCallback((_) => _syncSeen());
+  }
+
+  void _syncSeen() {
+    if (!mounted) return;
+    ref.read(fleetProvider.notifier).setRoomSeen(_index == 1);
+  }
+
+  void _select(int i) {
+    setState(() => _index = i);
+    _syncSeen();
+  }
+
+  void _banner(String text, {Color? color}) {
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(text),
+        behavior: SnackBarBehavior.floating,
+        duration: const Duration(seconds: 4),
+        action: _index != 1
+            ? SnackBarAction(
+                label: t('room.title'),
+                onPressed: () => _select(1))
+            : null,
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final fleet = ref.watch(fleetProvider);
+    final showRoom = fleet.available != false;
+    ref.listen<FleetState>(fleetProvider, (prev, next) {
+      final notice = next.notice;
+      if (notice != null && notice.seq != _shownNotice) {
+        _shownNotice = notice.seq;
+        final who = notice.notification.agent.isNotEmpty
+            ? '${notice.notification.agent}: '
+            : '';
+        _banner('$who${notice.notification.text}');
+      }
+      final err = next.error;
+      if (err != null && next.errorSeq != _shownError) {
+        _shownError = next.errorSeq;
+        _banner(err.message, color: AppColors.danger);
+      }
+      final ack = next.ack;
+      if (ack != null && next.ackSeq != _shownAck) {
+        _shownAck = next.ackSeq;
+        if (ack.pending) {
+          _banner(ack.note);
+        } else if (ack.action == 'agent_spawn' && ack.agent.isNotEmpty) {
+          _banner(t('room.spawned', args: {'agent': ack.agent}));
+        }
+      }
+    });
+
+    final badge = fleet.badge;
+    final effectiveIndex = showRoom ? _index : 0;
+    return Scaffold(
+      body: IndexedStack(
+        index: effectiveIndex,
+        children: [
+          const ChatScreen(key: ValueKey('chat')),
+          if (showRoom) const RoomScreen(key: ValueKey('room')),
+        ],
+      ),
+      bottomNavigationBar: NavigationBar(
+        selectedIndex: effectiveIndex,
+        onDestinationSelected: _select,
+        destinations: [
+          NavigationDestination(
+            icon: const Icon(Icons.chat_bubble_outline),
+            selectedIcon: const Icon(Icons.chat_bubble),
+            label: t('shell.chat'),
+          ),
+          NavigationDestination(
+            icon: Badge(
+              isLabelVisible: badge > 0,
+              label: Text(badge > 99 ? '99+' : '$badge'),
+              child: const Icon(Icons.groups_outlined),
+            ),
+            selectedIcon: Badge(
+              isLabelVisible: badge > 0,
+              label: Text(badge > 99 ? '99+' : '$badge'),
+              child: const Icon(Icons.groups),
+            ),
+            label: t('room.title'),
+          ),
+        ],
+      ),
     );
   }
 }

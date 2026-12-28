@@ -256,11 +256,13 @@ Every surface talks to the **same** Room, roster and Board of the process:
   back button, spawn, close, catch-up, per-agent approval cards, a status
   strip for the connection and action errors); with one agent the chat is
   unchanged and offers *+ 新建 agent*. See [webui.md](webui.md#fleet-console).
-- **Mobile** - the host side of the Room is complete (roster, stream, panels,
+- **Mobile** - the Room on both sides: the host (roster, stream, panels,
   approval cards, spawn, `done` / `left` / mention / urgent / approval pushes,
-  opt-in relay, replay by cursor) and pinned by broker tests; **the phone
-  app's Room tab is not built yet** (the current app shows the Chat tab and
-  ignores fleet frames). See [mobile.md](mobile.md#room-and-agents).
+  opt-in relay, replay by cursor) and the phone app's **Room tab** (stream +
+  compose as the human, the agents with badges, approval cards, the board,
+  a spawn sheet with the session picker) with a panel per agent (live
+  transcript, Reply, close with confirmation) next to the Chat tab. See
+  [mobile.md](mobile.md#room-and-agents).
 - **IM** - a bound IM chat **is** the Room: your messages become Room posts
   (bare ones reach the Room host - or the agent that asked you `@human` in the
   last three minutes; `[reply_to=N]` answers a question), agent posts arrive
