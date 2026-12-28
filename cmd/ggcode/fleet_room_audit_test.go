@@ -309,3 +309,26 @@ func TestFleetUIFollowsRemoteFocus(t *testing.T) {
 		t.Fatal("a client's focus must not pull the human off a half-written draft")
 	}
 }
+
+// The keyboard never stays nowhere: with nothing focused on the Room, the
+// watchdog gives the composer the keys (UX journey 2026-12-29: after Alt+R
+// back from /webui the first keystrokes went nowhere until a Tab); a focus
+// anything holds is left alone.
+func TestFleetUIEnsureFocus(t *testing.T) {
+	_, ui, _, sim := roomUI(t)
+	app := ui.app
+	uiCommand(ui, "/room")
+	waitScreen(t, app, sim, "Alt+B board")
+	ui.callOnUI(func() {
+		app.Focus(nil)
+		ui.ensureFocus()
+		if f := app.Focused(); f == nil || f.ID != "tui2.room.composer" {
+			t.Fatalf("nothing focused on the Room: ensureFocus must give the composer the keys, got %v", f)
+		}
+		first := app.Focused()
+		ui.ensureFocus()
+		if app.Focused() != first {
+			t.Fatalf("ensureFocus must not move a focus that is held")
+		}
+	})
+}

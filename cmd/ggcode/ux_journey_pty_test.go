@@ -428,6 +428,18 @@ func TestUXJourneyRoomFromScratch(t *testing.T) {
 	j.pause(1500 * time.Millisecond)
 	j.shot("answered")
 
+	// 6b. A human resizes the terminal: the Room must re-lay out, the
+	//      composer and the agents column stay (tmux driver only).
+	if j.tmux != "" {
+		_ = exec.Command("tmux", "resize-window", "-t", j.tmux, "-x", "120", "-y", "36").Run()
+		j.pause(1500 * time.Millisecond)
+		txt = j.shot("resized-120")
+		j.note("after a resize to 120x36: header=%v composer=%v agents=%v", strings.Contains(txt, "Room ·"), strings.Contains(txt, "❯"), strings.Contains(txt, "AGENTS"))
+		_ = exec.Command("tmux", "resize-window", "-t", j.tmux, "-x", fmt.Sprint(roomE2ECols), "-y", fmt.Sprint(roomE2ERows)).Run()
+		j.pause(1500 * time.Millisecond)
+		j.shot("resized-back")
+	}
+
 	// Hold with the Room live and the WebUI on, for the browser journey.
 	if hold := os.Getenv("GGCODE_UX_HOLD_SECS"); hold != "" {
 		var secs int

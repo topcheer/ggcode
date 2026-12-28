@@ -125,6 +125,19 @@ func startFleet(sh *tui2.Shell, ag *agent.Agent, cfg *config.Config, store sessi
 			}
 		}
 	})
+	// The keyboard never stays nowhere: a dialog or a toast going away can
+	// leave the app with nothing focused while the human types (UX journeys
+	// 2026-12-29: Alt+R back to the Room after /webui, and the first
+	// keystrokes went nowhere until a Tab). Twice a second a screen without
+	// any focused element gives its composer the keyboard; a focus the human
+	// chose (the agents list, the sidebar filter) is left alone.
+	safego.Go("fleet.ui.focus", func() {
+		tick := time.NewTicker(500 * time.Millisecond)
+		defer tick.Stop()
+		for range tick.C {
+			ui.app.Post(ui.ensureFocus)
+		}
+	})
 	fleet.Notice = func(text string) { ui.notice(text) }
 	// The home shell's process-level output (unredacted, local only) is shown
 	// in the Room stream: a /webui, /share or /et typed in the Room runs on
@@ -1185,6 +1198,28 @@ func (ui *fleetUI) followFocus(name string) {
 	ui.mu.Unlock()
 	if frame != nil && cur != frame {
 		ui.ShowAgent(name)
+	}
+}
+
+// ensureFocus gives the keyboard to the shown screen's composer when nothing
+// has it: a panel with a dialog open keeps its layer's focus, the Board and
+// the Room's agents list are the human's own choice (they hold the focus).
+func (ui *fleetUI) ensureFocus() {
+	if ui.app.Focused() != nil {
+		return
+	}
+	cur := ui.screens.Current()
+	if cur == nil {
+		return
+	}
+	if sh := ui.panelByFrame(cur); sh != nil {
+		if !sh.DialogOpen() {
+			sh.FocusComposer()
+		}
+		return
+	}
+	if cur == ui.roomFrame && ui.room != nil {
+		ui.room.Focus()
 	}
 }
 

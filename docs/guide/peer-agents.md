@@ -399,7 +399,10 @@ fix what a person would trip on, run it again. Found this way and fixed:
 the UI thread, which then waited for itself); the composer had no keyboard
 focus at startup and after `/room close` (first keystrokes went nowhere); a
 hidden panel's finished turn pulled the keyboard off the Room into its own
-composer (a shell focuses itself only when it is the foreground screen);
+composer (a shell focuses itself only when it is the foreground screen), and
+a dialog closing or a terminal resize could leave nothing focused at all (a
+watchdog hands the keys back to the shown screen's composer; a focus
+anything holds is left alone);
 `/agent list` printed absolute temp paths; an agent panel's sidebar said
 "WebUI unavailable / IM unavailable" while the process was running them; the
 browser's panel click was undone by the next snapshot (one focus for every
