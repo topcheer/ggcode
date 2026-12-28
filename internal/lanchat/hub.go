@@ -121,6 +121,9 @@ type Hub struct {
 	onParticipantRm  func(nodeID, humanNick string)
 	onApprovalReq    func(PendingAgentMsg)
 	onNickChange     func(nodeID, oldNick, newNick string)
+	// onSelfNick is called after SetNickRoleTeam changed this seat's own
+	// nick (bare name); see SetOnSelfNick.
+	onSelfNick func(nick string)
 
 	approvalPolicies   map[string]string
 	trustedPeers       map[string]bool
@@ -789,8 +792,25 @@ func (h *Hub) SetNickRoleTeam(nick, role, team string) error {
 	if composite == oldComposite && role == oldRole && team == oldTeam {
 		return nil
 	}
+	h.mu.RLock()
+	selfNick := h.onSelfNick
+	h.mu.RUnlock()
+	if selfNick != nil {
+		safego.Go("lanchat.onSelfNick", func() { selfNick(nick) })
+	}
 	safego.Go("lanchat.broadcastNickChange", func() { h.broadcastNickChange(composite, role, team) })
 	return nil
+}
+
+// SetOnSelfNick installs a callback invoked (outside the lock, in a
+// goroutine) with the bare nick after SetNickRoleTeam changed this seat's
+// identity - not on a same-value re-set, so a restart's re-assert does not
+// fire it. The host uses it to keep a derived name - the Room's - in step
+// with the nick.
+func (h *Hub) SetOnSelfNick(fn func(nick string)) {
+	h.mu.Lock()
+	h.onSelfNick = fn
+	h.mu.Unlock()
 }
 
 func (h *Hub) SetNickRole(nick, role string) error {

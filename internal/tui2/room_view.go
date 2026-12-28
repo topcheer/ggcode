@@ -90,6 +90,11 @@ type RoomViewOptions struct {
 	Tr func(string) string
 	// OnSay receives the composer's submitted text.
 	OnSay func(text string)
+	// OnSlashSuggest completes a composer text that starts with "/" (the
+	// host asks its shell: command names, then the host's argument
+	// completions); nil leaves the strip to mentions only. Name is the text
+	// Tab applies, trailing space included.
+	OnSlashSuggest func(text string) []SlashSuggestion
 	// OnOpenAgent asks the host to show the agent's panel (enter / click).
 	OnOpenAgent func(name string)
 	// OnCloseAgent asks the host to close the selected agent (x twice).
@@ -134,6 +139,10 @@ type AgentRow struct {
 
 // RoomSnapshot is everything the Room screen shows at one moment.
 type RoomSnapshot struct {
+	// Name is the Room's name shown in the header after "Room" ("" = no
+	// name: just "Room"). The host decides it - the human's /room setname,
+	// else the process's LAN nick.
+	Name     string
 	Messages []RoomRow
 	Agents   []AgentRow
 	// GuardStreak / GuardLimit draw the guard bar; GuardTripped replaces it
@@ -171,6 +180,10 @@ type RoomView struct {
 	// it is active the strip lists the matches and ▲▼/Tab move the highlight.
 	mention roomMention
 
+	// slash is the command completion in the strip (OnSlashSuggest) while the
+	// composer text starts with "/" and no mention is being typed.
+	slash roomSlash
+
 	// armedName is the agent the first x selected ("" = disarmed); the strip
 	// shows the notice until armedUntil, and armGen lets a stale timer
 	// callback see that the arm it belonged to is gone.
@@ -178,6 +191,16 @@ type RoomView struct {
 	armedUntil time.Time
 	armGen     int
 	armTimer   *time.Timer
+}
+
+// roomSlash is the command completion the strip shows for a composer text
+// that starts with "/": the host's suggestions and the highlighted one. Esc
+// closes it for exactly that text.
+type roomSlash struct {
+	active        bool
+	matches       []SlashSuggestion
+	idx           int
+	dismissedText string
 }
 
 // roomMention is the @mention being typed: the text up to and including the
@@ -303,6 +326,7 @@ func (v *RoomView) Update(snap RoomSnapshot) {
 	} else {
 		v.refreshStrip()
 	}
+	v.recomputeSlash()
 	// The custom-drawn rows read the snapshot live; the dirty marks request the
 	// frame that repaints them all.
 	v.root.MarkDirty()
@@ -348,6 +372,9 @@ func (v *RoomView) buildHeader(root *core.Node) {
 		}
 		y := n.Bounds.Y
 		title := v.tr(roomTitle)
+		if name := roomDisplayName(v.snap.Name); name != "" {
+			title += " · " + name
+		}
 		titleW := textutil.Width(title)
 		ctx.Text(x, y, title, core.Style{Fg: th.Accent, Bold: true, Bg: th.Panel}, "")
 		// The counts have priority: the hint sits right-aligned beside them
@@ -370,6 +397,16 @@ func (v *RoomView) buildHeader(root *core.Node) {
 	}
 	root.AddChild(h)
 	v.header = h
+}
+
+// roomDisplayName reduces a host-supplied Room name to one printable line
+// (empty when nothing usable is left).
+func roomDisplayName(name string) string {
+	name = strings.TrimSpace(strings.Join(strings.Fields(name), " "))
+	if utf8.RuneCountInString(name) > peers.MaxRoomName {
+		name = string([]rune(name)[:peers.MaxRoomName])
+	}
+	return name
 }
 
 // headerSummary is the counts after the title: " · N agents · ◆ working ·
@@ -1067,6 +1104,81 @@ func (v *RoomView) acceptMention() {
 	v.recomputeMention()
 }
 
+// recomputeSlash refreshes the command completion for the composer text:
+// the host's suggestions (OnSlashSuggest) while the text starts with "/"
+// and no mention is being typed; Esc's dismissal holds for that text. The
+// highlighted entry survives a refresh (the roster may change the list).
+func (v *RoomView) recomputeSlash() bool {
+	if v.opts.OnSlashSuggest == nil || v.composer == nil {
+		v.slash.active = false
+		v.refreshStrip()
+		return false
+	}
+	text := v.composer.Value()
+	if !strings.HasPrefix(text, "/") || text == v.slash.dismissedText || v.mention.active {
+		v.slash.active = false
+		v.refreshStrip()
+		return false
+	}
+	matches := v.opts.OnSlashSuggest(text)
+	if len(matches) == 0 {
+		v.slash.active = false
+		v.refreshStrip()
+		return false
+	}
+	sel := ""
+	if v.slash.active && v.slash.idx >= 0 && v.slash.idx < len(v.slash.matches) {
+		sel = v.slash.matches[v.slash.idx].Name
+	}
+	v.slash.matches = matches
+	v.slash.idx = 0
+	for i, m := range matches {
+		if m.Name == sel {
+			v.slash.idx = i
+			break
+		}
+	}
+	v.slash.active = true
+	v.refreshStrip()
+	return true
+}
+
+// slashKey handles the composer keys the strip claims while the command
+// completion is shown: ▲/▼ move the highlight, Tab applies it (Esc closes
+// it for that text; Enter submits the typed text as it is, like the shell).
+func (v *RoomView) slashKey(ev *core.KeyEvent) bool {
+	switch ev.Key {
+	case core.KeyUp, core.KeyDown, core.KeyTab, core.KeyEsc:
+	default:
+		return false
+	}
+	if !v.recomputeSlash() {
+		return false
+	}
+	switch ev.Key {
+	case core.KeyUp:
+		v.slash.idx = (v.slash.idx - 1 + len(v.slash.matches)) % len(v.slash.matches)
+	case core.KeyDown:
+		v.slash.idx = (v.slash.idx + 1) % len(v.slash.matches)
+	case core.KeyTab:
+		if ev.Mods != 0 {
+			return false
+		}
+		v.composer.SetValue(v.slash.matches[v.slash.idx].Name)
+		v.composer.Node.MarkDirty()
+		v.recomputeSlash()
+	case core.KeyEsc:
+		v.slash.active = false
+		v.slash.dismissedText = v.composer.Value()
+		v.refreshStrip()
+	}
+	v.strip.MarkDirty()
+	if v.app != nil {
+		v.app.RequestRender()
+	}
+	return true
+}
+
 // dismissMention closes the strip (Esc) and keeps the typed text; the strip
 // stays closed for that exact text and reopens once the text changes.
 func (v *RoomView) dismissMention() {
@@ -1127,7 +1239,7 @@ func (v *RoomView) refreshStrip() {
 		return
 	}
 	h := 0
-	if v.mention.active || v.armedName != "" {
+	if v.mention.active || v.slash.active || v.armedName != "" {
 		h = 1
 	}
 	if h == 0 && v.stripH == 0 {
@@ -1156,6 +1268,17 @@ func (v *RoomView) drawStrip(n *core.Node, ctx *core.DrawContext) {
 	if v.armedName != "" {
 		ctx.Text(x, y, textutil.Truncate(v.trf(roomCloseArmNotice, v.armedName), w, "…"),
 			core.Style{Fg: th.Warning, Bold: true, Bg: th.Panel}, "")
+		return
+	}
+	if v.slash.active && len(v.slash.matches) > 0 {
+		s := v.slash
+		line := "\u25b8 " + s.matches[s.idx].Name + "  " + s.matches[s.idx].Desc
+		if len(s.matches) > 1 {
+			line += fmt.Sprintf("  (%d/%d \u00b7 \u2191\u2193 \u00b7 tab)", s.idx+1, len(s.matches))
+		} else {
+			line += "  (tab)"
+		}
+		ctx.Text(x, y, textutil.Truncate(line, w, "\u2026"), core.Style{Fg: th.Accent, Bold: true, Bg: th.Panel}, "")
 		return
 	}
 	m := v.mention
@@ -1222,7 +1345,7 @@ func (v *RoomView) buildComposer(root *core.Node) {
 		MinLines:     1,
 		MaxLines:     4,
 		EnterSubmits: true,
-		OnChange:     func(string) { v.recomputeMention() },
+		OnChange:     func(string) { v.recomputeMention(); v.recomputeSlash() },
 		OnSubmit:     v.submit,
 	})
 	v.composer.Node.Style.FlexGrow = 1
@@ -1237,6 +1360,9 @@ func (v *RoomView) buildComposer(root *core.Node) {
 	v.composer.Node.KeyFunc = func(n *core.Node, ev *core.KeyEvent) bool {
 		v.disarmClose()
 		if v.mentionKey(ev) {
+			return true
+		}
+		if v.slashKey(ev) {
 			return true
 		}
 		return orig(n, ev)

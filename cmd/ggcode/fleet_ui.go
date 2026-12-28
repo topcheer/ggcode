@@ -15,6 +15,7 @@ import (
 	"github.com/topcheer/ggcode/internal/agentruntime"
 	"github.com/topcheer/ggcode/internal/config"
 	"github.com/topcheer/ggcode/internal/debug"
+	"github.com/topcheer/ggcode/internal/lanchat"
 	"github.com/topcheer/ggcode/internal/peers"
 	"github.com/topcheer/ggcode/internal/provider"
 	"time"
@@ -116,6 +117,13 @@ func startFleet(sh *tui2.Shell, ag *agent.Agent, cfg *config.Config, store sessi
 	// knows which agent to address. nil without LAN chat: the legacy path stays.
 	deps.fleetLAN = newFleetLAN(deps.lanchat, fleet)
 	if deps.fleetLAN != nil {
+		// The Room and the seat's LAN identity share one name: a /nick or
+		// set_identity change renames the Room (/room setname sets both).
+		deps.lanchat.SetOnSelfNick(func(name string) {
+			if err := fleet.SetRoomName(name); err != nil {
+				debug.Log("fleet", "room name after nick change: %v", err)
+			}
+		})
 		// Roster changes (spawn, close, restore, a status flip) re-announce
 		// the agents; chained behind the UI refresh newFleetUI installed.
 		prev := fleet.OnChange
@@ -204,6 +212,18 @@ func newFleetUI(app *opentui.App, fleet *peers.Fleet, host *peerHost, cfg *confi
 		App:   app,
 		Theme: &theme,
 		OnSay: ui.onSay,
+		// The Room composer completes commands like a panel's: the home
+		// shell's suggestions (names, then the fleet's argument words).
+		OnSlashSuggest: func(text string) []tui2.SlashSuggestion {
+			if host.homeShell == nil {
+				return nil
+			}
+			sh := host.homeShell()
+			if sh == nil {
+				return nil
+			}
+			return sh.SlashSuggest(text)
+		},
 		OnOpenAgent: func(name string) {
 			app.Post(func() { ui.ShowAgent(name) })
 		},
@@ -237,6 +257,7 @@ func newFleetUI(app *opentui.App, fleet *peers.Fleet, host *peerHost, cfg *confi
 
 // RegisterAgent mounts an agent panel (hidden) on the shared App.
 func (ui *fleetUI) RegisterAgent(name string, frame *core.Node, sh *tui2.Shell) {
+	ui.registerCompletions(sh)
 	if sh != nil && frame != nil && sh.MountRoot() != frame {
 		// A panel shell mounted anywhere else (the App root, when its
 		// FrameHost was nil) can never be hidden: it draws over every screen.
@@ -502,7 +523,7 @@ func (ui *fleetUI) Command(text string) bool {
 	arg := strings.TrimSpace(text[len(fields[0]):])
 	switch {
 	case cmd == "/room":
-		ui.ShowRoom()
+		ui.roomCommand(arg)
 		return true
 	case cmd == "/continue":
 		ui.fleet.Guard().Continue()
@@ -585,6 +606,183 @@ func modelOr(m string) string {
 		return "default model"
 	}
 	return m
+}
+
+// --- /room: Room mode ----------------------------------------------------------
+
+// roomCommand implements /room (Room mode on: the Room host beside home; a
+// no-op when it is already on), /room close (Room mode off and the saved
+// Room deleted) and /room setname <name> (the Room's name, linked with the
+// LAN chat nick).
+func (ui *fleetUI) roomCommand(arg string) {
+	fields := strings.Fields(arg)
+	switch {
+	case len(fields) == 0:
+		ui.startRoom()
+	case strings.EqualFold(fields[0], "close"):
+		ui.closeRoom()
+	case fields[0] == "setname" || fields[0] == "name":
+		if len(fields) < 2 {
+			ui.notice("用法：/room setname <新名字>")
+			return
+		}
+		ui.setRoomName(strings.TrimSpace(arg[len(fields[0]):]))
+	default:
+		ui.notice("用法：/room · /room close · /room setname <name>")
+	}
+}
+
+// startRoom turns Room mode on. Already on (the host exists): the command
+// is ignored, as the owner asked.
+func (ui *fleetUI) startRoom() {
+	if ui.fleet.RoomActive() {
+		return
+	}
+	if _, err := ui.fleet.StartRoom(); err != nil {
+		ui.notice("开启 Room 模式失败：" + err.Error())
+		return
+	}
+	ui.refresh()
+	ui.ShowRoom()
+}
+
+// closeRoom turns Room mode off: every agent but home leaves and the saved
+// Room (log, roster rows, board, claims, name) is deleted. The home panel
+// is the screen again.
+func (ui *fleetUI) closeRoom() {
+	if !ui.fleet.RoomActive() && !ui.fleet.RoomOn() {
+		ui.notice("Room 模式未开启")
+		return
+	}
+	if err := ui.fleet.CloseRoom(); err != nil {
+		ui.notice("关闭 Room 模式时出错：" + err.Error())
+	}
+	if ui.last == peers.NameRoom {
+		ui.last = ""
+	}
+	ui.refresh()
+	ui.ShowAgent(homeAgentName)
+}
+
+// setRoomName names the Room and, with LAN chat on, the seat's LAN nick
+// follows (they are one name); a /nick change flows back the other way
+// through the hub's self-nick callback (startFleet).
+func (ui *fleetUI) setRoomName(name string) {
+	name, err := peers.ValidateRoomName(name)
+	if err != nil {
+		ui.notice(err.Error())
+		return
+	}
+	if err := ui.fleet.SetRoomName(name); err != nil {
+		ui.notice("Room 改名失败：" + err.Error())
+		return
+	}
+	if hub := ui.lanHub(); hub != nil {
+		if err := hub.SetNickRoleTeam(name, hub.Role(), hub.Team()); err != nil {
+			ui.notice("Room 已命名，但 LAN chat 昵称未改：" + err.Error())
+			return
+		}
+		ui.notice(fmt.Sprintf("Room 和 LAN chat 昵称已改为 %s（agent：%s）", name, hub.AgentNick()))
+	} else {
+		ui.notice(fmt.Sprintf("Room 已命名为 %s", name))
+	}
+}
+
+// lanHub is the process's LAN chat hub, nil without LAN chat.
+func (ui *fleetUI) lanHub() *lanchat.Hub {
+	if ui.fleetLAN == nil {
+		return nil
+	}
+	return ui.fleetLAN.hub
+}
+
+// roomName is what the Room header shows: the human's name, else the
+// process's LAN nick (the name the Room and the LAN identity share).
+func (ui *fleetUI) roomName() string {
+	def := ""
+	if hub := ui.lanHub(); hub != nil {
+		def = procNick(hub.AgentNick())
+	}
+	return ui.fleet.RoomDisplay(def)
+}
+
+// --- Slash completion for the fleet commands ----------------------------------
+
+// registerCompletions gives a composer the fleet's argument completions.
+func (ui *fleetUI) registerCompletions(sh *tui2.Shell) {
+	if sh == nil {
+		return
+	}
+	sh.SetSlashArgCompleter("agent", ui.agentCompletions)
+	sh.SetSlashArgCompleter("room", ui.roomCompletions)
+}
+
+var agentSpawnFlags = []tui2.SlashSuggestion{
+	{Name: "--workspace", Desc: "working directory (W; . = the home agent's)"},
+	{Name: "--worktree", Desc: "a fresh worktree under .ggcode/worktrees/<role> (default)"},
+	{Name: "--model", Desc: "model (M)"},
+	{Name: "--session", Desc: "an existing session id to resume (s)"},
+	{Name: "--new", Desc: "start from a new session"},
+	{Name: "--charter", Desc: "the agent's charter (C)"},
+}
+
+// agentCompletions completes /agent: subcommands and agent names first,
+// then the spawn flags (after a dash) or agent names for close / subscribe.
+func (ui *fleetUI) agentCompletions(args []string, partial string) []tui2.SlashSuggestion {
+	out := make([]tui2.SlashSuggestion, 0, 8)
+	if len(args) == 0 {
+		out = append(out,
+			tui2.SlashSuggestion{Name: "spawn", Desc: "<role> [--workspace W|--worktree] [--model M] [--session ID|--new] [--charter C]"},
+			tui2.SlashSuggestion{Name: "close", Desc: "<name> [force]"},
+			tui2.SlashSuggestion{Name: "list", Desc: "the roster"},
+			tui2.SlashSuggestion{Name: "subscribe", Desc: "<name> mentions|all|none"},
+		)
+		return append(out, ui.agentNames("")...)
+	}
+	switch strings.ToLower(args[0]) {
+	case "spawn", "add", "new":
+		if strings.HasPrefix(partial, "-") {
+			return append(out, agentSpawnFlags...)
+		}
+	case "close", "remove", "rm":
+		return append(out, ui.agentNames(homeAgentName)...)
+	case "subscribe":
+		if len(args) == 1 {
+			return append(out, ui.agentNames("")...)
+		}
+		return append(out, tui2.SlashSuggestion{Name: "mentions", Desc: "wake on @mentions only"}, tui2.SlashSuggestion{Name: "all", Desc: "wake on every message"}, tui2.SlashSuggestion{Name: "none", Desc: "never wake"})
+	}
+	return out
+}
+
+// agentNames lists the roster for completion, skipping except (home cannot
+// be closed) and the Room host (closed with /room close).
+func (ui *fleetUI) agentNames(except string) []tui2.SlashSuggestion {
+	var out []tui2.SlashSuggestion
+	for _, a := range ui.fleet.Agents() {
+		if a.Name == except || a.IsRoom() {
+			continue
+		}
+		out = append(out, tui2.SlashSuggestion{Name: a.Name, Desc: a.Role + " · " + a.Status})
+	}
+	return out
+}
+
+// roomCompletions completes /room: close and setname; setname offers the
+// current name to edit.
+func (ui *fleetUI) roomCompletions(args []string, partial string) []tui2.SlashSuggestion {
+	if len(args) == 0 {
+		return []tui2.SlashSuggestion{
+			{Name: "close", Desc: "turn Room mode off and delete the saved Room"},
+			{Name: "setname", Desc: "<name> rename the Room (and the LAN chat nick)"},
+		}
+	}
+	if args[0] == "setname" || args[0] == "name" {
+		if len(args) == 1 {
+			return []tui2.SlashSuggestion{{Name: ui.roomName(), Desc: "the current name"}}
+		}
+	}
+	return nil
 }
 
 // spawnCommand parses "/agent spawn" arguments and spawns in the background.
@@ -944,18 +1142,19 @@ func (ui *fleetUI) refresh() {
 		}
 	}
 	g := ui.fleet.Guard()
-	ui.room.Update(tui2.RoomSnapshot{Messages: rows, Agents: agentRows, GuardStreak: g.Streak(), GuardLimit: g.Limit(),
+	ui.room.Update(tui2.RoomSnapshot{Name: ui.roomName(), Messages: rows, Agents: agentRows, GuardStreak: g.Streak(), GuardLimit: g.Limit(),
 		GuardTripped: g.Tripped(), Working: working, Unread: unread, Approvals: approvals})
 
 	// Landing rule: with two or more agents the Room is home and every panel
-	// gets the back button; with one, the home panel is the only screen.
+	// gets the back button; with one, the home panel is the only screen -
+	// unless Room mode is on (/room: the Room host runs beside home).
 	count := 0
 	for _, a := range agents {
 		if !a.IsRoom() {
 			count++
 		}
 	}
-	landing := count >= 2
+	landing := count >= 2 || ui.fleet.RoomActive()
 	ui.mu.Lock()
 	changed := landing != ui.landing
 	ui.landing = landing

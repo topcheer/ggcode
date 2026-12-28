@@ -1,0 +1,274 @@
+package peers
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"unicode"
+)
+
+// Room mode is the human's switch (/room in the TUI): the Room host runs
+// beside the home agent even when it is the only other agent, and it stays
+// until /room close. Without the switch the host exists only while two or
+// more agents do (the spawn-driven rule in Close). The switch and the Room's
+// name live in meta.json in the Room dir; a missing or malformed file means
+// "off, default name".
+
+// MetaFile is the Room's own record next to room.jsonl / agents.json.
+const MetaFile = "meta.json"
+
+// MaxRoomName bounds a Room name in runes.
+const MaxRoomName = 64
+
+// DefaultRoomName is what a header shows while nobody named the Room and
+// the host offers no default.
+const DefaultRoomName = "Room"
+
+type roomMeta struct {
+	On   bool   `json:"on,omitempty"`
+	Name string `json:"name,omitempty"`
+}
+
+// ValidateRoomName reduces and checks a Room name: surrounding space is
+// dropped, inner whitespace runs collapse to one space, control characters
+// are refused, and the result must not be empty or longer than MaxRoomName.
+func ValidateRoomName(name string) (string, error) {
+	var b strings.Builder
+	space := false
+	n := 0
+	for _, c := range name {
+		switch {
+		case unicode.IsSpace(c):
+			space = b.Len() > 0
+		case unicode.IsControl(c):
+			return "", errors.New("peers: a Room name has no control characters")
+		default:
+			if space {
+				b.WriteByte(' ')
+				n++
+			}
+			space = false
+			b.WriteRune(c)
+			n++
+		}
+	}
+	out := b.String()
+	if out == "" {
+		return "", errors.New("peers: a Room name is not empty")
+	}
+	if n > MaxRoomName {
+		return "", fmt.Errorf("peers: a Room name is at most %d characters", MaxRoomName)
+	}
+	return out, nil
+}
+
+// RoomOn reports whether the human switched Room mode on (/room): the Room
+// host then stays even with a single worker, until CloseRoom.
+func (f *Fleet) RoomOn() bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.roomOn
+}
+
+// RoomActive reports whether the Room host exists right now (Room mode as
+// the UI sees it: the Room screen is the landing screen).
+func (f *Fleet) RoomActive() bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	_, ok := f.byName[NameRoom]
+	return ok
+}
+
+// RoomName is the Room's name: what the human set (SetRoomName), "" while
+// it is the default (the host decides what the default shows - the LAN nick).
+func (f *Fleet) RoomName() string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.roomName
+}
+
+// RoomDisplay is what a header shows for the Room: the human's name, else
+// def, else DefaultRoomName.
+func (f *Fleet) RoomDisplay(def string) string {
+	if n := f.RoomName(); n != "" {
+		return n
+	}
+	if def == "" {
+		return DefaultRoomName
+	}
+	return def
+}
+
+// SetRoomName names the Room (persisted in meta.json); the name is reduced
+// and checked by ValidateRoomName first. An unchanged name is a no-op.
+func (f *Fleet) SetRoomName(name string) error {
+	name, err := ValidateRoomName(name)
+	if err != nil {
+		return err
+	}
+	f.mu.Lock()
+	if f.roomName == name {
+		f.mu.Unlock()
+		return nil
+	}
+	f.roomName = name
+	err = f.persistMetaLocked()
+	f.mu.Unlock()
+	if err != nil {
+		return err
+	}
+	f.changed()
+	return nil
+}
+
+// StartRoom switches Room mode on: the Room host comes up beside the home
+// agent (even as the only other agent) and stays until CloseRoom. Already
+// on with a host: a no-op. A host that cannot be built rolls the switch
+// back.
+func (f *Fleet) StartRoom() (*Agent, error) {
+	f.mu.Lock()
+	f.restored = true
+	if host, ok := f.byName[NameRoom]; ok && f.roomOn {
+		f.mu.Unlock()
+		return host, nil
+	}
+	if f.Build == nil {
+		f.mu.Unlock()
+		return nil, errors.New("peers: this host cannot build agents")
+	}
+	f.roomOn = true
+	err := f.persistMetaLocked()
+	hostWs := f.hostWorkspace
+	f.mu.Unlock()
+	if err != nil {
+		f.clearRoomOn()
+		return nil, err
+	}
+	roomSpec := AgentSpec{Name: NameRoom, Role: RoleRoom, Workspace: hostWs, SpawnedBy: Human, Charter: RoomAgentCharter}
+	a, err := f.buildAndSpawn(roomSpec)
+	if err != nil {
+		f.clearRoomOn()
+		return nil, err
+	}
+	f.notice("Room 模式已开启：room + home（/room close 关闭）")
+	return a, nil
+}
+
+func (f *Fleet) buildAndSpawn(spec AgentSpec) (*Agent, error) {
+	r, err := f.Build(spec)
+	if err != nil {
+		return nil, err
+	}
+	return f.Spawn(spec, r, "")
+}
+
+// clearRoomOn rolls the switch back when the host could not come up.
+func (f *Fleet) clearRoomOn() {
+	f.mu.Lock()
+	f.roomOn = false
+	_ = f.persistMetaLocked()
+	f.mu.Unlock()
+}
+
+// CloseRoom switches Room mode off and deletes the Room's persisted state:
+// every agent but home leaves (a working one is cancelled - the human
+// asked), the log, the board's plans, the claims and meta.json go, the
+// roster keeps the home agent only. The next start is a plain single-agent
+// session.
+func (f *Fleet) CloseRoom() error {
+	f.mu.Lock()
+	f.restored = true
+	f.roomOn, f.roomName = false, ""
+	var runners []Runner
+	var left []string
+	for _, a := range f.agents {
+		if a.Home {
+			continue
+		}
+		if a.runner != nil {
+			_ = a.runner.Cancel()
+			runners = append(runners, a.runner)
+		}
+		f.removeLocked(a)
+		left = append(left, a.Name)
+	}
+	err := f.persistLocked()
+	if r := f.lan.Load(); r != nil {
+		r.reset()
+	}
+	dir := f.roomDir
+	f.claims, f.claimsErr = nil, nil
+	f.mu.Unlock()
+
+	if f.room != nil {
+		err = errors.Join(err, f.room.Reset())
+	}
+	if f.board != nil {
+		err = errors.Join(err, f.board.Reset())
+	}
+	if dir != "" {
+		err = errors.Join(err, removeQuietly(filepath.Join(dir, ClaimsFile)), removeQuietly(filepath.Join(dir, MetaFile)))
+	}
+	for _, r := range runners {
+		_ = r.Close()
+	}
+	if f.OnRetired != nil {
+		for _, name := range left {
+			f.OnRetired(name)
+		}
+	}
+	f.notice("Room 模式已关闭：Room、看板和名单的持久化数据已删除，只剩 home")
+	f.changed()
+	return err
+}
+
+func removeQuietly(path string) error {
+	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	return nil
+}
+
+// loadMetaLocked reads meta.json; anything wrong with it is "off, default".
+func (f *Fleet) loadMetaLocked() {
+	f.roomOn, f.roomName = false, ""
+	if f.roomDir == "" {
+		return
+	}
+	raw, err := os.ReadFile(filepath.Join(f.roomDir, MetaFile))
+	if err != nil {
+		return
+	}
+	var m roomMeta
+	if json.Unmarshal(raw, &m) != nil {
+		return
+	}
+	f.roomOn = m.On
+	if name, verr := ValidateRoomName(m.Name); verr == nil {
+		f.roomName = name
+	}
+}
+
+// persistMetaLocked writes meta.json atomically; nothing is written when the
+// Room is off and unnamed (the file is removed instead).
+func (f *Fleet) persistMetaLocked() error {
+	if f.roomDir == "" {
+		return nil
+	}
+	path := filepath.Join(f.roomDir, MetaFile)
+	if !f.roomOn && f.roomName == "" {
+		return removeQuietly(path)
+	}
+	raw, err := json.Marshal(roomMeta{On: f.roomOn, Name: f.roomName})
+	if err != nil {
+		return err
+	}
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, append(raw, '\n'), 0o600); err != nil {
+		return err
+	}
+	return os.Rename(tmp, path)
+}

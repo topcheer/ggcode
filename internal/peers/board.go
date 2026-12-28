@@ -133,6 +133,27 @@ func planNumber(id string) int {
 	return n
 }
 
+// Reset empties the board (/room close): every plan and its file go, the
+// numbering starts over. Nothing is reassigned - the agents are leaving.
+func (b *Board) Reset() error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	entries, err := os.ReadDir(b.dir)
+	if err != nil {
+		return err
+	}
+	for _, e := range entries {
+		if planFileRE.MatchString(e.Name()) {
+			if err := os.Remove(filepath.Join(b.dir, e.Name())); err != nil && !os.IsNotExist(err) {
+				return err
+			}
+		}
+	}
+	b.plans = map[string]*Plan{}
+	b.next = 0
+	return nil
+}
+
 func (b *Board) path(id string) string {
 	return filepath.Join(b.dir, "plan-"+id+".json")
 }

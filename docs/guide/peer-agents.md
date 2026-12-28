@@ -11,7 +11,11 @@ This page describes the terminal UI; the other surfaces of the same Room
 
 ## The Room
 
-- With one agent nothing changes: the panel you know is the landing screen.
+- With one agent nothing changes: the panel you know is the landing screen -
+  unless you turn **Room mode** on with `/room`: then the Room host runs beside
+  `home` (the two of them in the Room, named after your LAN nick by default)
+  and the Room is the landing screen; `/room close` ends it and deletes the
+  saved Room.
 - From the second agent on, the **Room is the landing screen**: the discussion
   stream with a compose box on the left, the **agents list** on the right
   (status, current tool, workspace, model, unread `①` and approval `⚠`
@@ -61,7 +65,7 @@ This page describes the terminal UI; the other surfaces of the same Room
 
 ## Commands
 
-Typed in the Room's compose box or in any agent panel:
+Typed in the Room's compose box or in any agent panel. **`Tab` completes** the command names and, for `/agent` and `/room`, their words too - in a panel's slash bar and in the Room's strip alike: `/agent ` offers `spawn` / `close` / `list` / `subscribe` and the agent names, `/agent spawn -` the flags, `/agent close ` the closable agents, `/room ` `close` / `setname` (arrows choose, `Tab` applies, `Esc` closes the list).
 
 | Command | Effect |
 | --- | --- |
@@ -72,7 +76,9 @@ Typed in the Room's compose box or in any agent panel:
 | `/agent <name> <text>` | sends `text` straight to the agent (not posted in the Room). |
 | `/all <text>` | posts `text` mentioning every agent. |
 | `/continue` | lifts the conversation guard. |
-| `/room` | shows the Room. |
+| `/room` | turns **Room mode** on from a single-agent session: the Room host comes up beside `home`, so the two of them are in the Room and the Room is the landing screen (`Alt+R` still toggles). Already in Room mode: the command is ignored. |
+| `/room close` | turns Room mode off: every agent but `home` leaves (a working one is cancelled) and the saved Room is deleted - the log, the roster rows, the board's plans, the claims and the Room's name. The next start is a plain single-agent session. |
+| `/room setname <name>` | names the Room (shown in the Room header: `Room · <name>`). The name is **one with the seat's LAN chat nick**: `/room setname nova` also makes the process `nova_<role>` on the LAN, and `/nick zen` (or the agent's `set_identity`) renames the Room `zen`. Unnamed, the Room shows the LAN nick. Up to 64 characters, no control characters. |
 | `Alt+R` | toggles Room / last panel. |
 
 Spawning builds a full runtime (config, provider, MCP servers, session) and
@@ -82,7 +88,8 @@ takes a few seconds; the Room shows `正在创建 <name> …` meanwhile.
 
 Room, roster, board and claims live in the global ggcode home keyed by the
 **host** workspace - `~/.ggcode/rooms/<key>/room.jsonl`, `agents.json`, `board/`,
-`claims.json` - so a restart of the process restores the fleet: every agent is
+`claims.json`, `meta.json` (Room mode on/off and the Room's name) - so a
+restart of the process restores the fleet: every agent is
 rebuilt in its own workspace on the session it had, idle, and nothing is
 re-run (`N 个 agent 已恢复` in the stream). The home agent is never rebuilt -
 it is the process. An agent whose recorded session never got a message (the

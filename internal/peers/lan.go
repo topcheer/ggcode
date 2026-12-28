@@ -152,6 +152,20 @@ func (r *LANRelay) SetSender(hub LANSender, nick string) {
 	r.mu.Unlock()
 }
 
+// reset forgets every remote member, origin and pending question: the Room
+// was closed (Fleet.CloseRoom) and starts empty. The sender and the nick
+// stay.
+func (r *LANRelay) reset() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.humans = map[string]bool{}
+	r.members = map[string]string{}
+	r.injected = map[int64]bool{}
+	r.origins = map[int64]string{}
+	r.askers = map[string]lanAsk{}
+	r.pending = map[string]int64{}
+}
+
 // humanLike reports whether a Room member's posts route like the human's.
 func (r *LANRelay) humanLike(from string) bool {
 	r.mu.Lock()

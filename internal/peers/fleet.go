@@ -137,6 +137,10 @@ type Fleet struct {
 	roomDir   string
 	claims    *Claims
 	claimsErr error
+	// roomOn / roomName are the human's Room mode switch and the Room's
+	// name (meta.json, see room_mode.go).
+	roomOn   bool
+	roomName string
 	// lan is the Room's LAN relay (design §3.7), created by LAN() under
 	// f.mu; read without the lock from the routing path (humanLike runs
 	// under f.mu through plainForLocked / recipientsLocked).
@@ -221,6 +225,7 @@ func NewFleet(cfg FleetConfig) (*Fleet, error) {
 		unreadBytes:   cfg.UnreadBytes,
 	}
 	room.OnPost = f.onPost
+	f.loadMetaLocked()
 	return f, nil
 }
 
@@ -476,10 +481,11 @@ func (f *Fleet) Close(name, by string, force bool) (bool, error) {
 	}
 	runner := a.runner
 	f.removeLocked(a)
-	// The Room host only exists while two or more agents do: a fleet back
-	// to one agent behaves like a plain session again.
+	// The Room host only exists while two or more agents do - unless the
+	// human switched Room mode on (/room): then it stays until /room close.
+	// A fleet back to one agent behaves like a plain session again.
 	var hostRunner Runner
-	if !a.IsRoom() && f.workerCountLocked() < 2 {
+	if !a.IsRoom() && f.workerCountLocked() < 2 && !f.roomOn {
 		if host, ok := f.byName[NameRoom]; ok {
 			hostRunner = host.runner
 			f.removeLocked(host)

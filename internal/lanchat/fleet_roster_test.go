@@ -3,6 +3,7 @@ package lanchat
 import (
 	"context"
 	"testing"
+	"time"
 )
 
 func newRosterHub(t *testing.T) *Hub {
@@ -93,5 +94,32 @@ func TestSendToNamesTheRecipientAgent(t *testing.T) {
 	msg, _ = hub.SendAsAgentMsg(context.Background(), "node-them", RoleAgent, "hi")
 	if msg.ToAgent != "" {
 		t.Fatalf("the legacy send must carry no ToAgent: %+v", msg)
+	}
+}
+
+// TestSetOnSelfNick: the callback fires once with the bare nick when the
+// seat's own identity changes, and not on a same-value re-set.
+func TestSetOnSelfNick(t *testing.T) {
+	hub := newRosterHub(t)
+	got := make(chan string, 4)
+	hub.SetOnSelfNick(func(nick string) { got <- nick })
+	if err := hub.SetNickRoleTeam("nova", "developer", "ggcode"); err != nil {
+		t.Fatal(err)
+	}
+	if err := hub.SetNickRoleTeam("nova", "developer", "ggcode"); err != nil {
+		t.Fatal(err) // same values: no second callback
+	}
+	select {
+	case n := <-got:
+		if n != "nova" {
+			t.Fatalf("callback nick = %q", n)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("the callback did not fire")
+	}
+	select {
+	case n := <-got:
+		t.Fatalf("a same-value re-set must not fire the callback: %q", n)
+	case <-time.After(300 * time.Millisecond):
 	}
 }

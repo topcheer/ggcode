@@ -111,6 +111,25 @@ cheap. Teammates and sub-agents stay what they are.
   search on title and content, `SessionSummary` rows: title, age, message count)
   with "new session" at the top - so the agent starts on an old session or a
   fresh one.
+- **Room mode and the Room's name (revision 2026-12-27, owner request).** The
+  composer completes the words of a command, not only its name: `/agent `
+  offers `spawn` / `close` / `list` / `subscribe` and the agent names,
+  `/agent spawn -` the flags, `/agent close ` the closable agents, `/room `
+  `close` / `setname` (the shell asks the host that owns the command through
+  `Shell.SetSlashArgCompleter`; arrows choose, Tab applies). The Room view's
+  composer has no shell of its own: its strip shows the same suggestions through
+  `RoomViewOptions.OnSlashSuggest`, which the host answers with the home
+  shell's `SlashSuggest`. `/room` from a
+  single-agent session turns **Room mode** on: the Room host runs beside `home`
+  - the two of them in the Room, the Room the landing screen - and stays until
+  `/room close`; already on, the command is ignored. Without the switch the
+  host exists only while two or more agents do, as before. `/room close` ends
+  Room mode: every agent but `home` leaves and the saved Room is deleted (the
+  log, the roster rows, the board's plans, the claims, the name). The Room has
+  a **name** shown in its header (`Room · <name>`), one with the seat's LAN
+  chat nick: unnamed it is the LAN nick, `/room setname nova` renames both, a
+  `/nick` (or `set_identity`) change renames the Room. Both live in
+  `meta.json` in the Room dir.
 
 ## 3. Runtime
 
@@ -234,7 +253,7 @@ question is DM'd to the asked member, the answer DM'd back with the token.
 ## 4. Data models
 
 - Room message (one JSON per line in `room.jsonl`): `{"id","at","from","kind":post|assignment|declination|join|leave|notice,"text","mentions":[],"in_reply_to","task","urgent"}`.
-- Room / roster / board / claims: `~/.ggcode/rooms/<host-workspace-key>/` - `room.jsonl`, `agents.json` (`[{"name","role","workspace","model":{…},"session_id","charter","spawned_by","created_at","subscription"}]`, home agent implicit, the Room agent is the entry with `"role":"room"` and session `room-host`), `board/plan-<id>.json` (`{"id","rev","subject","goal","coordinator","state","tasks":[{"id","title","owner","workspace?","state","progress","depends_on":[],"summary","pr","reassigned_from","updated_at"}]}`), `claims.json` (`[{"prefix","agent","until"}]` with `rev`). The key is `session.NormalizeWorkspacePath(hostDir)` hashed into a directory name, as sessions key their `workspace` field.
+- Room / roster / board / claims / meta: `~/.ggcode/rooms/<host-workspace-key>/` - `room.jsonl`, `agents.json` (`[{"name","role","workspace","model":{…},"session_id","charter","spawned_by","created_at","subscription"}]`, home agent implicit, the Room agent is the entry with `"role":"room"` and session `room-host`), `board/plan-<id>.json` (`{"id","rev","subject","goal","coordinator","state","tasks":[{"id","title","owner","workspace?","state","progress","depends_on":[],"summary","pr","reassigned_from","updated_at"}]}`), `claims.json` (`[{"prefix","agent","until"}]` with `rev`), `meta.json` (`{"on":true,"name":"nova"}` - Room mode on and the Room's name; absent = off, unnamed). The key is `session.NormalizeWorkspacePath(hostDir)` hashed into a directory name, as sessions key their `workspace` field.
 - Event ring per agent: last 400 `StreamEvent`s.
 
 ## 5. Clients beyond the TUI

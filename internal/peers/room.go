@@ -163,6 +163,34 @@ func (r *Room) Close() error {
 	return nil
 }
 
+// Reset empties the Room and deletes its log (/room close): the file is
+// removed and reopened empty; the replayed messages, read cursors,
+// subscriptions and pending questions are dropped. An in-memory Room is
+// just cleared. The hooks (OnPost, OnLateReply) stay installed.
+func (r *Room) Reset() error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.path != "" {
+		if r.f != nil {
+			_ = r.f.Close()
+			r.f = nil
+		}
+		if err := os.Remove(r.path); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+		f, err := os.OpenFile(r.path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+		if err != nil {
+			return fmt.Errorf("peers: opening room log %s: %w", r.path, err)
+		}
+		r.f = f
+	}
+	r.msgs, r.nextID = nil, 1
+	r.lastRead = map[string]int64{}
+	r.subs = map[string]Subscription{}
+	r.waiters = nil
+	return nil
+}
+
 func (r *Room) replay() error {
 	f, err := os.Open(r.path)
 	if errors.Is(err, os.ErrNotExist) {

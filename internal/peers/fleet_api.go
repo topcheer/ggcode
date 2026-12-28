@@ -169,6 +169,12 @@ func (f *Fleet) Summary(forAgent string) string {
 
 	var b strings.Builder
 	fmt.Fprintf(&b, "Fleet: %d agent(s)", len(rows))
+	if name := f.RoomName(); name != "" {
+		fmt.Fprintf(&b, " · Room %q", name)
+	}
+	if f.RoomOn() {
+		b.WriteString(" · Room mode on (/room close turns it off)")
+	}
 	if forAgent != "" {
 		fmt.Fprintf(&b, " · you are %s", forAgent)
 	}

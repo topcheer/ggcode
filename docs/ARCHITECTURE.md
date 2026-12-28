@@ -158,6 +158,7 @@ internal/
     claims.go             # File claims of agents sharing a directory (claims.json, TTL, released on leave)
     events.go             # Typed fleet events for the clients (roster, room, board, approvals)
     lan.go                # LAN side of the Room (addressed only): an agent-role DM enters the Room as a remote member's post, the answer goes back to its node; "@nick-agent" aliases, cross-machine reply tokens
+    room_mode.go          # Room mode (/room on - the host beside home until /room close) and the Room's name, both in meta.json; CloseRoom deletes the saved Room
 
   permission/              # Permission and sandbox policy
     mode.go                # PermissionMode enum (supervised/plan/auto/bypass/autopilot)

@@ -9,9 +9,19 @@ import (
 	"github.com/topcheer/go-opentui/widgets"
 )
 
+// slashCommandSpec is one bar entry: name is the composer text Tab completes
+// to (a command, or a command with its arguments - "/agent spawn -"), desc
+// explains it.
 type slashCommandSpec struct {
 	name string
 	desc string
+}
+
+// SlashSuggestion is one argument completion a host offers for its command
+// (see SetSlashArgCompleter): Name shows in the bar, Desc explains it.
+type SlashSuggestion struct {
+	Name string
+	Desc string
 }
 
 // slashCommandSpecs is the completion order shown while typing a slash
@@ -41,6 +51,10 @@ var slashCommandSpecs = []slashCommandSpec{
 	{"/im", "Open IM adapters panel"},
 	{"/pc", "Manage PrivateClaw relay sessions (create, invite QR, renew, close, bind)"},
 	{"/agents", "Live subagent and teammate streaming panel"},
+	{"/agent", "spawn <role> [--workspace W|--worktree] [--model M] [--session ID|--new] · close <name> · list · subscribe <name> mentions|all|none · /agent <name> <text>"},
+	{"/room", "Room mode: /room turns it on (room + home), /room close turns it off and deletes the saved Room, /room setname <name> renames it"},
+	{"/continue", "Lift the conversation limit: agents may speak again"},
+	{"/all", "Tell every agent (<text>)"},
 	{"/skills", "Browse and insert skills"},
 	{"/tools", "Browse registered tools"},
 	{"/files", "Browse workspace files and insert paths"},
@@ -131,20 +145,7 @@ func (s *Shell) onComposerChange(text string) {
 	if !s.historyLoading {
 		s.historyNav = -1
 	}
-	if !strings.HasPrefix(text, "/") || strings.ContainsAny(text, " \t\n\r") {
-		s.hideSlashSuggestions()
-		return
-	}
-	prefix := strings.ToLower(strings.TrimPrefix(text, "/"))
-	matches := make([]slashCommandSpec, 0, len(slashCommandSpecs))
-	for _, c := range slashCommandSpecs {
-		name := strings.TrimPrefix(c.name, "/")
-		if strings.HasPrefix(strings.ToLower(name), prefix) {
-			matches = append(matches, c)
-		}
-	}
-	// Project commands (F1) complete alongside the built-ins.
-	matches = append(matches, s.customCommandMatches(prefix)...)
+	matches := s.suggest(text)
 	if len(matches) == 0 {
 		s.hideSlashSuggestions()
 		return
@@ -154,6 +155,7 @@ func (s *Shell) onComposerChange(text string) {
 	// the first prefix match. Up/Down move the selection without changing
 	// the typed text.
 	s.slashIdx = 0
+	prefix := strings.ToLower(strings.TrimPrefix(text, "/"))
 	for i, c := range matches {
 		if strings.TrimPrefix(c.name, "/") == prefix {
 			s.slashIdx = i
@@ -164,6 +166,45 @@ func (s *Shell) onComposerChange(text string) {
 	s.renderSlashBar()
 	s.slashBar.Node.MarkDirty()
 	s.app.RequestRender()
+}
+
+// suggest is the completion of a composer text, free of UI state: the
+// command names for a bare "/prefix" (built-ins, then the project commands),
+// or - for a command with words after it - what the host's argument
+// completer offers. An entry's name is the text Tab applies (a trailing
+// space is added by the caller).
+func (s *Shell) suggest(text string) []slashCommandSpec {
+	if !strings.HasPrefix(text, "/") {
+		return nil
+	}
+	if i := strings.IndexAny(text, " \t"); i > 0 {
+		cmd := strings.ToLower(text[1:i])
+		return suggestArgs(s.slashArgs[cmd], cmd, text[i+1:])
+	}
+	if strings.ContainsAny(text, " \t\n\r") {
+		return nil
+	}
+	prefix := strings.ToLower(strings.TrimPrefix(text, "/"))
+	matches := make([]slashCommandSpec, 0, len(slashCommandSpecs))
+	for _, c := range slashCommandSpecs {
+		if strings.HasPrefix(strings.ToLower(strings.TrimPrefix(c.name, "/")), prefix) {
+			matches = append(matches, c)
+		}
+	}
+	// Project commands (F1) complete alongside the built-ins.
+	return append(matches, s.customCommandMatches(prefix)...)
+}
+
+// SlashSuggest is the completion for a composer text anywhere - the Room
+// view's composer asks the host's shell through it. Name is the text Tab
+// applies, trailing space included; Desc explains it.
+func (s *Shell) SlashSuggest(text string) []SlashSuggestion {
+	specs := s.suggest(text)
+	out := make([]SlashSuggestion, len(specs))
+	for i, c := range specs {
+		out[i] = SlashSuggestion{Name: c.name + " ", Desc: c.desc}
+	}
+	return out
 }
 
 func (s *Shell) renderSlashBar() {
@@ -181,6 +222,50 @@ func (s *Shell) renderSlashBar() {
 		text += "  (tab complete)"
 	}
 	s.slashBar.SetText(text)
+}
+
+// SetSlashArgCompleter registers argument completion for a command the
+// host owns (without the slash): once the composer holds "/<cmd> ", the
+// shell asks fn for the words after the command - args are the complete
+// words typed so far, partial the word being typed ("" right after a
+// space). nil removes it. The shell is not the fleet's owner; the host is.
+func (s *Shell) SetSlashArgCompleter(cmd string, fn func(args []string, partial string) []SlashSuggestion) {
+	if s.slashArgs == nil {
+		s.slashArgs = map[string]func(args []string, partial string) []SlashSuggestion{}
+	}
+	if fn == nil {
+		delete(s.slashArgs, cmd)
+		return
+	}
+	s.slashArgs[cmd] = fn
+}
+
+// suggestArgs builds the entries for "/<cmd> <typed>" from a host's
+// completer: the bar lists them with the whole line as the name, so Tab
+// applies the line; a partial last word narrows them.
+func suggestArgs(fn func(args []string, partial string) []SlashSuggestion, cmd, typed string) []slashCommandSpec {
+	if fn == nil {
+		return nil
+	}
+	words := strings.Fields(typed)
+	partial := ""
+	if !strings.HasSuffix(typed, " ") && len(words) > 0 {
+		partial = words[len(words)-1]
+		words = words[:len(words)-1]
+	}
+	head := "/" + cmd
+	for _, w := range words {
+		head += " " + w
+	}
+	head += " "
+	var matches []slashCommandSpec
+	for _, c := range fn(words, partial) {
+		if c.Name == "" || (partial != "" && !strings.HasPrefix(strings.ToLower(c.Name), strings.ToLower(partial))) {
+			continue
+		}
+		matches = append(matches, slashCommandSpec{name: head + c.Name, desc: c.Desc})
+	}
+	return matches
 }
 
 func (s *Shell) hideSlashSuggestions() {

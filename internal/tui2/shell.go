@@ -506,10 +506,13 @@ type Shell struct {
 	slashBar              *widgets.Text
 	slashList             []slashCommandSpec
 	slashIdx              int
-	statusIcon            *widgets.Spinner
-	backButton            *widgets.Button
-	statusBar             *core.Node
-	statusText            *widgets.Text
+	// slashArgs are the hosts' argument completers per command (no slash);
+	// see SetSlashArgCompleter.
+	slashArgs  map[string]func(args []string, partial string) []SlashSuggestion
+	statusIcon *widgets.Spinner
+	backButton *widgets.Button
+	statusBar  *core.Node
+	statusText *widgets.Text
 	// fleetBadge is the status-bar segment with the fleet summary (working,
 	// unread, approvals, Alt+R hint); hidden while a shell runs alone.
 	fleetBadge *widgets.Text
