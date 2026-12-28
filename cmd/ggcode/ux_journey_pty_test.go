@@ -500,6 +500,24 @@ func TestUXJourneyRoomFromScratch(t *testing.T) {
 		}
 	}
 	j.note("dev's answer in the stream as its own row: %v", answered)
+	// /all reaches every agent; each answers under its own name.
+	j.focusComposer()
+	j.command("/all everyone, please reply in one short line")
+	j.expect("both agents working after /all", 60*time.Second, j.has("◆ 2 working"))
+	j.shot("all-working")
+	j.expect("all idle again", 300*time.Second, j.has("◆ 0 working"))
+	j.pause(1500 * time.Millisecond)
+	txt = j.shot("all-answered")
+	for _, name := range []string{"ux-worker", "dev"} {
+		said := false
+		for _, l := range j.rows() {
+			l = strings.TrimSpace(l)
+			if strings.HasPrefix(l, name+" ") || strings.HasPrefix(l, name+"_") {
+				said = true
+			}
+		}
+		j.note("/all: %s answered in the Room: %v", name, said)
+	}
 	j.command("/agent close dev")
 	j.expect("dev left", 60*time.Second, j.has("dev 离开"))
 	j.pause(1000 * time.Millisecond)

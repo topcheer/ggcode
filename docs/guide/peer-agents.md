@@ -383,7 +383,8 @@ a reviewer reads the experience instead of the code:
   then walks a journey rune by rune with human pauses: `/room`, `/webui`, a
   terminal resize, `/agent spawn` (and a worktree agent spawned, listed,
   `@`-mentioned from the Room - its answer must come back as its own row -
-  closed), `/agent list`, `/help`, `Ctrl+P`, the Board, the AGENTS
+  `/all` answered by every agent, closed), `/agent list`, `/help`, `Ctrl+P`,
+  the Board, the AGENTS
   list keys, a post the host answers, the spawn session picker, `/room close`,
   Ctrl+C, and with `GGCODE_UX_RESTART=1` a relaunch in the same HOME that
   must land on the restored Room. It probes keyboard focus before every
