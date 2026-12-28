@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { pushEscLayer } from "@/utils/escStack";
 
 /** ⌘K 命令面板(§4.5 键盘全流程):切视图/主题/新会话 */
 export type PaletteAction = { id: string; label: string; hint: string; run: () => void };
@@ -13,13 +14,8 @@ export default function CommandPalette({
   const [query, setQuery] = useState("");
   const filtered = actions.filter((a) => a.label.toLowerCase().includes(query.toLowerCase()));
 
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [onClose]);
+  // Opened over a PanelModal / SpawnDialog: one Esc closes the palette only.
+  useEffect(() => pushEscLayer(onClose), [onClose]);
 
   return (
     <div

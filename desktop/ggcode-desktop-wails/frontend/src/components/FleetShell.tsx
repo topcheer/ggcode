@@ -72,6 +72,9 @@ function FleetShellInner() {
     if (!active) return
     const handler = (e: KeyboardEvent) => {
       if (!e.altKey || e.metaKey || e.ctrlKey) return
+      // Typing in a field stays typing (on macOS Option+R is the glyph "®").
+      const target = e.target as HTMLElement | null
+      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)) return
       const k = e.code === 'KeyR' || e.code === 'KeyB' ? e.code.slice(3).toLowerCase() : e.key.toLowerCase()
       if (k === 'r') {
         e.preventDefault()

@@ -37,7 +37,7 @@ func (s *Shell) OpenInbox() {
 			if n == 0 {
 				return s.trUI("nothing pending · esc close")
 			}
-			return fmt.Sprintf(s.trUI("%d pending · enter open · m mark read · esc close"), n)
+			return fmt.Sprintf("%d %s · %s · %s · %s · %s", n, s.trUI("pending"), s.trUI("enter open"), s.trUI("tab list"), s.trUI("m mark read"), s.trUI("esc close"))
 		},
 		OnSelect: func(pl *listPanelState, item widgets.SelectItem, _ int) {
 			s.inboxPanelOpen(pl, item.ID)

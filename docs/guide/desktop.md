@@ -128,4 +128,7 @@ Behavior notes (v1.3.297):
 - `⌘7` opens LAN Chat and `⌘8` opens Scheduled Tasks (the nav rail labels follow the platform modifier: `⌘` on macOS, `Ctrl+` elsewhere).
 - While an IME composition is active (for example Pinyin candidate selection), `Enter` and `Escape` keep their IME meaning - they never send the message or cancel the run.
 - The tool-approval dialog takes keyboard focus when it opens: `Enter` = allow, `Shift+Enter` = always allow, `Esc` = deny, but only while focus is inside the dialog and never during the first 400 ms. Typing in the composer when an approval appears can no longer approve it.
+- `⌘,` (Settings) and `⌘⇧P` (preview panel) work from every view, `⌘⇧[` / `⌘⇧]` switch sessions on every keyboard layout, and `⌘G` / `⌘⇧F` / `⌘.` / `⌘B` do what the shortcuts dialog says (hint audit 2026-12-28). On Windows and Linux the shortcuts dialog and the nav rail show `Ctrl+` instead of `⌘`.
+- The command palette (`⌘K`) is the top layer: `Esc` closes only it, `j` / `k` type into its search box, the arrow keys move.
+- The ask-user questionnaire and the tool-approval dialog are blocking layers: a click outside them does nothing (no cancel, no deny); answer and submit, or press Cancel / `Esc` (approval) explicitly.
 - Fonts are bundled with the app (no network needed on first launch); Chinese text falls back to PingFang / Microsoft YaHei / Noto Sans CJK.

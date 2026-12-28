@@ -143,6 +143,11 @@ func (s *Shell) openAskUserDialog(id string, req toolpkg.AskUserRequest, resp ch
 	dlg.Root.DrawFunc = func(n *core.Node, ctx *core.DrawContext) {
 		ctx.Fill(n.Bounds, core.Style{Bg: th.Bg})
 	}
+	// A click on the backdrop is not an answer: the questionnaire is a
+	// blocking question, and an accidental click must not cancel the run.
+	// Only Cancel, the header's close button or Esc cancels (owner request
+	// 2026-12-28: outside click is a no-op, the user must cancel explicitly).
+	dlg.Root.EventFunc = swallowBackdropClicks
 	st.dialog = dlg
 	dlg.Body.Style.Gap = 1
 

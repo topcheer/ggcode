@@ -1783,9 +1783,16 @@ func (s *Shell) bindKeys() {
 		{"toasts.open", "alt+t", "Notification history", s.OpenToastHistory},
 		{"agents.open", "alt+a", "Agents & teams", s.OpenAgents},
 		{"bookmark.toggle", "alt+b", "Bookmark latest response", func() {
-			// In a fleet Alt+B opens the Board first; the bookmark stays one
-			// key away when the Board is not shown.
+			// In a fleet Alt+B opens the Board first - from every frame: the
+			// Room and the Board hint Alt+B while this shell is hidden, and
+			// the keymap eats the chord before their own handlers see it, so
+			// the Board branch is app-level. The bookmark is the shell's own
+			// action and stays gated on the shell being shown (hint audit
+			// 2026-12-28).
 			if s.opts.OnBoard != nil && s.opts.OnBoard() {
+				return
+			}
+			if s.opts.IsVisible != nil && !s.opts.IsVisible() {
 				return
 			}
 			s.toggleBookmarkLatest()
@@ -1830,8 +1837,9 @@ func (s *Shell) bindKeys() {
 		// Every bound key is a local keypress for the inbox's "away" rule.
 		on := b.on
 		switch b.action {
-		case "app.quit", "clipboard.paste", "selection.copy", "fleet.room_toggle":
-			// App-level: live on every shell, shown or hidden.
+		case "app.quit", "clipboard.paste", "selection.copy", "fleet.room_toggle", "bookmark.toggle":
+			// App-level: live on every shell, shown or hidden (bookmark.toggle
+			// gates its own bookmark branch above).
 		default:
 			b.on = func() {
 				if s.opts.IsVisible != nil && !s.opts.IsVisible() {

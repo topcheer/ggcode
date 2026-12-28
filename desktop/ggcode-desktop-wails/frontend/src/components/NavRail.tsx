@@ -85,7 +85,7 @@ export function NavRail({ view, onViewChange, onAbout, lanChatUnread = 0, sideba
       )}
 
       {}
-      <button onClick={onToggleSidebar} title={sidebarOpen ? `Hide sessions (⌘B)` : `Show sessions (⌘B)`} style={{
+      <button onClick={onToggleSidebar} title={sidebarOpen ? `Hide sessions (${modKey}B)` : `Show sessions (${modKey}B)`} style={{
         width: 36, height: 36, borderRadius: 6,
         display: 'flex', alignItems: 'center', justifyContent: 'center',
         background: 'transparent',

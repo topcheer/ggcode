@@ -1,4 +1,5 @@
 import { useEffect } from "react";
+import { pushEscLayer } from "@/utils/escStack";
 import type { PanelDirective } from "./types";
 import SelectPanel from "./SelectPanel";
 import ListDetailPanel from "./ListDetailPanel";
@@ -7,13 +8,9 @@ import StatsPanel from "./StatsPanel";
 
 /** PanelModal:统一弹层(遮罩+Esc+样式基调对齐 TunnelModal),按 kind 分发四原型 */
 export default function PanelModal({ panel, onClose }: { panel: PanelDirective; onClose: () => void }) {
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [onClose]);
+  // Esc closes this modal only while it is the top-most layer (the ⌘K palette
+  // may sit above it).
+  useEffect(() => pushEscLayer(onClose), [onClose]);
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50" onClick={onClose}>

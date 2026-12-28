@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { useFleet } from "@/store/fleet";
+import { pushEscLayer } from "@/utils/escStack";
 import { btn, btnPrimary, inputCls } from "./styles";
 
 /** The session picker's search debounce (P2): the host greps every session's
@@ -40,14 +41,11 @@ export default function SpawnDialog({ onClose }: { onClose: () => void }) {
   const reqRef = useRef<{ id: string; at: number } | null>(null);
   const roleRef = useRef<HTMLInputElement>(null);
 
+  // Esc closes this dialog only while it is the top-most layer.
+  useEffect(() => pushEscLayer(onClose), [onClose]);
   useEffect(() => {
     roleRef.current?.focus();
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [onClose]);
+  }, []);
 
   // Search: on open (the workspace's recent sessions) and 400 ms after the keyword /
   // workspace changed. A single character matches too much (a transcript grep over

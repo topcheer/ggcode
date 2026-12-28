@@ -13,7 +13,7 @@ import (
 const helpText = `# Keyboard shortcuts
 
 - **Ctrl+P** command palette · **Ctrl+B** sidebar · **Alt+F** filter sidebar
-- **Alt+T** notification history · **Alt+B** bookmark · **Alt+I** latest image
+- **Alt+R** Room · **Alt+A** agents · **Alt+T** notification history · **Alt+B** bookmark (the Board in a fleet) · **Alt+I** latest image
 - **Enter** send · **Ctrl+J** newline · **Esc** cancel run
 - **$** or **!** shell command · **#** LAN chat · **@** file mention
 - **Ctrl+R** prompt history · **Ctrl+F** find in transcript
@@ -24,7 +24,7 @@ const helpText = `# Keyboard shortcuts
 - **Alt+M** switch model · **Ctrl+G** cycle reasoning effort
 - **Alt+↑/↓** previous/next session
 - **Ctrl+N / Ctrl+L** new session
-- **Ctrl+V** paste image or text · **Ctrl+Shift+C** copy · **Alt+I** image · **Alt+C** copy reply · **Ctrl+Q** quit
+- **Ctrl+V** paste image or text · **Ctrl+Shift+C** copy · **Alt+C** copy reply · **Ctrl+Q** quit
 - Approvals: **y** allow · **a** always · **n/Esc** deny · Questions: **↑↓/Space/Enter**
 - **Ctrl+C** once closes a panel · twice quits/stops a run
 

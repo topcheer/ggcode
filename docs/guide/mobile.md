@@ -39,7 +39,7 @@ In the terminal frontend, `/share` shows the same invite as a QR code in the dia
 ### Remote Control
 - **Tool approvals** — approve or deny tool call requests remotely
 - **Code review** — review diffs and code changes directly on your phone
-- **ask_user responses** — answer structured questions from the agent
+- **ask_user responses** — answer structured questions from the agent; the questionnaire sheet is blocking: tapping outside it or pressing the system back button does nothing, only Cancel or Submit closes it
 - **Interrupt** — cancel a running agent from your phone
 
 ### Session Management

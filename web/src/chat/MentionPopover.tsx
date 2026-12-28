@@ -68,6 +68,9 @@ export default function MentionPopover({
               color: `var(${KIND_META[k].cssVar})`,
               opacity: kind === k ? 1 : 0.55,
             }}
+            // Keep the focus in the filter input: "Enter 插入 · Esc 关闭"
+            // must hold after switching kinds too.
+            onMouseDown={(e) => e.preventDefault()}
             onClick={() => setKind(k)}
           >
             {KIND_META[k].label}

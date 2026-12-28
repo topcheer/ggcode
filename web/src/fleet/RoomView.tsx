@@ -1,5 +1,6 @@
 import { useState, type ReactNode } from "react";
 import { useFleet, agentNames } from "@/store/fleet";
+import { newlineLabel, sendLabel } from "@/utils/keys";
 import { AgentsList, RoomRow } from "./AgentsList";
 import { btnPrimary, inputCls } from "./styles";
 import { NewMessagesPill, useStickToBottom } from "./useStick";
@@ -45,7 +46,7 @@ export default function RoomView({ chat, single }: { chat: (o: ChatSlotOpts) => 
               </option>
             ))}
           </select>
-          <span className="text-ui-xs text-foreground-subtlest">{online ? `以 human 身份发送${isTouch ? "(回车发送)" : "(⌘⏎ 发送 / Shift+⏎ 换行)"}` : "连接断开,恢复后才能发送"}</span>
+          <span className="text-ui-xs text-foreground-subtlest">{online ? `以 human 身份发送${isTouch ? "(回车发送)" : `(${sendLabel()} 发送 / ${newlineLabel()} 换行)`}` : "连接断开,恢复后才能发送"}</span>
         </div>
         <div className="flex items-end gap-2">
           <textarea

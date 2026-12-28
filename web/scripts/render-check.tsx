@@ -19,6 +19,8 @@ import { SEARCH_DEBOUNCE_MS, searchWanted } from "../src/fleet/SpawnDialog";
 import { ARM_CLOSE_MS, closeCopy, closeStep } from "../src/fleet/closeConfirm";
 import { NewMessagesPill, STICK_PX } from "../src/fleet/useStick";
 import { FLEET_CURSOR_KEY, consolePresent, readCursor, useFleet, type AgentRow } from "../src/store/fleet";
+import { escLayers, pushEscLayer } from "../src/utils/escStack";
+import { isMac, modKey, newlineLabel, sendLabel } from "../src/utils/keys";
 
 let failures = 0;
 function check(name: string, cond: boolean, detail?: string) {
@@ -491,6 +493,41 @@ function syncSSR() {
   const console2 = renderToStaticMarkup(<FleetConsole chat={() => null} />);
   mustNot("fleet console: no name, no mode copy when Room mode is off", console2, "关闭 Room 模式", "Room ·");
   must("fleet console: Room mode can be switched on", console2, "Room 模式");
+}
+
+{
+  // Shortcut hints name the key the user has: ⌘ on macOS, Ctrl+ elsewhere
+  // (every handler accepts metaKey || ctrlKey).
+  const navDesc = Object.getOwnPropertyDescriptor(globalThis, "navigator");
+  const setNav = (platform: string, ua: string) =>
+    Object.defineProperty(globalThis, "navigator", { value: { platform, userAgent: ua }, configurable: true });
+  setNav("MacIntel", "Mozilla/5.0 (Macintosh; Intel Mac OS X)");
+  check("key labels: macOS names ⌘", isMac() && modKey("B") === "⌘B" && sendLabel() === "⌘⏎" && newlineLabel() === "Shift+⏎", [modKey("B"), sendLabel(), newlineLabel()].join(" "));
+  setNav("Win32", "Mozilla/5.0 (Windows NT 10.0; Win64; x64)");
+  check("key labels: Windows names Ctrl", !isMac() && modKey("B") === "Ctrl+B" && sendLabel() === "Ctrl+Enter" && newlineLabel() === "Shift+Enter", [modKey("B"), sendLabel(), newlineLabel()].join(" "));
+  if (navDesc) Object.defineProperty(globalThis, "navigator", navDesc);
+  else delete (globalThis as { navigator?: unknown }).navigator;
+
+  // Esc layers: only the top-most window listener acts, so one Esc closes
+  // the ⌘K palette and not the modal beneath it.
+  type L = (e: { key: string; stopImmediatePropagation: () => void }) => void;
+  const listeners: L[] = [];
+  (globalThis as { window?: unknown }).window = {
+    addEventListener: (_: string, l: L) => listeners.push(l),
+    removeEventListener: (_: string, l: L) => { const i = listeners.indexOf(l); if (i >= 0) listeners.splice(i, 1); },
+  };
+  const fired: string[] = [];
+  const offModal = pushEscLayer(() => fired.push("modal"));
+  const offPalette = pushEscLayer(() => fired.push("palette"));
+  const press = () => listeners.slice().forEach((l) => l({ key: "Escape", stopImmediatePropagation() {} }));
+  press();
+  check("esc layers: one Esc closes only the palette over a modal", fired.join() === "palette", fired.join());
+  offPalette();
+  press();
+  check("esc layers: with the palette gone Esc reaches the modal", fired.join() === "palette,modal", fired.join());
+  offModal();
+  check("esc layers: the stack empties", escLayers() === 0 && listeners.length === 0, String(escLayers()));
+  delete (globalThis as { window?: unknown }).window;
 }
 
 if (failures) {

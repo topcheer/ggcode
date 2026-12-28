@@ -140,12 +140,12 @@ const id = {
   'kb.prevSession': 'Sesi sebelumnya',
   'kb.nextSession': 'Sesi berikutnya',
   'kb.openSettings': 'Buka Pengaturan',
-  'kb.globalHotkey': 'Pintasan global (tampilkan/sembunyikan app)',
+  'kb.globalHotkey': 'Pintasan global (tampilkan/sembunyikan app) (macOS)',
   'kb.showShortcuts': 'Tampilkan Bantuan Ini',
   'kb.closeDialog': 'Tutup Dialog',
   'kb.newSession': 'Sesi Baru',
   'kb.shareSession': 'Bagikan Sesi',
-  'kb.toggleIdentity': 'Alihkan Identitas Agent',
+  'kb.cycleEffort': 'Ganti upaya penalaran',
   'kb.searchInChat': 'Cari dalam Percakapan',
   'kb.sendMessage': 'Kirim Pesan',
   'kb.newline': 'Baris Baru (dalam Input)',
@@ -161,6 +161,7 @@ const id = {
   'kb.goSettings': 'Ke Pengaturan',
   'kb.goDebug': 'Ke Konsol Debug',
   'kb.goLanChat': 'Ke Obrolan LAN',
+  'kb.goCron': 'Ke tugas Cron',
 
   // ContextPanel
   'context.title': 'Konteks',

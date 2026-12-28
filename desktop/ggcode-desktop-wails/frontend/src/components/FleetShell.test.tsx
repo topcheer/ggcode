@@ -183,6 +183,21 @@ describe('FleetShell landing rule', () => {
     await waitFor(() => expect(screen.getByTestId('board-view')).toBeTruthy())
   })
 
+  it('Option+R typed into a field stays typing: the Room does not navigate away', async () => {
+    harness.roster = roster(homeRow)
+    render(<FleetShell />)
+    await waitFor(() => expect(screen.getByTestId('layout-stub')).toBeTruthy())
+    fireEvent.click(await screen.findByTestId('layout-room-button'))
+    await waitFor(() => expect(screen.getByTestId('room-view')).toBeTruthy())
+    const field = document.createElement('input')
+    document.body.appendChild(field)
+    fireEvent.keyDown(field, { altKey: true, code: 'KeyR', key: '®' })
+    fireEvent.keyDown(field, { altKey: true, code: 'KeyB', key: '˘' })
+    expect(screen.getByTestId('room-view')).toBeTruthy()
+    expect(screen.queryByTestId('board-view')).toBeNull()
+    field.remove()
+  })
+
   it('opens the agent panel with a back button and returns to the Room', async () => {
     harness.roster = roster(homeRow)
     render(<FleetShell />)

@@ -21,6 +21,23 @@ type paletteCommand struct {
 	run   func()
 }
 
+// swallowBackdropClicks replaces widgets.Dialog's default backdrop handler,
+// which closes the dialog on any click outside the card, with one that only
+// consumes the click (the panel underneath never sees it either). Dialogs that
+// answer a blocking question - a tool approval, an ask_user questionnaire -
+// install it so a stray click is not an answer; only an explicit button or
+// key resolves them.
+func swallowBackdropClicks(_ *core.Node, ev *core.Event) bool {
+	if ev.Type != core.EventMouse {
+		return false
+	}
+	switch ev.Mouse.Action {
+	case core.MouseDown, core.MouseUp, core.MouseClick:
+		return true
+	}
+	return false
+}
+
 // OpenPalette opens the command palette modal unless another modal is active.
 func (s *Shell) OpenPalette() {
 	if s.paletteOpen || s.approval != nil || s.liveTopLayer() != nil {
@@ -672,6 +689,9 @@ func (s *Shell) openApprovalDialog(id, toolName, input string, resp chan permiss
 	dlg.Root.DrawFunc = func(n *core.Node, ctx *core.DrawContext) {
 		ctx.Fill(n.Bounds, core.Style{Bg: th.Bg})
 	}
+	// A click on the backdrop is not a Deny (same rule as the ask_user
+	// questionnaire): Enter / y / a / n / Esc or a button decides.
+	dlg.Root.EventFunc = swallowBackdropClicks
 	dlg.Body.Style.Gap = 0
 	dlg.Body.Style.FlexShrink = 0
 	name := toolName

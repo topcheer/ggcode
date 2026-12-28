@@ -361,7 +361,14 @@ func (s *Shell) OpenGitDiff() {
 		dlg.Title.SetText("Working tree diff · " + root)
 	}
 	fileList.OnMove = func(index int) { update(index) }
-	fileList.OnSelect = func(_ widgets.SelectItem, index int) { update(index) }
+	// "enter/y copy path": Enter on the list copies too, not just y.
+	var copyPath func()
+	fileList.OnSelect = func(_ widgets.SelectItem, index int) {
+		update(index)
+		if copyPath != nil {
+			copyPath()
+		}
+	}
 	origListKey := fileList.Node.KeyFunc
 	fileList.Node.KeyFunc = func(n *core.Node, ev *core.KeyEvent) bool {
 		if ev.Key == core.KeyRune && ev.Mods == 0 {
@@ -383,7 +390,7 @@ func (s *Shell) OpenGitDiff() {
 		}
 		return false
 	}
-	copyPath := func() {
+	copyPath = func() {
 		if selected < 0 || selected >= len(files) {
 			return
 		}

@@ -72,7 +72,10 @@ func TestFleetUIRoomTurnsRoomModeOn(t *testing.T) {
 		t.Fatal("a second /room must be ignored")
 	}
 	// The Room header shows the Room with no name yet (no LAN chat here).
-	if text := simTextOn(ui.app, sim); !strings.Contains(text, "Room") {
+	// The frame switch above is synchronous, the redraw is not: wait for the
+	// Room's own header hint (verify-ci runs the package under -p 1 and
+	// GOMAXPROCS=1, where a plain read could still catch the home banner).
+	if text := waitScreen(t, ui.app, sim, "Alt+B board"); !strings.Contains(text, "Room") {
 		t.Fatalf("the Room header must show:\n%s", text)
 	}
 }

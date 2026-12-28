@@ -92,6 +92,11 @@ function LayoutInner({ onOpenRoom, hideDragBar }: { onOpenRoom?: () => void; hid
   // Preview panel (docs/design/desktop-preview-panel.md): opened by the
   // command palette or by itself (dev server detected / agent browsing).
   const [previewSignal, setPreviewSignal] = useState(0)
+  // ⌘⇧F ("Search Sessions"): bump to focus the sidebar's search input.
+  const [searchFocusSignal, setSearchFocusSignal] = useState(0)
+  // The current view for the keyboard handler's stable callbacks.
+  const viewRef = useRef(view)
+  useEffect(() => { viewRef.current = view }, [view])
   const [cmdPaletteOpen, setCmdPaletteOpen] = useState(false)
   const [shareDialogOpen, setShareDialogOpen] = useState(false)
   const [aboutDialogOpen, setAboutDialogOpen] = useState(false)
@@ -324,21 +329,50 @@ function LayoutInner({ onOpenRoom, hideDragBar }: { onOpenRoom?: () => void; hid
     }
   }, [])
 
+  // Shortcuts advertised as "toggle" must do something visible from every
+  // view: the sidebar and the context panel only render in chat, so opening
+  // them from another view also switches to chat (hint audit 2026-12-28).
+  const toggleSidebar = useCallback(() => {
+    if (viewRef.current !== 'chat') { setView('chat'); setSidebarOpen(true); return }
+    setSidebarOpen(prev => !prev)
+  }, [])
+  const toggleContextPanel = useCallback(() => {
+    if (viewRef.current !== 'chat') { setView('chat'); setContextPanelOpen(true); return }
+    setContextPanelOpen(prev => !prev)
+  }, [])
+  const openSessionSearch = useCallback(() => {
+    setView('chat')
+    setSidebarOpen(true)
+    setSearchFocusSignal(n => n + 1)
+  }, [])
+
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.key === 'k') {
+      // e.key carries the layout's character: Caps Lock reports "K"/"B", and
+      // ⌘⇧[ is "{" on a US keyboard, so compare lowered keys / e.code.
+      const key = e.key.toLowerCase()
+      const mod = e.metaKey || e.ctrlKey
+      if (mod && !e.shiftKey && key === 'k') {
         e.preventDefault()
         setCmdPaletteOpen(prev => !prev)
       }
-      if ((e.metaKey || e.ctrlKey) && e.key === '.') {
+      if (mod && !e.shiftKey && key === '.') {
         e.preventDefault()
-        setContextPanelOpen(prev => !prev)
+        toggleContextPanel()
       }
-      if ((e.metaKey || e.ctrlKey) && e.key === 'b') {
+      if (mod && !e.shiftKey && key === 'b') {
         e.preventDefault()
-        setSidebarOpen(prev => !prev)
+        toggleSidebar()
       }
-      if ((e.metaKey || e.ctrlKey) && !e.shiftKey && e.key.toLowerCase() === 'n') {
+      if (mod && !e.shiftKey && (e.code === 'Comma' || key === ',')) {
+        e.preventDefault()
+        setView('settings')
+      }
+      if (mod && e.shiftKey && key === 'p') {
+        e.preventDefault()
+        setPreviewSignal(n => n + 1)
+      }
+      if (mod && !e.shiftKey && key === 'n') {
         e.preventDefault()
         App.NewSession().then((id: any) => { if (typeof id === 'string') setActiveSessionId(id) }).catch(() => {})
       }
@@ -353,20 +387,23 @@ function LayoutInner({ onOpenRoom, hideDragBar }: { onOpenRoom?: () => void; hid
         // stale, which made ⌘K "Toggle theme" a no-op and dropped 'auto').
         toggleTheme()
       }
-      if ((e.metaKey || e.ctrlKey) && e.shiftKey && e.key.toLowerCase() === 'f') {
+      if (mod && e.shiftKey && key === 'f') {
         e.preventDefault()
-        setView('chat')
-        setSidebarOpen(true)
+        openSessionSearch()
       }
-      if ((e.metaKey || e.ctrlKey) && e.shiftKey && (e.key === '[' || e.key === ']')) {
+      const bracket = e.code === 'BracketLeft' || e.key === '[' || e.key === '{' ? 'left'
+        : e.code === 'BracketRight' || e.key === ']' || e.key === '}' ? 'right' : ''
+      if (mod && e.shiftKey && bracket) {
         e.preventDefault()
-        switchSession(e.key === '[' ? -1 : 1)
+        switchSession(bracket === 'left' ? -1 : 1)
       }
       if (e.key === 'Escape') {
         setCmdPaletteOpen(false)
         setShareDialogOpen(false)
         setAboutDialogOpen(false)
         setKbShortcutsOpen(false)
+        setUpdateNotifOpen(false)
+        setPairingRequest(null)
         setContextPanelOpen(false)
       }
       if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey) {
@@ -388,7 +425,7 @@ function LayoutInner({ onOpenRoom, hideDragBar }: { onOpenRoom?: () => void; hid
     }
     window.addEventListener('keydown', handler)
     return () => window.removeEventListener('keydown', handler)
-  }, [])
+  }, [toggleContextPanel, toggleSidebar, openSessionSearch])
 
   const backToChat = () => setView('chat')
 
@@ -424,7 +461,7 @@ function LayoutInner({ onOpenRoom, hideDragBar }: { onOpenRoom?: () => void; hid
 
   const cmdPaletteActions = useMemo<CommandAction[]>(() => [
     { nameKey: 'cmd.newSession', shortcut: '⌘N', categoryKey: 'cmd.cat.session', icon: Plus, action: () => { App.NewSession().then((id: any) => { if (typeof id === 'string') setActiveSessionId(id) }).catch(() => {}) } },
-    { nameKey: 'cmd.searchSessions', shortcut: '⌘⇧F', categoryKey: 'cmd.cat.session', icon: Search, action: () => { setView('chat'); setSidebarOpen(true) } },
+    { nameKey: 'cmd.searchSessions', shortcut: '⌘⇧F', categoryKey: 'cmd.cat.session', icon: Search, action: openSessionSearch },
     { nameKey: 'cmd.prevSession', shortcut: '⌘⇧[', categoryKey: 'cmd.cat.session', icon: ChevronLeft, action: () => switchSession(-1) },
     { nameKey: 'cmd.nextSession', shortcut: '⌘⇧]', categoryKey: 'cmd.cat.session', icon: ChevronRight, action: () => switchSession(1) },
     { nameKey: 'cmd.shareSession', shortcut: '⌘⇧S', categoryKey: 'cmd.cat.chat', icon: Share2, action: () => setShareDialogOpen(true) },
@@ -452,7 +489,7 @@ function LayoutInner({ onOpenRoom, hideDragBar }: { onOpenRoom?: () => void; hid
         }).catch(() => {})
       }).catch(() => {})
     } },
-    { nameKey: 'cmd.toggleContext', shortcut: '⌘.', categoryKey: 'cmd.cat.chat', icon: PanelRight, action: () => setContextPanelOpen(prev => !prev) },
+    { nameKey: 'cmd.toggleContext', shortcut: '⌘.', categoryKey: 'cmd.cat.chat', icon: PanelRight, action: toggleContextPanel },
     { nameKey: 'cmd.togglePreview', shortcut: '⌘⇧P', categoryKey: 'cmd.cat.view', icon: MonitorPlay, action: () => setPreviewSignal(n => n + 1) },
     { nameKey: 'cmd.toggleTheme', shortcut: '⌘⇧T', categoryKey: 'cmd.cat.settings', icon: SunMoon, action: () => toggleTheme() },
     { nameKey: 'cmd.zoomIn', shortcut: '⌘+', categoryKey: 'cmd.cat.settings', icon: ZoomIn, action: () => zoomIn() },
@@ -460,7 +497,7 @@ function LayoutInner({ onOpenRoom, hideDragBar }: { onOpenRoom?: () => void; hid
     { nameKey: 'cmd.zoomReset', shortcut: '⌘0', categoryKey: 'cmd.cat.settings', icon: ZoomOut, action: () => resetZoom() },
     { nameKey: 'cmd.openSettings', shortcut: '⌘,', categoryKey: 'cmd.cat.settings', icon: Settings, action: () => setView('settings') },
     { nameKey: 'cmd.switchModel', categoryKey: 'cmd.cat.settings', icon: Settings, action: () => setView('settings') },
-    { nameKey: 'cmd.toggleSidebar', shortcut: '⌘B', categoryKey: 'cmd.cat.navigation', icon: PanelLeft, action: () => setSidebarOpen(prev => !prev) },
+    { nameKey: 'cmd.toggleSidebar', shortcut: '⌘B', categoryKey: 'cmd.cat.navigation', icon: PanelLeft, action: toggleSidebar },
     { nameKey: 'cmd.goChat', categoryKey: 'cmd.cat.view', icon: MessageSquare, action: () => setView('chat') },
     { nameKey: 'cmd.goFiles', categoryKey: 'cmd.cat.view', icon: FolderOpen, action: () => setView('files') },
     { nameKey: 'cmd.goIM', categoryKey: 'cmd.cat.view', icon: Radio, action: () => setView('im') },
@@ -468,7 +505,7 @@ function LayoutInner({ onOpenRoom, hideDragBar }: { onOpenRoom?: () => void; hid
     { nameKey: 'cmd.goLanChat', categoryKey: 'cmd.cat.view', icon: Radio, action: () => setView('lanchat') },
     { nameKey: 'cmd.goDebug', categoryKey: 'cmd.cat.view', icon: Bug, action: () => setView('debug') },
     { nameKey: 'cmd.showShortcuts', shortcut: '?', categoryKey: 'cmd.cat.navigation', icon: Search, action: () => setKbShortcutsOpen(true) },
-  ], [])
+  ], [toggleContextPanel, toggleSidebar, openSessionSearch])
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', width: '100%', height: '100%' }}>
@@ -505,7 +542,7 @@ function LayoutInner({ onOpenRoom, hideDragBar }: { onOpenRoom?: () => void; hid
                   transition: 'width var(--motion-enter)',
                 }}
               >
-                <Sidebar key={currentWorkspace || 'default-workspace'} width={sidebarWidth} workspace={currentWorkspace} onClose={() => setSidebarOpen(false)} activeSessionId={activeSessionId} onSessionSelect={setActiveSessionId} onShare={() => setShareDialogOpen(true)} showToast={showToast} />
+                <Sidebar key={currentWorkspace || 'default-workspace'} width={sidebarWidth} open={sidebarOpen} focusSearchSignal={searchFocusSignal} workspace={currentWorkspace} onClose={() => setSidebarOpen(false)} activeSessionId={activeSessionId} onSessionSelect={setActiveSessionId} onShare={() => setShareDialogOpen(true)} showToast={showToast} />
                 {}
                 <div
                   onMouseDown={() => {

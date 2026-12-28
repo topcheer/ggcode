@@ -69,6 +69,13 @@ export function CommandPalette({ onClose, actions }: Props) {
   }, [filtered, selectedIndex, onClose])
 
   const handleKeyDown = useCallback((e: KeyboardEvent) => {
+    // Typing in the search box stays typing (j/k navigate only outside an
+    // input), and a modified key such as ⌘K belongs to the global toggle, so
+    // the palette closes the way it was opened.
+    if (e.metaKey || e.ctrlKey || e.altKey) return
+    const target = e.target as HTMLElement | null
+    const typing = !!target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)
+    if (typing && (e.key === 'j' || e.key === 'k')) return
     if (e.key === 'ArrowDown' || e.key === 'j') {
       e.preventDefault()
       e.stopPropagation()

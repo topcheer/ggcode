@@ -249,15 +249,22 @@ class _AppShellState extends ConsumerState<AppShell>
         showModalBottomSheet(
           context: context,
           isScrollControlled: true,
+          // The questionnaire is a blocking question: a tap on the barrier
+          // and a drag on the sheet are no-ops, and the system back cannot
+          // pop it (PopScope below) - only Submit or the header's ✕ answers
+          // it (owner request 2026-12-28: outside tap must not cancel).
+          isDismissible: false,
+          enableDrag: false,
           backgroundColor: Colors.transparent,
-          builder: (_) => const AskUserScreen(),
+          builder: (_) => const PopScope(canPop: false, child: AskUserScreen()),
         ).whenComplete(() {
-          // #2816: drag-down / barrier tap pops the route without clearing
-          // askUserProvider (the submit/cancel paths clear it BEFORE the
-          // pop, so a surviving question here means gesture dismiss).
-          // Treat it as cancel — otherwise this sheet's open edge
-          // (prev==null && next!=null) never fires again and the next
-          // questionnaire is silently invisible to mobile users.
+          // #2816: a route pop that is not the submit/cancel path (those
+          // clear askUserProvider BEFORE the pop) leaves a surviving
+          // question here. Treat it as cancel — otherwise this sheet's open
+          // edge (prev==null && next!=null) never fires again and the next
+          // questionnaire is silently invisible to mobile users. Since the
+          // barrier and the drag no longer pop the route, this is the safety
+          // net for programmatic pops only.
           final pending = ref.read(askUserProvider);
           if (pending != null) {
             cancelPendingAskUser(ref, pending.id);
@@ -376,8 +383,8 @@ class _AppShellState extends ConsumerState<AppShell>
       child: showConnect
           ? const ConnectScreen(key: ValueKey('connect'))
           : (_demoMode
-              ? const ChatScreen(key: ValueKey('chat'))
-              : const ConnectedShell(key: ValueKey('shell'))),
+                ? const ChatScreen(key: ValueKey('chat'))
+                : const ConnectedShell(key: ValueKey('shell'))),
     );
   }
 }
@@ -455,7 +462,8 @@ class _ConnectedShellState extends ConsumerState<ConnectedShell> {
         action: _index != 1
             ? SnackBarAction(
                 label: t('room.title'),
-                onPressed: () => _select(1))
+                onPressed: () => _select(1),
+              )
             : null,
       ),
     );

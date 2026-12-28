@@ -2033,12 +2033,16 @@ export function ChatView({ onShare, sessionId, workspace, onWorkspaceSelected, s
         if (c) c.scrollTo({ top: 0, behavior: prefersReducedMotion() ? 'auto' : 'smooth' })
         return
       }
-      if (e.key === 'Escape' && searchOpen) {
+      // A modal dialog (tool approval, ask-user questionnaire) owns Escape:
+      // the approval advertises "Esc deny", and a questionnaire is cancelled
+      // only explicitly - neither may cancel the run behind it.
+      const modalOpen = !!document.querySelector('[role="dialog"][aria-modal="true"]')
+      if (e.key === 'Escape' && searchOpen && !modalOpen) {
         e.preventDefault()
         setSearchOpen(false)
         return
       }
-      if (e.key === 'Escape' && runActiveRef.current && !slashOpen) {
+      if (e.key === 'Escape' && runActiveRef.current && !slashOpen && !modalOpen) {
         e.preventDefault()
         handleCancel()
       }
@@ -2222,7 +2226,12 @@ export function ChatView({ onShare, sessionId, workspace, onWorkspaceSelected, s
         </span>
         <button
           type="button"
-          onClick={cycleReasoningEffort}
+          onClick={() => {
+            // The ⌘G shortcut lives on the composer: hand the focus back so
+            // the advertised chord works right after a click.
+            inputRef.current?.focus()
+            cycleReasoningEffort()
+          }}
           title={`Reasoning effort: ${statusBar.effort || 'auto'}. Click to switch. Shortcut: Cmd/Ctrl+G.`}
           style={{
             padding: '2px 8px', borderRadius: 'var(--radius-sm)',

@@ -1,11 +1,13 @@
 import { useEffect, useRef, useState } from "react";
 import { useChat } from "@/store/chat";
 import MentionPopover from "@/chat/MentionPopover";
+import { newlineLabel, sendLabel } from "@/utils/keys";
 
 /** 附件条目:图片走 dataURL 预览+images 通道;其他文件/语音走 base64+files 通道 */
 type PendingFile = { name: string; mime: string; data: string };
 
-/** Composer(§4.3):发光活跃态+⌘⏎发送+Esc 中断面;@mention 弹层;📎附件+🎤语音 */
+/** Composer(§4.3):发光活跃态+⌘⏎/Ctrl+Enter 发送(提示按平台命名);Esc 关闭 @mention 弹层
+ *  (生成中断用停止按钮,Esc 不打断生成);@mention 弹层;📎附件+🎤语音 */
 export default function Composer({
   onSend,
   busyOverride,
@@ -129,7 +131,7 @@ export default function Composer({
         <textarea
           ref={taRef}
           className="text-[16px] md:text-ui-base w-full resize-none bg-transparent text-wrap-phrase text-foreground placeholder:text-foreground-subtlest focus:outline-none"
-          placeholder={placeholder ?? (isTouch ? "输入消息…(回车发送)" : "输入消息…(⌘⏎ 发送 / Shift+⏎ 换行)")}
+          placeholder={placeholder ?? (isTouch ? "输入消息…(回车发送)" : `输入消息…(${sendLabel()} 发送 / ${newlineLabel()} 换行)`)}
           rows={2}
           value={value}
           onPaste={onPaste}
@@ -147,6 +149,13 @@ export default function Composer({
           onFocus={() => setFocused(true)}
           onBlur={() => setFocused(false)}
           onKeyDown={(e) => {
+            // The mention popover promises "Esc 关闭": it also closes when
+            // the focus went back to the textarea while the @word is pending.
+            if (e.key === "Escape" && mention) {
+              e.preventDefault();
+              setMention(null);
+              return;
+            }
             if (e.key === "Enter" && !e.shiftKey && (isTouch || e.metaKey || e.ctrlKey)) {
               e.preventDefault();
               submit();

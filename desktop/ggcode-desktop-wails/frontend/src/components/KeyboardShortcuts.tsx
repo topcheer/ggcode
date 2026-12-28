@@ -1,5 +1,5 @@
 import React, { useEffect } from 'react'
-import { X, Command, CornerDownLeft, ArrowUp, ArrowDown, Search, PanelLeft, PanelRight, Settings, Plus, Share2, UserCog, SunMoon, FolderSearch, Square, ZoomIn } from 'lucide-react'
+import { X, Command, CornerDownLeft, ArrowUp, ArrowDown, Search, PanelLeft, PanelRight, Settings, Plus, Share2, Gauge, SunMoon, FolderSearch, Square, ZoomIn } from 'lucide-react'
 import { useTranslation, type TranslationKey } from '../i18n'
 
 interface ShortcutGroup {
@@ -32,7 +32,7 @@ const SHORTCUT_GROUPS: ShortcutGroup[] = [
     shortcuts: [
       { keys: ['⌘', 'N'], labelKey: 'kb.newSession', icon: Plus },
       { keys: ['⌘', '⇧', 'S'], labelKey: 'kb.shareSession', icon: Share2 },
-      { keys: ['⌘', 'G'], labelKey: 'kb.toggleIdentity', icon: UserCog },
+      { keys: ['⌘', 'G'], labelKey: 'kb.cycleEffort', icon: Gauge },
       { keys: ['⌘', 'F'], labelKey: 'kb.searchInChat', icon: Search },
       { keys: ['↵'], labelKey: 'kb.sendMessage', icon: CornerDownLeft },
       { keys: ['⇧', '↵'], labelKey: 'kb.newline' },
@@ -50,6 +50,7 @@ const SHORTCUT_GROUPS: ShortcutGroup[] = [
       { keys: ['⌘', '5'], labelKey: 'kb.goSettings' },
       { keys: ['⌘', '6'], labelKey: 'kb.goDebug' },
       { keys: ['⌘', '7'], labelKey: 'kb.goLanChat' },
+      { keys: ['⌘', '8'], labelKey: 'kb.goCron' },
     ],
   },
   {
