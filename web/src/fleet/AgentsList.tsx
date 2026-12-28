@@ -1,6 +1,6 @@
 import { useFleet, agentNames, type AgentRow, type RoomPost } from "@/store/fleet";
 import { MarkdownLite } from "@/chat/MessageBubble";
-import { btn, btnDanger, fmtTime, statusColor, STATUS_LABEL } from "./styles";
+import { btn, btnDanger, fmtTime, statusColor, STATUS_LABEL, workspaceLabel } from "./styles";
 import { closeCopy, useArmedClose } from "./closeConfirm";
 
 /** Agents list of the Room (status / model / workspace, unread ① and approval ⚠ badges):
@@ -61,6 +61,7 @@ export function AgentRowView({
   onCatchUp: () => void;
   onClose: () => void;
 }) {
+  const hostWorkspace = useFleet((s) => s.hostWorkspace);
   const copy = closeCopy(a.status === "working", armedClose);
   return (
     <div className="group mb-1 rounded-lg border border-transparent px-2 py-1.5 transition-colors hover:border-border hover:bg-hover">
@@ -93,7 +94,7 @@ export function AgentRowView({
         {a.model && <span title="model">{a.model}</span>}
         {a.workspace && (
           <div className="truncate font-[family-name:var(--font-mono)]" title={a.workspace}>
-            {a.workspace}
+            {workspaceLabel(a.workspace, hostWorkspace)}
           </div>
         )}
       </div>

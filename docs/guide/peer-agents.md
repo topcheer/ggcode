@@ -362,3 +362,41 @@ Every surface talks to the **same** Room, roster and Board of the process:
 - `agents.json` is the roster: `name`, `role`, `workspace`, `model`,
   `session_id`, `charter`, `spawned_by`, subscription.
 - LAN identity stays with the process (one `name_role` per ggcode instance).
+
+## UX journeys: the real binary as a human drives it
+
+The Room's unit tests run against fakes. The UX journeys run the real
+`bin/ggcode` the way a person does, and file every screen the person saw, so
+a reviewer reads the experience instead of the code:
+
+- `cmd/ggcode/ux_journey_pty_test.go` starts the binary in a detached tmux
+  session (a real terminal's view; a bare pty is the fallback) with a copy of
+  the configured `~/.ggcode` in a throwaway HOME and a fresh git workspace,
+  then walks a journey rune by rune with human pauses: `/room`, `/webui`,
+  `/agent spawn`, `/agent list`, `/help`, the AGENTS list keys, a post the
+  host answers, `/room close`, Ctrl+C. It probes keyboard focus before every
+  command (a human's first keystrokes must land in the composer), checks the
+  chat WebSocket the browser depends on, and writes `NN-step.txt` screens
+  plus `journey.log` to `GGCODE_UX_OUT`.
+- `cmd/ggcode/ux_webui_cdp_test.go` is the browser half: a real headless
+  Chrome driven over the DevTools protocol against the same process while
+  the TUI shows the Room. It opens the `/webui` link, reads the landing
+  view, types `/agent list`, a post, an unknown command and `/webui` into
+  the Room composer (⌘⏎ sends on a Mac, as the hint says) and files a PNG
+  and the page text per step.
+
+```sh
+make build
+GGCODE_UX=1 GGCODE_UX_WEB=1 GGCODE_E2E_BIN=$PWD/bin/ggcode GGCODE_UX_OUT=/tmp/ggcode-ux \
+  go test -tags goolm ./cmd/ggcode -run TestUXJourney -v -count=1 -timeout 30m
+# GGCODE_UX_HOLD_SECS=600 keeps the process up (Room live, WebUI on) for a
+# manual browser or phone session against /tmp/ggcode-ux/webui.url.
+```
+
+The loop that produced the current Room: run the journey, read the screens,
+fix what a person would trip on, run it again. Found this way and fixed:
+`/room` from a single-agent session froze the TUI (the Room host was built on
+the UI thread, which then waited for itself); the composer had no keyboard
+focus at startup and after `/room close` (first keystrokes went nowhere);
+`/agent list` printed absolute temp paths; an agent panel's sidebar said
+"WebUI unavailable / IM unavailable" while the process was running them.

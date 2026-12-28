@@ -58,6 +58,9 @@ func TestFleetUIRoomTurnsRoomModeOn(t *testing.T) {
 	if !uiCommandHandled(ui, "/room") {
 		t.Fatal("/room must be owned by the fleet UI")
 	}
+	// The host is built off the UI thread (a synchronous build would wait
+	// for the UI thread to run its own request): the Room lands a beat later.
+	waitScreen(t, ui.app, sim, "Alt+B board")
 	if !fleet.RoomActive() || !fleet.RoomOn() || !ui.landing {
 		t.Fatalf("/room must turn Room mode on: active=%v on=%v landing=%v", fleet.RoomActive(), fleet.RoomOn(), ui.landing)
 	}
@@ -85,8 +88,11 @@ func TestFleetUIRoomTurnsRoomModeOn(t *testing.T) {
 // TestFleetUIRoomCloseDeletesTheRoom: /room close leaves home only, clears
 // the name and the persisted files, and the home panel is the screen.
 func TestFleetUIRoomCloseDeletesTheRoom(t *testing.T) {
-	fleet, ui, _, _ := roomUI(t)
+	fleet, ui, _, sim := roomUI(t)
 	uiCommand(ui, "/room")
+	// The host is built off the UI thread: the Room lands a beat later, and
+	// naming or closing before that would race the build.
+	waitScreen(t, ui.app, sim, "Alt+B board")
 	if err := fleet.SetRoomName("nova"); err != nil {
 		t.Fatal(err)
 	}

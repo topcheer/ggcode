@@ -24,6 +24,7 @@ import (
 	"github.com/topcheer/ggcode/internal/session"
 	toolpkg "github.com/topcheer/ggcode/internal/tool"
 	"github.com/topcheer/ggcode/internal/tui2"
+	"github.com/topcheer/ggcode/internal/util"
 )
 
 // homeAgentName is the roster name of the agent the process was started with.
@@ -61,6 +62,9 @@ type fleetUI struct {
 	// roomPending: the Room is the landing screen but the switch was deferred
 	// (a typed draft or an open dialog); retried on every refresh.
 	roomPending bool
+	// startingRoom guards the asynchronous host build of startRoom (UI
+	// goroutine only): a second /room while it runs changes nothing.
+	startingRoom bool
 	// console is what the hidden home shell said while the human was in the
 	// Room: the system rows of the process-level commands a Room composer
 	// routed to it (/webui, /share, /et, "Switched model to") and the host
@@ -326,6 +330,14 @@ func (ui *fleetUI) IsLanding() bool {
 func (ui *fleetUI) ShowRoom() {
 	ui.screens.Show(ui.roomFrame)
 	ui.room.Focus()
+	// As in ShowAgent: whatever the screen change clears synchronously after
+	// this, the Room composer keeps the keyboard (UX journey 2026-12-29: after
+	// Alt+R back from a panel the first keystrokes went nowhere until a Tab).
+	ui.app.Post(func() {
+		if ui.screens.Current() == ui.roomFrame {
+			ui.room.Focus()
+		}
+	})
 	ui.setFocus("")
 	ui.refresh()
 }
@@ -345,6 +357,15 @@ func (ui *fleetUI) ShowAgent(name string) {
 	ui.screens.Show(frame)
 	sh.BindKeys()
 	sh.FocusComposer()
+	// Whatever the screen change clears synchronously after this (a seat
+	// release, a layer closing), the shown panel's composer keeps the keyboard
+	// (UX journey 2026-12-29: after /room close the first keystrokes went
+	// nowhere until a Tab).
+	ui.app.Post(func() {
+		if ui.screens.Current() == frame {
+			sh.FocusComposer()
+		}
+	})
 	// Approvals queued while the panel was hidden open now (one at a time).
 	sh.ResumeApprovals()
 	ui.fleet.Room().MarkRead(name)
@@ -671,7 +692,7 @@ func (ui *fleetUI) agentCommand(arg string) {
 	case "list", "ls":
 		var b strings.Builder
 		for _, a := range ui.fleet.Agents() {
-			b.WriteString(fmt.Sprintf("- %s · %s · %s · %s\n", a.Name, a.Status, a.Workspace, modelOr(a.Model)))
+			b.WriteString(fmt.Sprintf("- %s · %s · %s · %s\n", a.Name, a.Status, workspaceLabel(a.Workspace), modelOr(a.Model)))
 		}
 		ui.notice(strings.TrimRight(b.String(), "\n"))
 	case "subscribe":
@@ -728,8 +749,14 @@ func (ui *fleetUI) roomCommand(arg string) {
 	}
 }
 
-// startRoom turns Room mode on. Already on (the host exists): the command
-// is ignored, as the owner asked.
+// startRoom turns Room mode on. Already on: the Room is shown.
+//
+// The Room host is built off the UI thread, as a spawned agent is
+// (launchSpawn): building a seat constructs its shell, which hops to the UI
+// thread (peerHost.onUI) - from the UI thread the build would wait for the
+// UI thread to run its own request. That froze the TUI on "/room" from a
+// single-agent session (UX journey 2026-12-29: the screen kept the typed
+// command, no key reached it any more).
 func (ui *fleetUI) startRoom() {
 	if ui.fleet.RoomActive() {
 		// Already on: nothing to rebuild, but typed from a panel the human
@@ -737,12 +764,23 @@ func (ui *fleetUI) startRoom() {
 		ui.ShowRoom()
 		return
 	}
-	if _, err := ui.fleet.StartRoom(); err != nil {
-		ui.notice("开启 Room 模式失败：" + err.Error())
+	if ui.startingRoom {
 		return
 	}
-	ui.refresh()
-	ui.ShowRoom()
+	ui.startingRoom = true
+	ui.notice("正在开启 Room 模式：创建 room 主持人 …")
+	safego.Go("fleet.startRoom", func() {
+		_, err := ui.fleet.StartRoom()
+		ui.app.Post(func() {
+			ui.startingRoom = false
+			if err != nil {
+				ui.notice("开启 Room 模式失败：" + err.Error())
+				return
+			}
+			ui.refresh()
+			ui.ShowRoom()
+		})
+	})
 }
 
 // closeRoom turns Room mode off: every agent but home leaves and the saved
@@ -1007,6 +1045,25 @@ func (ui *fleetUI) launchSpawn(spec peers.AgentSpec) {
 	})
 }
 
+// workspaceLabel shortens an agent's workspace for /agent list: "." when it
+// is the home workspace, the path relative to it when inside, "~" for the
+// home directory - the absolute temp/worktree path was noise in the Room
+// (UX journey 2026-12-29).
+func workspaceLabel(ws string) string {
+	if ws == "" {
+		return ""
+	}
+	if cwd, err := os.Getwd(); err == nil {
+		if rel, err := filepath.Rel(cwd, ws); err == nil && !strings.HasPrefix(rel, "..") {
+			return rel
+		}
+	}
+	if home := util.HomeDir(); home != "" && strings.HasPrefix(ws, home) {
+		return "~" + strings.TrimPrefix(ws, home)
+	}
+	return ws
+}
+
 // splitArgs splits a command line into tokens, honouring double quotes.
 func splitArgs(s string) []string {
 	var out []string
@@ -1090,6 +1147,37 @@ func (ui *fleetUI) retirePanel(name string) {
 		ui.screens.Remove(frame)
 	}
 	ui.host.retireSeat(name)
+	// Detaching a frame from the root drops the keyboard focus with it in
+	// opentui; the screen that stays up must take the keys back (UX journey
+	// 2026-12-29: after /room close the first keystrokes went nowhere).
+	ui.refocus()
+}
+
+// refocus gives the keyboard to the shown screen's composer (a panel's, or
+// the Room's); a screen shown later focuses itself in ShowAgent/ShowRoom.
+func (ui *fleetUI) refocus() {
+	if cur := ui.screens.Current(); cur != nil {
+		ui.mu.Lock()
+		sh := ui.panelByFrame(cur)
+		ui.mu.Unlock()
+		if sh != nil {
+			sh.FocusComposer()
+			return
+		}
+		if cur == ui.roomFrame && ui.room != nil {
+			ui.room.Focus()
+		}
+	}
+}
+
+// panelByFrame returns the panel shell mounted on frame (nil for the Room).
+func (ui *fleetUI) panelByFrame(frame *core.Node) *tui2.Shell {
+	for name, f := range ui.frames {
+		if f == frame {
+			return ui.panels[name]
+		}
+	}
+	return nil
 }
 
 // catchUp asks the Room host (or every agent) for a progress digest.

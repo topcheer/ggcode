@@ -1,6 +1,6 @@
 import { useFleet } from "@/store/fleet";
 import type { ChatSlotOpts } from "./RoomView";
-import { btn, btnDanger, STATUS_LABEL } from "./styles";
+import { btn, btnDanger, STATUS_LABEL, workspaceLabel } from "./styles";
 import { closeCopy, useArmedClose } from "./closeConfirm";
 
 /** An agent's panel (US10): the agent's full WebUI - the chat slot (today's chat
@@ -12,6 +12,7 @@ import { closeCopy, useArmedClose } from "./closeConfirm";
  *  (within 5 s) closes. */
 export default function AgentView({ name, chat }: { name: string; chat: (o: ChatSlotOpts) => React.ReactNode }) {
   const agent = useFleet((s) => s.agents[name]);
+  const hostWorkspace = useFleet((s) => s.hostWorkspace);
   const setFocus = useFleet((s) => s.setFocus);
   const close = useFleet((s) => s.close);
   const catchUp = useFleet((s) => s.catchUp);
@@ -55,7 +56,7 @@ export default function AgentView({ name, chat }: { name: string; chat: (o: Chat
         {agent?.model && <span className="min-w-0 max-w-full truncate text-ui-xs text-foreground-subtlest">{agent.model}</span>}
         {agent?.workspace && (
           <span className="text-ui-xs hidden min-w-0 max-w-full truncate font-[family-name:var(--font-mono)] text-foreground-subtlest md:inline" title={agent.workspace}>
-            {agent.workspace}
+            {workspaceLabel(agent.workspace, hostWorkspace)}
           </span>
         )}
         <span className="flex min-w-0 flex-1 flex-wrap items-center justify-end gap-1">

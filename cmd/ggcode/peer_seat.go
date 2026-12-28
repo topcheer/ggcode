@@ -505,6 +505,15 @@ func (h *peerHost) buildPeerSeat(spec peers.AgentSpec) (*peerSeat, error) {
 	// The shell and its wiring touch the shared App (frames, keymap, panels):
 	// they run on the UI thread; the runtime above was built off it.
 	h.onUI(func() {
+		// The sidebar mirrors the process-level services from the home shell
+		// (IM / WebUI / Mobile Connection rows): they run for the whole
+		// process, and "unavailable" on an agent panel read as if they had
+		// died. The seat's commands still run on the host (OnCommand above).
+		if h.homeShell != nil {
+			if home := h.homeShell(); home != nil {
+				opts.IMProvider, opts.OnWebUIURL, opts.OnShareStatus, opts.OnETunnelStatus = home.StatusProviders()
+			}
+		}
 		sh := tui2.New(opts)
 		s.shell = sh
 		deps := tui2RuntimeDeps{

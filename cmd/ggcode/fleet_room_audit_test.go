@@ -10,6 +10,7 @@ package main
 import (
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/topcheer/ggcode/internal/peers"
 	"github.com/topcheer/ggcode/internal/tui2"
@@ -42,6 +43,39 @@ func addRoomPanel(t *testing.T, fleet *peers.Fleet, ui *fleetUI, name string) *t
 		ActiveSessionID: "s-" + name, Sessions: []tui2.SessionSummary{{ID: "s-" + name, Title: strings.ToUpper(name)}}})
 	ui.callOnUI(func() { ui.RegisterAgent(name, frame, sh) })
 	return sh
+}
+
+// TestFleetUIRoomBuildsTheHostOffTheUIThread: the real seat build hops to the
+// UI thread (peerHost.onUI); /room must build the host on a goroutine -
+// from the UI thread the build waited for the UI thread to run its own
+// request and the TUI froze on "/room" from a single-agent session (UX
+// journey 2026-12-29).
+func TestFleetUIRoomBuildsTheHostOffTheUIThread(t *testing.T) {
+	fleet, ui, _, sim := roomUI(t)
+	hopped := make(chan struct{})
+	fleet.Build = func(spec peers.AgentSpec) (peers.Runner, error) {
+		ui.host.onUI(func() { close(hopped) }) // what buildPeerSeat does
+		return &fakeRunner{}, nil
+	}
+	if !uiCommandHandled(ui, "/room") {
+		t.Fatal("/room must be owned by the fleet UI")
+	}
+	select {
+	case <-hopped:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the host build never reached the UI thread: /room blocked it")
+	}
+	waitScreen(t, ui.app, sim, "Alt+B board")
+	if !fleet.RoomActive() {
+		t.Fatal("/room must turn Room mode on")
+	}
+	// A second /room while the host is being built changes nothing (the
+	// guard), and once on, it just shows the Room.
+	uiCommand(ui, "/room")
+	ui.callOnUI(func() {})
+	if len(fleet.Agents()) != 2 {
+		t.Fatalf("a second /room must not build another host: %+v", fleet.Agents())
+	}
 }
 
 // TestFleetUIRoomAgentListIsReadable: every agent's row of /agent list shows

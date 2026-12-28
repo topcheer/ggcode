@@ -41,6 +41,18 @@ export const TASK_LABEL: Record<string, string> = {
 
 export const PLAN_LABEL: Record<string, string> = { active: "进行中", done: "已完成", dropped: "已放弃" };
 
+/** The workspace as a person reads it: "." for the host workspace, the path
+ *  relative to it when inside, the absolute path otherwise (the title keeps
+ *  the full path). The Room's agent cards used to print the whole temp dir. */
+export function workspaceLabel(ws: string | undefined, host: string | undefined): string {
+  if (!ws) return "";
+  if (host) {
+    if (ws === host) return ".";
+    if (ws.startsWith(host + "/") || ws.startsWith(host + "\\")) return ws.slice(host.length + 1);
+  }
+  return ws;
+}
+
 export function fmtTime(iso: string | undefined): string {
   if (!iso) return "";
   const d = new Date(iso);

@@ -1937,6 +1937,18 @@ func (s *Shell) BindKeys() { s.bindKeys() }
 // FocusComposer moves keyboard focus to the composer.
 func (s *Shell) FocusComposer() { s.app.Focus(s.composer.Node) }
 
+// StatusProviders exposes the process-level status sources (IM adapters, the
+// local WebUI URL, the mobile share, the etunnel) so a seat shell can mirror
+// them in its sidebar: the process runs these for every agent, and "WebUI
+// unavailable" on an agent panel read as if the WebUI had died (UX journey
+// 2026-12-29). The seat's own commands still run on the host.
+func (s *Shell) StatusProviders() (im func() []IMAdapterInfo, webuiURL func() string, share func() string, et func() ETunnelStatus) {
+	if s == nil {
+		return nil, nil, nil, nil
+	}
+	return s.opts.IMProvider, s.opts.OnWebUIURL, s.opts.OnShareStatus, s.opts.OnETunnelStatus
+}
+
 // ResumeApprovals opens the next queued approval (if any) on the UI thread -
 // the fleet host calls it when the shell becomes the foreground screen.
 func (s *Shell) ResumeApprovals() { s.ui(func() { s.openNextApproval() }) }
@@ -1962,6 +1974,17 @@ func (s *Shell) Run() error {
 			s.statusLine.stop()
 		})
 	}()
+	// The composer takes the keyboard as soon as the loop runs: startup
+	// layers mount before the composer is attached and restore focus to
+	// nothing when they go, so a human's first keystrokes went nowhere (UX
+	// journey 2026-12-29: two Tabs were needed before typing worked).
+	if !s.opts.NoFocus {
+		s.app.Post(func() {
+			if s.liveTopLayer() == nil {
+				s.app.Focus(s.composer.Node)
+			}
+		})
+	}
 	return s.app.Run()
 }
 
