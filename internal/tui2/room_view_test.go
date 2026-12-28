@@ -259,7 +259,7 @@ func TestRoomViewRendersStreamAgentsAndHeader(t *testing.T) {
 		"○ idle  room · host", "⚠ 1", "/ws/host · glm-5.3",
 		"○ idle  beta", "/ws/beta · glm-5.3",
 		// Status bar: guard meter and the full key hint.
-		"guard ▮▮▮▮▯▯ 4/6", "Tab 选 agent · enter 打开 · x 关闭 · c 进度 · Alt+B board · Shift+Enter 换行",
+		"guard ▮▮▮▮▯▯ 4/6", "Tab 选 agent · enter 打开 · x 关闭 · c 进度 · Alt+B board · Ctrl+P 命令 · Shift+Enter 换行",
 	)
 
 	// The Room host block comes first even though the roster lists it second.

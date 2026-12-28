@@ -595,6 +595,19 @@ func (s *Shell) foreground() bool {
 	return s.opts.IsForeground == nil || s.opts.IsForeground()
 }
 
+// keyboardSide reports whether this shell may take the keyboard by itself
+// (construction, Run's first tick, a finished turn): only the screen on
+// display (IsVisible). IsForeground is wider - a hidden panel with a remote
+// human bound to it opens its approvals right away - and a remote-bound
+// panel's finished turn used to pull the keys off the Room (UX journey
+// 2026-12-29). A shell without IsVisible falls back to foreground().
+func (s *Shell) keyboardSide() bool {
+	if s.opts.IsVisible != nil {
+		return s.opts.IsVisible()
+	}
+	return s.foreground()
+}
+
 // noteApprovalQueue reports the number of open + queued approvals.
 func (s *Shell) noteApprovalQueue() {
 	if s.opts.OnApprovalQueue == nil {

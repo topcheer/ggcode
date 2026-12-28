@@ -315,7 +315,7 @@ func TestFleetUIFollowsRemoteFocus(t *testing.T) {
 // back from /webui the first keystrokes went nowhere until a Tab); a focus
 // anything holds is left alone.
 func TestFleetUIEnsureFocus(t *testing.T) {
-	_, ui, _, sim := roomUI(t)
+	fleet, ui, _, sim := roomUI(t)
 	app := ui.app
 	uiCommand(ui, "/room")
 	waitScreen(t, app, sim, "Alt+B board")
@@ -329,6 +329,19 @@ func TestFleetUIEnsureFocus(t *testing.T) {
 		ui.ensureFocus()
 		if app.Focused() != first {
 			t.Fatalf("ensureFocus must not move a focus that is held")
+		}
+	})
+	// A hidden panel's node holding the keys (its sidebar filter kept them
+	// after a screen switch) is taken back for the shown screen.
+	hidden := addRoomPanel(t, fleet, ui, "worker")
+	ui.callOnUI(func() {
+		hidden.FocusComposer()
+		if f := app.Focused(); f == nil || f.ID != "tui2.composer" {
+			t.Fatalf("fixture: the hidden panel's composer should hold the keys, got %v", f)
+		}
+		ui.ensureFocus()
+		if f := app.Focused(); f == nil || f.ID != "tui2.room.composer" {
+			t.Fatalf("a hidden panel held the keys: ensureFocus must give them to the Room composer, got %v", f)
 		}
 	})
 }

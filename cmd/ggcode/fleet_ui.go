@@ -1202,14 +1202,17 @@ func (ui *fleetUI) followFocus(name string) {
 }
 
 // ensureFocus gives the keyboard to the shown screen's composer when nothing
-// has it: a panel with a dialog open keeps its layer's focus, the Board and
-// the Room's agents list are the human's own choice (they hold the focus).
+// has it - or when a hidden screen's node holds it (a closed panel's sidebar
+// filter kept the keys after /room close: the human's "q" landed in the
+// sessions filter, UX journey 2026-12-29). A focus inside the shown screen
+// (the composer, the agents list, its sidebar filter) is the human's own
+// and stays; a panel with a dialog open keeps its layer's focus.
 func (ui *fleetUI) ensureFocus() {
-	if ui.app.Focused() != nil {
-		return
-	}
 	cur := ui.screens.Current()
 	if cur == nil {
+		return
+	}
+	if foc := ui.app.Focused(); foc != nil && nodeWithin(foc, cur) {
 		return
 	}
 	if sh := ui.panelByFrame(cur); sh != nil {
@@ -1221,6 +1224,16 @@ func (ui *fleetUI) ensureFocus() {
 	if cur == ui.roomFrame && ui.room != nil {
 		ui.room.Focus()
 	}
+}
+
+// nodeWithin reports whether node is frame itself or one of its descendants.
+func nodeWithin(node, frame *core.Node) bool {
+	for n := node; n != nil; n = n.ParentNode {
+		if n == frame {
+			return true
+		}
+	}
+	return false
 }
 
 // refocus gives the keyboard to the shown screen's composer (a panel's, or

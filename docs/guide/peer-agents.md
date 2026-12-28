@@ -33,6 +33,14 @@ This page describes the terminal UI; the other surfaces of the same Room
 - When the second agent joins, the Room becomes the landing screen - unless
   you are typing in a panel or a dialog is open there: then you stay and a
   notice says `Room 就绪 · Alt+R 查看`.
+- **Keyboard**: the Room's composer holds the keys. `Ctrl+P` opens the
+  command strip (every Room command, typing filters, `Tab` completes,
+  `Esc` closes) - the panels' `Ctrl+P` opens their command palette. A hidden
+  panel never takes the keyboard, not even when its turn finishes; and when a
+  dialog closing or a terminal resize leaves nothing focused, the shown
+  screen's composer gets the keys back within half a second. A client's focus
+  (the browser's panel click) moves the TUI to that panel too - never off the
+  Board you opened, nor off a panel with a draft or a dialog.
 - **Badges**: `① N` on an agent is output you have not seen - one count per item (a streamed reply is one item, however many chunks it arrives in; each tool call, result and reasoning block is one) while its panel was not the one open; opening the panel or the agent's own Room post clears it. `⚠ N` is open approvals. A working row shows `thinking…` until its first tool call, then the tool name and a running clock (`m:ss`); a failed or unavailable row shows the reason. `PgUp` / `PgDn` scroll the stream.
 - **Workspace column**: `.` is the host workspace (the directory ggcode was started in - `home` and the Room host), `./.ggcode/worktrees/<name>` a worktree of it, anything else the full path.
 - **Approvals** open one dialog at a time and name the agent in the title

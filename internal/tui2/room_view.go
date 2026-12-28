@@ -32,7 +32,7 @@ import (
 //	@re  @room  @reviewer          Tab 切换 · Enter 补全 · Esc 关闭   ← mention strip
 //	────────────────────────────────────────────────────────────────
 //	❯ 发到 Room（@agent 点名，不 @ 交给 room 主持人）…
-//	guard ▮▮▮▮▯▯ 4/6     Tab 选 agent · enter 打开 · x 关闭 · c 进度 · Alt+B board · Shift+Enter 换行
+//	guard ▮▮▮▮▯▯ 4/6     Tab 选 agent · enter 打开 · x 关闭 · c 进度 · Alt+B board · Ctrl+P 命令 · Shift+Enter 换行
 //
 // Keyboard: the composer holds the focus by default, so keys typed anywhere in
 // the view go to it; Tab toggles the focus to the AGENTS list, whose KeyFunc
@@ -62,7 +62,7 @@ const (
 	roomComposerPlaceholder = "发到 Room（@agent 点名，不 @ 交给 room 主持人）…"
 	roomHeaderSummary       = " · %d agents · ◆ %d working · ① %d unread · ⚠ %d approvals"
 	roomHeaderHint          = "Tab 选 agent · enter 打开 · Alt+B board"
-	roomStatusHint          = "Tab 选 agent · enter 打开 · x 关闭 · c 进度 · Alt+B board · Shift+Enter 换行"
+	roomStatusHint          = "Tab 选 agent · enter 打开 · x 关闭 · c 进度 · Alt+B board · Ctrl+P 命令 · Shift+Enter 换行"
 	roomMentionHint         = "Tab 切换 · Enter 补全 · Esc 关闭"
 	roomCloseArmNotice      = "再按 x 关闭 %s"
 	roomGuardTrippedText    = "guard: 需要人类输入 — /continue"
@@ -1404,6 +1404,9 @@ func (v *RoomView) buildComposer(root *core.Node) {
 	orig := v.composer.Node.KeyFunc
 	v.composer.Node.KeyFunc = func(n *core.Node, ev *core.KeyEvent) bool {
 		v.disarmClose()
+		if v.paletteKey(ev) {
+			return true
+		}
 		if v.mentionKey(ev) {
 			return true
 		}
@@ -1412,6 +1415,27 @@ func (v *RoomView) buildComposer(root *core.Node) {
 		}
 		return orig(n, ev)
 	}
+}
+
+// paletteKey is Ctrl+P in the Room: the composer becomes a "/" with the
+// command strip listing the Room's commands - the panels' Ctrl+P opens their
+// command palette, and the chord used to do nothing on the Room (UX journey
+// 2026-12-29). Typing continues to filter; Tab completes; Esc closes.
+func (v *RoomView) paletteKey(ev *core.KeyEvent) bool {
+	if ev.Key != core.KeyRune || ev.Mods&core.ModCtrl == 0 || ev.Mods&(core.ModAlt|core.ModShift) != 0 || (ev.Rune != 'p' && ev.Rune != 'P') {
+		return false
+	}
+	if v.composer == nil {
+		return false
+	}
+	if strings.TrimSpace(v.composer.Value()) == "" {
+		v.composer.SetValue("/")
+	}
+	v.slash.dismissedText = ""
+	v.composer.Node.MarkDirty()
+	v.Focus()
+	v.recomputeSlash()
+	return true
 }
 
 // submit clears the composer and hands the text to OnSay (blank input is

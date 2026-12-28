@@ -17,8 +17,9 @@ func TestHiddenShellNeverTakesTheKeyboard(t *testing.T) {
 	app := opentui.New(opentui.Options{Screen: sim, Mouse: true})
 	backend := &fakeBackend{info: SessionInfo{WorkingDir: t.TempDir(), SessionID: "focus", Model: "m1"}}
 	backend.runFn = func(_ context.Context, _ string, _ TurnRequest) error { return nil }
+	// A remote-bound seat: foreground for approvals, but not on display.
 	hidden := New(Options{App: app, SessionName: "focus", Backend: backend,
-		StatusLine: config.StatusLineConfig{}, IsForeground: func() bool { return false }})
+		StatusLine: config.StatusLineConfig{}, IsForeground: func() bool { return true }, IsVisible: func() bool { return false }})
 	if app.Focused() != nil {
 		t.Fatalf("a hidden shell took the keyboard at construction: %v", app.Focused())
 	}

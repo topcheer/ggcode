@@ -1007,7 +1007,7 @@ func New(opts Options) *Shell {
 		s.composer.SetValue(draft)
 		s.scheduleDraftSave(draft)
 	}
-	if !opts.NoFocus && s.foreground() {
+	if !opts.NoFocus && s.keyboardSide() {
 		s.app.Focus(s.composer.Node)
 	}
 	// Startup is the idle boundary of the OSC 7501 protocol.
@@ -1980,7 +1980,7 @@ func (s *Shell) Run() error {
 	// journey 2026-12-29: two Tabs were needed before typing worked).
 	if !s.opts.NoFocus {
 		s.app.Post(func() {
-			if s.liveTopLayer() == nil && s.foreground() {
+			if s.liveTopLayer() == nil && s.keyboardSide() {
 				s.app.Focus(s.composer.Node)
 			}
 		})
@@ -4747,7 +4747,7 @@ func (s *Shell) finishTurn(turn int, err error) {
 	// panel's turn finishing used to pull the focus off the Room (UX journey
 	// 2026-12-29: the home agent's turn ended while the Room was shown and
 	// the next keystrokes went into the hidden panel's composer).
-	if s.liveTopLayer() == nil && s.foreground() {
+	if s.liveTopLayer() == nil && s.keyboardSide() {
 		s.app.Focus(s.composer.Node)
 	}
 	// A cancelled run does not auto-start the next queued prompt: the hidden

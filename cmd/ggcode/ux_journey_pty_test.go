@@ -440,6 +440,55 @@ func TestUXJourneyRoomFromScratch(t *testing.T) {
 		j.shot("resized-back")
 	}
 
+	// 6c. The command palette (Ctrl+P): a human browses the commands;
+	//      Escape hands the keyboard back.
+	j.focusComposer()
+	j.key("C-p")
+	j.expect("the command strip after Ctrl+P", 5*time.Second, j.has("/agent"))
+	txt = j.shot("palette")
+	j.note("Ctrl+P on the Room: composer=%q strip shows commands=%v", j.composerText(), strings.Contains(txt, "/agent"))
+	// A human picks nothing here: Esc closes the strip, the text stays.
+	j.key("Escape")
+	j.pause(600 * time.Millisecond)
+	j.key("C-u")
+	j.pause(600 * time.Millisecond)
+	j.shot("palette-closed")
+	j.focusComposer()
+
+	// 6d. The Board (Alt+B) with its empty state, and back the same way.
+	j.key("M-b")
+	j.pause(1500 * time.Millisecond)
+	txt = j.shot("board")
+	j.note("board open=%v", strings.Contains(txt, "Board"))
+	j.key("M-b")
+	j.pause(1200 * time.Millisecond)
+	j.shot("board-closed")
+	j.focusComposer()
+
+	// 6e. A worktree agent: spawn with the default worktree, read the
+	//      relative path in the list, close it from the Room, and the
+	//      keyboard stays in the composer.
+	j.command(`/agent spawn dev --new --charter "You are dev, a test agent. Reply in one short line."`)
+	j.expect("dev joined", 180*time.Second, j.has("dev 加入"))
+	j.command("/agent list")
+	j.expect("the worktree path in the list", 20*time.Second, j.has(".ggcode/worktrees/dev"))
+	txt = j.shot("worktree-agent")
+	j.note("worktree agent listed relatively: %v", strings.Contains(txt, ".ggcode/worktrees/dev"))
+	j.command("/agent close dev")
+	j.expect("dev left", 60*time.Second, j.has("dev 离开"))
+	j.pause(1000 * time.Millisecond)
+	j.shot("worktree-agent-closed")
+	j.focusComposer()
+	// The agents column (the "│▌" rows) must not list the closed agent any
+	// more; the stream keeps the history rows, as it should.
+	still := false
+	for _, l := range j.rows() {
+		if strings.Contains(l, "│▌") && strings.Contains(l, "dev") {
+			still = true
+		}
+	}
+	j.note("closed agent gone from the agents column=%v", !still)
+
 	// Hold with the Room live and the WebUI on, for the browser journey.
 	if hold := os.Getenv("GGCODE_UX_HOLD_SECS"); hold != "" {
 		var secs int

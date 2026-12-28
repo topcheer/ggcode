@@ -90,3 +90,46 @@ func TestRoomViewSlashCompletionStrip(t *testing.T) {
 	sim.InjectKeyBytes([]byte("/nope "))
 	waitForUI(t, app, "no suggestion, no strip", func() bool { return !v.slash.active && v.stripH == 0 })
 }
+
+// Ctrl+P is the panels' command palette; on the Room it opens the command
+// strip: the composer becomes "/" with every Room command listed, typing
+// filters, Esc closes, Ctrl+P reopens (the chord used to do nothing here -
+// UX journey 2026-12-29).
+func TestRoomViewCtrlPOpensTheCommandStrip(t *testing.T) {
+	cb := &roomCallbacks{}
+	sim := newSim(t, roomTestW, roomTestH)
+	app := opentui.New(opentui.Options{Screen: sim, Mouse: true})
+	suggest := func(text string) []SlashSuggestion {
+		if !strings.HasPrefix(text, "/") {
+			return nil
+		}
+		var out []SlashSuggestion
+		for _, c := range []SlashSuggestion{{Name: "/room ", Desc: "room"}, {Name: "/agent ", Desc: "agents"}, {Name: "/all ", Desc: "everyone"}} {
+			if strings.HasPrefix(strings.ToLower(c.Name), strings.ToLower(text)) || text == "/" {
+				out = append(out, c)
+			}
+		}
+		return out
+	}
+	v := NewRoomView(RoomViewOptions{App: app, OnSay: func(text string) { cb.record("say", text) }, OnSlashSuggest: suggest})
+	v.Update(roomTestSnapshot())
+	NewScreens(app).Show(v.Frame())
+	roomRunAtSizeWH(t, app, sim, v.Frame(), roomTestW, roomTestH)
+	v.Focus()
+	sim.InjectKey(tcell.KeyRune, 'p', tcell.ModCtrl)
+	waitForUI(t, app, "Ctrl+P opens the command strip", func() bool {
+		return v.composer.Value() == "/" && v.slash.active && len(v.slash.matches) == 3
+	})
+	roomWaitText(t, app, sim, "/room")
+	// Esc closes it for that text; Ctrl+P brings it back.
+	sim.InjectKey(tcell.KeyEsc, 0, 0)
+	waitForUI(t, app, "Esc closes the strip", func() bool { return !v.slash.active })
+	sim.InjectKey(tcell.KeyRune, 'p', tcell.ModCtrl)
+	waitForUI(t, app, "Ctrl+P reopens the strip", func() bool { return v.slash.active && v.composer.Value() == "/" })
+	// With text of the human's own, Ctrl+P keeps it and just shows the strip.
+	sim.InjectKeyBytes([]byte("room"))
+	waitForUI(t, app, "typing filters", func() bool { return v.composer.Value() == "/room" })
+	sim.InjectKey(tcell.KeyEsc, 0, 0)
+	sim.InjectKey(tcell.KeyRune, 'p', tcell.ModCtrl)
+	waitForUI(t, app, "Ctrl+P keeps the typed text", func() bool { return v.composer.Value() == "/room" && v.slash.active })
+}
