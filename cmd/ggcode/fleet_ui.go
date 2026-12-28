@@ -1020,10 +1020,14 @@ func (ui *fleetUI) pickSessionThenSpawn(spec peers.AgentSpec) {
 	} else if resolved, err := resolveSpawnWorkspace(ui.fleet.HostWorkspace(), ws); err == nil {
 		ws = resolved
 	}
+	active := ""
+	if home := ui.host.homeShell(); home != nil {
+		active = home.ActiveSessionID()
+	}
 	safego.Go("fleet.spawnPicker", func() {
 		var sessions []tui2.SessionSummary
 		if ui.host.store != nil {
-			sessions = loadSessionSummaries(ui.host.store, ws, "", "")
+			sessions = loadableSessions(loadSessionSummaries(ui.host.store, ws, "", ""), active)
 		}
 		ui.app.Post(func() {
 			sh := ui.host.homeShell()
@@ -1040,6 +1044,25 @@ func (ui *fleetUI) pickSessionThenSpawn(spec peers.AgentSpec) {
 				}})
 		})
 	})
+}
+
+// loadableSessions keeps the sessions a newcomer may load: not the one the
+// human's home panel has open, not one any holder has locked - a live agent's
+// own session (the Room host's wake-up session showed up in the picker, UX
+// journey 2026-12-29); two writers on one transcript are never wanted.
+func loadableSessions(sessions []tui2.SessionSummary, excludeID string) []tui2.SessionSummary {
+	dir, _ := session.DefaultDir()
+	out := sessions[:0]
+	for _, s := range sessions {
+		if s.ID == "" || s.ID == excludeID {
+			continue
+		}
+		if dir != "" && session.IsSessionLocked(dir, s.ID) {
+			continue
+		}
+		out = append(out, s)
+	}
+	return out
 }
 
 // launchSpawn builds the agent in the background and announces it.

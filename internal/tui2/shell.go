@@ -1141,6 +1141,15 @@ func (s *Shell) sessionDetail() string {
 	return model
 }
 
+// ActiveSessionID is the session the shell has open ("" before the first
+// turn of a fresh session).
+func (s *Shell) ActiveSessionID() string {
+	if s == nil {
+		return ""
+	}
+	return s.activeSess
+}
+
 func (s *Shell) activeSession() SessionSummary {
 	for _, sess := range s.sessions {
 		if sess.ID == s.activeSess {

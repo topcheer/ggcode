@@ -506,6 +506,25 @@ func TestUXJourneyRoomFromScratch(t *testing.T) {
 		}
 	}
 
+	// 6f. Spawn without --new asks which session to load: the picker must
+	//      be readable from the Room (an overlay, not the hidden home panel)
+	//      and Esc cancels back to a composer that has the keys.
+	j.focusComposer()
+	j.command("/agent spawn qa")
+	j.expect("the session picker from the Room", 15*time.Second, j.has("New agent qa"))
+	txt = j.shot("spawn-picker")
+	j.note("session picker from the Room: visible=%v", strings.Contains(txt, "New session"))
+	// A live agent's own session (the Room host's wake-up session, locked)
+	// is not offered to a newcomer.
+	j.note("picker offers a live agent's locked session=%v", strings.Contains(txt, "【Room】"))
+	j.key("Escape")
+	j.pause(900 * time.Millisecond)
+	j.shot("spawn-picker-closed")
+	j.focusComposer()
+	if txt = j.text(); strings.Contains(txt, "qa 加入") {
+		j.note("Esc on the picker still spawned the agent")
+	}
+
 	// 7. /room close lands on the home panel (skipped on the restart run:
 	//    the human quits with the Room on and expects it back).
 	restart := os.Getenv("GGCODE_UX_RESTART") == "1" && sess != ""
