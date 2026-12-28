@@ -95,6 +95,25 @@ func (b *tui2ApprovalBridge) roomRelay() *im.RoomRelay {
 	return b.emitter.Manager().Room()
 }
 
+// imRegistryKnows reports whether the IM registry (or its extended set in
+// tui2_remote_commands.go) answers the command itself: those keep their
+// receipts and gates; everything else goes to the host.
+func imRegistryKnows(text string) bool {
+	fields := strings.Fields(text)
+	if len(fields) == 0 {
+		return false
+	}
+	cmd := strings.ToLower(fields[0])
+	if _, ok := im.LookupIMSlashCommand(strings.TrimPrefix(cmd, "/")); ok {
+		return true
+	}
+	switch cmd {
+	case "/help", "/?", "/commands", "/restart", "/provider", "/model", "/config":
+		return true
+	}
+	return false
+}
+
 // tui2IMBridge is the IM -> tui2 inbound bridge. In the opentui frontend the
 // daemon bridge is not installed, so without this the bound channels cannot
 // answer approvals (or send prompts) at all.
@@ -112,6 +131,12 @@ type tui2IMBridge struct {
 	// /mode, channel receipts, TUI-only commands refused). When nil, slash
 	// commands fall through to the local dispatcher as before.
 	remote *tui2RemoteSlash
+	// fleetCommand runs a slash the IM registry does not know on the host when a
+	// Room is up (room view audit 2026-12-28): /room, /agent, /continue and
+	// the process commands (/webui, /share, /et...) as in the TUI. It returns
+	// the receipt to emit, "" when the command ran (its answer is a Room row
+	// the relay carries). nil: the registry's "Unknown command" stays.
+	fleetCommand func(adapter, text string) string
 }
 
 func (b *tui2IMBridge) SubmitInboundMessage(ctx context.Context, msg im.InboundMessage) error {
@@ -144,6 +169,16 @@ func (b *tui2IMBridge) SubmitInboundMessage(ctx context.Context, msg im.InboundM
 	// the source adapter goes along so /all echoes to the other adapters only.
 	room := b.roomRelay()
 	if room != nil && room.HandleSlashFrom(text, msg.Envelope.Adapter) {
+		return nil
+	}
+	// The Room's other commands and the process commands the IM registry
+	// does not know run on the host as in the TUI (the answers are Room
+	// rows, relayed); the registry's own set (/help, /model, /config...)
+	// keeps its path below.
+	if room != nil && b.fleetCommand != nil && strings.HasPrefix(text, "/") && !imRegistryKnows(text) {
+		if receipt := b.fleetCommand(msg.Envelope.Adapter, text); receipt != "" && b.emitter != nil {
+			_ = b.emitter.EmitText(receipt)
+		}
 		return nil
 	}
 	if strings.HasPrefix(text, "/") && !im.IsInboundShellCommand(text) && b.remote != nil {

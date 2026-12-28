@@ -268,6 +268,16 @@ first one, as today).
 - `@name …` wakes that agent; `@all …` wakes everyone; `@room …` the Room agent.
   `/agents` lists the roster (`name · role · status`) and `/all <text>` is the
   shorthand that mentions every agent for you.
+- The Room's other commands work from the chat too, on the host as in the
+  terminal: `/room`, `/room close`, `/room setname <name>`, `/agent list`,
+  `/agent close <name>`, `/agent spawn <role> --new` (a spawn from IM needs
+  `--new` or `--session <id>` - the session picker exists only in the
+  terminal), `/continue`; their answers are Room rows the chat relays, a
+  refusal is a receipt. The process commands the IM registry does not know
+  (`/webui`, `/share`...) run on the terminal's `home` agent the same way,
+  while the registry's own set (`/help`, `/model`, `/config`, `/mode`,
+  `/et`...) keeps its receipts; `/help` lists the Room commands while a Room
+  is up.
 
 **Answering a question.** Reply with `@asker <answer> [reply_to=N]`, copying the
 token from the line: the reply is posted as the answer to that question

@@ -1198,7 +1198,11 @@ func (ui *fleetUI) CommandFromRemote(surface, text string) error {
 	ui.callOnUI(func() {
 		// The answer arrives behind the submit (a /webui prints its URL from
 		// a goroutine): mirror the next seconds of home output into the Room.
-		ui.remoteEchoUntil = time.Now().Add(remoteEchoWindow)
+		// IM adapters are left out: their relay already carries home's rows to
+		// the chat, a ring echo would double them.
+		if surface == "webui" || surface == "tunnel" {
+			ui.remoteEchoUntil = time.Now().Add(remoteEchoWindow)
+		}
 		if ui.Command(text) {
 			handled = true
 			return

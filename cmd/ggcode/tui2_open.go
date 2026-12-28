@@ -2183,6 +2183,18 @@ Heuristically detected hints (VERIFY each against the repository; discard anythi
 			shell:   func() *tui2.Shell { return sh },
 			emitter: imEmitter,
 			lang:    cfg.Language,
+			// IM = Room (room view audit 2026-12-28): the Room's commands and the
+			// process commands the registry does not know run on the host; the
+			// answer rows are relayed, a refusal is the receipt.
+			fleetCommand: func(adapter, text string) string {
+				if deps.fleetUI == nil {
+					return ""
+				}
+				if err := deps.fleetUI.CommandFromRemote(adapter, text); err != nil {
+					return "❌ " + err.Error()
+				}
+				return ""
+			},
 			// IM slash commands go through the shared registry: gated /mode,
 			// receipts on the channel, TUI-only commands refused (#2185).
 			remote: newTUI2RemoteSlash(tui2RemoteSlashOptions{
@@ -2190,6 +2202,7 @@ Heuristically detected hints (VERIFY each against the repository; discard anythi
 				Agent:            func() *agent.Agent { return ag },
 				WorkingDir:       workingDir,
 				Config:           cfg,
+				RoomUp:           func() bool { return deps.imMgr.Room() != nil },
 				SwitchMode:       func(mode string) error { return sh.SetPermissionModeExternal(mode) },
 				ApplyModelSwitch: applyModelSwitch,
 				// The IM adapter goroutine must not mutate the shell / config / session
