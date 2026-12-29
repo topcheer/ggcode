@@ -601,11 +601,35 @@ func (h *peerHost) buildPeerSeat(spec peers.AgentSpec) (*peerSeat, error) {
 		AgentLabel:      name,
 		OnSkillsChanged: refreshAgentSystemPrompt,
 	}
+	// The seat's session stays resumable: its meta record carries the
+	// workspace, and a turn that ends without usage (refused, cancelled,
+	// failed) wrote none - a reload then fell back to the process cwd and the
+	// Room's next start refused the session as moved (a fresh one every
+	// start).
+	persist := func() { s.persistMeta() }
 	if imMirror != nil {
-		opts.OnStreamEvent = imMirror.HandleEvent
-		opts.OnUserPrompt = imMirror.UserPrompt
-		opts.OnTurnError = imMirror.TurnError
+		opts.OnStreamEvent = func(ev provider.StreamEvent) {
+			imMirror.HandleEvent(ev)
+			if ev.Type == provider.StreamEventDone {
+				persist()
+			}
+		}
+		opts.OnUserPrompt = func(text, sourceAdapter string) {
+			imMirror.UserPrompt(text, sourceAdapter)
+			persist()
+		}
+		opts.OnTurnError = func(err error) {
+			imMirror.TurnError(err)
+			persist()
+		}
 		opts.OnCronFiring = imMirror.CronFiring
+	} else {
+		opts.OnStreamEvent = func(ev provider.StreamEvent) {
+			if ev.Type == provider.StreamEventDone {
+				persist()
+			}
+		}
+		opts.OnTurnError = func(error) { persist() }
 	}
 	// The shell and its wiring touch the shared App (frames, keymap, panels):
 	// they run on the UI thread; the runtime above was built off it.
@@ -741,6 +765,20 @@ func (s *peerSeat) SessionID() string { return s.ag.SessionID() }
 func (s *peerSeat) syncRosterSession(id string) {
 	if s.host.fleet != nil {
 		s.host.fleet.SetAgentSession(s.spec.Name, id)
+	}
+}
+
+// persistMeta writes the session's meta record (title, model, workspace)
+// once the store deems it worth keeping; a session without one reloads with
+// the process cwd as its workspace.
+func (s *peerSeat) persistMeta() {
+	if s == nil || s.store == nil || s.backend == nil {
+		return
+	}
+	if ses := s.backend.Session(); ses != nil {
+		if err := s.store.AppendMetaToDisk(ses); err != nil {
+			debug.Log("peers", "persist session meta %s: %v", ses.ID, err)
+		}
 	}
 }
 

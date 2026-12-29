@@ -1580,6 +1580,7 @@ func (m *Manager) BindAgentSession(workspace, sessionID string, bridge Bridge) e
 	if err != nil {
 		return err
 	}
+	debug.Log("im", "agent session %s registered (%s): %d chats loaded here", sessionID, workspace, len(m.agentSessions))
 	m.StartUnstartedOwnedAdapters()
 	return nil
 }

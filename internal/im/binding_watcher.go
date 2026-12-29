@@ -117,21 +117,33 @@ func (m *Manager) checkBindingOwnership(store BindingStore, workspace, sessionID
 	m.mu.Lock()
 	var toMute []string
 	var toRemove []string
+	adopted := 0
 	for name, binding := range m.currentBindings {
-		if binding.Muted {
-			continue
-		}
 		persistedSID, exists := persistedSessionIDs[name]
 		if !exists {
-
-			toRemove = append(toRemove, name)
+			if !binding.Muted {
+				toRemove = append(toRemove, name)
+			}
 			continue
 		}
-
 		// Owned by a session this process runs (the home's or a Room
-		// agent's) stays; another session's is muted.
+		// agent's) stays; another session's is muted. A muted binding
+		// stays muted - the mute may be the human's (it is never
+		// persisted); only a changed owner below lifts it.
 		if persistedSID != "" && !m.sessionRunHereLocked(persistedSID) {
-			toMute = append(toMute, name)
+			if !binding.Muted {
+				toMute = append(toMute, name)
+			}
+			continue
+		}
+		// The store moved the chat to a session this process runs (another
+		// run rewrote its owner, a Room agent now runs it): the manager's
+		// view follows the file, muted or not, so the chat routes there.
+		if persistedSID != "" && persistedSID != binding.LastSessionID {
+			debug.Log("im", "binding watcher: %s now belongs to session %s (was %s, muted=%v)", name, persistedSID, binding.LastSessionID, binding.Muted)
+			binding.LastSessionID = persistedSID
+			binding.Muted = false
+			adopted++
 		}
 	}
 
@@ -162,5 +174,8 @@ func (m *Manager) checkBindingOwnership(store BindingStore, workspace, sessionID
 			cb(snapshot)
 		}
 		m.syncInstanceActiveChannels()
+	}
+	if adopted > 0 {
+		m.StartUnstartedOwnedAdapters()
 	}
 }
