@@ -141,6 +141,7 @@ func newRoomViewAt(t *testing.T, snap RoomSnapshot, w, h int) (*RoomView, *opent
 	app := opentui.New(opentui.Options{Screen: sim, Mouse: true})
 	v := NewRoomView(RoomViewOptions{
 		App:          app,
+		Tr:           func(text string) string { return trUILang("zh", text) },
 		OnSay:        func(text string) { cb.record("say", text) },
 		OnOpenAgent:  func(name string) { cb.record("open", name) },
 		OnCloseAgent: func(name string) { cb.record("close", name) },
@@ -247,7 +248,7 @@ func TestRoomViewRendersStreamAgentsAndHeader(t *testing.T) {
 	text := waitText(t, app, sim, "AGENTS")
 	roomWantAll(t, strings.ReplaceAll(text, " ", ""),
 		// Header: title, counts, right-aligned short key hint.
-		"Room · 3 agents", "◆ 1 working", "① 2 unread", "⚠ 1 approvals",
+		"Room · 3 个代理", "◆ 1 工作中", "① 2 未读", "⚠ 1 待审批",
 		"Tab 选 agent · enter 打开 · Alt+B board",
 		// Stream: "name_role  text" (the host reads as "host").
 		"room_host  welcome to the room",
@@ -255,9 +256,9 @@ func TestRoomViewRendersStreamAgentsAndHeader(t *testing.T) {
 		"alpha_dev  on it, running go test now",
 		"beta_dev  @human can you review my PR?",
 		// Sidebar blocks: status line with badges, tool, workspace · model.
-		"● working 0:12  alpha", "① 2", "go test ./...", "/ws/alpha · glm-5.3",
-		"○ idle  room · host", "⚠ 1", "/ws/host · glm-5.3",
-		"○ idle  beta", "/ws/beta · glm-5.3",
+		"● 工作中 0:12  alpha", "① 2", "go test ./...", "/ws/alpha · glm-5.3",
+		"○ 空闲  room · host", "⚠ 1", "/ws/host · glm-5.3",
+		"○ 空闲  beta", "/ws/beta · glm-5.3",
 		// Status bar: guard meter and the full key hint.
 		"guard ▮▮▮▮▯▯ 4/6", "Tab 选 agent · enter 打开 · x 关闭 · c 进度 · Alt+B board · Ctrl+P 命令 · Shift+Enter 换行",
 	)
@@ -307,7 +308,7 @@ func TestRoomViewHeaderKeepsCountsAt80Cols(t *testing.T) {
 	v, app, sim, _ := newRoomViewAt(t, roomTestSnapshot(), 80, 25)
 	text := waitText(t, app, sim, "AGENTS")
 	head := strings.ReplaceAll(strings.Split(text, "\n")[0], " ", "")
-	roomWantAll(t, head, "Room·3agents", "◆1working", "①2unread", "⚠1approvals")
+	roomWantAll(t, head, "Room·3个代理", "◆1工作中", "①2未读", "⚠1待审批")
 	if strings.Contains(head, "Alt+B") || strings.Contains(head, "…") {
 		t.Fatalf("at 80 cols the hint must give way to the full counts: %q", head)
 	}
@@ -319,7 +320,7 @@ func TestRoomViewHeaderKeepsCountsAt80Cols(t *testing.T) {
 	v2, app2, sim2, _ := newRoomViewAt(t, roomTestSnapshot(), 100, 25)
 	text2 := waitText(t, app2, sim2, "AGENTS")
 	head2 := strings.ReplaceAll(strings.Split(text2, "\n")[0], " ", "")
-	roomWantAll(t, head2, "⚠1approvals", "enter打开·Alt+Bboard")
+	roomWantAll(t, head2, "⚠1待审批", "enter打开·Alt+Bboard")
 	if strings.Contains(head2, "…") {
 		t.Fatalf("at 100 cols nothing should truncate: %q", head2)
 	}
@@ -772,7 +773,7 @@ func TestRoomViewWorkingRowShowsThinking(t *testing.T) {
 	if line := strings.ReplaceAll(strings.Split(text, "\n")[host-1], " ", ""); strings.Contains(line, "thinking") {
 		t.Fatalf("an idle agent has no thinking placeholder, got %q", line)
 	}
-	roomWantAll(t, strings.ReplaceAll(text, " ", ""), "● working 12:34  alpha")
+	roomWantAll(t, strings.ReplaceAll(text, " ", ""), "● 工作中 12:34  alpha")
 }
 
 // TestRoomViewPageKeysScrollStream pins PgUp/PgDn on the stream once it has
@@ -878,31 +879,18 @@ func TestRoomViewReplyThreading(t *testing.T) {
 	}
 }
 
-// roomTestEN maps the view's zh strings to English for the Tr test.
-var roomTestEN = map[string]string{
-	roomComposerPlaceholder: "post to the Room (@agent names one)…",
-	roomHeaderHint:          "Tab agent · enter open · Alt+B board",
-	roomStatusHint:          "Tab agent · enter open · x close · c progress · Alt+B board · Shift+Enter newline",
-	roomMentionHint:         "Tab cycle · Enter complete · Esc close",
-	roomCloseArmNotice:      "press x again to close %s",
-	roomThinkingPlaceholder: "thinking hard…",
-	roomHostLabel:           "room · host",
-	roomAgentsTitle:         "PEERS",
-}
-
 // TestRoomViewTrLocalizesStrings pins RoomViewOptions.Tr: every fixed string
-// the view draws (placeholder, hints, status placeholders, the arm notice)
-// goes through it, and nil keeps the Chinese defaults.
+// the view draws (placeholder, hints, the status words, the thinking
+// placeholder, the arm notice) goes through it, and nil keeps the English keys.
 func TestRoomViewTrLocalizesStrings(t *testing.T) {
 	sim := newSim(t, roomTestW, roomTestH)
 	app := opentui.New(opentui.Options{Screen: sim, Mouse: true})
+	seen := map[string]bool{}
 	v := NewRoomView(RoomViewOptions{
 		App: app,
 		Tr: func(s string) string {
-			if en, ok := roomTestEN[s]; ok {
-				return en
-			}
-			return s
+			seen[s] = true
+			return "«" + s + "»"
 		},
 		OnSay: func(string) {},
 	})
@@ -913,37 +901,83 @@ func TestRoomViewTrLocalizesStrings(t *testing.T) {
 	roomRunAtSize(t, app, sim, v.Frame())
 	text := roomStripped(t, app, sim)
 	roomWantAll(t, text,
-		"posttotheRoom(@agentnamesone)…",
-		"enteropen·Alt+Bboard",
-		"Tabagent·enteropen·xclose·cprogress·Alt+Bboard·Shift+Enternewline",
-		"thinkinghard…",
-		"PEERS",
-		// Unknown keys (the status words) pass through unchanged.
-		"●working0:12alpha",
-		"○idleroom·host",
+		"«PosttotheRoom(@agentnamesone;otherwisetheroomhosttakesit)…»",
+		"«Tabagent·enteropen·Alt+Bboard»",
+		"«Tabagent·enteropen·xclose·ccatchup",
+		"«thinking…»",
+		"«working»0:12alpha",
+		"«idle»«room·host»",
+		"«·3agents·◆1working·①2unread·⚠1approvals»",
 	)
-	for _, zh := range []string{"发到", "打开", "关闭", "进度", "换行", "点名", "切换"} {
-		if strings.Contains(text, zh) {
-			t.Errorf("untranslated %q on the screen", zh)
+	for _, key := range []string{roomComposerPlaceholder, roomHeaderHint, roomStatusHint, roomThinkingPlaceholder} {
+		if !seen[key] {
+			t.Errorf("fixed string %q never went through Tr", key)
 		}
+	}
+	if !seen["working"] || !seen["idle"] {
+		t.Errorf("the status words must go through Tr too: seen=%v", seen)
 	}
 	// The strip strings too: the mention hint and the close-arm notice.
 	sim.InjectKeyBytes([]byte("@al"))
-	roomWaitText(t, app, sim, "Tab cycle · Enter complete · Esc close")
+	roomWaitText(t, app, sim, "«Tab switch · Enter complete · Esc close»")
 	roomWantAll(t, roomStripped(t, app, sim), "@alpha", "@all")
 	sim.InjectKey(tcell.KeyEsc, 0, 0)
-	roomWaitNoText(t, app, sim, "Tab cycle")
+	roomWaitNoText(t, app, sim, "Tab switch")
 	sim.InjectKey(tcell.KeyTab, 0, 0)
 	waitForUI(t, app, "agents list focused", func() bool { return app.Focused() == v.agents })
 	sim.InjectKeyBytes([]byte("x"))
-	roomWaitText(t, app, sim, "press x again to close room")
-	if got := v.trf(roomCloseArmNotice, "room"); got != "press x again to close room" {
+	roomWaitText(t, app, sim, "«Press x again to close room»")
+	if got := v.trf(roomCloseArmNotice, "room"); got != "«Press x again to close room»" {
 		t.Fatalf("trf = %q", got)
 	}
-	// nil Tr keeps the defaults.
+	// nil Tr keeps the English keys.
 	bare := NewRoomView(RoomViewOptions{})
 	if bare.tr(roomHeaderHint) != roomHeaderHint {
 		t.Fatal("a nil Tr must be the identity")
+	}
+}
+
+// TestRoomViewEnglishRenderHasNoCJK pins the owner's i18n question
+// (2026-12-29): with the "en" catalog the Room screen carries no Chinese;
+// every fixed string is an English key the other catalogs translate.
+func TestRoomViewEnglishRenderHasNoCJK(t *testing.T) {
+	sim := newSim(t, roomTestW, roomTestH)
+	app := opentui.New(opentui.Options{Screen: sim, Mouse: true})
+	v := NewRoomView(RoomViewOptions{
+		App:   app,
+		Tr:    func(text string) string { return trUILang("en", text) },
+		OnSay: func(string) {},
+	})
+	v.Update(roomTestSnapshot())
+	NewScreens(app).Show(v.Frame())
+	roomRunAtSize(t, app, sim, v.Frame())
+	text := roomStripped(t, app, sim)
+	if i := strings.IndexFunc(text, func(r rune) bool { return unicode.Is(unicode.Han, r) }); i >= 0 {
+		t.Fatalf("Chinese on the English Room screen at %d: %q", i, text[max(0, i-40):min(len(text), i+40)])
+	}
+	roomWantAll(t, text,
+		"PosttotheRoom(@agentnamesone",
+		"Tabagent·enteropen·Alt+Bboard",
+		"·3agents·◆1working·①2unread·⚠1approvals",
+		"●working0:12alpha",
+	)
+}
+
+// TestRoomViewZhCatalogMatchesTheOldScreen pins that the zh catalog carries
+// the strings the Room showed before the keys turned English: the zh user
+// sees no change from the i18n work.
+func TestRoomViewZhCatalogMatchesTheOldScreen(t *testing.T) {
+	for key, want := range map[string]string{
+		roomComposerPlaceholder: "发到 Room（@agent 点名，不 @ 交给 room 主持人）…",
+		roomHeaderHint:          "Tab 选 agent · enter 打开 · Alt+B board",
+		roomMentionHint:         "Tab 切换 · Enter 补全 · Esc 关闭",
+		roomCloseArmNotice:      "再按 x 关闭 %s",
+		roomGuardTrippedText:    "guard: 需要人类输入 — /continue",
+		roomHeaderSummary:       " · %d 个代理 · ◆ %d 工作中 · ① %d 未读 · ⚠ %d 待审批",
+	} {
+		if got := trUILang("zh", key); got != want {
+			t.Errorf("zh(%q) = %q, want %q", key, got, want)
+		}
 	}
 }
 
@@ -960,8 +994,9 @@ func TestRoomViewUnavailableRowShowsReason(t *testing.T) {
 	}
 	_, app, sim, _ := newRoomView(t, snap)
 	text := waitText(t, app, sim, "AGENTS")
-	for _, want := range []string{"unavailable", "test", "session \"x\" not found"} {
-		if !strings.Contains(text, want) {
+	// tcell pads each wide cell, so the zh word only matches unspaced.
+	for _, want := range []string{"不可用", "test", "session\"x\"notfound"} {
+		if !strings.Contains(strings.ReplaceAll(text, " ", ""), want) {
 			t.Fatalf("the unavailable row must show %q:\n%s", want, text)
 		}
 	}
@@ -1011,14 +1046,19 @@ func TestRoomAgentsRowKeepsTheNameOverTheStatusWord(t *testing.T) {
 		t.Fatalf("the full name must render:\n%s", text)
 	}
 	line := strings.Split(text, "\n")[row]
-	if strings.Contains(line, "working") || !strings.Contains(line, "12:34") || !strings.Contains(line, "①3") {
+	// tcell pads wide cells, so the zh status word is matched unspaced.
+	if flat := strings.ReplaceAll(line, " ", ""); strings.Contains(flat, "工作中") || !strings.Contains(line, "12:34") || !strings.Contains(line, "①3") {
 		t.Fatalf("status word must go before the name, clock and badge stay: %q", strings.TrimSpace(line))
 	}
 	// A name that fits keeps the status word (the common case).
 	snap.Agents = []AgentRow{{Name: "dev", Role: "main", Status: peers.StatusWorking, Elapsed: "0:12", Model: "glm-5.3", Workspace: "."}}
 	_, app, sim, _ = newRoomView(t, snap)
 	text = waitText(t, app, sim, "AGENTS")
-	if row := roomRowContaining(text, "working 0:12  dev"); row < 0 {
+	row = roomRowContaining(text, "0:12")
+	if row < 0 {
 		t.Fatalf("a short name keeps its status word:\n%s", text)
+	}
+	if flat := strings.ReplaceAll(strings.Split(text, "\n")[row], " ", ""); !strings.Contains(flat, "工作中0:12dev") {
+		t.Fatalf("a short name keeps its status word: %q", flat)
 	}
 }

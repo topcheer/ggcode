@@ -170,7 +170,7 @@ func TestFleetUISeatProcessCommandRunsOnHome(t *testing.T) {
 	}
 	// The fixture's home shell has no share hooks: it answers with an error
 	// row, which must reach the Room like a success row would.
-	waitScreen(t, ui.app, sim, "Sharing is not available in this session.")
+	waitScreen(t, ui.app, sim, "当前会话不支持共享。")
 	if len(fleet.Room().Messages()) != before {
 		t.Fatalf("the command itself is not posted to the ring, got %d new rows", len(fleet.Room().Messages())-before)
 	}
@@ -222,11 +222,11 @@ func TestFleetUIRemoteCommandRunsOnHost(t *testing.T) {
 	if err := ui.CommandFromRemote("tunnel", "/unshare"); err != nil {
 		t.Fatalf("/unshare from the phone: %v", err)
 	}
-	waitScreen(t, ui.app, sim, "Sharing is not available in this session.")
+	waitScreen(t, ui.app, sim, "当前会话不支持共享。")
 	// The echo is a ring row (redacted), so every remote surface gets it.
 	var echoed bool
 	for _, m := range fleet.Room().Messages()[before:] {
-		if m.From == peers.SystemFrom && strings.Contains(m.Text, "Sharing is not available") {
+		if m.From == peers.SystemFrom && strings.Contains(m.Text, "当前会话不支持共享") {
 			echoed = true
 		}
 	}
@@ -251,7 +251,7 @@ func TestFleetUIFollowsRemoteFocus(t *testing.T) {
 	homeFrame := core.NewNode("tui2.frame.home")
 	home := tui2.New(tui2.Options{App: app, FrameHost: homeFrame, NoFocus: true, OnSubmit: func(string) {}, ActiveSessionID: "s-home"})
 	host := &peerHost{fleet: fleet, app: app, homeShell: func() *tui2.Shell { return home }}
-	ui := newFleetUI(app, fleet, host, config.DefaultConfig())
+	ui := newFleetUI(app, fleet, host, zhTestConfig())
 	_ = fleet.Add(&peers.Agent{Name: homeAgentName, Role: "main", Workspace: hostWs, Home: true, Status: peers.StatusIdle, Ring: peers.NewRing(10)}, &fakeRunner{})
 	ui.RegisterAgent(homeAgentName, homeFrame, home)
 	ui.screens.Show(homeFrame)
@@ -459,13 +459,58 @@ func countRoomText(fleet *peers.Fleet, want string) int {
 // error with its package prefix (UX journey 2026-12-29:
 // `创建失败：peers: agent "x" already exists`).
 func TestSpawnFailureReadsInUILanguage(t *testing.T) {
-	if got := spawnFailure("ux-worker", errors.New(`peers: agent "ux-worker" already exists`)); !strings.Contains(got, "ux-worker 已存在") {
+	if got := zhUI().spawnFailure("ux-worker", errors.New(`peers: agent "ux-worker" already exists`)); !strings.Contains(got, "ux-worker 已存在") {
 		t.Fatalf("duplicate: %q", got)
 	}
-	if got := spawnFailure("bad name", errors.New(`peers: invalid agent name "bad name" (1-32 characters: letters, digits, _ and -)`)); !strings.Contains(got, "名字") || strings.Contains(got, "peers:") {
+	if got := zhUI().spawnFailure("bad name", errors.New(`peers: invalid agent name "bad name" (1-32 characters: letters, digits, _ and -)`)); !strings.Contains(got, "名字") || strings.Contains(got, "peers:") {
 		t.Fatalf("bad name: %q", got)
 	}
-	if got := spawnFailure("dev", errors.New("workspace /nope: no such file")); got != "workspace /nope: no such file" {
+	if got := zhUI().spawnFailure("dev", errors.New("workspace /nope: no such file")); got != "workspace /nope: no such file" {
 		t.Fatalf("other errors stay as they are: %q", got)
+	}
+}
+
+// zhUI is a fleetUI with the zh catalog and no shell: the configured
+// language before the home shell exists.
+func zhUI() *fleetUI { return &fleetUI{cfg: zhTestConfig()} }
+
+// zhTestConfig is the fixture's config with the zh UI language: the Room's
+// strings are English keys the host translates (i18n 2026-12-29), and these
+// tests read the Chinese a zh user sees.
+func zhTestConfig() *config.Config {
+	c := config.DefaultConfig()
+	c.Language = "zh"
+	return c
+}
+
+// TestFleetUITranslatorFollowsTheHomeShellThenTheConfig pins ui.tr (owner
+// question 2026-12-29: Room mode had no i18n): the home shell's live language
+// wins, the configured language stands in before a shell exists, and a
+// language without a catalog renders the English key.
+func TestFleetUITranslatorFollowsTheHomeShellThenTheConfig(t *testing.T) {
+	ui := zhUI()
+	if got := ui.tr("Room mode is not on"); got != "Room 模式未开启" {
+		t.Fatalf("config language: %q", got)
+	}
+	if got := ui.trf("%s already exists (/agent list for the roster, or another name)", "dev"); got != "dev 已存在（/agent list 看名单，或换个名字）" {
+		t.Fatalf("trf: %q", got)
+	}
+	// A home shell (the live language) wins over the config.
+	sim := newCmdSim(t, 80, 24)
+	app := opentui.New(opentui.Options{Screen: sim, Mouse: true})
+	home := tui2.New(tui2.Options{App: app, FrameHost: core.NewNode("tui2.frame.home"), NoFocus: true, OnSubmit: func(string) {}})
+	home.SetLanguage("en")
+	ui.host = &peerHost{homeShell: func() *tui2.Shell { return home }}
+	if got := ui.tr("Room mode is not on"); got != "Room mode is not on" {
+		t.Fatalf("the shell's language must win: %q", got)
+	}
+	home.SetLanguage("ja")
+	if got := ui.tr("Room mode is not on"); got == "Room mode is not on" || got == "Room 模式未开启" {
+		t.Fatalf("the shell's live language must be read every call: %q", got)
+	}
+	// Without either: the key.
+	bare := &fleetUI{}
+	if bare.tr("Room mode is not on") != "Room mode is not on" {
+		t.Fatal("no config, no shell: the key verbatim")
 	}
 }

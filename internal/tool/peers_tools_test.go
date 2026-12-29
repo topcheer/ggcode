@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"sync"
 	"testing"
@@ -60,6 +61,11 @@ type closeCall struct {
 	name, by string
 	force    bool
 }
+
+// Tr is the identity: the tool tests read the English keys.
+func (f *fakeFleet) Tr(text string) string { return text }
+
+func (f *fakeFleet) Trf(format string, args ...any) string { return fmt.Sprintf(format, args...) }
 
 func (f *fakeFleet) Say(agent, text string) (peers.Message, error) {
 	f.mu.Lock()

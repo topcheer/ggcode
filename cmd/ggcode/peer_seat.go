@@ -298,16 +298,25 @@ func (h *peerHost) buildPeerSeat(spec peers.AgentSpec) (*peerSeat, error) {
 	// panel, a sibling seat) is never opened - two writers on one transcript
 	// - the seat starts a fresh one and the human reads why in the Room
 	// (owner question 2026-12-29: the same session in two Rooms).
-	ses, notice := lockSeatSession(s.locks, ses, func() *session.Session {
+	ses, requested, held, lockErr := lockSeatSession(s.locks, ses, func() *session.Session {
 		ns := newOpenTUISession(cfg, wd)
 		if err := store.Save(ns); err != nil {
 			debug.Log("peers", "save fallback session: %v", err)
 		}
 		return ns
 	})
-	if notice != "" {
+	if lockErr != nil {
+		// The notice is UI text: the host's catalog, the key verbatim
+		// without a UI (owner question 2026-12-29).
+		trf := func(format string, args ...any) string {
+			if h.ui != nil {
+				return h.ui.trf(format, args...)
+			}
+			return fmt.Sprintf(format, args...)
+		}
+		notice := seatLockNotice(trf, spec.Name, requested, ses, held, lockErr)
 		if h.ui != nil {
-			h.ui.notice(fmt.Sprintf("%s 要加载的会话%s", spec.Name, notice))
+			h.ui.notice(notice)
 		} else {
 			debug.Log("peers", "agent %s: %s", spec.Name, notice)
 		}
@@ -837,3 +846,16 @@ func resolveSpawnWorkspace(hostWorkspace, arg string) (string, error) {
 }
 
 var _ = context.Background
+
+// seatLockNotice says why a seat did not get the session it was asked for:
+// the holder's PID when another instance holds it, the error when the lock
+// check failed. trf localizes the sentence (the host's catalog).
+func seatLockNotice(trf func(format string, args ...any) string, name string, requested, next *session.Session, held bool, reason error) string {
+	var se *tui2.SessionLockError
+	if held && errors.As(reason, &se) {
+		return trf("%s wanted to load session %s, which another instance holds (PID %d); started a fresh one (%s) instead",
+			name, shortSession(requested.ID), se.PID, shortSession(next.ID))
+	}
+	return trf("%s wanted to load session %s, whose lock check failed (%v); started a fresh one (%s) instead",
+		name, shortSession(requested.ID), reason, shortSession(next.ID))
+}

@@ -357,13 +357,13 @@ func TestFleetAskLateReplyNotice(t *testing.T) {
 	// The reply (with its token) and the notice the asker is mentioned in.
 	msgs := memberPosts(f.Room())
 	if len(msgs) != 3 || msgs[1].InReplyTo != out.Question.ID ||
-		msgs[2].From != "bob" || msgs[2].Text != "@alice 迟到的回复：@alice green, sorry" || msgs[2].InReplyTo != 0 {
+		msgs[2].From != "bob" || msgs[2].Text != "@alice late reply: @alice green, sorry" || msgs[2].InReplyTo != 0 {
 		t.Fatalf("room = %+v, want the reply and the late notice from bob", msgs)
 	}
 	// The asker was woken twice: by the reply (it is mentioned) and by the
 	// notice; the notice itself is not routed again (no waiter, no token) so
 	// nothing loops.
-	if got := alice.texts(); len(got) != 2 || !strings.Contains(got[0], "> bob: @alice green, sorry") || !strings.Contains(got[1], "迟到的回复") {
+	if got := alice.texts(); len(got) != 2 || !strings.Contains(got[0], "> bob: @alice green, sorry") || !strings.Contains(got[1], "late reply") {
 		t.Fatalf("alice digests = %q", got)
 	}
 	if n := len(memberPosts(f.Room())); n != 3 {
@@ -544,7 +544,7 @@ func TestFleetHumanReplyResolvesAskWithoutWake(t *testing.T) {
 		t.Fatal(err)
 	}
 	digests := waitDigests(t, alice, 2)
-	if !strings.Contains(digests[1], "> "+Human+": @alice 迟到的回复：lint is clean too") {
+	if !strings.Contains(digests[1], "> "+Human+": @alice late reply: lint is clean too") {
 		t.Fatalf("alice digests = %q, want the notice naming the human as its sender", digests)
 	}
 	msgs := memberPosts(f.Room())

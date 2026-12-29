@@ -31,10 +31,11 @@ import (
 // Enter accepts a delivered task, r/o open a one-line prompt (note / owner),
 // Esc leaves a prompt or the Board.
 const (
-	boardHeaderHint   = "↑↓ 任务 · enter 接受"
-	boardStatusHint   = "a 接受 · r 重开 · o 改派 · p 放弃计划 · d 委托验收 · Alt+B 返回"
-	boardNotePrompt   = "重开原因（enter 提交 · esc 取消）"
-	boardOwnerPrompt  = "改派给哪个 agent（输入名字 · enter 提交 · esc 取消）"
+	// English keys through tr (the host's catalog), like the Room view.
+	boardHeaderHint   = "↑↓ task · enter accept"
+	boardStatusHint   = "a accept · r reopen · o reassign · p drop plan · d delegate acceptance · Alt+B back"
+	boardNotePrompt   = "Reopen reason (enter submit · esc cancel)"
+	boardOwnerPrompt  = "Reassign to which agent (type a name · enter submit · esc cancel)"
 	boardSubjectWidth = 48
 	boardOwnerWidth   = 14
 )
@@ -59,6 +60,9 @@ type BoardViewOptions struct {
 	OnReassign func(planID, taskID, owner string)
 	// OnDropPlan drops the whole plan.
 	OnDropPlan func(planID string)
+	// Tr translates the view's fixed strings (the host's catalog); nil keeps
+	// the English keys.
+	Tr func(string) string
 	// OnDelegate hands the plan's acceptance to its coordinator.
 	OnDelegate func(planID string)
 	// OnBack leaves the Board (Alt+B / Esc from the list).
@@ -237,7 +241,7 @@ func (v *BoardView) buildHeader(root *core.Node) {
 		const title = "Board"
 		titleW := textutil.Width(title)
 		ctx.Text(x, y, title, core.Style{Fg: th.Accent, Bold: true, Bg: th.Panel}, "")
-		hint := boardHeaderHint
+		hint := v.tr(boardHeaderHint)
 		hintW := textutil.Width(hint)
 		summaryW := w - titleW - hintW - 2
 		if summaryW < 0 {
@@ -275,13 +279,25 @@ func (v *BoardView) headerSummary() string {
 	}
 	if len(parts) == 0 {
 		if tasks == 0 {
-			return fmt.Sprintf(" · %d plans · no tasks", len(v.snap.Plans))
+			return v.trf(" · %d plans · no tasks", len(v.snap.Plans))
 		}
 		// The rows still list every accepted or dropped task (UX journey
 		// 2026-12-29: "no tasks" over a listed, just-accepted task).
-		return fmt.Sprintf(" · %d plans · %d tasks · all closed", len(v.snap.Plans), tasks)
+		return v.trf(" · %d plans · %d tasks · all closed", len(v.snap.Plans), tasks)
 	}
-	return fmt.Sprintf(" · %d plans · %d tasks · %s", len(v.snap.Plans), tasks, strings.Join(parts, " · "))
+	return v.trf(" · %d plans · %d tasks · %s", len(v.snap.Plans), tasks, strings.Join(parts, " · "))
+}
+
+// tr localizes a fixed UI string; trf localizes a format string and fills it in.
+func (v *BoardView) tr(s string) string {
+	if v == nil || v.opts.Tr == nil {
+		return s
+	}
+	return v.opts.Tr(s)
+}
+
+func (v *BoardView) trf(format string, args ...any) string {
+	return fmt.Sprintf(v.tr(format), args...)
 }
 
 // --- Body -----------------------------------------------------------------------
@@ -324,9 +340,9 @@ func (v *BoardView) drawPlanHeader(ctx *core.DrawContext, n *core.Node, y, pi in
 	x = ctx.Text(x, y, subject, style, "")
 	stateStyle := core.Style{Fg: th.Muted, Bg: th.Bg}
 	x = ctx.Text(x+1, y, "· "+p.State, stateStyle, "")
-	x = ctx.Text(x+1, y, "· coordinator "+p.Coordinator, stateStyle, "")
+	x = ctx.Text(x+1, y, v.tr("· coordinator ")+p.Coordinator, stateStyle, "")
 	if n.Bounds.X+w-x > 8 {
-		ctx.Text(x+1, y, "· 验收 "+p.Acceptance, stateStyle, "")
+		ctx.Text(x+1, y, v.tr("· acceptance ")+p.Acceptance, stateStyle, "")
 	}
 }
 
@@ -361,7 +377,7 @@ func (v *BoardView) drawTask(ctx *core.DrawContext, n *core.Node, y int, r board
 		x = ctx.Text(x+1, y, t.Progress, core.Style{Fg: th.Muted, Bg: bg}, "")
 	}
 	if blocked := blockedBy(p, t); len(blocked) > 0 {
-		x = ctx.Text(x+1, y, "blocked by "+strings.Join(blocked, ","), core.Style{Fg: th.Warning, Bg: bg}, "")
+		x = ctx.Text(x+1, y, v.tr("blocked by ")+strings.Join(blocked, ","), core.Style{Fg: th.Warning, Bg: bg}, "")
 	}
 	if right-x > 6 {
 		ctx.Text(right-ageWidth(t.UpdatedAt), y, age(t.UpdatedAt), core.Style{Fg: th.Muted, Dim: true, Bg: bg}, "")
@@ -427,7 +443,7 @@ func (v *BoardView) buildInput(root *core.Node) {
 		Style:        core.Style{Bg: th.Panel, Fg: th.Text},
 		FocusStyle:   core.Style{Bg: th.Panel, Fg: th.Text},
 		CursorStyle:  core.Style{Bg: th.AccentSoft, Fg: th.Text},
-		Placeholder:  boardNotePrompt,
+		Placeholder:  v.tr(boardNotePrompt),
 		MinLines:     1,
 		MaxLines:     2,
 		EnterSubmits: true,
@@ -499,9 +515,9 @@ func (v *BoardView) buildStatus(root *core.Node) {
 			return
 		}
 		y := n.Bounds.Y
-		hint := boardStatusHint
+		hint := v.tr(boardStatusHint)
 		if v.mode != "" {
-			hint = "enter 提交 · esc 取消"
+			hint = v.tr("enter submit · esc cancel")
 		}
 		hintW := textutil.Width(hint)
 		msgW := w - hintW - 2
@@ -580,12 +596,12 @@ func (v *BoardView) key(ev *core.KeyEvent) bool {
 			return true
 		case 'r':
 			if _, id := v.Selected(); id != "" {
-				v.openPrompt("note", boardNotePrompt)
+				v.openPrompt("note", v.tr(boardNotePrompt))
 			}
 			return true
 		case 'o':
 			if _, id := v.Selected(); id != "" {
-				v.openPrompt("owner", boardOwnerPrompt)
+				v.openPrompt("owner", v.tr(boardOwnerPrompt))
 			}
 			return true
 		case 'p':

@@ -5,6 +5,7 @@ import (
 	"sync"
 	"testing"
 	"time"
+	"unicode"
 
 	"github.com/gdamore/tcell/v2"
 	"github.com/topcheer/ggcode/internal/peers"
@@ -114,7 +115,7 @@ func TestBoardViewRendersPlansAndTasks(t *testing.T) {
 	_, app, sim, _ := newBoardView(t, boardTestSnapshot())
 	text := waitBoardText(t, app, sim, "Board")
 	flat := squash(text)
-	for _, want := range []string{"2plans", "4tasks", "完成登录页重构", "coordinatorreviewer", "验收human", "写登录表单", "reviewer", "active", "60%", "接口联调", "(unassigned)", "blockedbyT1", "补测试", "delivered", "1d", "清理依赖", "验收coordinator", "T4"} {
+	for _, want := range []string{"2plans", "4tasks", "完成登录页重构", "coordinatorreviewer", "acceptancehuman", "写登录表单", "reviewer", "active", "60%", "接口联调", "(unassigned)", "blockedbyT1", "补测试", "delivered", "1d", "清理依赖", "acceptancecoordinator", "T4"} {
 		if !strings.Contains(flat, want) {
 			t.Errorf("board must show %q:\n%s", want, text)
 		}
@@ -143,13 +144,13 @@ func TestBoardViewSelectionAndActions(t *testing.T) {
 	waitForPick(t, 3*time.Second, func() bool { return cb.last() == "accept plan-1/T3" && cb.count() == 2 })
 	// 'r' opens the note prompt; typing and Enter reopen with the note.
 	sim.InjectKey(tcell.KeyRune, 'r', 0)
-	waitBoardText(t, app, sim, "esc取消")
+	waitBoardText(t, app, sim, "esccancel")
 	sim.InjectKeyBytes([]byte("needs the error path"))
 	sim.InjectKey(tcell.KeyEnter, 0, 0)
 	waitForPick(t, 3*time.Second, func() bool { return cb.last() == "reopen T3:needs the error path" })
 	// 'o' opens the owner prompt; an unknown agent is refused with a message.
 	sim.InjectKey(tcell.KeyRune, 'o', 0)
-	waitBoardText(t, app, sim, "esc取消")
+	waitBoardText(t, app, sim, "esccancel")
 	sim.InjectKeyBytes([]byte("ghost"))
 	sim.InjectKey(tcell.KeyEnter, 0, 0)
 	waitForPick(t, 3*time.Second, func() bool {
@@ -159,7 +160,7 @@ func TestBoardViewSelectionAndActions(t *testing.T) {
 	})
 	// A roster member is reassigned.
 	sim.InjectKey(tcell.KeyRune, 'o', 0)
-	waitBoardText(t, app, sim, "esc取消")
+	waitBoardText(t, app, sim, "esccancel")
 	sim.InjectKeyBytes([]byte("alpha"))
 	sim.InjectKey(tcell.KeyEnter, 0, 0)
 	waitForPick(t, 3*time.Second, func() bool { return cb.last() == "reassign T3:alpha" })
@@ -214,5 +215,49 @@ func TestBoardHeaderSummaryAllClosed(t *testing.T) {
 	v = &BoardView{snap: BoardSnapshot{Plans: []peers.Plan{{ID: "p"}}}}
 	if got := v.headerSummary(); got != " · 1 plans · no tasks" {
 		t.Fatalf("no tasks: %q", got)
+	}
+}
+
+// TestBoardViewTrLocalizesHints pins BoardViewOptions.Tr: the hints, the
+// prompts and the plan header fragments go through it (the Board was
+// hardcoded Chinese before the i18n work, owner question 2026-12-29).
+func TestBoardViewTrLocalizesHints(t *testing.T) {
+	cb := &boardCallbacks{}
+	sim := newSim(t, 120, 30)
+	app := opentui.New(opentui.Options{Screen: sim, Mouse: true})
+	v := NewBoardView(BoardViewOptions{
+		App:      app,
+		Tr:       func(text string) string { return trUILang("zh", text) },
+		OnAccept: func(p, task string) { cb.record("accept " + p + "/" + task) },
+		OnReopen: func(p, task, note string) { cb.record("reopen " + task + ":" + note) },
+	})
+	v.Update(boardTestSnapshot())
+	NewScreens(app).Show(v.Frame())
+	roomRunAtSize(t, app, sim, v.Frame())
+	text := roomStripped(t, app, sim)
+	roomWantAll(t, text, "↑↓任务·enter接受", "·验收human", "·协调者reviewer", "·2计划·4任务·1active·1delivered·1unassigned")
+	// The English catalog renders without Chinese (a fresh screen: the
+	// Board is a separate frame from the Room-sized one above).
+	sim2 := newSim(t, 120, 30)
+	app2 := opentui.New(opentui.Options{Screen: sim2, Mouse: true})
+	en := NewBoardView(BoardViewOptions{
+		App:      app2,
+		Tr:       func(text string) string { return trUILang("en", text) },
+		OnAccept: func(string, string) {},
+	})
+	// ASCII data: the plan subjects and task titles are the agents' own
+	// words (zh in the fixture), not UI strings.
+	asciiSnap := boardTestSnapshot()
+	asciiSnap.Plans[0].Subject, asciiSnap.Plans[1].Subject = "login page refactor", "dependency cleanup"
+	for i := range asciiSnap.Plans[0].Tasks {
+		asciiSnap.Plans[0].Tasks[i].Title = "task " + asciiSnap.Plans[0].Tasks[i].ID
+		asciiSnap.Plans[0].Tasks[i].Evidence = ""
+	}
+	asciiSnap.Plans[1].Tasks[0].Title = "upgrade go.mod"
+	en.Update(asciiSnap)
+	NewScreens(app2).Show(en.Frame())
+	roomRunAtSize(t, app2, sim2, en.Frame())
+	if i := strings.IndexFunc(roomStripped(t, app2, sim2), func(r rune) bool { return unicode.Is(unicode.Han, r) }); i >= 0 {
+		t.Fatalf("Chinese on the English Board screen at %d", i)
 	}
 }

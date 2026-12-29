@@ -120,7 +120,7 @@ func TestFleetBareMessageGoesToRoomAgentMentionsToTheAgent(t *testing.T) {
 	}
 	f.HumanSay("@reviewer 帮我看 agent_tool.go 的锁顺序")
 	got := waitSubmitted(t, runners["reviewer"], 1)
-	if !strings.HasPrefix(got[0], "【Room】reviewer 被叫醒") || !strings.Contains(got[0], "> human: @reviewer 帮我看 agent_tool.go 的锁顺序") {
+	if !strings.HasPrefix(got[0], "[Room] reviewer was woken") || !strings.Contains(got[0], "> human: @reviewer 帮我看 agent_tool.go 的锁顺序") {
 		t.Fatalf("mention wake must carry the Room digest, got %q", got[0])
 	}
 	if len(runners["dev"].texts()) != 0 {
@@ -239,7 +239,7 @@ func TestFleetCloseSemantics(t *testing.T) {
 	if err != nil || !pending || cancelled {
 		t.Fatalf("close by a non-spawner: pending=%v err=%v cancelled=%v", pending, err, cancelled)
 	}
-	if !strings.Contains(f.room.Messages()[len(f.room.Messages())-1].Text, "请求关闭") {
+	if !strings.Contains(f.room.Messages()[len(f.room.Messages())-1].Text, "asks to close the working") {
 		t.Fatal("the Room must carry the close question")
 	}
 	if _, ok := f.Agent("reviewer"); !ok {
@@ -352,7 +352,7 @@ func TestFleetJoinNoticeFormatsWorkspace(t *testing.T) {
 	}
 	found := false
 	for _, n := range notices {
-		if strings.Contains(n, "dev 加入：./dev ·") {
+		if strings.Contains(n, "dev joined: ./dev ·") {
 			found = true
 		}
 		if strings.Contains(n, "/host/ws/.ggcode") {
@@ -370,7 +370,7 @@ func TestFleetJoinNoticeFormatsWorkspace(t *testing.T) {
 	}
 	joined := false
 	for _, n := range notices {
-		if strings.Contains(n, "qa 加入：/host/ws/.ggcode/worktrees/qa ·") {
+		if strings.Contains(n, "qa joined: /host/ws/.ggcode/worktrees/qa ·") {
 			joined = true
 		}
 	}
@@ -416,5 +416,39 @@ func TestFleetFocusHoldsWithoutClientsAndStopsTheBadge(t *testing.T) {
 	}
 	if err := f.SetFocus("nobody"); err == nil {
 		t.Fatal("an unknown name must be refused")
+	}
+}
+
+// TestFleetTranslateLocalizesNotices pins the Translate hook (owner question
+// 2026-12-29: the fleet's notices were hardcoded Chinese): every fixed
+// notice the human reads goes through it, and nil keeps the English keys.
+func TestFleetTranslateLocalizesNotices(t *testing.T) {
+	f, _, _ := newTestFleet(t, 6)
+	seen := map[string]bool{}
+	f.Translate = func(s string) string {
+		seen[s] = true
+		return "«" + s + "»"
+	}
+	if _, err := f.Spawn(AgentSpec{Name: "dev", Role: "developer", Workspace: "/host/ws/.ggcode/worktrees/dev"}, &fakeRunner{}, "m"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.Close("dev", "human", true); err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{"%s joined: %s · %s", "%s left (by %s)"} {
+		if !seen[key] {
+			t.Errorf("notice %q never went through Translate", key)
+		}
+	}
+	if n := countNotices(f, "«dev left (by human)»"); n != 1 {
+		t.Fatalf("the translated close notice must reach the Room, got %d", n)
+	}
+	// nil keeps the English keys.
+	f.Translate = nil
+	if _, err := f.Spawn(AgentSpec{Name: "qa", Role: "tester", Workspace: "/host/ws/.ggcode/worktrees/qa"}, &fakeRunner{}, "m"); err != nil {
+		t.Fatal(err)
+	}
+	if n := countNotices(f, "qa joined: "); n != 1 {
+		t.Fatalf("without Translate the notice is the English key, got %d", n)
 	}
 }

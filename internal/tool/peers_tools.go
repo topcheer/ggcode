@@ -1160,7 +1160,7 @@ func (t *TaskAssignTool) Execute(ctx context.Context, input json.RawMessage) (Re
 	}
 	t.fleet.BoardChanged()
 	out := newTaskActionResult(p, task.ID)
-	out.Posted, out.WakeError = postRoom(t.fleet, t.agent, fmt.Sprintf("@%s 任务 %s 已分配（plan %s）", task.Owner, task.Title, p.Subject))
+	out.Posted, out.WakeError = postRoom(t.fleet, t.agent, t.fleet.Trf("@%s task %s assigned (plan %s)", task.Owner, task.Title, p.Subject))
 	return peersJSON(out)
 }
 

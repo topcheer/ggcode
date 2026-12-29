@@ -284,14 +284,14 @@ func (f *Fleet) guardRefusal() error {
 	if !f.guard.Tripped() {
 		return nil
 	}
-	return fmt.Errorf("guard: human input needed - the agents have been talking without doing anything for %d messages; post in the Room or /continue", f.guard.Streak())
+	return fmt.Errorf("%s", f.trf("guard: human input needed - the agents have been talking without doing anything for %d messages; post in the Room or /continue", f.guard.Streak()))
 }
 
 // lateReply is the Room's OnLateReply hook: it posts, as the replying agent,
 // the notice that carries a reply nobody waits for to its asker - the asker
 // is mentioned (woken) and the text says the reply is late.
 func (f *Fleet) lateReply(asker string, reply Message) {
-	if _, err := f.Say(reply.From, fmt.Sprintf("@%s 迟到的回复：%s", asker, reply.Text)); err != nil {
+	if _, err := f.Say(reply.From, f.trf("@%s late reply: %s", asker, reply.Text)); err != nil {
 		debug.Log("peers", "late reply notice to %s from %s not posted: %v", asker, reply.From, err)
 	}
 }

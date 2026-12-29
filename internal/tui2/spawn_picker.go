@@ -1,7 +1,6 @@
 package tui2
 
 import (
-	"fmt"
 	"strings"
 
 	"github.com/topcheer/go-opentui/widgets"
@@ -36,8 +35,8 @@ func (s *Shell) OpenSpawnSessionPicker(opts SpawnSessionPickerOptions) {
 	}
 	p := s.openListPanel(listPanelConfig{
 		ID:          "sessions.spawn",
-		Title:       fmt.Sprintf("New agent %s · load a session of %s", opts.Role, displayWorkspace(opts.Workspace)),
-		Placeholder: "Search sessions by keyword…",
+		Title:       s.trf("New agent %s · load a session of %s", opts.Role, displayWorkspace(opts.Workspace)),
+		Placeholder: s.trUI("Search sessions by keyword…"),
 		Width:       82,
 		Items: func(q string) []widgets.SelectItem {
 			q = strings.ToLower(strings.TrimSpace(q))
@@ -83,7 +82,7 @@ func (s *Shell) OpenSpawnSessionPicker(opts SpawnSessionPickerOptions) {
 			return ""
 		},
 		Hint: func(n int) string {
-			return fmt.Sprintf("%d sessions · enter 选择 · esc 取消", len(opts.Sessions))
+			return s.trf("%d sessions · enter select · esc cancel", len(opts.Sessions))
 		},
 		OnSelect: func(pl *listPanelState, item widgets.SelectItem, _ int) {
 			pl.close()

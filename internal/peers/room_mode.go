@@ -154,7 +154,7 @@ func (f *Fleet) StartRoom() (*Agent, error) {
 		f.clearRoomOn()
 		return nil, err
 	}
-	f.notice("Room 模式已开启：room + home（/room close 关闭）")
+	f.notice(f.tr("Room mode is on: room + home (/room close turns it off)"))
 	f.emitRoomMeta(false)
 	return a, nil
 }
@@ -229,7 +229,7 @@ func (f *Fleet) CloseRoom() error {
 	// the old stream, then the notice arrives as the first room_post of the
 	// new log.
 	f.emitRoomMeta(true)
-	f.notice("Room 模式已关闭：Room、看板和名单的持久化数据已删除，只剩 home")
+	f.notice(f.tr("Room mode is off: the Room, the board and the roster's persisted data are deleted; only home is left"))
 	f.changed()
 	return err
 }

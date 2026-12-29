@@ -120,25 +120,30 @@ func (m *tui2SessionLocks) release() {
 // notice says why (" 正被另一个实例使用（PID n），已改为新会话 x"). A lock
 // check that fails outright takes the same fallback. The seat holds the lock
 // of the session it ends up with.
-func lockSeatSession(locks *tui2SessionLocks, ses *session.Session, fresh func() *session.Session) (*session.Session, string) {
+// lockSeatSession returns the session the seat may use and, when it is
+// not the requested one, why: requested is the session it was asked for,
+// held says another instance holds it (reason is a *tui2.SessionLockError
+// carrying the holder's PID), otherwise the lock check itself failed. The
+// seat composes the notice in the human's language.
+func lockSeatSession(locks *tui2SessionLocks, ses *session.Session, fresh func() *session.Session) (next, requested *session.Session, held bool, reason error) {
 	if locks == nil || ses == nil {
-		return ses, ""
+		return ses, nil, false, nil
 	}
 	err := locks.switchTo(ses.ID)
 	if err == nil {
-		return ses, ""
+		return ses, nil, false, nil
 	}
 	debug.Log("peers", "seat session lock %s: %v", ses.ID, err)
 	locks.release()
-	next := fresh()
+	next = fresh()
 	if err := locks.switchTo(next.ID); err != nil {
 		debug.Log("peers", "seat session lock %s: %v", next.ID, err)
 	}
 	var lockErr *tui2.SessionLockError
 	if errors.As(err, &lockErr) && lockErr.PID > 0 {
-		return next, fmt.Sprintf(" %s 正被另一个实例使用（PID %d），已改为新会话 %s", shortSession(ses.ID), lockErr.PID, shortSession(next.ID))
+		return next, ses, true, lockErr
 	}
-	return next, fmt.Sprintf(" %s 的锁检查失败（%v），已改为新会话 %s", shortSession(ses.ID), err, shortSession(next.ID))
+	return next, ses, false, err
 }
 
 // annotate fills lock flags on session summaries. The active session and the

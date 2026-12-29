@@ -2,6 +2,7 @@ package main
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"strings"
 	"testing"
@@ -138,7 +139,7 @@ func TestLockSeatSessionNeverOpensAHeldSession(t *testing.T) {
 	locks := newTUI2SessionLocks(dir, nil)
 	defer locks.release()
 	fresh := 0
-	got, notice := lockSeatSession(locks, ses, func() *session.Session {
+	got, requested, held, reason := lockSeatSession(locks, ses, func() *session.Session {
 		fresh++
 		return session.NewSession("vendor", "https://example.invalid", "model")
 	})
@@ -146,19 +147,30 @@ func TestLockSeatSessionNeverOpensAHeldSession(t *testing.T) {
 	if fresh != 1 || got == nil || got.ID == ses.ID {
 		t.Fatalf("a held session must be replaced by a fresh one: fresh=%d got=%v", fresh, got)
 	}
+	if requested == nil || requested.ID != ses.ID || !held || reason == nil {
+		t.Fatalf("the seat must report the requested session and the holder: requested=%v held=%v reason=%v", requested, held, reason)
+	}
+	// The notice the human reads: the zh catalog names the holder and the
+	// new session (owner question 2026-12-29: the UI language, not a
+	// hardcoded one).
+	ui := zhUI()
+	notice := seatLockNotice(ui.trf, "dev", requested, got, held, reason)
 	if !strings.Contains(notice, "正被另一个实例使用") || !strings.Contains(notice, "PID") || !strings.Contains(notice, shortSession(got.ID)) {
 		t.Fatalf("notice must name the holder and the new session: %q", notice)
+	}
+	if en := seatLockNotice(fmt.Sprintf, "dev", requested, got, held, reason); !strings.Contains(en, "another instance holds") || strings.Contains(en, "正被") {
+		t.Fatalf("without a catalog the notice is English: %q", en)
 	}
 	if held := locks.currentSessionID(); held != got.ID {
 		t.Fatalf("the seat must hold the fresh session's lock, holds %q", held)
 	}
 	// A free session is kept, without a notice.
-	got, notice = lockSeatSession(locks, ses, func() *session.Session {
+	got, requested, held, reason = lockSeatSession(locks, ses, func() *session.Session {
 		t.Fatal("a free session needs no fallback")
 		return nil
 	})
-	if got == nil || got.ID != ses.ID || notice != "" {
-		t.Fatalf("free session kept: got=%v notice=%q", got, notice)
+	if got == nil || got.ID != ses.ID || requested != nil || held || reason != nil {
+		t.Fatalf("free session kept: got=%v requested=%v held=%v reason=%v", got, requested, held, reason)
 	}
 }
 

@@ -369,6 +369,23 @@ Every surface talks to the **same** Room, roster and Board of the process:
   is a message). See [im-integration.md](im-integration.md#im-is-the-room).
 - **LAN chat** - remote members and cross-machine asks, see above.
 
+## Languages
+
+Every fixed string the Room shows is an English key through the TUI's catalog
+(`internal/tui2/i18n_*.go`, ten languages with a parity test): the Room view's
+hints, placeholder and header counts, the Board's hints and prompts, the
+spawn picker, the fleet's notices (`x joined`, `x left`, `x finished its turn
+without posting`, `Room mode is on`, the guard) and every `/room`, `/agent`
+and `/all` reply in the host. The host translates with the home shell's live
+language (`Shell.TrUI`), so `/language` changes the Room with the rest; a
+fleet that runs before the shell exists uses the configured language. The
+agents' own words - posts, task titles, plan subjects, model errors - are
+data and stay verbatim.
+
+`GGCODE_UX_LANG=en` (or `ja`, `de`, ...) runs the UX journey in another
+language: the journey's checks read the catalog too, so the same walk
+proves each language end to end.
+
 ## Notes
 
 - A spawned agent inherits the process permission mode.
@@ -413,7 +430,16 @@ a reviewer reads the experience instead of the code:
   header, the composer, dialog titles and text, the agents list's
   status/name line - never cut information; **auxiliary** areas (the
   workspace · model line, sidebar session meta, picker titles, tool
-  previews) may cut, but never deform the layout. Found this way and
+  previews) may cut, but never deform the layout.
+- `scripts/dev/ux_cjk_audit.py <run-dir> --lang en` reads the same screens
+  for Chinese on the TUI's own lines (header, `system` rows, composer,
+  status, agents column) of a `GGCODE_UX_LANG=en` run - the agents' own
+  words and the provider's error text are data and are left alone; zero
+  hits is the i18n bar. `--expect-zh` turns it around for a zh run (an
+  English key left on a Chinese screen). Found this way and fixed: the
+  wake digest (`【Room】x 被叫醒…`) showed in Chinese on every English
+  panel - it is a prompt the human reads in the agent's panel, so it goes
+  through the catalog too. The truncation audit found and
   fixed: a worktree agent's row read `./.ggcode/worktrees/dev · default
   mo…` - the model was the part nobody could read (the path keeps its tail
   now: `…worktrees/dev · default model`); a long name was cut while the

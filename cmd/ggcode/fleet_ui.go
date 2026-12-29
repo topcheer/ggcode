@@ -41,6 +41,7 @@ var roomTools = []string{"room_say", "room_history", "room_subscribe", "session_
 // panel is the landing screen and the Room stays in the background.
 type fleetUI struct {
 	app        *opentui.App
+	cfg        *config.Config
 	screens    *tui2.Screens
 	room       *tui2.RoomView
 	roomFrame  *core.Node
@@ -142,6 +143,10 @@ func startFleet(sh *tui2.Shell, ag *agent.Agent, cfg *config.Config, store sessi
 	// Join notices read the way the agents column does ("." / "./.ggcode/
 	// worktrees/x"), not as absolute temp paths wrapping the Room stream.
 	fleet.FormatWorkspace = func(ws string) string { return displayWorkspace(fleet.HostWorkspace(), ws) }
+	// The fleet's notices (joined, left, restored ...) go through the same
+	// catalog as the Room view: the home shell's live language, else the
+	// configured one (owner question 2026-12-29).
+	fleet.Translate = ui.tr
 	// The home shell's process-level output (unredacted, local only) is shown
 	// in the Room stream: a /webui, /share or /et typed in the Room runs on
 	// the home panel, which is hidden, so its answer would be invisible there.
@@ -248,6 +253,29 @@ func startFleet(sh *tui2.Shell, ag *agent.Agent, cfg *config.Config, store sessi
 	return fleet, nil
 }
 
+// tr translates a fixed UI string for the human: the home shell's catalog
+// (the live language) when there is one, else the configured language, else
+// the key verbatim.
+func (ui *fleetUI) tr(text string) string {
+	if ui == nil {
+		return text
+	}
+	if ui.host != nil && ui.host.homeShell != nil {
+		if sh := ui.host.homeShell(); sh != nil {
+			return sh.TrUI(text)
+		}
+	}
+	if ui.cfg != nil {
+		return tui2.TrUILang(ui.cfg.Language, text)
+	}
+	return text
+}
+
+// trf localizes a format string and fills it in.
+func (ui *fleetUI) trf(format string, args ...any) string {
+	return fmt.Sprintf(ui.tr(format), args...)
+}
+
 func newFleetUI(app *opentui.App, fleet *peers.Fleet, host *peerHost, cfg *config.Config) *fleetUI {
 	themeName := strings.TrimSpace(cfg.UI.Theme)
 	if envTheme := strings.TrimSpace(os.Getenv("GGCODE_TUI_THEME")); envTheme != "" {
@@ -256,6 +284,7 @@ func newFleetUI(app *opentui.App, fleet *peers.Fleet, host *peerHost, cfg *confi
 	theme, _ := tui2.ThemeByName(themeName)
 	ui := &fleetUI{
 		app:     app,
+		cfg:     cfg,
 		fleet:   fleet,
 		host:    host,
 		theme:   theme,
@@ -265,6 +294,7 @@ func newFleetUI(app *opentui.App, fleet *peers.Fleet, host *peerHost, cfg *confi
 	}
 	ui.room = tui2.NewRoomView(tui2.RoomViewOptions{
 		App:   app,
+		Tr:    ui.tr,
 		Theme: &theme,
 		OnSay: ui.onSay,
 		// The Room composer completes commands like a panel's: the home
@@ -369,7 +399,7 @@ func (ui *fleetUI) ShowRoom() {
 func (ui *fleetUI) ShowAgent(name string) {
 	sh, frame, ok := ui.panel(name)
 	if !ok {
-		ui.notice(fmt.Sprintf("agent %s 没有可显示的面板", name))
+		ui.notice(ui.trf("agent %s has no panel to show", name))
 		return
 	}
 	ui.last = name
@@ -401,6 +431,7 @@ func (ui *fleetUI) ShowAgent(name string) {
 func (ui *fleetUI) ShowBoard() {
 	if ui.board == nil {
 		ui.board = tui2.NewBoardView(tui2.BoardViewOptions{
+			Tr:  ui.tr,
 			App: ui.app, Theme: &ui.theme,
 			OnAccept:   ui.boardAccept,
 			OnReopen:   ui.boardReopen,
@@ -542,7 +573,7 @@ func (ui *fleetUI) boardReassign(planID, taskID, owner string) {
 		ui.boardResult(err, "")
 		return
 	}
-	_, _ = ui.fleet.Say(peers.Human, fmt.Sprintf("@%s 任务 %s 改派给你（plan %s）", owner, title, p.Subject))
+	_, _ = ui.fleet.Say(peers.Human, ui.trf("@%s task %s is reassigned to you (plan %s)", owner, title, p.Subject))
 	ui.boardResult(nil, "reassigned "+taskID+" to "+owner)
 }
 
@@ -605,11 +636,11 @@ func (ui *fleetUI) Command(text string) bool {
 		return true
 	case cmd == "/continue":
 		ui.fleet.Guard().Continue()
-		ui.notice("已解除对话限制，agent 可以继续发言")
+		ui.notice(ui.tr("Conversation limit lifted; agents may speak again"))
 		return true
 	case cmd == "/all":
 		if arg == "" {
-			ui.notice("用法：/all <要告诉所有 agent 的内容>")
+			ui.notice(ui.tr("Usage: /all <message for every agent>"))
 			return true
 		}
 		ui.onSay(ui.mentionAll(arg))
@@ -625,9 +656,9 @@ func (ui *fleetUI) Command(text string) bool {
 // command is handed to the home shell (see onSay).
 func (ui *fleetUI) roomHelp() {
 	// One row per line: the stream shows a message as a single line.
-	ui.notice("Room 命令：/room · /room close · /room setname <名字> · /agent · /all <内容> · /continue")
-	ui.notice("其余命令（/webui /share /et /im /model /effort …）由 home agent 执行")
-	ui.notice("⌂ 开头的行是 home 的输出；/model 等会打开面板的命令切到 home 面板，Alt+R 返回")
+	ui.notice(ui.tr("Room commands: /room · /room close · /room setname <name> · /agent · /all <message> · /continue"))
+	ui.notice(ui.tr("Other commands (/webui /share /et /im /model /effort …) run on the home agent"))
+	ui.notice(ui.tr("Lines starting with ⌂ are home's output; commands that open a panel (/model) switch to the home panel, Alt+R returns"))
 }
 
 // showRoomAfterCommand is what a panel's composer does after the fleet took
@@ -698,8 +729,8 @@ func (ui *fleetUI) mentionAll(text string) string {
 func (ui *fleetUI) agentCommand(arg string) {
 	fields := strings.Fields(arg)
 	if len(fields) == 0 {
-		ui.notice("用法：/agent spawn <role> [--workspace W|--worktree] [--model M] [--session ID|--new] [--charter C] · /agent close <name> · /agent list · /agent <name> <text>")
-		ui.notice("--workspace . = 与 home 同一目录；留空 = 在 .ggcode/worktrees/<role> 新建 worktree")
+		ui.notice(ui.tr("Usage: /agent spawn <role> [--workspace W|--worktree] [--model M] [--session ID|--new] [--charter C] · /agent close <name> · /agent list · /agent <name> <text>"))
+		ui.notice(ui.tr("--workspace . = the home directory; empty = a fresh worktree at .ggcode/worktrees/<role>"))
 		return
 	}
 	switch strings.ToLower(fields[0]) {
@@ -707,7 +738,7 @@ func (ui *fleetUI) agentCommand(arg string) {
 		ui.spawnCommand(strings.Join(fields[1:], " "))
 	case "close", "remove", "rm":
 		if len(fields) < 2 {
-			ui.notice("用法：/agent close <name>")
+			ui.notice(ui.tr("Usage: /agent close <name>"))
 			return
 		}
 		ui.closeAgent(fields[1], len(fields) > 2 && strings.ToLower(fields[2]) == "force")
@@ -719,14 +750,14 @@ func (ui *fleetUI) agentCommand(arg string) {
 		ui.notice(strings.TrimRight(b.String(), "\n"))
 	case "subscribe":
 		if len(fields) < 3 {
-			ui.notice("用法：/agent subscribe <name> mentions|all|none")
+			ui.notice(ui.tr("Usage: /agent subscribe <name> mentions|all|none"))
 			return
 		}
 		if err := ui.fleet.Subscribe(fields[1], peers.Subscription(strings.ToLower(fields[2]))); err != nil {
 			ui.notice(err.Error())
 			return
 		}
-		ui.notice(fmt.Sprintf("%s 的唤醒规则已改为 %s", fields[1], fields[2]))
+		ui.notice(ui.trf("%s's wake rule is now %s", fields[1], fields[2]))
 	default:
 		name := fields[0]
 		rest := strings.TrimSpace(arg[len(name):])
@@ -762,12 +793,12 @@ func (ui *fleetUI) roomCommand(arg string) {
 		ui.closeRoom()
 	case fields[0] == "setname" || fields[0] == "name":
 		if len(fields) < 2 {
-			ui.notice("用法：/room setname <新名字>")
+			ui.notice(ui.tr("Usage: /room setname <new name>"))
 			return
 		}
 		ui.setRoomName(strings.TrimSpace(arg[len(fields[0]):]))
 	default:
-		ui.notice("用法：/room · /room close · /room setname <name>")
+		ui.notice(ui.tr("Usage: /room · /room close · /room setname <name>"))
 	}
 }
 
@@ -790,13 +821,13 @@ func (ui *fleetUI) startRoom() {
 		return
 	}
 	ui.startingRoom = true
-	ui.notice("正在开启 Room 模式：创建 room 主持人 …")
+	ui.notice(ui.tr("Opening Room mode: creating the room host …"))
 	safego.Go("fleet.startRoom", func() {
 		_, err := ui.fleet.StartRoom()
 		ui.app.Post(func() {
 			ui.startingRoom = false
 			if err != nil {
-				ui.notice("开启 Room 模式失败：" + err.Error())
+				ui.notice(ui.tr("Could not open Room mode: ") + err.Error())
 				return
 			}
 			ui.refresh()
@@ -810,11 +841,11 @@ func (ui *fleetUI) startRoom() {
 // is the screen again.
 func (ui *fleetUI) closeRoom() {
 	if !ui.fleet.RoomActive() && !ui.fleet.RoomOn() {
-		ui.notice("Room 模式未开启")
+		ui.notice(ui.tr("Room mode is not on"))
 		return
 	}
 	if err := ui.fleet.CloseRoom(); err != nil {
-		ui.notice("关闭 Room 模式时出错：" + err.Error())
+		ui.notice(ui.tr("Error while closing Room mode: ") + err.Error())
 	}
 	ui.mu.Lock()
 	ui.console = nil
@@ -836,17 +867,17 @@ func (ui *fleetUI) setRoomName(name string) {
 		return
 	}
 	if err := ui.fleet.SetRoomName(name); err != nil {
-		ui.notice("Room 改名失败：" + err.Error())
+		ui.notice(ui.tr("Could not rename the Room: ") + err.Error())
 		return
 	}
 	if hub := ui.lanHub(); hub != nil {
 		if err := hub.SetNickRoleTeam(name, hub.Role(), hub.Team()); err != nil {
-			ui.notice("Room 已命名，但 LAN chat 昵称未改：" + err.Error())
+			ui.notice(ui.tr("Room named, but the LAN chat nick did not change: ") + err.Error())
 			return
 		}
-		ui.notice(fmt.Sprintf("Room 和 LAN chat 昵称已改为 %s（agent：%s）", name, hub.AgentNick()))
+		ui.notice(ui.trf("Room and LAN chat nick are now %s (agent: %s)", name, hub.AgentNick()))
 	} else {
-		ui.notice(fmt.Sprintf("Room 已命名为 %s", name))
+		ui.notice(ui.trf("Room named %s", name))
 	}
 }
 
@@ -978,7 +1009,7 @@ func (ui *fleetUI) spawnCommand(arg string) {
 		case t == "--charter" || t == "-c":
 			spec.Charter = next()
 		case strings.HasPrefix(t, "-"):
-			ui.notice("未知参数：" + t)
+			ui.notice(ui.tr("Unknown argument: ") + t)
 			return
 		default:
 			if role == "" {
@@ -990,8 +1021,8 @@ func (ui *fleetUI) spawnCommand(arg string) {
 		}
 	}
 	if role == "" {
-		ui.notice("用法：/agent spawn <role> [--workspace W|--worktree] [--model M] [--session ID|--new] [--charter C]")
-		ui.notice("--workspace . = 与 home 同一目录；留空 = 在 .ggcode/worktrees/<role> 新建 worktree")
+		ui.notice(ui.tr("Usage: /agent spawn <role> [--workspace W|--worktree] [--model M] [--session ID|--new] [--charter C]"))
+		ui.notice(ui.tr("--workspace . = the home directory; empty = a fresh worktree at .ggcode/worktrees/<role>"))
 		return
 	}
 	if spec.Name == "" {
@@ -999,7 +1030,7 @@ func (ui *fleetUI) spawnCommand(arg string) {
 	}
 	spec.Role = "main"
 	if _, exists := ui.fleet.Agent(spec.Name); exists {
-		ui.notice(fmt.Sprintf("agent %s 已存在", spec.Name))
+		ui.notice(ui.trf("agent %s already exists", spec.Name))
 		return
 	}
 	if !explicitSession && ui.host.homeShell != nil {
@@ -1069,20 +1100,20 @@ func loadableSessions(sessions []tui2.SessionSummary, excludeID string) []tui2.S
 // rest of the Room: a duplicate or an impossible name in the UI's language
 // (the fleet's errors are English with a package prefix), anything else as
 // it is (UX journey 2026-12-29: `创建失败：peers: agent "x" already exists`).
-func spawnFailure(name string, err error) string {
+func (ui *fleetUI) spawnFailure(name string, err error) string {
 	msg := err.Error()
 	switch {
 	case strings.Contains(msg, "already exists"):
-		return fmt.Sprintf("%s 已存在（/agent list 看名单，或换个名字）", name)
+		return ui.trf("%s already exists (/agent list for the roster, or another name)", name)
 	case strings.Contains(msg, "invalid agent name"):
-		return fmt.Sprintf("名字 %q 不行：1-32 个字符，字母、数字、_ 和 -", name)
+		return ui.trf("Name %q will not do: 1-32 characters, letters, digits, _ and -", name)
 	}
 	return msg
 }
 
 // launchSpawn builds the agent in the background and announces it.
 func (ui *fleetUI) launchSpawn(spec peers.AgentSpec) {
-	ui.notice(fmt.Sprintf("正在创建 %s …", spec.Name))
+	ui.notice(ui.trf("Creating %s …", spec.Name))
 	safego.Go("fleet.spawn", func() {
 		a, err := ui.fleet.SpawnBuilt(spec, spec.Model)
 		if err == nil && a != nil && !a.IsRoom() {
@@ -1097,7 +1128,7 @@ func (ui *fleetUI) launchSpawn(spec peers.AgentSpec) {
 		}
 		ui.app.Post(func() {
 			if err != nil {
-				ui.notice("创建失败：" + spawnFailure(spec.Name, err))
+				ui.notice(ui.tr("Could not create: ") + ui.spawnFailure(spec.Name, err))
 				return
 			}
 			ui.afterSpawn(a)
@@ -1170,7 +1201,7 @@ func (ui *fleetUI) afterSpawn(a *peers.Agent) {
 // closeAgent closes an agent from the UI (its seat is released).
 func (ui *fleetUI) closeAgent(name string, force bool) {
 	if name == homeAgentName {
-		ui.notice("home agent 不能关闭")
+		ui.notice(ui.tr("The home agent cannot be closed"))
 		return
 	}
 	pending, err := ui.fleet.Close(name, "human", force)
@@ -1179,7 +1210,7 @@ func (ui *fleetUI) closeAgent(name string, force bool) {
 		return
 	}
 	if pending {
-		ui.notice(fmt.Sprintf("%s 正在工作，已询问；加 force 立即关闭", name))
+		ui.notice(ui.trf("%s is working; asked it - add force to close now", name))
 		return
 	}
 	ui.retirePanel(name)
@@ -1395,7 +1426,7 @@ func (ui *fleetUI) runOnHome(from, text string) bool {
 		sh = ui.host.homeShell()
 	}
 	if sh == nil {
-		ui.notice("无法执行 " + strings.Fields(text)[0] + "：home agent 不可用")
+		ui.notice(ui.trf("Cannot run %s: the home agent is unavailable", strings.Fields(text)[0]))
 		return true
 	}
 	sh.SubmitExternalFrom(from, text)
@@ -1421,7 +1452,7 @@ func (ui *fleetUI) CommandFromRemote(surface, text string) error {
 	fields := strings.Fields(text)
 	if strings.EqualFold(fields[0], "/agent") && len(fields) >= 2 && strings.EqualFold(fields[1], "spawn") &&
 		!strings.Contains(text, "--new") && !strings.Contains(text, "--session") {
-		return fmt.Errorf("从远端创建 agent 需要指定 --new 或 --session <id>（会话选择器只在终端可用）")
+		return fmt.Errorf("%s", ui.tr("Creating an agent from a remote surface needs --new or --session <id> (the session picker is terminal-only)"))
 	}
 	if strings.EqualFold(fields[0], "/help") || fields[0] == "/?" || fields[0] == "/commands" {
 		ui.callOnUI(func() { ui.roomHelp() })
@@ -1706,7 +1737,7 @@ func (ui *fleetUI) refresh() {
 				ui.ShowRoom()
 				return
 			}
-			ui.noticeOnce("room-ready", "Room 就绪 · Alt+R 查看")
+			ui.noticeOnce("room-ready", ui.tr("Room ready · Alt+R to see it"))
 		}
 	}
 	if ui.screens.Current() == nil {

@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/gdamore/tcell/v2"
-	"github.com/topcheer/ggcode/internal/config"
 	"github.com/topcheer/ggcode/internal/lanchat"
 	"github.com/topcheer/ggcode/internal/peers"
 	"github.com/topcheer/ggcode/internal/tui2"
@@ -30,10 +29,11 @@ func roomUI(t *testing.T) (*peers.Fleet, *fleetUI, map[string]*fakeRunner, tcell
 	sim := newCmdSim(t, 120, 30)
 	app := opentui.New(opentui.Options{Screen: sim, Mouse: true})
 	host := &peerHost{fleet: fleet, app: app}
-	ui := newFleetUI(app, fleet, host, config.DefaultConfig())
+	ui := newFleetUI(app, fleet, host, zhTestConfig())
 	homeFrame := core.NewNode("tui2.frame.home")
 	home := tui2.New(tui2.Options{App: app, FrameHost: homeFrame, NoFocus: true, OnSubmit: func(string) {},
 		ActiveSessionID: "s-home", Sessions: []tui2.SessionSummary{{ID: "s-home", Title: "HOME PANEL"}}})
+	home.SetLanguage("zh") // the fixture reads the zh UI (i18n 2026-12-29)
 	if err := fleet.Add(&peers.Agent{Name: homeAgentName, Role: "main", Workspace: hostWs, Home: true, Status: peers.StatusIdle, Ring: peers.NewRing(10)}, &fakeRunner{}); err != nil {
 		t.Fatal(err)
 	}

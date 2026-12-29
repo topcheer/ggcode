@@ -24,12 +24,14 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/creack/pty/v2"
 	"github.com/gorilla/websocket"
+	"github.com/topcheer/ggcode/internal/tui2"
 )
 
 type uxJourney struct {
@@ -101,6 +103,79 @@ func (j *uxJourney) expect(what string, timeout time.Duration, cond func(string)
 
 func (j *uxJourney) has(s string) func(string) bool {
 	return func(txt string) bool { return strings.Contains(txt, s) }
+}
+
+// working matches the header's "◆ n" whatever the UI language: the status
+// word after it is translated (i18n 2026-12-29), the glyph and the count are
+// not.
+// lang is the UI language the journey's HOME runs with (GGCODE_UX_LANG;
+// zh like the copied config by default). Every fixed string the journey
+// looks for goes through the catalog (tr / hasf), so one run proves any
+// language (owner question 2026-12-29: Room mode had no i18n).
+func (j *uxJourney) lang() string {
+	if l := strings.TrimSpace(os.Getenv("GGCODE_UX_LANG")); l != "" {
+		return l
+	}
+	return "zh"
+}
+
+func (j *uxJourney) tr(key string) string { return tui2.TrUILang(j.lang(), key) }
+
+// trLead is the start of a translated placeholder: the composer may cut it
+// at the width, so the check reads the first runes only.
+func (j *uxJourney) trLead(key string) string {
+	r := []rune(j.tr(key))
+	return string(r[:min(7, len(r))])
+}
+
+// hasf is has for a catalog format string: the args given are literal, a
+// nil arg and the rest of the sentence are a wildcard (the path, the model,
+// the reason: the agent's own data).
+func (j *uxJourney) hasf(key string, args ...any) func(string) bool {
+	f := j.tr(key)
+	var re strings.Builder
+	i := 0
+	for {
+		k := strings.Index(f[i:], "%")
+		if k < 0 {
+			re.WriteString(flex(f[i:]))
+			break
+		}
+		re.WriteString(flex(f[i : i+k]))
+		verb := f[i+k+1 : i+k+2]
+		i += k + 2
+		if len(args) > 0 && args[0] != nil {
+			re.WriteString(flex(fmt.Sprintf("%"+verb, args[0])))
+			args = args[1:]
+			continue
+		}
+		break
+	}
+	pat := regexp.MustCompile(re.String())
+	return func(s string) bool { return pat.MatchString(s) }
+}
+
+// flex quotes a literal for a regex with one difference: a space matches any
+// run of whitespace, so a notice wrapped in the stream still matches.
+func flex(s string) string {
+	parts := strings.Split(s, " ")
+	for i, p := range parts {
+		parts[i] = regexp.QuoteMeta(p)
+	}
+	return strings.Join(parts, `\s+`)
+}
+
+func (j *uxJourney) joined(name string) func(string) bool {
+	return j.hasf("%s joined: %s · %s", name, nil)
+}
+
+func (j *uxJourney) left(name string) func(string) bool {
+	return j.hasf("%s left (by %s)", name, nil)
+}
+
+func (j *uxJourney) working(n int) func(string) bool {
+	re := regexp.MustCompile(`◆ ` + strconv.Itoa(n) + `\b`)
+	return func(t string) bool { return re.MatchString(t) }
 }
 
 // type types like a person (rune by rune); the slash strip and the @ strip
@@ -194,7 +269,7 @@ func (j *uxJourney) composerText() string {
 	line := j.composerLine()
 	line = strings.TrimPrefix(line, "❯")
 	// The placeholder is not text.
-	if strings.Contains(line, "…") && (strings.Contains(line, "发到 Room") || strings.Contains(line, "Message or /command")) {
+	if strings.Contains(line, "…") && (strings.Contains(line, j.trLead("Post to the Room (@agent names one; otherwise the room host takes it)…")) || strings.Contains(line, j.trLead("Message or /command…  (enter send · ctrl+j newline · ctrl+p palette)"))) {
 		return ""
 	}
 	return strings.TrimSpace(line)
@@ -250,6 +325,24 @@ func TestUXJourneyRoomFromScratch(t *testing.T) {
 			t.Skipf("no %s to copy (set GGCODE_E2E_HOME): %v", name, err)
 		}
 		if err := os.WriteFile(filepath.Join(home, ".ggcode", name), body, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// GGCODE_UX_LANG runs the journey in another UI language: the config's
+	// language line is the one the binary reads.
+	if lang := strings.TrimSpace(os.Getenv("GGCODE_UX_LANG")); lang != "" {
+		cfgPath := filepath.Join(home, ".ggcode", "ggcode.yaml")
+		body, err := os.ReadFile(cfgPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		text := string(body)
+		if re := regexp.MustCompile(`(?m)^language:.*$`); re.MatchString(text) {
+			text = re.ReplaceAllString(text, "language: "+lang)
+		} else {
+			text += "\nlanguage: " + lang + "\n"
+		}
+		if err := os.WriteFile(cfgPath, []byte(text), 0o600); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -365,7 +458,7 @@ func TestUXJourneyRoomFromScratch(t *testing.T) {
 		j.key("M-r")
 		j.pause(1200 * time.Millisecond)
 		txt := j.shot("after-web-journey")
-		if !strings.Contains(txt, "Tab 选 agent") {
+		if !strings.Contains(txt, j.tr("Tab agent · enter open · Alt+B board")) {
 			// Still on the home panel: a human presses Alt+R again.
 			j.note("after the browser's /webui: Escape + Alt+R left the home panel on screen; pressing Alt+R again")
 			j.key("M-r")
@@ -379,7 +472,7 @@ func TestUXJourneyRoomFromScratch(t *testing.T) {
 	j.command(`/agent spawn ux-worker --workspace . --new --charter "You are ux-worker, a test agent. Reply in one short line."`)
 	j.expect("ux-worker joined", 180*time.Second, func(s string) bool {
 		for _, l := range j.rows() {
-			if strings.Contains(l, "ux-worker 加入") {
+			if j.joined("ux-worker")(l) {
 				return true
 			}
 		}
@@ -420,9 +513,9 @@ func TestUXJourneyRoomFromScratch(t *testing.T) {
 	j.shot("posted")
 	// "working" is read from the header only: the stream keeps older
 	// `/agent list` rows that say "working" too.
-	j.expect("an agent working", 60*time.Second, j.has("◆ 1 working"))
+	j.expect("an agent working", 60*time.Second, j.working(1))
 	j.shot("working")
-	j.expect("the agents idle again (answer arrived)", 240*time.Second, j.has("◆ 0 working"))
+	j.expect("the agents idle again (answer arrived)", 240*time.Second, j.working(0))
 	j.pause(1500 * time.Millisecond)
 	j.shot("answered")
 
@@ -467,7 +560,7 @@ func TestUXJourneyRoomFromScratch(t *testing.T) {
 	//      relative path in the list, close it from the Room, and the
 	//      keyboard stays in the composer.
 	j.command(`/agent spawn dev --new --charter "You are dev, a test agent. Reply in one short line."`)
-	j.expect("dev joined", 180*time.Second, j.has("dev 加入"))
+	j.expect("dev joined", 180*time.Second, j.joined("dev"))
 	j.command("/agent list")
 	j.expect("the worktree path in the list", 20*time.Second, j.has(".ggcode/worktrees/dev"))
 	txt = j.shot("worktree-agent")
@@ -475,7 +568,7 @@ func TestUXJourneyRoomFromScratch(t *testing.T) {
 	// The join row in the stream reads the same way, not as an absolute
 	// temp path wrapping the Room.
 	for _, l := range j.rows() {
-		if strings.Contains(l, "dev 加入：/") {
+		if j.joined("dev")(l) {
 			j.note("the join row prints an absolute path: %s", strings.TrimSpace(l))
 		}
 	}
@@ -485,9 +578,9 @@ func TestUXJourneyRoomFromScratch(t *testing.T) {
 	j.typeText("@dev hello dev, please reply in one short line")
 	j.pause(400 * time.Millisecond)
 	j.key("Enter")
-	j.expect("dev working after the mention", 60*time.Second, j.has("◆ 1 working"))
+	j.expect("dev working after the mention", 60*time.Second, j.working(1))
 	j.shot("mention-dev-working")
-	j.expect("dev idle again (answer arrived)", 240*time.Second, j.has("◆ 0 working"))
+	j.expect("dev idle again (answer arrived)", 240*time.Second, j.working(0))
 	j.pause(1500 * time.Millisecond)
 	txt = j.shot("mention-dev-answered")
 	// dev's own words reach the Room as its speaker rows (dev via room_say,
@@ -504,12 +597,12 @@ func TestUXJourneyRoomFromScratch(t *testing.T) {
 	j.focusComposer()
 	j.command("/all everyone, please reply in one short line")
 	// /all names home too: two or three of them may be working at once, and
-	// the turns may not overlap at all - then "◆ 1 working" is the proof.
+	// the turns may not overlap at all - then "◆ 1" is the proof.
 	j.expect("agents working after /all", 60*time.Second, func(t string) bool {
-		return strings.Contains(t, "◆ 1 working") || strings.Contains(t, "◆ 2 working") || strings.Contains(t, "◆ 3 working")
+		return j.working(1)(t) || j.working(2)(t) || j.working(3)(t)
 	})
 	j.shot("all-working")
-	j.expect("all idle again", 300*time.Second, j.has("◆ 0 working"))
+	j.expect("all idle again", 300*time.Second, j.working(0))
 	j.pause(1500 * time.Millisecond)
 	txt = j.shot("all-answered")
 	for _, name := range []string{"ux-worker", "dev"} {
@@ -528,8 +621,8 @@ func TestUXJourneyRoomFromScratch(t *testing.T) {
 	//       the two is the human's to read.
 	j.focusComposer()
 	j.command("@dev please ask ux-worker to say hello back to the Room: use room_say with a message that mentions @ux-worker, nothing else")
-	j.expect("dev working for ux-worker", 60*time.Second, j.has("◆ 1 working"))
-	j.expect("dev idle again", 240*time.Second, j.has("◆ 0 working"))
+	j.expect("dev working for ux-worker", 60*time.Second, j.working(1))
+	j.expect("dev idle again", 240*time.Second, j.working(0))
 	// ux-worker's turn may start right after dev's ends (dev's room_say
 	// wakes it) or be over already: wait for its row after dev's mention.
 	workerAnswered := false
@@ -558,8 +651,8 @@ func TestUXJourneyRoomFromScratch(t *testing.T) {
 	//        delivers it; the human accepts it on the Board (Alt+B, Enter).
 	j.focusComposer()
 	j.command("@dev please use plan_create to create a plan with one task for yourself, task_assign it to dev, task_start it, then task_done it")
-	j.expect("dev working on the plan", 60*time.Second, j.has("◆ 1 working"))
-	j.expect("dev idle again (task delivered)", 300*time.Second, j.has("◆ 0 working"))
+	j.expect("dev working on the plan", 60*time.Second, j.working(1))
+	j.expect("dev idle again (task delivered)", 300*time.Second, j.working(0))
 	j.key("M-b")
 	j.pause(2500 * time.Millisecond)
 	txt = j.shot("board-task")
@@ -601,7 +694,7 @@ func TestUXJourneyRoomFromScratch(t *testing.T) {
 	j.pause(1500 * time.Millisecond)
 	j.shot("ask-answered")
 	j.focusComposer()
-	j.expect("ux-worker idle after the answer", 240*time.Second, j.has("◆ 0 working"))
+	j.expect("ux-worker idle after the answer", 240*time.Second, j.working(0))
 	j.pause(1500 * time.Millisecond)
 	txt = j.shot("ask-reply")
 	replied := false
@@ -633,7 +726,7 @@ func TestUXJourneyRoomFromScratch(t *testing.T) {
 	j.focusComposer()
 
 	j.command("/agent close dev")
-	j.expect("dev left", 60*time.Second, j.has("dev 离开"))
+	j.expect("dev left", 60*time.Second, j.left("dev"))
 	j.pause(1000 * time.Millisecond)
 	j.shot("worktree-agent-closed")
 	j.focusComposer()
@@ -662,7 +755,7 @@ func TestUXJourneyRoomFromScratch(t *testing.T) {
 	//      and Esc cancels back to a composer that has the keys.
 	j.focusComposer()
 	j.command("/agent spawn qa")
-	j.expect("the session picker from the Room", 15*time.Second, j.has("New agent qa"))
+	j.expect("the session picker from the Room", 15*time.Second, j.has("agent qa · "))
 	txt = j.shot("spawn-picker")
 	j.note("session picker from the Room: visible=%v", strings.Contains(txt, "New session"))
 	// A live agent's own session (the Room host's wake-up session, locked)
@@ -672,7 +765,7 @@ func TestUXJourneyRoomFromScratch(t *testing.T) {
 	j.pause(900 * time.Millisecond)
 	j.shot("spawn-picker-closed")
 	j.focusComposer()
-	if txt = j.text(); strings.Contains(txt, "qa 加入") {
+	if txt = j.text(); j.joined("qa")(txt) {
 		j.note("Esc on the picker still spawned the agent")
 	}
 
@@ -681,10 +774,14 @@ func TestUXJourneyRoomFromScratch(t *testing.T) {
 	//       nothing spawns.
 	j.focusComposer()
 	j.command("/agent spawn ux-worker --new")
-	j.expect("a duplicate name refused", 30*time.Second, j.has("ux-worker 已存在"))
+	// The roster pre-check answers first ("agent ux-worker already exists");
+	// the spawnFailure wording needs a race the fleet loses.
+	j.expect("a duplicate name refused", 30*time.Second, func(s string) bool {
+		return j.hasf("agent %s already exists", "ux-worker")(s) || j.hasf("%s already exists (/agent list for the roster, or another name)", "ux-worker")(s)
+	})
 	j.focusComposer()
 	j.command(`/agent spawn "bad name!" --new`)
-	j.expect("an impossible name refused", 30*time.Second, j.has("名字"))
+	j.expect("an impossible name refused", 30*time.Second, j.hasf("Name %q will not do: 1-32 characters, letters, digits, _ and -", "bad name!"))
 	j.shot("spawn-errors")
 	j.focusComposer()
 
@@ -695,8 +792,8 @@ func TestUXJourneyRoomFromScratch(t *testing.T) {
 	if held := oldestHeldSession(home); held != "" {
 		j.focusComposer()
 		j.command("/agent spawn hijack --session " + held)
-		j.expect("the held session refused with a reason", 60*time.Second, j.has("正被另一个实例使用"))
-		j.expect("the newcomer joined on a fresh session", 180*time.Second, j.has("hijack 加入"))
+		j.expect("the held session refused with a reason", 60*time.Second, j.hasf("%s wanted to load session %s, which another instance holds (PID %d); started a fresh one (%s) instead", "hijack", nil))
+		j.expect("the newcomer joined on a fresh session", 180*time.Second, j.joined("hijack"))
 		txt = j.shot("held-session-refused")
 		j.note("hijack started a fresh session instead of %s", held)
 		j.focusComposer()
@@ -713,8 +810,8 @@ func TestUXJourneyRoomFromScratch(t *testing.T) {
 	j.command("/agent spawn broken --new --model no-such-model-xyz")
 	j.pause(5000 * time.Millisecond)
 	txt = j.shot("broken-spawn")
-	brokenJoined := strings.Contains(txt, "broken 加入")
-	j.note("spawn with an unknown model: joined=%v refused=%v", brokenJoined, strings.Contains(txt, "创建失败"))
+	brokenJoined := j.joined("broken")(txt)
+	j.note("spawn with an unknown model: joined=%v refused=%v", brokenJoined, strings.Contains(txt, j.tr("Could not create: ")))
 	if brokenJoined {
 		j.focusComposer()
 		j.command("@broken please reply in one short line")
@@ -739,9 +836,11 @@ func TestUXJourneyRoomFromScratch(t *testing.T) {
 		// restart brings the worktree agent back with the others.
 		j.focusComposer()
 		j.command(`/agent spawn dev --new --charter "You are dev, a test agent. Reply in one short line."`)
-		j.expect("dev respawned", 180*time.Second, func(s string) bool { return j.has("dev 加入")(s) || j.has("dev ")(s) && j.has("失败")(s) })
+		j.expect("dev respawned", 180*time.Second, func(s string) bool {
+			return j.joined("dev")(s) || j.has("dev ")(s) && j.hasf("%s failed: %s", "dev", nil)(s)
+		})
 		txt = j.shot("respawn")
-		j.note("respawn after close: joined=%v error=%v", strings.Contains(txt, "dev 加入"), strings.Contains(txt, "失败") || strings.Contains(txt, "已存在"))
+		j.note("respawn after close: joined=%v error=%v", j.joined("dev")(txt), j.hasf("%s failed: %s", "dev", nil)(txt) || j.hasf("%s already exists (/agent list for the roster, or another name)", "dev")(txt))
 		j.focusComposer()
 	}
 	if !restart {
@@ -968,7 +1067,7 @@ func (j *uxJourney) restart(sess, bin, ws, home string) {
 	})
 	j.pause(4000 * time.Millisecond)
 	txt := j.shot("restart")
-	j.note("restart lands on the Room: %v (agents restored: ux-worker=%v dev=%v)", strings.Contains(txt, "Tab 选 agent"), strings.Contains(txt, "ux-worker"), strings.Contains(txt, " dev"))
+	j.note("restart lands on the Room: %v (agents restored: ux-worker=%v dev=%v)", strings.Contains(txt, j.tr("Tab agent · enter open · Alt+B board")), strings.Contains(txt, "ux-worker"), strings.Contains(txt, " dev"))
 	// The returning human posts into the restored Room right away.
 	j.focusComposer()
 	j.command("/agent list")
@@ -992,4 +1091,35 @@ func oldestHeldSession(home string) string {
 		}
 	}
 	return id
+}
+
+// TestUXJourneyHasfReadsTheCatalog pins the journey's language-neutral
+// checks (i18n 2026-12-29): a notice matches in zh and in en, and a notice
+// the stream wrapped between two words matches too.
+func TestUXJourneyHasfReadsTheCatalog(t *testing.T) {
+	j := &uxJourney{}
+	t.Setenv("GGCODE_UX_LANG", "")
+	if !j.joined("qa")("system  qa 加入：/host/ws/.ggcode/worktrees/qa · default model") {
+		t.Fatal("zh join notice must match")
+	}
+	t.Setenv("GGCODE_UX_LANG", "en")
+	if !j.joined("qa")("system  qa joined: /host/ws/.ggcode/worktrees/qa · default model") {
+		t.Fatal("en join notice must match")
+	}
+	if j.joined("qa")("system  qa 加入：/host/ws · default model") {
+		t.Fatal("the zh notice must not match an en run")
+	}
+	held := j.hasf("%s wanted to load session %s, which another instance holds (PID %d); started a fresh one (%s) instead", "hijack", nil)
+	if !held("system  hijack wanted to load session d3665e27, which another instance holds (PID 38)\n           ; started a fresh one (9b1c0f2a) instead") {
+		t.Fatal("a notice wrapped in the stream must match")
+	}
+	if !j.hasf("agent %s already exists", "ux-worker")("agent ux-worker already exists") {
+		t.Fatal("the roster pre-check wording must match")
+	}
+	if j.hasf("agent %s already exists", "ux-worker")("agent dev already exists") {
+		t.Fatal("another name must not match")
+	}
+	if j.tr("Room mode is not on") != "Room mode is not on" {
+		t.Fatalf("tr = %q", j.tr("Room mode is not on"))
+	}
 }

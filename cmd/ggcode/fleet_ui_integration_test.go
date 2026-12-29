@@ -11,7 +11,6 @@ import (
 	"github.com/topcheer/go-opentui/core"
 	"github.com/topcheer/go-opentui/opentui"
 
-	"github.com/topcheer/ggcode/internal/config"
 	"github.com/topcheer/ggcode/internal/peers"
 	"github.com/topcheer/ggcode/internal/tui2"
 )
@@ -158,12 +157,13 @@ func TestFleetUILandingRoomAndPanels(t *testing.T) {
 	sim := newCmdSim(t, 120, 30)
 	app := opentui.New(opentui.Options{Screen: sim, Mouse: true})
 
-	cfg := config.DefaultConfig()
+	cfg := zhTestConfig()
 	host := &peerHost{fleet: fleet, app: app}
 	ui := newFleetUI(app, fleet, host, cfg)
 	homeFrame := core.NewNode("tui2.frame.home")
 	home := tui2.New(tui2.Options{App: app, FrameHost: homeFrame, NoFocus: true, OnSubmit: func(string) {},
 		ActiveSessionID: "s-home", Sessions: []tui2.SessionSummary{{ID: "s-home", Title: "AI CODING CLI TOOL"}}})
+	home.SetLanguage("zh") // the fixture reads the zh UI (i18n 2026-12-29)
 	homeRunner := &fakeRunner{}
 	if err := fleet.Add(&peers.Agent{Name: homeAgentName, Role: "main", Workspace: hostWs, Home: true, Status: peers.StatusIdle, Ring: peers.NewRing(10)}, homeRunner); err != nil {
 		t.Fatal(err)
@@ -269,7 +269,7 @@ func TestFleetUISpawnCommandBuildsThroughFleet(t *testing.T) {
 	fleet.Build = func(spec peers.AgentSpec) (peers.Runner, error) { return &fakeRunner{}, nil }
 	sim := newCmdSim(t, 120, 30)
 	app := opentui.New(opentui.Options{Screen: sim, Mouse: true})
-	ui := newFleetUI(app, fleet, &peerHost{fleet: fleet, app: app}, config.DefaultConfig())
+	ui := newFleetUI(app, fleet, &peerHost{fleet: fleet, app: app}, zhTestConfig())
 	if err := fleet.Add(&peers.Agent{Name: homeAgentName, Role: "main", Workspace: hostWs, Home: true, Status: peers.StatusIdle, Ring: peers.NewRing(10)}, &fakeRunner{}); err != nil {
 		t.Errorf("add home: %v", err)
 	}
@@ -277,7 +277,7 @@ func TestFleetUISpawnCommandBuildsThroughFleet(t *testing.T) {
 	defer stop()
 	app.Post(func() { ui.Command(`/agent spawn tester --charter "writes tests"`) })
 	// home + tester + the Room host the spawn creates.
-	waitScreen(t, app, sim, "3 agents")
+	waitScreen(t, app, sim, "3 个代理")
 	a, ok := fleet.Agent("tester")
 	if !ok {
 		t.Fatal("tester must be in the roster")
@@ -310,8 +310,9 @@ func TestFleetUISpawnAsksForSessionUnlessNew(t *testing.T) {
 	app := opentui.New(opentui.Options{Screen: sim, Mouse: true})
 	homeFrame := core.NewNode("tui2.frame.home")
 	home := tui2.New(tui2.Options{App: app, FrameHost: homeFrame, NoFocus: true, OnSubmit: func(string) {}, ActiveSessionID: "s-home"})
+	home.SetLanguage("zh") // the fixture reads the zh UI (i18n 2026-12-29)
 	host := &peerHost{fleet: fleet, app: app, homeShell: func() *tui2.Shell { return home }}
-	ui := newFleetUI(app, fleet, host, config.DefaultConfig())
+	ui := newFleetUI(app, fleet, host, zhTestConfig())
 	_ = fleet.Add(&peers.Agent{Name: homeAgentName, Role: "main", Workspace: hostWs, Home: true, Status: peers.StatusIdle, Ring: peers.NewRing(10)}, &fakeRunner{})
 	ui.RegisterAgent(homeAgentName, homeFrame, home)
 	ui.screens.Show(homeFrame)
@@ -322,7 +323,7 @@ func TestFleetUISpawnAsksForSessionUnlessNew(t *testing.T) {
 	// Explicit --new: no picker, straight to the spawn.
 	app.Post(func() { ui.Command("/agent spawn tester --new") })
 	// home + tester + the Room host the spawn creates.
-	waitScreen(t, app, sim, "3 agents")
+	waitScreen(t, app, sim, "3 个代理")
 	if _, ok := fleet.Agent("tester"); !ok {
 		t.Fatal("tester must be spawned without the picker")
 	}
@@ -333,7 +334,7 @@ func TestFleetUISpawnAsksForSessionUnlessNew(t *testing.T) {
 
 	// No session flag: the picker opens on the home shell over the Room.
 	app.Post(func() { ui.Command("/agent spawn reviewer") })
-	waitScreen(t, app, sim, "load a session")
+	waitScreen(t, app, sim, "加载")
 	if _, ok := fleet.Agent("reviewer"); ok {
 		t.Fatal("the spawn must wait for the picker")
 	}
@@ -375,8 +376,9 @@ func TestFleetUIBoardAcceptsDeliveredTaskAndAltKeys(t *testing.T) {
 		OnRoomToggle: func() bool { ui.toggle(); return true },
 		OnBoard:      func() bool { ui.ToggleBoard(); return true },
 	})
+	home.SetLanguage("zh") // the fixture reads the zh UI (i18n 2026-12-29)
 	host := &peerHost{fleet: fleet, app: app, homeShell: func() *tui2.Shell { return home }}
-	ui = newFleetUI(app, fleet, host, config.DefaultConfig())
+	ui = newFleetUI(app, fleet, host, zhTestConfig())
 	_ = fleet.Add(&peers.Agent{Name: homeAgentName, Role: "main", Workspace: hostWs, Home: true, Status: peers.StatusIdle, Ring: peers.NewRing(10)}, &fakeRunner{})
 	ui.RegisterAgent(homeAgentName, homeFrame, home)
 	stop := runCmdApp(t, app, sim, 120, 30)
@@ -403,7 +405,7 @@ func TestFleetUIBoardAcceptsDeliveredTaskAndAltKeys(t *testing.T) {
 
 	// Alt+B on the Room opens the Board with the plan and its task.
 	sim.InjectKey(tcell.KeyRune, 'b', tcell.ModAlt)
-	text := waitScreen(t, app, sim, "coordinator")
+	text := waitScreen(t, app, sim, "协调者")
 	for _, want := range []string{"Board", taskID, "delivered", "tester"} {
 		if !strings.Contains(strings.ReplaceAll(text, " ", ""), want) {
 			t.Fatalf("board must show %q:\n%s", want, text)
@@ -449,10 +451,11 @@ func TestFleetUILandingGuardKeepsATypedDraft(t *testing.T) {
 	sim := newCmdSim(t, 120, 30)
 	app := opentui.New(opentui.Options{Screen: sim, Mouse: true})
 	host := &peerHost{fleet: fleet, app: app}
-	ui := newFleetUI(app, fleet, host, config.DefaultConfig())
+	ui := newFleetUI(app, fleet, host, zhTestConfig())
 	homeFrame := core.NewNode("tui2.frame.home")
 	home := tui2.New(tui2.Options{App: app, FrameHost: homeFrame, NoFocus: true, OnSubmit: func(string) {}, SessionName: "Ask a question",
 		ActiveSessionID: "s-home", Sessions: []tui2.SessionSummary{{ID: "s-home", Title: "Ask a question"}}})
+	home.SetLanguage("zh") // the fixture reads the zh UI (i18n 2026-12-29)
 	if err := fleet.Add(&peers.Agent{Name: homeAgentName, Role: "main", Workspace: hostWs, Home: true, Status: peers.StatusIdle, Ring: peers.NewRing(10)}, &fakeRunner{}); err != nil {
 		t.Fatal(err)
 	}
@@ -460,7 +463,7 @@ func TestFleetUILandingGuardKeepsATypedDraft(t *testing.T) {
 	ui.refresh()
 	stop := runCmdApp(t, app, sim, 120, 30)
 	defer stop()
-	waitScreen(t, app, sim, "Ask a question")
+	waitScreen(t, app, sim, "SESSIONS")
 
 	// A draft in the home panel: the Room is announced, the panel stays.
 	app.Post(func() { home.SetComposerText("half-typed") })
@@ -478,7 +481,7 @@ func TestFleetUILandingGuardKeepsATypedDraft(t *testing.T) {
 	}
 	// Another refresh while the draft is there: no second notice.
 	app.Post(func() { ui.refresh() })
-	waitScreen(t, app, sim, "Ask a question")
+	waitScreen(t, app, sim, "SESSIONS")
 	if n := countRoomNotices(fleet, "Room 就绪"); n != 1 {
 		t.Fatalf("the Room notice must be posted once, got %d", n)
 	}
@@ -490,7 +493,7 @@ func TestFleetUILandingGuardKeepsATypedDraft(t *testing.T) {
 	// Opening a panel on purpose cancels the pending switch: the next
 	// refresh does not pull the human back to the Room.
 	app.Post(func() { ui.ShowAgent(homeAgentName) })
-	waitScreen(t, app, sim, "Ask a question")
+	waitScreen(t, app, sim, "SESSIONS")
 	app.Post(func() { ui.refresh() })
 	time.Sleep(100 * time.Millisecond)
 	if cur := currentFrameOn(app, ui); cur != homeFrame {

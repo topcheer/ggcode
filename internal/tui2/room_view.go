@@ -57,15 +57,20 @@ const (
 	// (the filled share is scaled to the shown blocks).
 	roomMaxGuardBlocks = 20
 
-	roomTitle               = "Room"
-	roomAgentsTitle         = "AGENTS"
-	roomComposerPlaceholder = "发到 Room（@agent 点名，不 @ 交给 room 主持人）…"
+	roomTitle       = "Room"
+	roomAgentsTitle = "AGENTS"
+	// The keys are English and go through tr (the host's catalog): zhUIStrings
+	// carries today's Chinese for each, the other catalogs their own (owner
+	// question 2026-12-29: Room mode had the translator wired but Chinese
+	// keys, so nothing translated; the Board and the fleet notices were
+	// hardcoded).
+	roomComposerPlaceholder = "Post to the Room (@agent names one; otherwise the room host takes it)…"
 	roomHeaderSummary       = " · %d agents · ◆ %d working · ① %d unread · ⚠ %d approvals"
-	roomHeaderHint          = "Tab 选 agent · enter 打开 · Alt+B board"
-	roomStatusHint          = "Tab 选 agent · enter 打开 · x 关闭 · c 进度 · Alt+B board · Ctrl+P 命令 · Shift+Enter 换行"
-	roomMentionHint         = "Tab 切换 · Enter 补全 · Esc 关闭"
-	roomCloseArmNotice      = "再按 x 关闭 %s"
-	roomGuardTrippedText    = "guard: 需要人类输入 — /continue"
+	roomHeaderHint          = "Tab agent · enter open · Alt+B board"
+	roomStatusHint          = "Tab agent · enter open · x close · c catch up · Alt+B board · Ctrl+P commands · Shift+Enter newline"
+	roomMentionHint         = "Tab switch · Enter complete · Esc close"
+	roomCloseArmNotice      = "Press x again to close %s"
+	roomGuardTrippedText    = "guard: human input needed — /continue"
 	roomHostLabel           = "room · host"
 	roomThinkingPlaceholder = "thinking…"
 )

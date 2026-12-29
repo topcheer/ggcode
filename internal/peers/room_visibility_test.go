@@ -66,7 +66,7 @@ func TestFleetUnreadBadgesAndTurnEndNotice(t *testing.T) {
 		t.Fatal("a working agent carries a start time")
 	}
 	f.SetStatus("reviewer", false)
-	if n := countNotices(f, "reviewer 完成了本回合"); n != 1 {
+	if n := countNotices(f, "reviewer finished its turn"); n != 1 {
 		t.Fatalf("said-nothing notice = %d, want 1", n)
 	}
 	f.SetStatus("reviewer", true)
@@ -77,7 +77,7 @@ func TestFleetUnreadBadgesAndTurnEndNotice(t *testing.T) {
 		t.Fatalf("a Room post clears the badge, got %d", rv.Unread)
 	}
 	f.SetStatus("reviewer", false)
-	if n := countNotices(f, "reviewer 完成了本回合"); n != 1 {
+	if n := countNotices(f, "reviewer finished its turn"); n != 1 {
 		t.Fatalf("a turn that posted must not be announced, notices = %d", n)
 	}
 	// A failed turn marks the agent failed without the notice, and the next
@@ -99,7 +99,7 @@ func TestFleetUnreadBadgesAndTurnEndNotice(t *testing.T) {
 	if rv.Status != StatusIdle || !rv.WorkingSince.IsZero() {
 		t.Fatalf("a canceled turn goes idle silently, got %q since %v", rv.Status, rv.WorkingSince)
 	}
-	if n := countNotices(f, "reviewer 完成了本回合"); n != 1 {
+	if n := countNotices(f, "reviewer finished its turn"); n != 1 {
 		t.Fatalf("failed/canceled turns must not be announced, notices = %d", n)
 	}
 }
@@ -186,7 +186,7 @@ func TestFleetBareMessageSkipsUnavailableHost(t *testing.T) {
 	if _, err := f.HumanSay("@room status"); err != nil {
 		t.Fatal(err)
 	}
-	if n := countNotices(f, "room 无法唤醒"); n != 1 {
+	if n := countNotices(f, "room could not be woken"); n != 1 {
 		t.Fatalf("waking an unavailable agent must be announced, notices = %d", n)
 	}
 }
@@ -226,7 +226,7 @@ func TestFleetRestoreDropsFailedRoomHost(t *testing.T) {
 	if f.Count() != 2 {
 		t.Fatalf("Count = %d, want 2 (home + reviewer)", f.Count())
 	}
-	if n := countNotices(f, "1 个 agent 已恢复"); n != 1 {
+	if n := countNotices(f, "1 agents restored"); n != 1 {
 		t.Fatalf("the restore must be announced once, notices = %d", n)
 	}
 	// The next spawn brings a fresh host up (the builder works again).
@@ -345,7 +345,7 @@ func TestFleetCloseWorkingAgentNeedsForceEvenForTheHuman(t *testing.T) {
 	if _, ok := f.Agent("reviewer"); !ok {
 		t.Fatal("a working agent must stay in the roster until it is forced")
 	}
-	if n := countNotices(f, "请求关闭正在工作的 reviewer"); n != 1 {
+	if n := countNotices(f, "asks to close the working reviewer"); n != 1 {
 		t.Fatalf("the Room must hear the request once, got %d", n)
 	}
 	pending, err = f.Close("reviewer", Human, true)

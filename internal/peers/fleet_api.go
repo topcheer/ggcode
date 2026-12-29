@@ -17,6 +17,11 @@ type FleetAPI interface {
 	// Say posts to the Room as the agent; it refuses when the conversation
 	// guard is tripped (the error carries "human input needed").
 	Say(agent, text string) (Message, error)
+	// Tr localizes a fixed sentence the human reads in the Room (a task
+	// assignment post); the key verbatim without a translator.
+	Tr(text string) string
+	// Trf is Tr for a format string, filled in.
+	Trf(format string, args ...any) string
 	// History returns the messages after id since (newest last, at most
 	// limit) and the newest id among them, and marks them read for the
 	// agent. since <= 0 means "everything the agent has not read".
