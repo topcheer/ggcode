@@ -141,7 +141,7 @@ func TestFleetRoomModeAction(t *testing.T) {
 		t.Errorf("a room_post went before the reset meta: %s", typesOf(msgs))
 	}
 	notice := mustFind(t, msgs, EventRoomPost)
-	if !strings.Contains(string(notice.Data), "Room 模式已关闭") {
+	if !strings.Contains(string(notice.Data), "Room mode is off") {
 		t.Errorf("the closing notice did not reach the phone: %s", notice.Data)
 	}
 

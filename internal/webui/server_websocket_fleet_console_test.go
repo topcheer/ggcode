@@ -1156,7 +1156,7 @@ func TestE2EFleetConsoleRoomMode(t *testing.T) {
 	// above the reset's floor, whatever order the frames arrived in (the
 	// socket delivers each state frame from its own goroutine).
 	notice := findFrame(frames, "room_post", func(fr map[string]interface{}) bool {
-		return strings.Contains(frameString(fr, "text"), "Room 模式已关闭")
+		return strings.Contains(frameString(fr, "text"), "Room mode is off")
 	})
 	if notice == nil || notice["cursor"].(float64) <= reset["floor"].(float64) {
 		t.Fatalf("the closing notice = %v (floor %v)", notice, reset["floor"])
