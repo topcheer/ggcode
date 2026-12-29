@@ -367,7 +367,12 @@ Every surface talks to the **same** Room, roster and Board of the process:
   last three minutes; `[reply_to=N]` answers a question), agent posts arrive
   as batched `name_role` digests, approvals are numbered per agent (`1`
   allows, `n 1` denies; only `y` / `n` / `a` count as words - `ok` or `好的`
-  is a message). See [im-integration.md](im-integration.md#im-is-the-room).
+  is a message). A chat that was bound to a session an agent now runs (an old
+  session added to the Room) reaches that agent: a message naming nobody gets
+  its `@name` added, so the chat follows its session into the Room.
+  `/room close` hands every chat back to the single-agent relay (the process's
+  active session) - IM is the Room only while the Room is on. See
+  [im-integration.md](im-integration.md#im-is-the-room).
 - **LAN chat** - remote members and cross-machine asks, see above.
 
 ## Languages

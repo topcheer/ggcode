@@ -78,6 +78,7 @@ func (s *criticalOnlySink) EmitText(text string) error {
 // records what the relay asks of the Room.
 type fakeRoomBridge struct {
 	mu       sync.Mutex
+	sessions map[string]string // session id -> roster agent running it
 	said     []string
 	replies  []string // "text|token"
 	resolved []string // "agent|id|decision"
@@ -100,6 +101,11 @@ func (f *fakeRoomBridge) HumanReply(text string, replyTo int64) (int64, error) {
 }
 
 func (f *fakeRoomBridge) Agents() []RoomAgent { return append([]RoomAgent(nil), f.agents...) }
+
+func (f *fakeRoomBridge) AgentForSession(sessionID string) (string, bool) {
+	name, ok := f.sessions[sessionID]
+	return name, ok
+}
 
 func (f *fakeRoomBridge) ResolveApproval(agent, id, decision string) bool {
 	f.mu.Lock()
@@ -949,6 +955,15 @@ func (b *fleetRoomBridgeForTest) Agents() []RoomAgent {
 
 func (b *fleetRoomBridgeForTest) ResolveApproval(string, string, string) bool { return false }
 
+func (b *fleetRoomBridgeForTest) AgentForSession(sessionID string) (string, bool) {
+	for _, a := range b.f.Agents() {
+		if a.SessionID == sessionID {
+			return a.Name, true
+		}
+	}
+	return "", false
+}
+
 // humanPosts returns the Room's human posts in order.
 func humanPosts(f *peers.Fleet) []peers.Message {
 	var out []peers.Message
@@ -1021,4 +1036,48 @@ func waitSubmittedIM(t *testing.T, r *roomTestRunner, n int) []string {
 		}
 		return nil
 	})
+}
+
+// A chat bound to an old session reaches the agent running that session in
+// the Room (owner report 2026-12-29: "原来 session 中绑定的 IM 好像都失效
+// 了" - every message went to the Room host). The human's explicit mention
+// wins; a chat bound to a session nobody runs is the human's plain post.
+func TestRoomRelayAChatBoundToAnOldSessionReachesItsAgent(t *testing.T) {
+	f, runners := newIMTestFleet(t)
+	if _, err := f.EnsureHost(); err != nil {
+		t.Fatal(err)
+	}
+	// "reviewer" is the seat that loaded the old session s-old.
+	reviewer, _ := f.Agent("reviewer")
+	reviewer.SessionID = "s-old"
+	bridge := &fleetRoomBridgeForTest{f: f}
+	mgr := NewManager()
+	mgr.BindSession(SessionBinding{Workspace: t.TempDir(), SessionID: "s-old"})
+	base := startDummyAdapterForTest(t, mgr, "dummy-bound")
+	emitter := NewIMEmitter(mgr, "en", t.TempDir())
+	t.Cleanup(emitter.Close)
+	relay := NewRoomRelay(bridge, emitter, ToolLangEn)
+	mgr.SetRoom(relay)
+	mgr.SetBridge(NewDaemonBridge(mgr, nil, emitter, nil, nil))
+
+	postDummyInbound(t, base, "status?")
+	got := waitSubmittedIM(t, runners["reviewer"], 1)
+	if !strings.Contains(got[0], "status?") {
+		t.Fatalf("the chat's session agent must be woken with the message, got %q", got[0])
+	}
+	posts := humanPosts(f)
+	if len(posts) == 0 || posts[len(posts)-1].Text != "@reviewer status?" {
+		t.Fatalf("the relay must add the session agent's mention, got %+v", posts)
+	}
+	if n := len(runners[peers.NameRoom].list()); n != 0 {
+		t.Fatalf("the Room host must not be woken when the chat has its own agent, got %v", runners[peers.NameRoom].list())
+	}
+
+	// An explicit mention is the human's choice.
+	postDummyInbound(t, base, "@dev what about you?")
+	waitSubmittedIM(t, runners["dev"], 1)
+	posts = humanPosts(f)
+	if posts[len(posts)-1].Text != "@dev what about you?" {
+		t.Fatalf("an explicit mention must not gain a second one, got %+v", posts[len(posts)-1])
+	}
 }

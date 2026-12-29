@@ -21,6 +21,7 @@ import (
 // fleetIM is the IM side of the fleet: the relay installed on the process's
 // IM manager and the fleet it mirrors. It is the relay's RoomBridge.
 type fleetIM struct {
+	mgr   *im.Manager
 	relay *im.RoomRelay
 	fleet *peers.Fleet
 	host  *peerHost
@@ -35,15 +36,47 @@ type fleetIM struct {
 // emits through its own emitter over the same manager, so the adapters'
 // output modes and language apply to the relayed digests too.
 func newFleetIM(mgr *im.Manager, fleet *peers.Fleet, host *peerHost, ui *fleetUI) *fleetIM {
-	f := &fleetIM{fleet: fleet, host: host, ui: ui}
+	f := &fleetIM{mgr: mgr, fleet: fleet, host: host, ui: ui}
 	if host != nil && host.ui == nil {
 		host.ui = ui // the panels agentShell resolves seats through
 	}
-	lang := mgr.Language()
-	f.relay = im.NewRoomRelay(f, im.NewIMEmitter(mgr, lang, fleet.HostWorkspace()), im.ToolLanguage(lang))
-	mgr.SetRoom(f.relay)
-	debug.Log("peers", "im = room: relay installed for %s", fleet.HostWorkspace())
+	f.attach()
 	return f
+}
+
+// attach installs a fresh relay on the manager (Room mode on).
+func (f *fleetIM) attach() {
+	lang := f.mgr.Language()
+	f.relay = im.NewRoomRelay(f, im.NewIMEmitter(f.mgr, lang, f.fleet.HostWorkspace()), im.ToolLanguage(lang))
+	f.mgr.SetRoom(f.relay)
+	debug.Log("peers", "im = room: relay installed for %s", f.fleet.HostWorkspace())
+}
+
+// detach removes the relay (Room mode closed): the legacy single-agent relay
+// takes over again - a chat talks to the process's active session. It used to
+// stay installed after /room close, posting into a reset Room nobody read
+// (owner report 2026-12-29: the IM stayed dead until restart).
+func (f *fleetIM) detach() {
+	if f.relay != nil {
+		f.relay.Close()
+		f.relay = nil
+	}
+	f.mgr.SetRoom(nil)
+	debug.Log("peers", "im = room: relay removed")
+}
+
+// AgentForSession implements im.RoomBridge: the roster agent that runs the
+// session a chat was bound to.
+func (f *fleetIM) AgentForSession(sessionID string) (string, bool) {
+	if sessionID == "" {
+		return "", false
+	}
+	for _, a := range f.fleet.Agents() {
+		if a.SessionID == sessionID {
+			return a.Name, true
+		}
+	}
+	return "", false
 }
 
 // onFleetEvent feeds one fleet event to the relay: Room posts become IM

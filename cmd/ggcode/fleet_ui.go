@@ -44,6 +44,7 @@ type fleetUI struct {
 	app        *opentui.App
 	cfg        *config.Config
 	screens    *tui2.Screens
+	im         *fleetIM // nil without an IM manager; the relay follows Room mode on/off
 	room       *tui2.RoomView
 	roomFrame  *core.Node
 	board      *tui2.BoardView
@@ -162,6 +163,7 @@ func startFleet(sh *tui2.Shell, ag *agent.Agent, cfg *config.Config, store sessi
 	var fim *fleetIM
 	if deps.imMgr != nil {
 		fim = newFleetIM(deps.imMgr, fleet, host, ui)
+		ui.im = fim
 	}
 	// Client events (#11): one fleet sink feeds every client of the process -
 	// the hosted WebUI (frames to each browser, (re)connect replay after a
@@ -853,6 +855,9 @@ func (ui *fleetUI) startRoom() {
 	}
 	ui.startingRoom = true
 	ui.notice(ui.tr("Opening Room mode: creating the room host …"))
+	if ui.im != nil && ui.im.relay == nil {
+		ui.im.attach()
+	}
 	safego.Go("fleet.startRoom", func() {
 		_, err := ui.fleet.StartRoom()
 		ui.app.Post(func() {
@@ -877,6 +882,11 @@ func (ui *fleetUI) closeRoom() {
 	}
 	if err := ui.fleet.CloseRoom(); err != nil {
 		ui.notice(ui.tr("Error while closing Room mode: ") + err.Error())
+	}
+	// IM = Room only while the Room is on: the chats go back to the
+	// process's active session (the legacy single-agent relay).
+	if ui.im != nil {
+		ui.im.detach()
 	}
 	ui.mu.Lock()
 	ui.console = nil

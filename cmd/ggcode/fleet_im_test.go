@@ -259,6 +259,15 @@ func (b *fleetRoomBridgeForCmd) HumanReply(text string, replyTo int64) (int64, e
 func (b *fleetRoomBridgeForCmd) Agents() []im.RoomAgent                      { return nil }
 func (b *fleetRoomBridgeForCmd) ResolveApproval(string, string, string) bool { return false }
 
+func (b *fleetRoomBridgeForCmd) AgentForSession(sessionID string) (string, bool) {
+	for _, a := range b.f.Agents() {
+		if a.SessionID == sessionID {
+			return a.Name, true
+		}
+	}
+	return "", false
+}
+
 func humanRoomPosts(f *peers.Fleet) []peers.Message {
 	var out []peers.Message
 	for _, m := range f.Room().Messages() {
@@ -408,5 +417,54 @@ func TestTUI2IMBridgeNumberedReplyResolvesTheAgentsShell(t *testing.T) {
 	case p := <-submitted:
 		t.Fatalf("the home shell must not receive the Room post as a prompt: %q", p)
 	case <-time.After(300 * time.Millisecond):
+	}
+}
+
+// IM = Room only while the Room is on. /room close used to leave the relay
+// installed, posting into a reset Room nobody read: the chats stayed dead
+// until restart (owner report 2026-12-29). detach hands them back to the
+// legacy single-agent relay; /room again installs a fresh relay.
+func TestFleetIMRelayFollowsRoomMode(t *testing.T) {
+	f, _ := newIMTestFleet(t)
+	mgr := im.NewManager()
+	fim := newFleetIM(mgr, f, &peerHost{}, nil)
+	first := mgr.Room()
+	if first == nil {
+		t.Fatal("the relay must be installed")
+	}
+	fim.detach()
+	if mgr.Room() != nil {
+		t.Fatal("detach must hand the chats back to the single-agent relay")
+	}
+	fim.attach()
+	if mgr.Room() == nil || mgr.Room() == first {
+		t.Fatal("attach must install a fresh relay")
+	}
+	// A chat bound to a session names the roster agent running it.
+	agent, _ := f.Agent("dev")
+	agent.SessionID = "s-old"
+	if name, ok := fim.AgentForSession("s-old"); !ok || name != "dev" {
+		t.Fatalf("AgentForSession(s-old) = %q, %v; want dev", name, ok)
+	}
+	if _, ok := fim.AgentForSession("s-nobody"); ok {
+		t.Fatal("a session nobody runs names no agent")
+	}
+}
+
+// /room close from the Room detaches the relay through the UI, and /room
+// again re-attaches it.
+func TestRoomCloseDetachesTheIMRelay(t *testing.T) {
+	fleet, ui, _, sim := roomUI(t)
+	mgr := im.NewManager()
+	ui.im = newFleetIM(mgr, fleet, ui.host, ui)
+	uiCommand(ui, "/room")
+	waitScreen(t, ui.app, sim, "Alt+B board")
+	if mgr.Room() == nil {
+		t.Fatal("the relay must be installed while the Room is on")
+	}
+	uiCommand(ui, "/room close")
+	waitScreen(t, ui.app, sim, "AI CODING CLI TOOL") // back on the home panel
+	if mgr.Room() != nil {
+		t.Fatal("/room close must detach the relay from the manager")
 	}
 }

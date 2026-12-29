@@ -710,6 +710,7 @@ func (m *Manager) HandleInbound(ctx context.Context, msg InboundMessage) error {
 	}
 
 	orig := *binding
+	boundSession := binding.LastSessionID
 	needPersist := false
 	if binding.ChannelID == "" && strings.TrimSpace(msg.Envelope.ChannelID) != "" {
 		newChannelID := strings.TrimSpace(msg.Envelope.ChannelID)
@@ -754,6 +755,7 @@ func (m *Manager) HandleInbound(ctx context.Context, msg InboundMessage) error {
 	if cb != nil {
 		cb(snapshot)
 	}
+	msg.BoundSessionID = boundSession
 	if err := bridge.SubmitInboundMessage(ctx, msg); err != nil {
 
 		m.mu.Lock()

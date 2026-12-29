@@ -35,6 +35,9 @@ type RoomBridge interface {
 	// ResolveApproval answers agent's open approval id with "allow", "always"
 	// or "deny"; false when nothing of that agent waits any more.
 	ResolveApproval(agent, id, decision string) bool
+	// AgentForSession names the roster agent running sessionID (a seat that
+	// loaded an old session); false when none does.
+	AgentForSession(sessionID string) (string, bool)
 }
 
 // RoomAgent is one roster row as IM shows it (name, role, status word).
@@ -318,6 +321,15 @@ func (r *RoomRelay) HandleInbound(ctx context.Context, msg InboundMessage) bool 
 	if q, ok := r.recentAsker(); ok && !strings.HasPrefix(text, "/") && len(splitMentions(body)) == 0 {
 		r.answer(q, body, msg.Envelope.Adapter)
 		return true
+	}
+	// A chat that was bound to a session a Room agent now runs reaches that
+	// agent: without this every such message went to the Room host, and the
+	// old sessions' IM looked dead in Room mode (owner report 2026-12-29).
+	// Only when the human named nobody.
+	if msg.BoundSessionID != "" && len(splitMentions(body)) == 0 {
+		if name, ok := r.bridge.AgentForSession(msg.BoundSessionID); ok && name != "" {
+			body = "@" + name + " " + body
+		}
 	}
 	r.say(body, msg.Envelope.Adapter)
 	return true

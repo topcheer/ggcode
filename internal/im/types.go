@@ -71,6 +71,11 @@ type InboundMessage struct {
 	Text        string
 	Attachments []Attachment
 	Metadata    map[string]string
+	// BoundSessionID is the session the chat was last bound to (the
+	// channel binding's LastSessionID): a Room relay routes a message that
+	// names nobody to the agent running that session, so a chat that
+	// followed an old session into the Room still reaches it.
+	BoundSessionID string
 }
 
 func (m InboundMessage) ProviderContent() []provider.ContentBlock {
