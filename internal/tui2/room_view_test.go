@@ -969,3 +969,56 @@ func TestRoomViewUnavailableRowShowsReason(t *testing.T) {
 		t.Fatalf("no placeholder line for an idle agent without a tool:\n%s", text)
 	}
 }
+
+// A worktree agent's row keeps the model readable: the path keeps its tail
+// behind a leading "…" (screen audit 2026-12-29: the row read
+// "./.ggcode/worktrees/dev · default mo…" and the model was lost).
+func TestRoomAgentsRowKeepsTheModelReadable(t *testing.T) {
+	snap := roomTestSnapshot()
+	snap.Agents = []AgentRow{{Name: "dev", Role: "main", Status: peers.StatusIdle, Model: "default model", Workspace: "./.ggcode/worktrees/dev"}}
+	_, app, sim, _ := newRoomView(t, snap)
+	text := waitText(t, app, sim, "AGENTS")
+	if !strings.Contains(text, "· default model") {
+		t.Fatalf("the model must read in full:\n%s", text)
+	}
+	row := roomRowContaining(text, "default model")
+	line := strings.Split(text, "\n")[row]
+	if strings.Contains(line, "default mo…") || !strings.Contains(line, "…") || !strings.Contains(line, "worktrees/dev") {
+		t.Fatalf("the path must give way, keeping its tail: %q", strings.TrimSpace(line))
+	}
+	if got := truncateTail("/a/b/c", 3); got != "…c" && got != "…/c" {
+		t.Fatalf("truncateTail(/a/b/c, 3) = %q", got)
+	}
+	if got := truncateTail("short", 10); got != "short" {
+		t.Fatalf("truncateTail(short, 10) = %q", got)
+	}
+	if got := truncateTail("anything", 0); got != "" {
+		t.Fatalf("truncateTail(anything, 0) = %q", got)
+	}
+}
+
+// A long name is never cut while the status word could go: the glyph and the
+// clock already say working (screen audit 2026-12-29, primary area).
+func TestRoomAgentsRowKeepsTheNameOverTheStatusWord(t *testing.T) {
+	snap := roomTestSnapshot()
+	// 19 columns: it fits in the 36-column block only without the status
+	// word (with it the name had 15).
+	snap.Agents = []AgentRow{{Name: "frontend-reviewer-2", Role: "main", Status: peers.StatusWorking, Elapsed: "12:34", Unread: 3, Model: "glm-5.3", Workspace: "."}}
+	_, app, sim, _ := newRoomView(t, snap)
+	text := waitText(t, app, sim, "AGENTS")
+	row := roomRowContaining(text, "frontend-reviewer-2")
+	if row < 0 {
+		t.Fatalf("the full name must render:\n%s", text)
+	}
+	line := strings.Split(text, "\n")[row]
+	if strings.Contains(line, "working") || !strings.Contains(line, "12:34") || !strings.Contains(line, "①3") {
+		t.Fatalf("status word must go before the name, clock and badge stay: %q", strings.TrimSpace(line))
+	}
+	// A name that fits keeps the status word (the common case).
+	snap.Agents = []AgentRow{{Name: "dev", Role: "main", Status: peers.StatusWorking, Elapsed: "0:12", Model: "glm-5.3", Workspace: "."}}
+	_, app, sim, _ = newRoomView(t, snap)
+	text = waitText(t, app, sim, "AGENTS")
+	if row := roomRowContaining(text, "working 0:12  dev"); row < 0 {
+		t.Fatalf("a short name keeps its status word:\n%s", text)
+	}
+}

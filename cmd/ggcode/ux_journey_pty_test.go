@@ -503,7 +503,11 @@ func TestUXJourneyRoomFromScratch(t *testing.T) {
 	// /all reaches every agent; each answers under its own name.
 	j.focusComposer()
 	j.command("/all everyone, please reply in one short line")
-	j.expect("both agents working after /all", 60*time.Second, j.has("◆ 2 working"))
+	// /all names home too: two or three of them may be working at once, and
+	// the turns may not overlap at all - then "◆ 1 working" is the proof.
+	j.expect("agents working after /all", 60*time.Second, func(t string) bool {
+		return strings.Contains(t, "◆ 1 working") || strings.Contains(t, "◆ 2 working") || strings.Contains(t, "◆ 3 working")
+	})
 	j.shot("all-working")
 	j.expect("all idle again", 300*time.Second, j.has("◆ 0 working"))
 	j.pause(1500 * time.Millisecond)

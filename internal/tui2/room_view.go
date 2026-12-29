@@ -680,12 +680,10 @@ func (v *RoomView) drawAgentBlock(ctx *core.DrawContext, r core.Rect, idx int) {
 	// Line 1: "● working 0:12  name" or "○ idle  name"; the Room host is
 	// labelled "room · host". Badges sit right-aligned.
 	icon, status, iconColor := v.agentStatus(a)
-	x0 := ctx.Text(tx, r.Y, icon, core.Style{Fg: iconColor, Bg: bg, Bold: true}, "")
-	lead := " " + status
+	clock := ""
 	if a.Elapsed != "" {
-		lead += " " + a.Elapsed
+		clock = " " + a.Elapsed
 	}
-	x0 = ctx.Text(x0, r.Y, lead+"  ", core.Style{Fg: th.Muted, Bg: bg}, "")
 	name := a.Name
 	if a.IsRoom {
 		name = v.tr(roomHostLabel)
@@ -700,9 +698,25 @@ func (v *RoomView) drawAgentBlock(ctx *core.DrawContext, r core.Rect, idx int) {
 		}
 		badges += fmt.Sprintf("⚠%d", a.Approvals)
 	}
+	// The name is the identity (screen audit 2026-12-29): it yields to the
+	// badges, and the status word goes before the name is cut - the glyph
+	// and the clock still say working or idle. The badges go only when no
+	// name fits at all.
+	nameRoom := func(lead string) int {
+		w := tw - textutil.Width(icon) - textutil.Width(lead)
+		if badgeW := textutil.Width(badges); badgeW > 0 && w-badgeW-1 >= 4 {
+			w -= badgeW + 1
+		}
+		return w
+	}
+	lead := " " + status + clock + "  "
+	if status != "" && textutil.Width(name) > nameRoom(lead) {
+		lead = clock + "  "
+	}
+	x0 := ctx.Text(tx, r.Y, icon, core.Style{Fg: iconColor, Bg: bg, Bold: true}, "")
+	x0 = ctx.Text(x0, r.Y, lead, core.Style{Fg: th.Muted, Bg: bg}, "")
 	nameW := tx + tw - x0
 	if badgeW := textutil.Width(badges); badgeW > 0 {
-		// The name yields first; the badges go only when no name fits at all.
 		if nameW-badgeW-1 < 4 {
 			badges = ""
 		} else {
@@ -731,17 +745,50 @@ func (v *RoomView) drawAgentBlock(ctx *core.DrawContext, r core.Rect, idx int) {
 		ctx.Text(tx, r.Y+1, textutil.Truncate(tool, tw, "…"), toolStyle, "")
 	}
 
-	// Line 3: the workspace path with the model.
+	// Line 3: the workspace path with the model. The model reads in full and
+	// the path gives way, keeping its tail (the tail is what tells agents
+	// apart: …/worktrees/dev). Screen audit 2026-12-29: a worktree agent's
+	// row read "./.ggcode/worktrees/dev · default mo…" - the model was the
+	// part nobody could read.
 	detail := a.Workspace
 	if a.Model != "" {
-		if detail != "" {
-			detail += " · "
+		if detail == "" {
+			detail = a.Model
+		} else if room := tw - textutil.Width(a.Model) - 3; room >= 6 {
+			detail = truncateTail(detail, room) + " · " + a.Model
+		} else {
+			detail += " · " + a.Model
 		}
-		detail += a.Model
 	}
 	if detail != "" {
 		ctx.Text(tx, r.Y+2, textutil.Truncate(detail, tw, "…"), core.Style{Fg: th.Muted, Bg: bg, Dim: true}, "")
 	}
+}
+
+// truncateTail cuts s to its last max columns behind a leading "…" (the
+// whole string when it already fits; "" for no room).
+func truncateTail(s string, max int) string {
+	if max <= 0 {
+		return ""
+	}
+	if textutil.Width(s) <= max {
+		return s
+	}
+	if max == 1 {
+		return "…"
+	}
+	runes := []rune(s)
+	w := textutil.Width("…")
+	i := len(runes)
+	for i > 0 {
+		cw := textutil.Width(string(runes[i-1]))
+		if w+cw > max {
+			break
+		}
+		w += cw
+		i--
+	}
+	return "…" + string(runes[i:])
 }
 
 // agentStatus is the block's glyph, status word and glyph colour.

@@ -403,6 +403,20 @@ a reviewer reads the experience instead of the code:
   command (a human's first keystrokes must land in the composer), checks the
   chat WebSocket the browser depends on, and writes `NN-step.txt` screens
   plus `journey.log` to `GGCODE_UX_OUT`.
+- `scripts/dev/ux_screen_audit.py <run-dir>` reads every captured screen:
+  each `…` grouped by area (stream / header / composer / dialog / agents
+  list), raw tokens a human should never see (`[reply_to=`, `peers:`,
+  escapes), and the layout invariants - the sidebar border on one column,
+  no line wider than the pane - which must be zero for every screen. The
+  rule (owner, 2026-12-29): the **primary** areas - stream rows, the
+  header, the composer, dialog titles and text, the agents list's
+  status/name line - never cut information; **auxiliary** areas (the
+  workspace · model line, sidebar session meta, picker titles, tool
+  previews) may cut, but never deform the layout. Found this way and
+  fixed: a worktree agent's row read `./.ggcode/worktrees/dev · default
+  mo…` - the model was the part nobody could read (the path keeps its tail
+  now: `…worktrees/dev · default model`); a long name was cut while the
+  status word stayed (the word goes first, the glyph and the clock stay).
 - `cmd/ggcode/ux_webui_cdp_test.go` is the browser half: a real headless
   Chrome driven over the DevTools protocol against the same process while
   the TUI shows the Room. It opens the `/webui` link, reads the landing
