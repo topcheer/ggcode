@@ -388,7 +388,8 @@ a reviewer reads the experience instead of the code:
   then walks a journey rune by rune with human pauses: `/room`, `/webui`, a
   terminal resize, `/agent spawn` (and a worktree agent spawned, listed,
   `@`-mentioned from the Room - its answer must come back as its own row -
-  `/all` answered by every agent, closed), `/agent list`, `/help`, `Ctrl+P`,
+  `/all` answered by every agent, a question (`ask_user`) from a hidden agent
+  answered right on the Room, closed), `/agent list`, `/help`, `Ctrl+P`,
   the Board, the AGENTS
   list keys, a post the host answers, the spawn session picker, `/room close`,
   Ctrl+C, and with `GGCODE_UX_RESTART=1` a relaunch in the same HOME that
@@ -431,6 +432,9 @@ was running them; the spawn picker offered the Room host's own locked
 session to a newcomer; a woken worker had the autopilot goal tools on its
 belt and called `complete_goal` to "finish" its reply (a seat is driven by
 the Room, not by a goal loop - the tools are not registered on seats any
-more); the
+more); a hidden agent's question popped over the Room with no agent named
+and lost the keyboard to the focus watchdog within half a second (the
+dialog is titled with the agent now, the watchdog leaves any live layer
+alone, the open question counts on the badge); the
 browser's panel click was undone by the next snapshot (one focus for every
 surface now, `Fleet.OnFocusChange`).
