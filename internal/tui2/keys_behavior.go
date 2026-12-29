@@ -69,7 +69,7 @@ func (s *Shell) handleInterrupt() {
 	}
 	now := time.Now()
 	want := "quit"
-	if s.running || s.compacting {
+	if (s.running || s.compacting) && !(s.interruptMeansQuit != nil && s.interruptMeansQuit()) {
 		want = "cancel"
 	}
 	if s.confirmAction == want && now.Before(s.confirmUntil) {

@@ -643,6 +643,8 @@ type Shell struct {
 
 	currentAssistant *Entry
 	currentReasoning *Entry
+	// interruptMeansQuit: see InterruptMeansQuit (set by the fleet host).
+	interruptMeansQuit func() bool
 	// systemStatusEntry is the transcript row currently showing a transient
 	// provider/agent status notice (retry backoff, rate-limit, stream stall).
 	// Consecutive notices inside a turn rewrite that row in place instead of
@@ -1897,6 +1899,17 @@ func (s *Shell) liveTopLayer() *opentui.Layer {
 	}
 	return top
 }
+
+// InterruptMeansQuit, set by the fleet host, reports whether Ctrl+C should
+// arm quit directly even while the shell runs a turn: on the Room screen the
+// home shell's turn is the Room host's wake, invisible there, and the owner
+// expects two Ctrl+C to leave the TUI from the Room as from the home screen
+// (2026-12-29). Read on the UI loop; nil means the home-screen behaviour
+// (a running turn is cancelled first).
+func (s *Shell) InterruptMeansQuit() func() bool { return s.interruptMeansQuit }
+
+// SetInterruptMeansQuit installs the predicate InterruptMeansQuit reports.
+func (s *Shell) SetInterruptMeansQuit(fn func() bool) { s.interruptMeansQuit = fn }
 
 // TunnelRunState reports the shell's current busy flag and status-line text so
 // remote approval bridges can push an accurate post-decision state update.

@@ -162,3 +162,50 @@ func TestCtrlCCancelRequiresTwoPressesWhileRunning(t *testing.T) {
 	}
 	waitForUI(t, app, "turn cancelled after second ctrl+c", func() bool { return !sh.running })
 }
+
+// On the Room screen the home shell's turn is the Room host's wake, which the
+// human does not see there: two Ctrl+C leave the TUI instead of spending the
+// first pair on cancelling that hidden turn (owner request 2026-12-29).
+func TestCtrlCQuitsFromTheRoomWhileTheHostRuns(t *testing.T) {
+	sim := newSim(t, 100, 28)
+	app := opentui.New(opentui.Options{Screen: sim, Mouse: true})
+	backend := &fakeBackend{}
+	backend.runFn = func(ctx context.Context, prompt string, req TurnRequest) error {
+		<-ctx.Done()
+		return ctx.Err()
+	}
+	sh := New(Options{App: app, SessionName: "room-quit", Backend: backend})
+	sh.SetInterruptMeansQuit(func() bool { return true })
+	errCh := make(chan error, 1)
+	go func() { errCh <- sh.Run() }()
+	select {
+	case <-app.Ready():
+	case err := <-errCh:
+		t.Fatalf("app exited early: %v", err)
+	case <-time.After(2 * time.Second):
+		t.Fatal("app not ready")
+	}
+	waitText(t, app, sim, "Ask a question")
+	typeAndEnter(sim, "a wake the Room does not show")
+	waitForUI(t, app, "turn running", func() bool { return sh.running })
+
+	sim.InjectKey(tcell.KeyCtrlC, 0, 0)
+	waitText(t, app, sim, "Press Esc or Ctrl+C again to quit")
+	select {
+	case err := <-errCh:
+		t.Fatalf("single ctrl+c exited the app: %v", err)
+	case <-time.After(150 * time.Millisecond):
+	}
+	if !sh.Running() {
+		t.Fatal("the first ctrl+c must neither cancel the run nor exit")
+	}
+	sim.InjectKey(tcell.KeyCtrlC, 0, 0)
+	select {
+	case err := <-errCh:
+		if err != nil {
+			t.Fatalf("app exit error: %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("second ctrl+c did not exit the app from the Room")
+	}
+}

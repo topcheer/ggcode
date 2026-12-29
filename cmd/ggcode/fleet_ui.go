@@ -1968,6 +1968,9 @@ func (ui *fleetUI) refresh() {
 	}
 	for _, sh := range panels {
 		sh.SetFleetBadge(badge)
+		// Two Ctrl+C leave the TUI from the Room as from the home screen:
+		// the host's own wake must not turn the first pair into a cancel.
+		sh.SetInterruptMeansQuit(func() bool { return ui.screens.Current() == ui.roomFrame })
 		if landing {
 			sh.SetBackAction("← Room", ui.ShowRoom)
 		} else {
