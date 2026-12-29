@@ -45,7 +45,11 @@ func hiddenAgentTool(name string) bool {
 func (s *Shell) skipHiddenAgentTool(tc provider.ToolCallDelta, closeText bool) {
 	if closeText {
 		s.currentAssistant = nil
-		s.currentReasoning = nil
+		// Freeze, never drop: a dropped block keeps its start without a
+		// duration, so it ticks until the turn ends and the next reasoning
+		// stretch opens a second row (owner report: consecutive "Thinking
+		// 36s / 21s / 4.7s" rows whose clocks never stop).
+		s.endReasoning(time.Now())
 	}
 	if target := s.findRunningTool(tc); target != nil {
 		s.removeEntry(target)
