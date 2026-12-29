@@ -1109,3 +1109,68 @@ func TestRoomViewPlusAndAltNOpenAddAgents(t *testing.T) {
 		t.Fatalf("without the hook the title row must not offer the +: %q", row)
 	}
 }
+
+// Owner report 2026-12-29 (31 agents): the AGENTS list could not be scrolled
+// with the mouse and its blocks were packed without a gap ("根本看不清哪个
+// 是哪个"). The wheel scrolls the list, a thumb marks the window, a blank line
+// separates agents, and a moved selection still scrolls into view.
+func TestRoomViewAgentsListScrollsAndSeparatesBlocks(t *testing.T) {
+	snap := roomTestSnapshot()
+	agents := []AgentRow{{Name: "room", Role: peers.RoleRoom, Status: peers.StatusIdle, Workspace: "/ws/host", IsRoom: true}}
+	for i := 1; i <= 30; i++ {
+		agents = append(agents, AgentRow{Name: fmt.Sprintf("dev-%02d", i), Role: "dev", Status: peers.StatusIdle, Workspace: fmt.Sprintf("/ws/dev-%02d", i)})
+	}
+	snap.Agents = agents
+	v, app, sim, _ := newRoomViewAt(t, snap, roomTestW, roomTestH)
+	text := waitText(t, app, sim, "dev-01")
+	for _, gone := range []string{"dev-08", "dev-20", "dev-30"} {
+		if roomRowContaining(text, gone) >= 0 {
+			t.Fatalf("%s must be below the fold:\n%s", gone, text)
+		}
+	}
+	// Three text lines and a blank gap between two agents.
+	y1, y2 := roomRowContaining(text, "/ws/dev-01"), roomRowContaining(text, "/ws/dev-02")
+	if y1 < 0 || y2 != y1+4 {
+		t.Fatalf("blocks must be three lines and a gap: %d -> %d\n%s", y1, y2, text)
+	}
+	if gap := strings.Split(text, "\n")[y1+1]; strings.Contains(gap[roomSidebarX:], "▌") || strings.ContainsAny(gap[roomSidebarX:], "●○") {
+		t.Fatalf("the line between two agents must be blank in the sidebar: %q\n%s", gap, text)
+	}
+
+	// The wheel scrolls the list without moving the selection; the thumb shows.
+	selBefore := v.SelectedAgent()
+	x, y := roomSidebarInX+8, roomRowContaining(text, "/ws/dev-03")
+	sim.InjectMouse(x, y, tcell.WheelDown, 0)
+	text = waitText(t, app, sim, "dev-07")
+	if roomRowContaining(text, "/ws/host") >= 0 {
+		t.Fatalf("one wheel notch must move the window down:\n%s", text)
+	}
+	if !strings.Contains(text, "┃") {
+		t.Fatalf("the thumb must mark the window:\n%s", text)
+	}
+	if v.SelectedAgent() != selBefore || v.top != 2 {
+		t.Fatalf("the wheel must not move the selection: sel=%q top=%d", v.SelectedAgent(), v.top)
+	}
+	sim.InjectMouse(x, y, tcell.WheelUp, 0)
+	text = waitText(t, app, sim, "/ws/host")
+	if v.top != 0 {
+		t.Fatalf("wheel up must return to the top: top=%d", v.top)
+	}
+
+	// A moved selection still scrolls into view after the wheel.
+	sim.InjectMouse(x, y, tcell.WheelDown, 0)
+	waitForUI(t, app, "window scrolled", func() bool { return v.top == 2 })
+	sim.InjectKey(tcell.KeyTab, 0, 0)
+	waitForUI(t, app, "Tab focuses the agents list", func() bool { return app.Focused() == v.agents })
+	time.Sleep(150 * time.Millisecond) // the focus change settles before the keys
+	for i := 0; i < 20; i++ {
+		sim.InjectKey(tcell.KeyDown, 0, 0)
+		time.Sleep(5 * time.Millisecond)
+	}
+	// The room host is selected to start with: twenty Downs land on dev-20.
+	waitForUI(t, app, "selection moved down", func() bool { return v.SelectedAgent() == "dev-20" })
+	text = waitText(t, app, sim, "/ws/dev-20")
+	if roomRowContaining(text, "/ws/host") >= 0 || v.top <= 2 {
+		t.Fatalf("the window must follow the selection: top=%d\n%s", v.top, text)
+	}
+}

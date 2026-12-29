@@ -48,8 +48,13 @@ const (
 	roomSidebarPercent  = 35
 	roomSidebarMinWidth = 24
 	roomSidebarWidth    = 40
-	// roomAgentBlockH is the height of one agent block: status, tool, workspace.
-	roomAgentBlockH = 3
+	// roomAgentLines is the text height of one agent block: status, tool,
+	// workspace. roomAgentBlockH adds a blank line between agents (owner
+	// report 2026-12-29: 31 packed blocks "根本看不清哪个是哪个").
+	roomAgentLines  = 3
+	roomAgentBlockH = roomAgentLines + 1
+	// roomAgentWheelStep is how many blocks one wheel notch scrolls.
+	roomAgentWheelStep = 2
 	// roomNameMaxWidth caps a stream row's speaker label so a long name still
 	// leaves room for the message.
 	roomNameMaxWidth = 20
@@ -184,7 +189,8 @@ type RoomView struct {
 	sel        int        // selected block index into agentsRows; -1 when none
 	hover      int        // hovered block index; -1 when none
 	hoverAdd   bool       // the mouse is on the + of the AGENTS title row
-	top        int        // first block drawn (keeps the selection in view)
+	top        int        // first block drawn (wheel) or scrolled so the selection is in view
+	agentsVis  int        // blocks that fit under the title at the last layout
 
 	// mention is the @mention being typed at the end of the composer; while
 	// it is active the strip lists the matches and ▲▼/Tab move the highlight.
@@ -645,27 +651,69 @@ func (v *RoomView) drawAgents(n *core.Node, ctx *core.DrawContext) {
 		return
 	}
 	first, visible := v.agentWindow(n)
+	scrolls := len(v.agentsRows) > visible
+	w := inner.W
+	if scrolls {
+		w-- // the scrollbar's column
+	}
 	for i := 0; i < visible && first+i < len(v.agentsRows); i++ {
-		v.drawAgentBlock(ctx, core.Rect{X: inner.X, Y: inner.Y + 1 + i*roomAgentBlockH, W: inner.W, H: roomAgentBlockH}, first+i)
+		v.drawAgentBlock(ctx, core.Rect{X: inner.X, Y: inner.Y + 1 + i*roomAgentBlockH, W: w, H: roomAgentLines}, first+i)
+	}
+	if scrolls && visible > 0 {
+		// A thumb on the right edge says the list continues: where the window
+		// sits in the whole roster.
+		trackH := visible*roomAgentBlockH - 1
+		if trackH > inner.Bottom()-(inner.Y+1) {
+			trackH = inner.Bottom() - (inner.Y + 1)
+		}
+		thumbH := max(1, trackH*visible/len(v.agentsRows))
+		thumbY := inner.Y + 1
+		if room := len(v.agentsRows) - visible; room > 0 {
+			thumbY += (trackH - thumbH) * first / room
+		}
+		x := inner.Right() - 1
+		for y := 0; y < trackH; y++ {
+			st := core.Style{Fg: th.Border, Bg: th.Panel, Dim: true}
+			glyph := "│"
+			if y+inner.Y+1 >= thumbY && y+inner.Y+1 < thumbY+thumbH {
+				st = core.Style{Fg: th.Accent, Bg: th.Panel}
+				glyph = "┃"
+			}
+			ctx.Text(x, inner.Y+1+y, glyph, st, "")
+		}
+	}
+}
+
+// scrollAgents moves the window by delta blocks (the wheel): the selection
+// stays where it is; the window is clamped to the roster.
+func (v *RoomView) scrollAgents(delta int, n *core.Node) {
+	if len(v.agentsRows) == 0 || delta == 0 {
+		return
+	}
+	_, visible := v.agentWindow(n)
+	if visible <= 0 || len(v.agentsRows) <= visible {
+		return
+	}
+	next := min(max(v.top+delta, 0), len(v.agentsRows)-visible)
+	if next != v.top {
+		v.top = next
+		v.hover = -1
+		v.agents.MarkDirty()
 	}
 }
 
 // agentWindow returns the first drawn block and how many blocks fit under the
-// title, adjusting the scroll so the selected block is in view.
+// title. A block's last gap line is not needed at the bottom edge, so 15 rows
+// fit four blocks (3+1+3+1+3+1+3). The selection is scrolled into view when it
+// moves (selectAgent), not here: the wheel may leave it off screen.
 func (v *RoomView) agentWindow(n *core.Node) (first, visible int) {
 	inner := n.Bounds.Inset(n.Style.Padding)
-	visible = max(0, (inner.Bottom()-(inner.Y+1))/roomAgentBlockH)
+	avail := inner.Bottom() - (inner.Y + 1)
+	visible = max(0, (avail+1)/roomAgentBlockH)
 	if visible <= 0 {
 		return 0, 0
 	}
-	if v.sel >= 0 {
-		if v.sel < v.top {
-			v.top = v.sel
-		}
-		if v.sel >= v.top+visible {
-			v.top = v.sel - visible + 1
-		}
-	}
+	v.agentsVis = visible
 	v.top = min(max(v.top, 0), max(0, len(v.agentsRows)-visible))
 	return v.top, visible
 }
@@ -681,14 +729,14 @@ func (v *RoomView) drawAgentBlock(ctx *core.DrawContext, r core.Rect, idx int) {
 	if selected || idx == v.hover {
 		bg = th.Hover
 	}
-	for i := 0; i < roomAgentBlockH && i < r.H; i++ {
+	for i := 0; i < roomAgentLines && i < r.H; i++ {
 		ctx.Fill(core.Rect{X: r.X, Y: r.Y + i, W: r.W, H: 1}, core.Style{Bg: bg})
 	}
 	border := core.Style{Fg: th.Border, Bg: bg}
 	if selected {
 		border.Fg = th.Accent
 	}
-	for i := 0; i < roomAgentBlockH && i < r.H; i++ {
+	for i := 0; i < roomAgentLines && i < r.H; i++ {
 		ctx.Text(r.X, r.Y+i, "▌", border, "")
 	}
 	tx, tw := r.X+1, r.W-1
@@ -849,6 +897,13 @@ func (v *RoomView) agentsEvent(n *core.Node, ev *core.Event) bool {
 			n.MarkDirty()
 		}
 		return true
+	case core.MouseScroll:
+		if ev.Mouse.Scroll < 0 {
+			v.scrollAgents(-roomAgentWheelStep, n)
+		} else {
+			v.scrollAgents(roomAgentWheelStep, n)
+		}
+		return true
 	case core.MouseClick:
 		if v.addAt(n, ev.Mouse.X, ev.Mouse.Y) {
 			if fn := v.opts.OnAddAgents; fn != nil {
@@ -886,7 +941,11 @@ func (v *RoomView) agentAt(n *core.Node, x, y int) int {
 	if visible <= 0 {
 		return -1
 	}
-	idx := first + (y-(inner.Y+1))/roomAgentBlockH
+	row := y - (inner.Y + 1)
+	if row%roomAgentBlockH >= roomAgentLines {
+		return -1 // the blank line between agents
+	}
+	idx := first + row/roomAgentBlockH
 	if idx < first || idx >= first+visible || idx >= len(v.agentsRows) {
 		return -1
 	}
@@ -950,10 +1009,19 @@ func (v *RoomView) agentsKey(n *core.Node, ev *core.KeyEvent) bool {
 }
 
 func (v *RoomView) selectAgent(idx int) {
-	if idx < 0 || idx >= len(v.agentsRows) || v.sel == idx {
+	if idx < 0 || idx >= len(v.agentsRows) {
 		return
 	}
-	v.sel = idx
+	if v.sel != idx {
+		v.sel = idx
+		// Keep the moved selection in view (the wheel may have scrolled the
+		// window away from it).
+		if visible := max(v.agentsVis, 1); idx < v.top {
+			v.top = idx
+		} else if idx >= v.top+visible {
+			v.top = idx - visible + 1
+		}
+	}
 	v.agents.MarkDirty()
 }
 
