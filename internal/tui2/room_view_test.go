@@ -2,6 +2,8 @@ package tui2
 
 import (
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -10,6 +12,7 @@ import (
 
 	"github.com/gdamore/tcell/v2"
 	"github.com/topcheer/ggcode/internal/peers"
+	"github.com/topcheer/ggcode/internal/util"
 	"github.com/topcheer/go-opentui/core"
 	"github.com/topcheer/go-opentui/opentui"
 )
@@ -255,16 +258,15 @@ func TestRoomViewRendersStreamAgentsAndHeader(t *testing.T) {
 		"human  @alpha please check the build",
 		"alpha_dev  on it, running go test now",
 		"beta_dev  @human can you review my PR?",
-		// Sidebar blocks: status line with badges, tool, workspace · model.
-		"● 工作中 0:12  alpha", "① 2", "go test ./...", "/ws/alpha · glm-5.3",
-		"○ 空闲  room · host", "⚠ 1", "/ws/host · glm-5.3",
-		"○ 空闲  beta", "/ws/beta · glm-5.3",
+		// Sidebar blocks: status line with badges, tool, then the directory
+		// name - no path, no model (owner report 2026-12-29).
+		"● 工作中 0:12  alpha", "① 2", "go test ./...", "alpha", "host", "beta",
 		// Status bar: guard meter and the full key hint.
 		"guard ▮▮▮▮▯▯ 4/6", "Tab 选 agent · enter 打开 · x 关闭 · c 进度 · Alt+B board · Ctrl+P 命令 · Shift+Enter 换行",
 	)
 
 	// The Room host block comes first even though the roster lists it second.
-	host, alpha := roomRowContaining(text, "room · host"), roomRowContaining(text, "/ws/alpha")
+	host, alpha := roomRowContaining(text, "room · host"), roomRowContaining(text, "● 工作中 0:12  alpha")
 	if host < 0 || alpha < 0 || host >= alpha {
 		t.Fatalf("room host block must come first: host row %d, alpha row %d:\n%s", host, alpha, text)
 	}
@@ -345,7 +347,7 @@ func TestRoomViewSidebarWidthClamps(t *testing.T) {
 	}
 	// The stream keeps 36 columns and the sidebar still reads (long names
 	// truncate, the workspace line fits).
-	roomWantAll(t, roomStripped(t, app, sim), "AGENTS", "/ws/host·glm-5.3", "guard▮▮▮▮▯▯4/6", "welcome to the room")
+	roomWantAll(t, roomStripped(t, app, sim), "AGENTS", "host", "guard▮▮▮▮▯▯4/6", "welcome to the room")
 }
 
 func TestRoomViewComposerSubmitsAndClears(t *testing.T) {
@@ -401,7 +403,7 @@ func TestRoomViewAgentsListKeys(t *testing.T) {
 	waitForUI(t, app, "Shift+Tab returns to the composer", func() bool { return app.Focused() == v.composer.Node })
 
 	// Clicking a block selects and opens it.
-	y := roomRowContaining(text, "/ws/beta") - 2
+	y := roomRowContaining(text, "○ 空闲  beta")
 	if y < 0 {
 		t.Fatalf("beta block not rendered:\n%s", text)
 	}
@@ -491,7 +493,7 @@ func TestRoomViewUpdateReplacesRowsAndKeepsSelection(t *testing.T) {
 
 	text := waitNoText(t, app, sim, "on it, running go test now")
 	roomWantAll(t, strings.ReplaceAll(text, " ", ""), "brand new message", "second new line", "guard ▮▮▮▮▮▮ 6/6")
-	host, beta, alpha := roomRowContaining(text, "room · host"), roomRowContaining(text, "/ws/beta"), roomRowContaining(text, "/ws/alpha")
+	host, beta, alpha := roomRowContaining(text, "room · host"), roomRowContaining(text, "○ 空闲  beta"), roomRowContaining(text, "● 工作中 0:12  alpha")
 	if host < 0 || beta < 0 || alpha < 0 || !(host < beta && beta < alpha) {
 		t.Fatalf("blocks must be host, beta, alpha; got rows %d %d %d:\n%s", host, beta, alpha, text)
 	}
@@ -511,7 +513,7 @@ func TestRoomViewUpdateReplacesRowsAndKeepsSelection(t *testing.T) {
 	uiEval(t, app, func() bool { v.Update(snap); return true })
 	waitForUI(t, app, "selection falls back to the first block", func() bool { return v.SelectedAgent() == "beta" })
 	text = waitNoText(t, app, sim, "brand new message")
-	roomWantAll(t, strings.ReplaceAll(text, " ", ""), "AGENTS", "/ws/beta")
+	roomWantAll(t, strings.ReplaceAll(text, " ", ""), "AGENTS", "beta")
 }
 
 func TestRoomViewGuardTrippedShowsHumanInputNeeded(t *testing.T) {
@@ -762,12 +764,12 @@ func TestRoomViewWorkingRowShowsThinking(t *testing.T) {
 	snap.Agents[0].Elapsed = "12:34"
 	_, app, sim, _ := newRoomView(t, snap)
 	text := waitText(t, app, sim, "AGENTS")
-	alpha := roomRowContaining(text, "/ws/alpha")
-	host := roomRowContaining(text, "/ws/host")
+	alpha := roomRowContaining(text, "工作中 12:34  alpha")
+	host := roomRowContaining(text, "room · host")
 	if alpha < 1 || host < 1 {
 		t.Fatalf("agent blocks not rendered:\n%s", text)
 	}
-	if line := strings.ReplaceAll(strings.Split(text, "\n")[alpha-1], " ", ""); !strings.Contains(line, "thinking…") || strings.Contains(line, "lasttask") {
+	if line := strings.ReplaceAll(strings.Split(text, "\n")[alpha+1], " ", ""); !strings.Contains(line, "thinking…") || strings.Contains(line, "lasttask") {
 		t.Fatalf("a working agent without a tool must show thinking…, got %q", line)
 	}
 	if line := strings.ReplaceAll(strings.Split(text, "\n")[host-1], " ", ""); strings.Contains(line, "thinking") {
@@ -1005,30 +1007,53 @@ func TestRoomViewUnavailableRowShowsReason(t *testing.T) {
 	}
 }
 
-// A worktree agent's row keeps the model readable: the path keeps its tail
-// behind a leading "…" (screen audit 2026-12-29: the row read
-// "./.ggcode/worktrees/dev · default mo…" and the model was lost).
-func TestRoomAgentsRowKeepsTheModelReadable(t *testing.T) {
+// An agent's third line is the directory's name only - the path and the
+// model are gone (owner report 2026-12-29: the row read
+// "./.ggcode/worktrees/dev · default mo…" on a 29-agent list).
+func TestRoomAgentsRowShowsTheDirectoryNameOnly(t *testing.T) {
 	snap := roomTestSnapshot()
 	snap.Agents = []AgentRow{{Name: "dev", Role: "main", Status: peers.StatusIdle, Model: "default model", Workspace: "./.ggcode/worktrees/dev"}}
 	_, app, sim, _ := newRoomView(t, snap)
 	text := waitText(t, app, sim, "AGENTS")
-	if !strings.Contains(text, "· default model") {
-		t.Fatalf("the model must read in full:\n%s", text)
+	row := roomRowContaining(text, "○ 空闲  dev")
+	if row < 0 {
+		t.Fatalf("dev block not rendered:\n%s", text)
 	}
-	row := roomRowContaining(text, "default model")
-	line := strings.Split(text, "\n")[row]
-	if strings.Contains(line, "default mo…") || !strings.Contains(line, "…") || !strings.Contains(line, "worktrees/dev") {
-		t.Fatalf("the path must give way, keeping its tail: %q", strings.TrimSpace(line))
+	line := strings.Split(text, "\n")[row+2]
+	line = strings.TrimSpace(line[strings.LastIndex(line, "▌")+len("▌"):])
+	if line != "dev" {
+		t.Fatalf("third line must be the directory name only, got %q:\n%s", line, text)
 	}
-	if got := truncateTail("/a/b/c", 3); got != "…c" && got != "…/c" {
-		t.Fatalf("truncateTail(/a/b/c, 3) = %q", got)
+	if strings.Contains(text, "worktrees") || strings.Contains(text, "default model") {
+		t.Fatalf("no path and no model on the workspace line:\n%s", text)
 	}
-	if got := truncateTail("short", 10); got != "short" {
-		t.Fatalf("truncateTail(short, 10) = %q", got)
+	// The directory name carries its own colour (the path colour), unlike
+	// the status line above it (owner report 2026-12-29: "workspace的字体用不同的颜色显示").
+	// The cell right after the sidebar's "▌" on the workspace line.
+	w, _ := sim.Size()
+	x := strings.LastIndex(strings.Split(text, "\n")[row+2], "▌") + 1
+	if x <= 0 || x >= w {
+		t.Fatalf("no sidebar cell on the workspace line:\n%s", text)
 	}
-	if got := truncateTail("anything", 0); got != "" {
-		t.Fatalf("truncateTail(anything, 0) = %q", got)
+	_, _, wsStyle, _ := sim.GetContent(x, row+2)
+	fg, _, _ := wsStyle.Decompose()
+	nameRow := strings.Split(text, "\n")[row]
+	nx := strings.LastIndex(nameRow, "▌") + 1
+	_, _, nameStyle, _ := sim.GetContent(nx, row)
+	nameFg, _, _ := nameStyle.Decompose()
+	if fg == tcell.ColorDefault || fg == nameFg {
+		t.Fatalf("the workspace line must have a colour of its own: fg=%v (status line fg=%v)\n%s", fg, nameFg, text)
+	}
+	for ws, want := range map[string]string{"": "", "/Users/zhanju": "~", "/Users/zhanju/": "~", "./.ggcode/worktrees/dev": "dev", "/Volumes/new/ggai/ggcode": "ggcode", "/Volumes/new/ggai/ggcode/.ggcode/worktrees/peer-agents-spec": "peer-agents-spec", " ": ""} {
+		if got := workspaceName(ws); got != want {
+			t.Fatalf("workspaceName(%q) = %q, want %q", ws, got, want)
+		}
+	}
+	if wd, err := os.Getwd(); err == nil && workspaceName(".") != filepath.Base(wd) || workspaceName("./") != filepath.Base(wd) {
+		t.Fatalf("workspaceName(\".\") = %q, want the process directory %q", workspaceName("."), filepath.Base(wd))
+	}
+	if home := util.HomeDir(); home != "" && workspaceName(home) != "~" {
+		t.Fatalf("workspaceName(home %q) = %q, want ~", home, workspaceName(home))
 	}
 }
 
@@ -1129,20 +1154,20 @@ func TestRoomViewAgentsListScrollsAndSeparatesBlocks(t *testing.T) {
 		}
 	}
 	// Three text lines and a blank gap between two agents.
-	y1, y2 := roomRowContaining(text, "/ws/dev-01"), roomRowContaining(text, "/ws/dev-02")
+	y1, y2 := roomRowContaining(text, "○ 空闲  dev-01"), roomRowContaining(text, "○ 空闲  dev-02")
 	if y1 < 0 || y2 != y1+4 {
 		t.Fatalf("blocks must be three lines and a gap: %d -> %d\n%s", y1, y2, text)
 	}
-	if gap := strings.Split(text, "\n")[y1+1]; strings.Contains(gap[roomSidebarX:], "▌") || strings.ContainsAny(gap[roomSidebarX:], "●○") {
+	if gap := strings.Split(text, "\n")[y1+3]; strings.Contains(gap[roomSidebarX:], "▌") || strings.ContainsAny(gap[roomSidebarX:], "●○") {
 		t.Fatalf("the line between two agents must be blank in the sidebar: %q\n%s", gap, text)
 	}
 
 	// The wheel scrolls the list without moving the selection; the thumb shows.
 	selBefore := v.SelectedAgent()
-	x, y := roomSidebarInX+8, roomRowContaining(text, "/ws/dev-03")
+	x, y := roomSidebarInX+8, roomRowContaining(text, "○ 空闲  dev-03")
 	sim.InjectMouse(x, y, tcell.WheelDown, 0)
 	text = waitText(t, app, sim, "dev-07")
-	if roomRowContaining(text, "/ws/host") >= 0 {
+	if roomRowContaining(text, "room · host") >= 0 {
 		t.Fatalf("one wheel notch must move the window down:\n%s", text)
 	}
 	if !strings.Contains(text, "┃") {
@@ -1152,7 +1177,7 @@ func TestRoomViewAgentsListScrollsAndSeparatesBlocks(t *testing.T) {
 		t.Fatalf("the wheel must not move the selection: sel=%q top=%d", v.SelectedAgent(), v.top)
 	}
 	sim.InjectMouse(x, y, tcell.WheelUp, 0)
-	text = waitText(t, app, sim, "/ws/host")
+	text = waitText(t, app, sim, "room · host")
 	if v.top != 0 {
 		t.Fatalf("wheel up must return to the top: top=%d", v.top)
 	}
@@ -1169,8 +1194,11 @@ func TestRoomViewAgentsListScrollsAndSeparatesBlocks(t *testing.T) {
 	}
 	// The room host is selected to start with: twenty Downs land on dev-20.
 	waitForUI(t, app, "selection moved down", func() bool { return v.SelectedAgent() == "dev-20" })
-	text = waitText(t, app, sim, "/ws/dev-20")
-	if roomRowContaining(text, "/ws/host") >= 0 || v.top <= 2 {
+	text = uiText(t, app, sim)
+	if roomRowContaining(text, "○ 空闲  dev-20") < 0 {
+		t.Fatalf("dev-20 must be in view after the selection moved to it:\n%s", text)
+	}
+	if roomRowContaining(text, "room · host") >= 0 || v.top <= 2 {
 		t.Fatalf("the window must follow the selection: top=%d\n%s", v.top, text)
 	}
 }

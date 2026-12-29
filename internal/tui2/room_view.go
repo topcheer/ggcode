@@ -3,12 +3,15 @@ package tui2
 import (
 	"fmt"
 	"hash/fnv"
+	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"time"
 	"unicode/utf8"
 
 	"github.com/topcheer/ggcode/internal/peers"
+	"github.com/topcheer/ggcode/internal/util"
 	"github.com/topcheer/go-opentui/core"
 	"github.com/topcheer/go-opentui/opentui"
 	"github.com/topcheer/go-opentui/textutil"
@@ -812,50 +815,36 @@ func (v *RoomView) drawAgentBlock(ctx *core.DrawContext, r core.Rect, idx int) {
 		ctx.Text(tx, r.Y+1, textutil.Truncate(tool, tw, "…"), toolStyle, "")
 	}
 
-	// Line 3: the workspace path with the model. The model reads in full and
-	// the path gives way, keeping its tail (the tail is what tells agents
-	// apart: …/worktrees/dev). Screen audit 2026-12-29: a worktree agent's
-	// row read "./.ggcode/worktrees/dev · default mo…" - the model was the
-	// part nobody could read.
-	detail := a.Workspace
-	if a.Model != "" {
-		if detail == "" {
-			detail = a.Model
-		} else if room := tw - textutil.Width(a.Model) - 3; room >= 6 {
-			detail = truncateTail(detail, room) + " · " + a.Model
-		} else {
-			detail += " · " + a.Model
-		}
-	}
-	if detail != "" {
-		ctx.Text(tx, r.Y+2, textutil.Truncate(detail, tw, "…"), core.Style{Fg: th.Muted, Bg: bg, Dim: true}, "")
+	// Line 3: the directory the agent runs in - its name only, no path and
+	// no model (owner report 2026-12-29 on a 29-agent Room: "/Users/zhanju ·
+	// default model" and "../new/ggai/team-claw · default model" read
+	// terribly; the name is what tells agents apart), in the path colour so
+	// it reads as a place, not as a second status line.
+	if detail := workspaceName(a.Workspace); detail != "" {
+		ctx.Text(tx, r.Y+2, textutil.Truncate(detail, tw, "…"), core.Style{Fg: th.Cyan, Bg: bg}, "")
 	}
 }
 
-// truncateTail cuts s to its last max columns behind a leading "…" (the
-// whole string when it already fits; "" for no room).
-func truncateTail(s string, max int) string {
-	if max <= 0 {
+// workspaceName is the display name of an agent's workspace: the directory's
+// name ("ggcode", "team-claw", "peer-agents-spec"), "~" for the home
+// directory, "" for none.
+func workspaceName(ws string) string {
+	ws = strings.TrimSpace(ws)
+	if ws == "" {
 		return ""
 	}
-	if textutil.Width(s) <= max {
-		return s
+	if home := util.HomeDir(); home != "" && (ws == home || ws == home+"/") {
+		return "~"
 	}
-	if max == 1 {
-		return "…"
-	}
-	runes := []rune(s)
-	w := textutil.Width("…")
-	i := len(runes)
-	for i > 0 {
-		cw := textutil.Width(string(runes[i-1]))
-		if w+cw > max {
-			break
+	c := filepath.Clean(ws)
+	if c == "." {
+		// "." is the process directory (the Room host's workspace): name it.
+		if wd, err := os.Getwd(); err == nil && wd != "" {
+			return filepath.Base(wd)
 		}
-		w += cw
-		i--
+		return "."
 	}
-	return "…" + string(runes[i:])
+	return filepath.Base(c)
 }
 
 // agentStatus is the block's glyph, status word and glyph colour.
