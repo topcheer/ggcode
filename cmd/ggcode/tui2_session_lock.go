@@ -1,12 +1,29 @@
 package main
 
 import (
+	"errors"
 	"fmt"
+	"strings"
 	"sync"
 
+	"github.com/topcheer/ggcode/internal/debug"
 	"github.com/topcheer/ggcode/internal/session"
 	"github.com/topcheer/ggcode/internal/tui2"
 )
+
+// shortSession names a session the way a human can tell it from another:
+// ids read 20261229-125618-d3665e2772c6c57e, and the date prefix tells
+// nothing apart (journey 2026-12-29: two sessions both "20261229") - the
+// hash tail does.
+func shortSession(id string) string {
+	if i := strings.LastIndexByte(id, '-'); i >= 0 && i+1 < len(id) {
+		id = id[i+1:]
+	}
+	if len(id) > 8 {
+		return id[:8]
+	}
+	return id
+}
 
 // tui2SessionLocks owns the single session flock held by a running opentui
 // shell. It mirrors the REPL lock discipline: acquire the next session before
@@ -94,6 +111,34 @@ func (m *tui2SessionLocks) release() {
 		m.lock = nil
 	}
 	m.sessionID = ""
+}
+
+// lockSeatSession puts ses under a seat's flock. A session another holder
+// has is never opened by a newcomer (two writers on one transcript are never
+// wanted) - the seat starts a fresh session instead, exactly as `ggcode
+// --resume` falls back to a new session under a held lock - and the returned
+// notice says why (" 正被另一个实例使用（PID n），已改为新会话 x"). A lock
+// check that fails outright takes the same fallback. The seat holds the lock
+// of the session it ends up with.
+func lockSeatSession(locks *tui2SessionLocks, ses *session.Session, fresh func() *session.Session) (*session.Session, string) {
+	if locks == nil || ses == nil {
+		return ses, ""
+	}
+	err := locks.switchTo(ses.ID)
+	if err == nil {
+		return ses, ""
+	}
+	debug.Log("peers", "seat session lock %s: %v", ses.ID, err)
+	locks.release()
+	next := fresh()
+	if err := locks.switchTo(next.ID); err != nil {
+		debug.Log("peers", "seat session lock %s: %v", next.ID, err)
+	}
+	var lockErr *tui2.SessionLockError
+	if errors.As(err, &lockErr) && lockErr.PID > 0 {
+		return next, fmt.Sprintf(" %s 正被另一个实例使用（PID %d），已改为新会话 %s", shortSession(ses.ID), lockErr.PID, shortSession(next.ID))
+	}
+	return next, fmt.Sprintf(" %s 的锁检查失败（%v），已改为新会话 %s", shortSession(ses.ID), err, shortSession(next.ID))
 }
 
 // annotate fills lock flags on session summaries. The active session and the

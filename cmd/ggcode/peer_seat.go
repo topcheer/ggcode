@@ -293,8 +293,24 @@ func (h *peerHost) buildPeerSeat(spec peers.AgentSpec) (*peerSeat, error) {
 	storeDir, _ := session.DefaultDir()
 	s.locks = newTUI2SessionLocks(storeDir, nil)
 	s.stops = append(s.stops, s.locks.release)
-	if err := s.locks.switchTo(ses.ID); err != nil {
-		debug.Log("peers", "agent %s: session lock %s: %v", spec.Name, ses.ID, err)
+	// The seat's session under the same discipline as `ggcode --resume`: a
+	// session another holder has (another Room, another instance, the home
+	// panel, a sibling seat) is never opened - two writers on one transcript
+	// - the seat starts a fresh one and the human reads why in the Room
+	// (owner question 2026-12-29: the same session in two Rooms).
+	ses, notice := lockSeatSession(s.locks, ses, func() *session.Session {
+		ns := newOpenTUISession(cfg, wd)
+		if err := store.Save(ns); err != nil {
+			debug.Log("peers", "save fallback session: %v", err)
+		}
+		return ns
+	})
+	if notice != "" {
+		if h.ui != nil {
+			h.ui.notice(fmt.Sprintf("%s 要加载的会话%s", spec.Name, notice))
+		} else {
+			debug.Log("peers", "agent %s: %s", spec.Name, notice)
+		}
 	}
 	// The roster records the session the seat actually started with (a fresh
 	// one when no id was given, or the fallback when the id did not load) so

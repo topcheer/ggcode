@@ -688,6 +688,25 @@ func TestUXJourneyRoomFromScratch(t *testing.T) {
 	j.shot("spawn-errors")
 	j.focusComposer()
 
+	// 6f'''. A session somebody else holds is never opened by a newcomer:
+	//         --session at a held session (whatever the store holds a lock
+	//         for) starts a fresh one, and the Room says why (owner question
+	//         2026-12-29: the same session in two Rooms).
+	if held := oldestHeldSession(home); held != "" {
+		j.focusComposer()
+		j.command("/agent spawn hijack --session " + held)
+		j.expect("the held session refused with a reason", 60*time.Second, j.has("正被另一个实例使用"))
+		j.expect("the newcomer joined on a fresh session", 180*time.Second, j.has("hijack 加入"))
+		txt = j.shot("held-session-refused")
+		j.note("hijack started a fresh session instead of %s", held)
+		j.focusComposer()
+		j.command("/agent close hijack")
+		j.pause(3000 * time.Millisecond)
+		j.focusComposer()
+	} else {
+		j.note("no held session in the store; the held-session step was skipped")
+	}
+
 	// 6f''. An agent that cannot work: spawn with a model nobody has. The
 	//        human must see why without opening a panel.
 	j.focusComposer()
@@ -959,4 +978,18 @@ func (j *uxJourney) restart(sess, bin, ws, home string) {
 	_ = exec.Command("tmux", "send-keys", "-t", sess2, "C-c").Run()
 	time.Sleep(500 * time.Millisecond)
 	_ = exec.Command("tmux", "send-keys", "-t", sess2, "C-c").Run()
+}
+
+// oldestHeldSession is the id of the oldest locked session in the journey
+// HOME's store - the home panel's own (the store fills with the seats'
+// sessions later).
+func oldestHeldSession(home string) string {
+	locks, _ := filepath.Glob(filepath.Join(home, ".ggcode", "sessions", "*.lock"))
+	oldest, id := time.Time{}, ""
+	for _, l := range locks {
+		if st, err := os.Stat(l); err == nil && (oldest.IsZero() || st.ModTime().Before(oldest)) {
+			oldest, id = st.ModTime(), strings.TrimSuffix(filepath.Base(l), ".lock")
+		}
+	}
+	return id
 }

@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"os"
+	"strings"
 	"testing"
 
 	"github.com/topcheer/ggcode/internal/session"
@@ -113,5 +114,61 @@ func TestTUI2SessionLocksAnnotateMarksOtherSessions(t *testing.T) {
 	}
 	if list[2].Locked {
 		t.Fatal("unlocked session was marked locked")
+	}
+}
+
+// A seat never opens a session another holder has (another Room, another
+// instance, the home panel, a sibling seat): it starts a fresh one and the
+// notice names the holder (owner question 2026-12-29: the same session in
+// two Rooms). A free session is kept as it is.
+func TestLockSeatSessionNeverOpensAHeldSession(t *testing.T) {
+	store, err := session.NewDefaultStore()
+	if err != nil {
+		t.Skipf("no session store: %v", err)
+	}
+	ses := session.NewSession("vendor", "https://example.invalid", "model")
+	if err := store.Save(ses); err != nil {
+		t.Fatal(err)
+	}
+	dir, _ := session.DefaultDir()
+	other, err := session.TryAcquireSessionLock(dir, ses.ID)
+	if err != nil || other == nil || !other.Acquired() {
+		t.Fatalf("the other holder must hold the lock: %v", err)
+	}
+	locks := newTUI2SessionLocks(dir, nil)
+	defer locks.release()
+	fresh := 0
+	got, notice := lockSeatSession(locks, ses, func() *session.Session {
+		fresh++
+		return session.NewSession("vendor", "https://example.invalid", "model")
+	})
+	other.Release()
+	if fresh != 1 || got == nil || got.ID == ses.ID {
+		t.Fatalf("a held session must be replaced by a fresh one: fresh=%d got=%v", fresh, got)
+	}
+	if !strings.Contains(notice, "正被另一个实例使用") || !strings.Contains(notice, "PID") || !strings.Contains(notice, shortSession(got.ID)) {
+		t.Fatalf("notice must name the holder and the new session: %q", notice)
+	}
+	if held := locks.currentSessionID(); held != got.ID {
+		t.Fatalf("the seat must hold the fresh session's lock, holds %q", held)
+	}
+	// A free session is kept, without a notice.
+	got, notice = lockSeatSession(locks, ses, func() *session.Session {
+		t.Fatal("a free session needs no fallback")
+		return nil
+	})
+	if got == nil || got.ID != ses.ID || notice != "" {
+		t.Fatalf("free session kept: got=%v notice=%q", got, notice)
+	}
+}
+
+// Two sessions of one day differ in their hash tail, not in the date prefix
+// the notice used to show.
+func TestShortSessionNamesTheHashTail(t *testing.T) {
+	if got := shortSession("20261229-125618-d3665e2772c6c57e"); got != "d3665e27" {
+		t.Fatalf("shortSession = %q", got)
+	}
+	if got := shortSession("abc"); got != "abc" {
+		t.Fatalf("shortSession(abc) = %q", got)
 	}
 }
