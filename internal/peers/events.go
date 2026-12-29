@@ -523,15 +523,19 @@ func (f *Fleet) RecordStream(name string, ev provider.StreamEvent) {
 	f.mu.Lock()
 	announce := false
 	if !focused && a.Role != RoleRoom {
-		// A streamed reply arrives as many text chunks: they are one item
-		// (the badge counts things to look at, not deltas). Any other
-		// event - a tool call, a result, reasoning - closes the run.
+		// A streamed reply arrives as many chunks, and so does a thinking
+		// block: each run of one kind (text, reasoning) is one item - the
+		// badge counts things to look at, not LLM deltas (owner report
+		// 2026-12-29: "(unread 14)" after one reply of a thinking model,
+		// every reasoning chunk counted). Any other event - a tool call, a
+		// result - closes the run.
 		counts := true
-		if ev.Type == provider.StreamEventText {
-			counts = !a.unreadTextRun
-			a.unreadTextRun = true
-		} else {
-			a.unreadTextRun = false
+		switch data.Kind {
+		case TextKindText, TextKindReasoning:
+			counts = data.Kind != a.unreadRun
+			a.unreadRun = data.Kind
+		default:
+			a.unreadRun = ""
 		}
 		if counts {
 			announce = a.Unread == 0 || time.Since(a.unreadAt) > 500*time.Millisecond

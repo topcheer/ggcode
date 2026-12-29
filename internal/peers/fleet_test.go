@@ -484,3 +484,30 @@ func TestFleetJoinNoticesQuietDuringABatch(t *testing.T) {
 		t.Fatalf("after the batch the join notice returns: %v", notices)
 	}
 }
+
+// A thinking model streams a reply as hundreds of reasoning chunks: a run of
+// them is one item, the way the text chunks are (owner report 2026-12-29:
+// "(unread 14)" after one reply - the badge counted LLM deltas).
+func TestFleetUnreadCountsReasoningRunsAsOneItem(t *testing.T) {
+	f, _, _ := newTestFleet(t, 6)
+	if _, err := f.Spawn(AgentSpec{Name: "dev", Role: "developer", Workspace: "/host/ws"}, &fakeRunner{}, "m"); err != nil {
+		t.Fatal(err)
+	}
+	a, _ := f.Agent("dev")
+	a.Ring = NewRing(64)
+	for i := 0; i < 5; i++ {
+		f.RecordStream("dev", provider.StreamEvent{Type: provider.StreamEventReasoning, Text: "think "})
+	}
+	for i := 0; i < 3; i++ {
+		f.RecordStream("dev", provider.StreamEvent{Type: provider.StreamEventText, Text: "answer "})
+	}
+	f.RecordStream("dev", provider.StreamEvent{Type: provider.StreamEventToolCallDone, Tool: provider.ToolCallDelta{ID: "t1", Name: "read_file", Arguments: []byte(`{"path":"a"}`)}})
+	f.RecordStream("dev", provider.StreamEvent{Type: provider.StreamEventToolResult, Tool: provider.ToolCallDelta{ID: "t1", Name: "read_file"}, Result: "ok"})
+	for i := 0; i < 2; i++ {
+		f.RecordStream("dev", provider.StreamEvent{Type: provider.StreamEventReasoning, Text: "more "})
+	}
+	// reasoning run + text run + tool call + result + a new reasoning run.
+	if got := a.Unread; got != 5 {
+		t.Fatalf("unread = %d, want 5 (one per run/item, not 12 chunks)", got)
+	}
+}

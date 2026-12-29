@@ -52,22 +52,22 @@ type SessionReporter interface {
 // Agent is one main agent of the fleet: a full runtime bound to its own
 // workspace plus its Room identity.
 type Agent struct {
-	Name          string       `json:"name"`
-	Role          string       `json:"role"`
-	Workspace     string       `json:"workspace"`
-	Model         string       `json:"model,omitempty"`
-	SessionID     string       `json:"session_id,omitempty"`
-	Charter       string       `json:"charter,omitempty"`
-	SpawnedBy     string       `json:"spawned_by,omitempty"`
-	Subscription  Subscription `json:"subscription,omitempty"`
-	Home          bool         `json:"home,omitempty"`
-	CreatedAt     time.Time    `json:"created_at"`
-	Status        string       `json:"-"`
-	Reason        string       `json:"-"` // why unavailable / failed
-	Unread        int          `json:"-"`
-	unreadAt      time.Time    // last badge announcement (throttled)
-	unreadTextRun bool         // a run of text chunks counts as one item
-	Approvals     int          `json:"-"`
+	Name         string       `json:"name"`
+	Role         string       `json:"role"`
+	Workspace    string       `json:"workspace"`
+	Model        string       `json:"model,omitempty"`
+	SessionID    string       `json:"session_id,omitempty"`
+	Charter      string       `json:"charter,omitempty"`
+	SpawnedBy    string       `json:"spawned_by,omitempty"`
+	Subscription Subscription `json:"subscription,omitempty"`
+	Home         bool         `json:"home,omitempty"`
+	CreatedAt    time.Time    `json:"created_at"`
+	Status       string       `json:"-"`
+	Reason       string       `json:"-"` // why unavailable / failed
+	Unread       int          `json:"-"`
+	unreadAt     time.Time    // last badge announcement (throttled)
+	unreadRun    string       // the streaming run (text | reasoning) whose chunks count as one item
+	Approvals    int          `json:"-"`
 	// WorkingSince is when the current turn started (zero while idle).
 	WorkingSince time.Time `json:"-"`
 	Ring         *Ring     `json:"-"`
@@ -632,7 +632,7 @@ func (f *Fleet) SetStatus(name string, working bool) {
 	if working {
 		a.Status = StatusWorking
 		a.Reason = ""
-		a.unreadTextRun = false
+		a.unreadRun = ""
 		if a.WorkingSince.IsZero() {
 			a.WorkingSince = time.Now()
 		}
@@ -703,6 +703,11 @@ func (f *Fleet) SetUnread(name string, n int) {
 	f.mu.Lock()
 	if a, ok := f.byName[name]; ok {
 		a.Unread = n
+		if n == 0 {
+			// Reading closes the streaming run: a chunk of the same run that
+			// lands afterwards is new output, and counts as one item.
+			a.unreadRun = ""
+		}
 	}
 	f.mu.Unlock()
 	f.changed()
