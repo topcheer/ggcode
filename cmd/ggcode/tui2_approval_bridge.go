@@ -137,6 +137,10 @@ type tui2IMBridge struct {
 	// the receipt to emit, "" when the command ran (its answer is a Room row
 	// the relay carries). nil: the registry's "Unknown command" stays.
 	fleetCommand func(adapter, text string) string
+	// private marks a Room agent's own chat: its messages take this shell's
+	// prompt and approval paths, never the Room relay (a chat bound to the
+	// agent's session is the agent's, not a human Room post).
+	private bool
 }
 
 func (b *tui2IMBridge) SubmitInboundMessage(ctx context.Context, msg im.InboundMessage) error {
@@ -192,7 +196,7 @@ func (b *tui2IMBridge) SubmitInboundMessage(ctx context.Context, msg im.InboundM
 	// IM = Room (US9): with a fleet the chat is the human's Room composer -
 	// numbered approvals, reply tokens and Room posts - instead of the home
 	// agent's prompt path; a questionnaire answer above still wins.
-	if room != nil && room.HandleInbound(ctx, msg) {
+	if room != nil && !b.private && room.HandleInbound(ctx, msg) {
 		return nil
 	}
 	if decision, ok := im.ParseApprovalReply(text); ok {

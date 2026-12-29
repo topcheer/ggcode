@@ -519,7 +519,18 @@ func runOpenTUI(
 		// through this callback. Without it the runtime only flips binding
 		// state and every adapter stays offline.
 		deps.imMgr.SetOnRestart(func(adapterName string) error {
-			return im.StartNamedAdapter(context.Background(), cfg.IMSnapshot(), adapterName, deps.imMgr)
+			// A Room agent's adapter starts with its own workspace's config
+			// (Manager.AdapterConfigFor), the home's for the home's chats.
+			return im.StartNamedAdapter(context.Background(), deps.imMgr.AdapterConfigFor(adapterName, cfg.IMSnapshot()), adapterName, deps.imMgr)
+		})
+		// "Another live session" is the owner's own liveness - the session
+		// lock, as the IM panel shows it - not "any other ggcode in the
+		// home workspace": in a Room the seats register as instances, and
+		// every loaded agent's chat then read as owned by a live session
+		// nobody could unmute from (owner report 2026-12-29). Sessions of
+		// every workspace lock in the default store dir.
+		deps.imMgr.SetOwnerProbe(func(_ string, sessionID string) int {
+			return session.ProbeLockHolderPID(storeDir, sessionID)
 		})
 	}
 	continuity := activateTUISession(ag, backend, store, ses, deps.imMgr, deps.lanchat, cfg, deps.subMgr, cronScheduler)
@@ -593,6 +604,10 @@ func runOpenTUI(
 		afterActivateSession(tui2AfterActivateDeps{SwarmMgr: swarmMgr, Shell: sh, ShareHost: shareHost, Store: store, Backend: backend, Cfg: cfg, WorkingDir: workingDir, TaskMgr: taskMgr, ResumeNotes: resumeNotes}, ses)
 	}
 	imEmitter := im.NewIMEmitter(deps.imMgr, cfg.Language, workingDir)
+	// The home agent's events are its session's: with Room agents' chats
+	// bound in the same process they reach the home's chats, not an agent's
+	// private chat (Manager.bindingReceivesLocked).
+	imEmitter.SetSession(currentSessionID())
 	// Mirror the legacy TUI/daemon output-mode contract so remote channels get
 	// the verbosity the operator configured (wechat defaults to summaries).
 	if mode := strings.TrimSpace(cfg.IM.OutputMode); mode != "" {
@@ -870,6 +885,7 @@ func runOpenTUI(
 				}
 			}
 			activateTUISession(ag, backend, store, ns, deps.imMgr, deps.lanchat, cfg, deps.subMgr, cronScheduler)
+			imEmitter.SetSession(ns.ID)
 			// Transcript first, then the activation hooks (see OnSessionSelect).
 			sh.SetMessages(nil)
 			afterActivate(ns)
@@ -3184,7 +3200,7 @@ func openTUIIMInfos(cfg *config.Config, mgr *im.Manager, workingDir, sessionStor
 				info.Status = "bound"
 			}
 			info.OwnerSession = strings.TrimSpace(b.LastSessionID)
-			info.OwnerActive = imBindingOwnerActive(sessionStoreDir, b)
+			info.OwnerActive = imOwnerActive(mgr, sessionStoreDir, b)
 		}
 		if others := foreign[name]; len(others) > 0 {
 			sort.Slice(others, func(i, j int) bool { return others[i].Workspace < others[j].Workspace })
@@ -3194,7 +3210,7 @@ func openTUIIMInfos(cfg *config.Config, mgr *im.Manager, workingDir, sessionStor
 				if info.OwnerSession == "" {
 					info.OwnerSession = sid
 				}
-				if !imBindingOwnerActive(sessionStoreDir, b) {
+				if !imOwnerActive(mgr, sessionStoreDir, b) {
 					continue
 				}
 				info.OwnerActive = true
@@ -3239,6 +3255,16 @@ func resolveIMWorkspace(path string) string {
 		return resolved
 	}
 	return filepath.Clean(path)
+}
+
+// imOwnerActive is imBindingOwnerActive plus the Room's agents: a session a
+// seat of this process runs is served live here whatever its lock file says
+// in a test; every other owner is the lock probe's answer.
+func imOwnerActive(mgr *im.Manager, sessionStoreDir string, b im.ChannelBinding) bool {
+	if sid := strings.TrimSpace(b.LastSessionID); sid != "" && mgr != nil && mgr.IsAgentSession(sid) {
+		return true
+	}
+	return imBindingOwnerActive(sessionStoreDir, b)
 }
 
 // imBindingOwnerActive reports whether a live ggcode process still serves the

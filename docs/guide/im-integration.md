@@ -244,7 +244,8 @@ byte-for-byte what it was.
 one agent: every adapter bound to the process speaks for the whole fleet, and
 one relay per process feeds them. A second adapter bound to the same process
 sees the same Room (and the `[User] …` echo of a message you sent from the
-first one, as today).
+first one, as today) - with one exception, below: a chat bound to a loaded
+agent's session is that agent's own chat.
 
 **What you see**
 
@@ -278,6 +279,26 @@ first one, as today).
   while the registry's own set (`/help`, `/model`, `/config`, `/mode`,
   `/et`...) keeps its receipts; `/help` lists the Room commands while a Room
   is up.
+
+**A loaded agent's own chat stays its own.** The agents [`/agent add`](./peer-agents.md)
+loads bring their sessions - and with them the chats bound to those sessions. A
+chat whose binding names a session a loaded agent runs is **that agent's
+private chat**, not the Room: what you write there reaches that agent as
+before the Room (its prompt, its answers, its round summaries), never as a
+Room post - it needs no `@name`, and the Room's stream does not show it. Its
+approvals come the legacy way in that chat (`Approve? … reply 1 allow · 2
+always · 3 deny`), answered there; the Room's numbered actions are for the
+Room. While nobody runs that session, the chat is nobody's here - a message on
+it gets no answer and the binding is *owned by another session* in the panel.
+
+Muting, unmuting, rebinding or unbinding it is done from **any** agent's IM
+panel (`/im` on that agent, or the home's): the actions act on the process's
+chats, and unmute keeps the agent as the owner. When the agent leaves (`x`,
+`/agent close`, `/room close`) its chat leaves with it - the binding stays
+recorded for that session, and the next ggcode run that loads the session
+(a standalone `ggcode` in that directory, or the Room loading it again) owns
+it again. A session that is deleted (empty at exit) takes its bindings'
+ownership with it. Mute state is runtime-only, as everywhere.
 
 **Answering a question.** Reply with `@asker <answer> [reply_to=N]`, copying the
 token from the line: the reply is posted as the answer to that question

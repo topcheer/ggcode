@@ -237,17 +237,40 @@ func (h *peerHost) agentShell(name string) *tui2.Shell {
 // agent (US10). A hidden panel opens its approval dialog on its own frame
 // whenever one of these surfaces is live (IsForeground, peer_seat.go).
 type agentApprovalBridge struct {
-	relay *im.RoomRelay // nil without IM
 	agent string
 	host  *peerHost
+	// emitter / private: the agent's own chat (im.BindAgentSession). With
+	// one bound, its approvals go to that chat the legacy way (the prompt
+	// the agent's standalone instance always sent, answered by its own
+	// shell); otherwise to the Room relay's numbered cards.
+	emitter *im.IMEmitter
+	private func() bool
+	lang    string
+}
+
+// relay is the process's Room relay right now: the relay is replaced on
+// /room close -> /room, and a pointer kept from build time went stale -
+// it sent numbered cards into the old relay that the new one could not
+// answer (research 2026-12-29, Q5.2).
+func (b *agentApprovalBridge) relay() *im.RoomRelay {
+	if b == nil || b.host == nil {
+		return nil
+	}
+	return b.host.imRoom()
+}
+
+func (b *agentApprovalBridge) ownChat() bool {
+	return b != nil && b.emitter != nil && b.private != nil && b.private()
 }
 
 func (b *agentApprovalBridge) ApprovalRequested(id, toolName, input string) {
 	if b == nil || b.host == nil {
 		return
 	}
-	if b.relay != nil {
-		b.relay.ApprovalRequested(b.agent, id, toolName, input)
+	if b.ownChat() {
+		_ = b.emitter.EmitCriticalText(im.FormatApprovalRequest(tui2IMLanguage(b.lang), toolName, input))
+	} else if r := b.relay(); r != nil {
+		r.ApprovalRequested(b.agent, id, toolName, input)
 	}
 	if br := b.host.tunnelBroker(); br != nil {
 		br.PushAgentApproval(b.agent, id, toolName, input)
@@ -263,8 +286,12 @@ func (b *agentApprovalBridge) ApprovalResolved(id, toolName, decision string) {
 	if b == nil || b.host == nil {
 		return
 	}
-	if b.relay != nil {
-		b.relay.ApprovalResolved(b.agent, id, toolName, decision)
+	if b.ownChat() {
+		if msg := im.FormatApprovalResult(tui2IMLanguage(b.lang), toolName, decision); msg != "" {
+			_ = b.emitter.EmitText(msg)
+		}
+	} else if r := b.relay(); r != nil {
+		r.ApprovalResolved(b.agent, id, toolName, decision)
 	}
 	if br := b.host.tunnelBroker(); br != nil {
 		br.PushAgentApprovalResolved(b.agent, id, decision)
@@ -278,8 +305,17 @@ func (b *agentApprovalBridge) ApprovalResolved(id, toolName, decision string) {
 // relay when the process has a Room over IM, plus the mobile and browser
 // mirrors (a no-op bridge without any of them, so every seat behaves the
 // same).
-func (h *peerHost) approvalBridgeFor(agent string) tui2.ApprovalBridge {
-	return &agentApprovalBridge{relay: h.imRoom(), agent: agent, host: h}
+func (h *peerHost) approvalBridgeFor(agent string, seat *peerSeat) tui2.ApprovalBridge {
+	b := &agentApprovalBridge{agent: agent, host: h}
+	if seat != nil && seat.imEmitter != nil {
+		b.emitter = seat.imEmitter
+		b.lang = seat.cfg.Language
+		b.private = func() bool {
+			mgr := h.deps.imMgr
+			return mgr != nil && seat.ag != nil && mgr.SessionHasActiveBinding(seat.ag.SessionID())
+		}
+	}
+	return b
 }
 
 // remoteBound reports whether a human outside the terminal can answer an

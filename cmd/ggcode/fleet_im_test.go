@@ -104,7 +104,7 @@ func TestFleetIMInstallsRelayOnTheManager(t *testing.T) {
 	// Without any remote surface the seat's bridge is a no-op (it exists so
 	// every seat behaves the same; fleet_tunnel_hooks.go adds the phone and
 	// browser mirrors when one is live).
-	if b := (&peerHost{}).approvalBridgeFor("dev"); b == nil {
+	if b := (&peerHost{}).approvalBridgeFor("dev", nil); b == nil {
 		t.Fatal("every seat has an approval bridge")
 	} else {
 		b.ApprovalRequested("x-1", "write_file", "{}")
@@ -288,7 +288,7 @@ func TestPeerHostApprovalBridgesFeedTheRelay(t *testing.T) {
 	mgr.SetRoom(im.NewRoomRelay(&fleetRoomBridgeForCmd{f}, sink, im.ToolLangEn))
 	h := &peerHost{deps: tui2RuntimeDeps{imMgr: mgr}}
 
-	seatBridge := h.approvalBridgeFor("reviewer")
+	seatBridge := h.approvalBridgeFor("reviewer", nil)
 	if seatBridge == nil {
 		t.Fatal("with a relay every seat gets an approval bridge")
 	}
@@ -345,7 +345,7 @@ func TestTUI2IMBridgeNumberedReplyResolvesTheAgentsShell(t *testing.T) {
 	// The seat's bridge is the shell's ApprovalBridge (peer_seat.go wires it
 	// exactly so); home's is the home bridge every home shell already has.
 	alice := tui2.New(tui2.Options{App: app, SessionName: "im-room-alice", OnSubmit: func(string) {}, OnUserPrompt: func(string, string) {},
-		ApprovalBridge: host.approvalBridgeFor("alice")})
+		ApprovalBridge: host.approvalBridgeFor("alice", nil)})
 	submitted := make(chan string, 1)
 	home := tui2.New(tui2.Options{App: app, SessionName: "im-room-home", OnSubmit: func(text string) { submitted <- text }, OnUserPrompt: func(string, string) {},
 		ApprovalBridge: &tui2ApprovalBridge{emitter: im.NewIMEmitter(mgr, "en", t.TempDir()), lang: "en", broker: func() *tunnel.Broker { return nil }}})

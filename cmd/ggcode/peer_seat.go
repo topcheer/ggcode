@@ -20,6 +20,7 @@ import (
 	"github.com/topcheer/ggcode/internal/config"
 	"github.com/topcheer/ggcode/internal/cron"
 	"github.com/topcheer/ggcode/internal/debug"
+	"github.com/topcheer/ggcode/internal/im"
 	"github.com/topcheer/ggcode/internal/peers"
 	"github.com/topcheer/ggcode/internal/provider"
 	"github.com/topcheer/ggcode/internal/session"
@@ -115,6 +116,11 @@ type peerSeat struct {
 	frame    *core.Node
 	stops    []func()
 	once     sync.Once
+	// imEmitter / imBridge carry this agent's own chat: a chat bound to its
+	// session talks to it as before the Room, through the process's IM
+	// manager (BindAgentSession below).
+	imEmitter *im.IMEmitter
+	imBridge  *tui2IMBridge
 	// approvalsPending / askPending feed the Room badge together (UI thread
 	// only): a hidden panel's open question counts like a pending approval.
 	approvalsPending int
@@ -367,6 +373,19 @@ func (h *peerHost) buildPeerSeat(spec peers.AgentSpec) (*peerSeat, error) {
 	// over the current screen). Creating a detached node is safe off the UI
 	// thread; only attaching it (Screens.Show) touches the tree.
 	s.frame = core.NewNode("tui2.frame.peer." + spec.Name)
+	// The agent's own chat. The process's IM manager runs every adapter; a
+	// chat bound to this session is this agent's (prompt, approvals, replies
+	// - the legacy single-agent path), never a Room post. Its events are
+	// stamped with the session so they reach that chat and no other.
+	var imMirror *tui2IMMirror
+	if h.deps.imMgr != nil {
+		s.imEmitter = im.NewIMEmitter(h.deps.imMgr, cfg.Language, wd)
+		s.imEmitter.SetSession(ses.ID)
+		if mode := strings.TrimSpace(cfg.IM.OutputMode); mode != "" {
+			s.imEmitter.SetOutputMode(mode)
+		}
+		imMirror = newTUI2IMMirror(s.imEmitter, cfg.Language)
+	}
 	opts := tui2.Options{
 		App:       h.app,
 		FrameHost: s.frame,
@@ -437,6 +456,7 @@ func (h *peerHost) buildPeerSeat(spec peers.AgentSpec) (*peerSeat, error) {
 			appendOpenTUISystemNotices(s.shell, notices)
 			s.shell.SetSessions(summaries(loaded.ID, loaded.Title), loaded.ID)
 			s.syncRosterSession(loaded.ID)
+			s.rebindIM(ses.ID)
 			return nil
 		},
 		OnNewSession: func() {
@@ -454,6 +474,7 @@ func (h *peerHost) buildPeerSeat(spec peers.AgentSpec) (*peerSeat, error) {
 			s.shell.SetSessions(summaries(ns.ID, ns.Title), ns.ID)
 			s.shell.SetStatus("Started new session")
 			s.syncRosterSession(ns.ID)
+			s.rebindIM(ses.ID)
 		},
 		OnSessionRename: func(id, title string) error {
 			target, err := store.Load(id)
@@ -542,7 +563,7 @@ func (h *peerHost) buildPeerSeat(spec peers.AgentSpec) (*peerSeat, error) {
 			// looks at.
 			return h.ui == nil || h.ui.screens.IsCurrent(s.frame)
 		},
-		ApprovalBridge: h.approvalBridgeFor(name),
+		ApprovalBridge: h.approvalBridgeFor(name, s),
 		OnApprovalQueue: func(pending int) {
 			s.approvalsPending = pending
 			if h.fleet != nil {
@@ -580,6 +601,12 @@ func (h *peerHost) buildPeerSeat(spec peers.AgentSpec) (*peerSeat, error) {
 		AgentLabel:      name,
 		OnSkillsChanged: refreshAgentSystemPrompt,
 	}
+	if imMirror != nil {
+		opts.OnStreamEvent = imMirror.HandleEvent
+		opts.OnUserPrompt = imMirror.UserPrompt
+		opts.OnTurnError = imMirror.TurnError
+		opts.OnCronFiring = imMirror.CronFiring
+	}
 	// The shell and its wiring touch the shared App (frames, keymap, panels):
 	// they run on the UI thread; the runtime above was built off it.
 	h.onUI(func() {
@@ -590,10 +617,55 @@ func (h *peerHost) buildPeerSeat(spec peers.AgentSpec) (*peerSeat, error) {
 		if h.homeShell != nil {
 			if home := h.homeShell(); home != nil {
 				opts.IMProvider, opts.OnWebUIURL, opts.OnShareStatus, opts.OnETunnelStatus = home.StatusProviders()
+				// The IM panel's actions act on the process's manager: the
+				// human unmutes or unbinds a loaded agent's chat from its
+				// panel as from the home's (it used to answer "IM actions
+				// are unavailable").
+				home.CopyIMHooksTo(&opts)
+				// The panel's "here" is this agent's workspace, not the home's.
+				opts.IMProvider = func() []tui2.IMAdapterInfo {
+					return openTUIIMInfos(cfg, h.deps.imMgr, wd, store.Dir())
+				}
 			}
 		}
 		sh := tui2.New(opts)
 		s.shell = sh
+		if h.deps.imMgr != nil && s.imEmitter != nil {
+			s.imBridge = &tui2IMBridge{
+				shell:   func() *tui2.Shell { return s.shell },
+				emitter: s.imEmitter,
+				lang:    cfg.Language,
+				// This chat is the agent's: the prompt and approval paths
+				// of its own shell, never the Room relay.
+				private: true,
+				fleetCommand: func(adapter, text string) string {
+					if h.ui == nil {
+						return ""
+					}
+					if err := h.ui.CommandFromRemote(adapter, text); err != nil {
+						return "❌ " + err.Error()
+					}
+					return ""
+				},
+				remote: newTUI2RemoteSlash(tui2RemoteSlashOptions{
+					Manager:          h.deps.imMgr,
+					Agent:            func() *agent.Agent { return s.ag },
+					WorkingDir:       wd,
+					Config:           cfg,
+					RoomUp:           func() bool { return h.deps.imMgr.Room() != nil },
+					SwitchMode:       func(mode string) error { return sh.SetPermissionModeExternal(mode) },
+					ApplyModelSwitch: s.applyModelSwitch,
+					UIPost:           func(fn func()) { sh.Post(fn) },
+					OnRestart: func(bool) (string, error) {
+						return "", errors.New("restart the TUI from the home panel")
+					},
+				}),
+			}
+			h.deps.imMgr.SetAdapterConfig(wd, cfg.IMSnapshot())
+			if err := h.deps.imMgr.BindAgentSession(wd, ses.ID, s.imBridge); err != nil {
+				debug.Log("peers", "im: agent session %s (%s): %v", name, wd, err)
+			}
+		}
 		deps := tui2RuntimeDeps{
 			mcpMgr: mcpMgr, pluginMgr: rt.PluginManager, subMgr: s.subMgr, prov: prov,
 			commandMgr: commandMgr, systemPromptBuilder: skillTool.SystemPromptBuilder,
@@ -672,6 +744,24 @@ func (s *peerSeat) syncRosterSession(id string) {
 	}
 }
 
+// rebindIM moves the agent's chat registration to the session the runtime
+// now runs (a session switch in the panel): the old session's bindings stop
+// being this process's, the new one's load and start.
+func (s *peerSeat) rebindIM(oldSessionID string) {
+	mgr := s.host.deps.imMgr
+	if mgr == nil || s.imBridge == nil {
+		return
+	}
+	newID := s.ag.SessionID()
+	if oldSessionID != "" && oldSessionID != newID {
+		mgr.UnbindAgentSession(oldSessionID)
+	}
+	s.imEmitter.SetSession(newID)
+	if err := mgr.BindAgentSession(s.spec.Workspace, newID, s.imBridge); err != nil {
+		debug.Log("peers", "im: rebind agent session %s -> %s: %v", oldSessionID, newID, err)
+	}
+}
+
 // Submit implements peers.Runner: starts a turn when idle, queues the text
 // for the next LLM round when busy (Shell.Submit's own queue).
 func (s *peerSeat) Submit(text string) error {
@@ -701,9 +791,21 @@ func (s *peerSeat) Close() error {
 		// A session that never got a message is deleted as litter by the
 		// store's repair on the next start; the roster must not keep
 		// pointing at it (the rebuild then starts a fresh one).
+		willCleanup := false
 		if s.store != nil && s.backend != nil {
 			if ses := s.backend.Session(); ses != nil && s.store.WillCleanupIfEmpty(ses) {
 				s.syncRosterSession("")
+				willCleanup = true
+			}
+		}
+		// The agent's chat leaves with it: no longer this process's, so the
+		// workspace's next run owns it again; a session deleted as litter
+		// must not stay recorded as the chat's owner.
+		if mgr := s.host.deps.imMgr; mgr != nil {
+			sid := s.ag.SessionID()
+			mgr.UnbindAgentSession(sid)
+			if willCleanup && sid != "" {
+				mgr.ClearSessionBindings(sid)
 			}
 		}
 		for i := len(s.stops) - 1; i >= 0; i-- {

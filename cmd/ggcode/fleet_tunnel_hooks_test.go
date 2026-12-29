@@ -76,7 +76,7 @@ func TestFleetTunnelHooksMirrorAndResolveSeatApprovals(t *testing.T) {
 	// Built before the app's render loop starts, like the IM e2e test does:
 	// the loop reads the nodes tui2.New creates.
 	reviewer := tui2.New(tui2.Options{App: app, SessionName: "tunnel-hooks-reviewer", OnSubmit: func(string) {}, OnUserPrompt: func(string, string) {},
-		ApprovalBridge: host.approvalBridgeFor("reviewer")})
+		ApprovalBridge: host.approvalBridgeFor("reviewer", nil)})
 	ui.mu.Lock()
 	ui.panels["reviewer"] = reviewer
 	ui.mu.Unlock()
