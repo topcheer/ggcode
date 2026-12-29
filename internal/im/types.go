@@ -164,6 +164,11 @@ type OutboundEvent struct {
 	Approval  *ApprovalRequest
 	Result    *ApprovalResult
 	CreatedAt time.Time
+	// SessionID names the session the event belongs to (the agent that
+	// produced it). A chat bound to another session - another Room agent's
+	// private chat - must not receive it; empty means process-level traffic
+	// (relay digests, pairing receipts) that goes to the Room's chats.
+	SessionID string
 	// ModeMask restricts which output modes deliver the event (0 = every
 	// mode). The gating code stopped deciding by one effective mode and
 	// instead emits every gated event with the modes that want it - a

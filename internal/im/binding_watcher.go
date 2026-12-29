@@ -96,10 +96,17 @@ func (m *Manager) StopBindingWatcher() {
 }
 
 func (m *Manager) checkBindingOwnership(store BindingStore, workspace, sessionID string) {
-	bindings, err := store.ListByWorkspace(workspace)
-	if err != nil {
-		debug.Log("im", "binding watcher: ListByWorkspace error: %v", err)
-		return
+	m.mu.RLock()
+	workspaces := m.loadedWorkspacesLocked()
+	m.mu.RUnlock()
+	var bindings []ChannelBinding
+	for _, ws := range workspaces {
+		list, err := store.ListByWorkspace(ws)
+		if err != nil {
+			debug.Log("im", "binding watcher: ListByWorkspace(%s) error: %v", ws, err)
+			continue
+		}
+		bindings = append(bindings, list...)
 	}
 
 	persistedSessionIDs := make(map[string]string, len(bindings))
@@ -121,7 +128,9 @@ func (m *Manager) checkBindingOwnership(store BindingStore, workspace, sessionID
 			continue
 		}
 
-		if persistedSID != "" && persistedSID != sessionID {
+		// Owned by a session this process runs (the home's or a Room
+		// agent's) stays; another session's is muted.
+		if persistedSID != "" && !m.sessionRunHereLocked(persistedSID) {
 			toMute = append(toMute, name)
 		}
 	}
