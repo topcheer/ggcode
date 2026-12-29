@@ -1065,6 +1065,21 @@ func loadableSessions(sessions []tui2.SessionSummary, excludeID string) []tui2.S
 	return out
 }
 
+// spawnFailure says why a spawn did not happen the way the human reads the
+// rest of the Room: a duplicate or an impossible name in the UI's language
+// (the fleet's errors are English with a package prefix), anything else as
+// it is (UX journey 2026-12-29: `创建失败：peers: agent "x" already exists`).
+func spawnFailure(name string, err error) string {
+	msg := err.Error()
+	switch {
+	case strings.Contains(msg, "already exists"):
+		return fmt.Sprintf("%s 已存在（/agent list 看名单，或换个名字）", name)
+	case strings.Contains(msg, "invalid agent name"):
+		return fmt.Sprintf("名字 %q 不行：1-32 个字符，字母、数字、_ 和 -", name)
+	}
+	return msg
+}
+
 // launchSpawn builds the agent in the background and announces it.
 func (ui *fleetUI) launchSpawn(spec peers.AgentSpec) {
 	ui.notice(fmt.Sprintf("正在创建 %s …", spec.Name))
@@ -1082,7 +1097,7 @@ func (ui *fleetUI) launchSpawn(spec peers.AgentSpec) {
 		}
 		ui.app.Post(func() {
 			if err != nil {
-				ui.notice("创建失败：" + err.Error())
+				ui.notice("创建失败：" + spawnFailure(spec.Name, err))
 				return
 			}
 			ui.afterSpawn(a)

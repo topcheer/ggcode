@@ -556,6 +556,24 @@ func TestUXJourneyRoomFromScratch(t *testing.T) {
 	j.note("ux-worker's reply with the answer in the Room: %v", replied)
 	j.focusComposer()
 
+	// 6i. Output an agent produced while the human was elsewhere counts on
+	//      the Room (① N on its row) and is cleared by looking at the agent
+	//      (`/agent <name>` opens the panel; the list's cursor is wherever
+	//      the browser left it), and output while the panel is shown is
+	//      not unread (the focus is the fleet's, not the clients').
+	txt = j.text()
+	j.note("unread badge on ux-worker's row before looking: %v", strings.Contains(txt, "ux-worker ①"))
+	j.focusComposer()
+	j.command("/agent ux-worker")
+	j.pause(2500 * time.Millisecond)
+	txt = j.shot("unread-panel")
+	j.note("ux-worker's panel open: %v", strings.Contains(txt, "ux-worker"))
+	j.key("M-r")
+	j.pause(1500 * time.Millisecond)
+	txt = j.shot("unread-cleared")
+	j.note("unread badge gone after looking: %v", !strings.Contains(txt, "ux-worker ①"))
+	j.focusComposer()
+
 	j.command("/agent close dev")
 	j.expect("dev left", 60*time.Second, j.has("dev 离开"))
 	j.pause(1000 * time.Millisecond)
@@ -599,6 +617,18 @@ func TestUXJourneyRoomFromScratch(t *testing.T) {
 	if txt = j.text(); strings.Contains(txt, "qa 加入") {
 		j.note("Esc on the picker still spawned the agent")
 	}
+
+	// 6f'. Spawn error paths read like the rest of the Room: a duplicate
+	//       name and an impossible name are refused in the UI's language,
+	//       nothing spawns.
+	j.focusComposer()
+	j.command("/agent spawn ux-worker --new")
+	j.expect("a duplicate name refused", 30*time.Second, j.has("ux-worker 已存在"))
+	j.focusComposer()
+	j.command(`/agent spawn "bad name!" --new`)
+	j.expect("an impossible name refused", 30*time.Second, j.has("名字"))
+	j.shot("spawn-errors")
+	j.focusComposer()
 
 	// 7. /room close lands on the home panel (skipped on the restart run:
 	//    the human quits with the Room on and expects it back).

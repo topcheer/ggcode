@@ -389,7 +389,9 @@ a reviewer reads the experience instead of the code:
   terminal resize, `/agent spawn` (and a worktree agent spawned, listed,
   `@`-mentioned from the Room - its answer must come back as its own row -
   `/all` answered by every agent, a question (`ask_user`) from a hidden agent
-  answered right on the Room, closed), `/agent list`, `/help`, `Ctrl+P`,
+  answered right on the Room, the agent's unread badge cleared by looking at
+  it, closed), `/agent list`, a duplicate and an impossible spawn name
+  refused in the Room's language, `/help`, `Ctrl+P`,
   the Board, the AGENTS
   list keys, a post the host answers, the spawn session picker, `/room close`,
   Ctrl+C, and with `GGCODE_UX_RESTART=1` a relaunch in the same HOME that
@@ -435,6 +437,12 @@ the Room, not by a goal loop - the tools are not registered on seats any
 more); a hidden agent's question popped over the Room with no agent named
 and lost the keyboard to the focus watchdog within half a second (the
 dialog is titled with the agent now, the watchdog leaves any live layer
-alone, the open question counts on the badge); the
+alone, the open question counts on the badge); the unread badge of a panel
+the human was looking at kept growing - the focus lived in the WebUI/phone
+clients' sink, so without a client nobody "looked" at anything (the focus
+is the fleet's own now, and a client connecting later learns which panel is
+shown); a refused `/agent spawn` printed the fleet's English error with its
+package prefix (`创建失败：peers: agent "x" already exists` - now `x 已存在`,
+`名字 "…" 不行：1-32 个字符…`); the
 browser's panel click was undone by the next snapshot (one focus for every
 surface now, `Fleet.OnFocusChange`).

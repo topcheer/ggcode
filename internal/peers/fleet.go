@@ -106,7 +106,7 @@ type AgentSpec struct {
 // Validate checks the spec's name.
 func (s AgentSpec) Validate() error {
 	if !nameRE.MatchString(s.Name) {
-		return fmt.Errorf("peers: invalid agent name %q (letters, digits, _ and -; must not start with a digit-only?)", s.Name)
+		return fmt.Errorf("peers: invalid agent name %q (1-32 characters: letters, digits, _ and -)", s.Name)
 	}
 	return nil
 }
@@ -121,6 +121,7 @@ type Builder func(spec AgentSpec) (Runner, error)
 // has no intelligence of its own: every turn it starts belongs to an agent.
 type Fleet struct {
 	mu            sync.Mutex
+	focus         string // the agent panel the human looks at ("" = the Room); see SetFocus
 	hostWorkspace string
 	room          *Room
 	board         *Board

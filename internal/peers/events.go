@@ -248,7 +248,6 @@ type fleetSink struct {
 	mu    sync.Mutex
 	fn    func(FleetEvent)
 	known map[string]agentWatch // the roster as last announced
-	focus string
 }
 
 // agentWatch is what the roster diff compares between two OnChange calls.
@@ -461,19 +460,14 @@ func (f *Fleet) SetFocus(name string) error {
 			return fmt.Errorf("peers: agent %q not found", name)
 		}
 	}
-	st := fleetSinkOf(f)
-	if st == nil {
-		// No clients to tell (a fleet without its event sink); the host's
-		// own screen still follows the focus.
-		if f.OnFocusChange != nil {
-			f.OnFocusChange(name)
-		}
-		return nil
-	}
-	st.mu.Lock()
-	changed := st.focus != name
-	st.focus = name
-	st.mu.Unlock()
+	// The focus lives on the fleet, not only in the clients' sink: without a
+	// WebUI/phone client there is no sink, and a shown panel's own stream
+	// would still count as unread (UX journey 2026-12-29: the home panel
+	// open, its badge growing). The sink's replay reads it from here too.
+	f.mu.Lock()
+	changed := f.focus != name
+	f.focus = name
+	f.mu.Unlock()
 	if changed {
 		f.emit(focusEvent(name))
 		if f.OnFocusChange != nil {
@@ -489,13 +483,9 @@ func (f *Fleet) SetFocus(name string) error {
 
 // Focus returns the agent the human looks at ("" = the Room view).
 func (f *Fleet) Focus() string {
-	st := fleetSinkOf(f)
-	if st == nil {
-		return ""
-	}
-	st.mu.Lock()
-	defer st.mu.Unlock()
-	return st.focus
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.focus
 }
 
 // BoardChanged announces a plan / task mutation to the clients (board_update,
@@ -682,13 +672,8 @@ func (f *Fleet) Replay(cursor FleetCursor, maxRoom, maxText int) []FleetEvent {
 		}
 	}
 	out = append(out, boardEvent(f, "replay"))
-	if st := fleetSinkOf(f); st != nil {
-		st.mu.Lock()
-		focus := st.focus
-		st.mu.Unlock()
-		if focus != "" {
-			out = append(out, focusEvent(focus))
-		}
+	if focus := f.Focus(); focus != "" {
+		out = append(out, focusEvent(focus))
 	}
 	return out
 }

@@ -262,14 +262,14 @@ func TestFleetReplayAfterCursor(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// No sink was installed: SetFocus recorded nothing (no sink state) - the
-	// replay must still be complete without a focus frame.
+	// No sink was installed, yet the focus is the fleet's (not the sink's): a
+	// client connecting now learns which panel the human looks at.
 	events := f.Replay(FleetCursor{Text: map[string]uint64{}}, 0, 0)
 	got := kinds(events)
 	want := "room_meta: agent_spawn:alice agent_status:alice agent_spawn:bob agent_status:bob " +
 		"room_post:human:1 room_post:human:2 room_post:human:3 room_post:human:4 " +
 		"agent_text:alice:0 agent_text:alice:1 agent_text:alice:3 agent_text:bob:0 " +
-		"board_update:"
+		"board_update: fleet_focus:bob"
 	if got != want {
 		t.Fatalf("full replay =\n  %q\nwant\n  %q", got, want)
 	}
@@ -286,7 +286,7 @@ func TestFleetReplayAfterCursor(t *testing.T) {
 	events = f.Replay(cursor, 0, 0)
 	got = kinds(events)
 	want = "room_meta: agent_spawn:alice agent_status:alice agent_spawn:bob agent_status:bob " +
-		"room_post:human:3 room_post:human:4 agent_text:alice:3 agent_text:bob:0 board_update:"
+		"room_post:human:3 room_post:human:4 agent_text:alice:3 agent_text:bob:0 board_update: fleet_focus:bob"
 	if got != want {
 		t.Fatalf("replay after cursor =\n  %q\nwant\n  %q", got, want)
 	}
@@ -295,7 +295,7 @@ func TestFleetReplayAfterCursor(t *testing.T) {
 	events = f.Replay(FleetCursor{Text: map[string]uint64{}}, 2, 1)
 	got = kinds(events)
 	want = "room_meta: agent_spawn:alice agent_status:alice agent_spawn:bob agent_status:bob " +
-		"room_post:human:3 room_post:human:4 agent_text:alice:3 agent_text:bob:0 board_update:"
+		"room_post:human:3 room_post:human:4 agent_text:alice:3 agent_text:bob:0 board_update: fleet_focus:bob"
 	if got != want {
 		t.Fatalf("bounded replay =\n  %q\nwant\n  %q", got, want)
 	}

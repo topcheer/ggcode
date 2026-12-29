@@ -8,6 +8,7 @@ package main
 // host with its answer echoed to the Room ring.
 
 import (
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -452,4 +453,19 @@ func countRoomText(fleet *peers.Fleet, want string) int {
 		}
 	}
 	return n
+}
+
+// A refused spawn reads in the Room's language, not as the fleet's English
+// error with its package prefix (UX journey 2026-12-29:
+// `创建失败：peers: agent "x" already exists`).
+func TestSpawnFailureReadsInUILanguage(t *testing.T) {
+	if got := spawnFailure("ux-worker", errors.New(`peers: agent "ux-worker" already exists`)); !strings.Contains(got, "ux-worker 已存在") {
+		t.Fatalf("duplicate: %q", got)
+	}
+	if got := spawnFailure("bad name", errors.New(`peers: invalid agent name "bad name" (1-32 characters: letters, digits, _ and -)`)); !strings.Contains(got, "名字") || strings.Contains(got, "peers:") {
+		t.Fatalf("bad name: %q", got)
+	}
+	if got := spawnFailure("dev", errors.New("workspace /nope: no such file")); got != "workspace /nope: no such file" {
+		t.Fatalf("other errors stay as they are: %q", got)
+	}
 }

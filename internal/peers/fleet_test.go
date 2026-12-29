@@ -7,6 +7,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/topcheer/ggcode/internal/provider"
 )
 
 type fakeRunner struct {
@@ -374,5 +376,45 @@ func TestFleetJoinNoticeFormatsWorkspace(t *testing.T) {
 	}
 	if !joined {
 		t.Fatalf("raw join notice missing in %v", notices)
+	}
+}
+
+// The focus is the fleet's, not the WebUI/phone clients' sink's: without a
+// sink (nobody connected) the shown panel's own stream must not count as
+// unread (UX journey 2026-12-29: the home panel open, its badge growing).
+func TestFleetFocusHoldsWithoutClientsAndStopsTheBadge(t *testing.T) {
+	f, _, _ := newTestFleet(t, 6)
+	if _, err := f.Spawn(AgentSpec{Name: "dev", Role: "developer", Workspace: "/host/ws"}, &fakeRunner{}, "m"); err != nil {
+		t.Fatal(err)
+	}
+	a, _ := f.Agent("dev")
+	a.Ring = NewRing(64)
+	f.RecordStream("dev", provider.StreamEvent{Type: provider.StreamEventReasoning, Text: "hidden"})
+	if got := a.Unread; got != 1 {
+		t.Fatalf("hidden output counts once, got %d", got)
+	}
+	if err := f.SetFocus("dev"); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.Focus(); got != "dev" {
+		t.Fatalf("Focus without a sink: %q", got)
+	}
+	if got := a.Unread; got != 0 {
+		t.Fatalf("looking at the agent reads it, unread %d", got)
+	}
+	f.RecordStream("dev", provider.StreamEvent{Type: provider.StreamEventReasoning, Text: "seen"})
+	f.RecordStream("dev", provider.StreamEvent{Type: provider.StreamEventToolResult})
+	if got := a.Unread; got != 0 {
+		t.Fatalf("output while the panel is shown is not unread, got %d", got)
+	}
+	if err := f.SetFocus(""); err != nil {
+		t.Fatal(err)
+	}
+	f.RecordStream("dev", provider.StreamEvent{Type: provider.StreamEventReasoning, Text: "hidden again"})
+	if got := a.Unread; got != 1 {
+		t.Fatalf("back on the Room the badge counts again, got %d", got)
+	}
+	if err := f.SetFocus("nobody"); err == nil {
+		t.Fatal("an unknown name must be refused")
 	}
 }
