@@ -181,6 +181,10 @@ type Fleet struct {
 	// wires the home shell's catalog (owner question 2026-12-29: Room mode
 	// had hardcoded Chinese notices).
 	Translate func(text string) string
+	// joinQuiet silences the per-agent "joined" notice while the host adds
+	// a batch of agents at once: the host posts one summary card instead
+	// (the add-agents picker, 2026-12-29). Guarded by mu.
+	joinQuiet bool
 
 	unreadMsgs  int
 	unreadBytes int
@@ -398,7 +402,7 @@ func (f *Fleet) Spawn(spec AgentSpec, runner Runner, model string) (*Agent, erro
 	// The newcomer reads the history only through room_history; old mentions
 	// must not wake it.
 	f.room.MarkRead(a.Name)
-	if !spec.Home {
+	if !spec.Home && !f.joinNoticesQuiet() {
 		ws := a.Workspace
 		if f.FormatWorkspace != nil {
 			ws = f.FormatWorkspace(ws)
@@ -1056,6 +1060,23 @@ func trf(tr func(string) string, format string, args ...any) string {
 		return fmt.Sprintf(format, args...)
 	}
 	return fmt.Sprintf(tr(format), args...)
+}
+
+// SetJoinNoticesQuiet silences or restores the per-agent "joined" notice
+// (see joinQuiet).
+func (f *Fleet) SetJoinNoticesQuiet(quiet bool) {
+	f.mu.Lock()
+	f.joinQuiet = quiet
+	f.mu.Unlock()
+}
+
+// JoinNoticesQuiet reports whether the per-agent "joined" notice is silenced.
+func (f *Fleet) JoinNoticesQuiet() bool { return f.joinNoticesQuiet() }
+
+func (f *Fleet) joinNoticesQuiet() bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.joinQuiet
 }
 
 func (f *Fleet) notice(text string) {

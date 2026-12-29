@@ -770,6 +770,7 @@ type Shell struct {
 	fileDir             string
 	fileMentionMode     bool
 	sessionsPanel       *listPanelState
+	addAgentsPanel      *addAgentsPicker
 	searchPanel         *listPanelState
 	searchCache         map[string][]SessionSearchHit
 	searchInflight      map[string]bool

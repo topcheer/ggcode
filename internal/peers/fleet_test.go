@@ -452,3 +452,35 @@ func TestFleetTranslateLocalizesNotices(t *testing.T) {
 		t.Fatalf("without Translate the notice is the English key, got %d", n)
 	}
 }
+
+// The add-agents picker joins several sessions at once; while the host's
+// batch runs the per-agent "joined" rows are silenced (one summary card
+// replaces them) and restored afterwards - other notices keep flowing.
+func TestFleetJoinNoticesQuietDuringABatch(t *testing.T) {
+	f, _, _ := newTestFleet(t, 6)
+	var notices []string
+	f.Notice = func(text string) { notices = append(notices, text) }
+	spawn := func(name string) {
+		if _, err := f.Spawn(AgentSpec{Name: name, Role: "main", Workspace: "/ws/" + name}, &fakeRunner{}, "m"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	spawn("a")
+	if len(notices) != 1 || !strings.Contains(notices[0], "a joined") {
+		t.Fatalf("outside a batch the join notice flows: %v", notices)
+	}
+	f.SetJoinNoticesQuiet(true)
+	spawn("b")
+	if len(notices) != 1 {
+		t.Fatalf("a quiet batch must not post join rows: %v", notices)
+	}
+	f.Notice("room on")
+	if len(notices) != 2 || notices[1] != "room on" {
+		t.Fatalf("other notices must keep flowing during a batch: %v", notices)
+	}
+	f.SetJoinNoticesQuiet(false)
+	spawn("c")
+	if len(notices) != 3 || !strings.Contains(notices[2], "c joined") {
+		t.Fatalf("after the batch the join notice returns: %v", notices)
+	}
+}

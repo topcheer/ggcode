@@ -80,6 +80,10 @@ type fleetUI struct {
 	// browser or phone that typed it reads the answer (CommandFromRemote).
 	// UI goroutine only.
 	remoteEchoUntil time.Time
+	// batches counts the add-agents batches in flight; while one runs
+	// the per-agent join rows stay quiet (one card replaces them).
+	batches int
+	batch   *spawnBatch
 }
 
 // remoteEchoWindow is how long after a remote-issued command the home shell's
@@ -735,6 +739,12 @@ func (ui *fleetUI) agentCommand(arg string) {
 	}
 	switch strings.ToLower(fields[0]) {
 	case "spawn", "add", "new":
+		if len(fields) == 1 && strings.ToLower(fields[0]) == "add" {
+			// /agent add alone: pick old sessions across directories
+			// (the batch join), no command to type.
+			ui.openAddAgents()
+			return
+		}
 		ui.spawnCommand(strings.Join(fields[1:], " "))
 	case "close", "remove", "rm":
 		if len(fields) < 2 {
@@ -1112,6 +1122,222 @@ func (ui *fleetUI) spawnFailure(name string, err error) string {
 }
 
 // launchSpawn builds the agent in the background and announces it.
+// openAddAgents opens the add-agents picker on the home shell: the recent
+// directories on the left (a read - the TUI is not restarted the way
+// /workspaces does), the highlighted directory's sessions on the right; the
+// checked sessions join as one batch (owner, 2026-12-29: pick old sessions
+// from another directory inside the add-agent dialog and bring them into
+// the Room).
+func (ui *fleetUI) openAddAgents() {
+	ui.app.Post(func() {
+		home := ui.host.homeShell()
+		if home == nil {
+			return
+		}
+		home.OpenAddAgentsPicker(tui2.AddAgentsOptions{
+			Current:    ui.fleet.HostWorkspace(),
+			Workspaces: ui.addAgentWorkspaces,
+			Sessions:   ui.addAgentSessions,
+			Browse:     addAgentSubdirs,
+			OnAdd:      ui.launchSpawnBatch,
+		})
+	})
+}
+
+// addAgentWorkspaces lists the directories that have sessions - the
+// workspace switcher's list - with the home workspace marked as here.
+func (ui *fleetUI) addAgentWorkspaces() []tui2.AddAgentsWorkspace {
+	out := []tui2.AddAgentsWorkspace{}
+	for _, w := range openTUIWorkspaces(ui.host.store, ui.fleet.HostWorkspace()) {
+		out = append(out, tui2.AddAgentsWorkspace{Path: w.Path, Name: w.Name, Here: w.Active, Sessions: w.Sessions, LastUsed: w.LastUsed})
+	}
+	return out
+}
+
+// addAgentSessions lists a directory's sessions the way the sidebar does
+// (pinned first, newest first) and names who holds each one: the home
+// panel's open session, a live agent's session, another instance's lock.
+// Only the unheld ones can join - never two writers on one transcript.
+func (ui *fleetUI) addAgentSessions(ws string) ([]tui2.AddAgentsSession, error) {
+	if ui.host.store == nil {
+		return nil, nil
+	}
+	active := ""
+	if home := ui.host.homeShell(); home != nil {
+		active = home.ActiveSessionID()
+	}
+	held := map[string]string{}
+	for _, a := range ui.fleet.Agents() {
+		if a != nil && strings.TrimSpace(a.SessionID) != "" {
+			held[a.SessionID] = a.Name
+		}
+	}
+	dir, _ := session.DefaultDir()
+	out := []tui2.AddAgentsSession{}
+	for _, s := range loadSessionSummaries(ui.host.store, ws, "", "") {
+		by := ""
+		switch {
+		case s.ID == active:
+			by = "home"
+		case held[s.ID] != "":
+			by = held[s.ID]
+		case dir != "" && session.IsSessionLocked(dir, s.ID):
+			by = ui.tr("another instance")
+		}
+		out = append(out, tui2.AddAgentsSession{ID: s.ID, Title: s.Title, Detail: s.Detail, UpdatedAt: s.UpdatedAt, Pinned: s.Pinned, HeldBy: by})
+	}
+	return out, nil
+}
+
+// addAgentSubdirs lists a directory's subdirectories for the picker's tree:
+// the visible ones plus .ggcode/worktrees (hidden, but where the Room's
+// worktree agents and their sessions live).
+func addAgentSubdirs(dir string) ([]string, error) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil, err
+	}
+	var out []string
+	for _, e := range entries {
+		if !e.IsDir() || strings.HasPrefix(e.Name(), ".") {
+			continue
+		}
+		out = append(out, filepath.Join(dir, e.Name()))
+	}
+	if wt := filepath.Join(dir, ".ggcode", "worktrees"); dirExists(wt) {
+		out = append(out, wt)
+	}
+	return out, nil
+}
+
+func dirExists(path string) bool {
+	info, err := os.Stat(path)
+	return err == nil && info.IsDir()
+}
+
+// spawnBatch is one add-agents batch settling: the agents that joined and
+// the failures, read into one card when the batch is done.
+type spawnBatch struct {
+	mu     sync.Mutex
+	joined []string
+	failed []string
+}
+
+// launchSpawnBatch joins the picked sessions: an agent per session, named
+// after its title, running in the session's own directory, one after another
+// (the seat build hops to the UI thread). No per-agent "Creating x …" or
+// "x joined" rows - the stream gets one card when the batch settles.
+func (ui *fleetUI) launchSpawnBatch(picks []tui2.AddAgentsPick) {
+	if len(picks) == 0 {
+		return
+	}
+	names := map[string]bool{}
+	for _, a := range ui.fleet.Agents() {
+		names[a.Name] = true
+	}
+	specs := make([]peers.AgentSpec, 0, len(picks))
+	for _, p := range picks {
+		base := agentNameFromTitle(p.Title, p.SessionID)
+		name := base
+		for i := 2; names[name]; i++ {
+			name = fmt.Sprintf("%s-%d", base, i)
+		}
+		names[name] = true
+		specs = append(specs, peers.AgentSpec{Name: name, Role: "main", Workspace: p.Workspace, SessionID: p.SessionID, SpawnedBy: "human"})
+	}
+	b := &spawnBatch{}
+	ui.batches++
+	ui.batch = b
+	ui.fleet.SetJoinNoticesQuiet(true)
+	safego.Go("fleet.spawnBatch", func() {
+		for _, spec := range specs {
+			a, err := ui.fleet.SpawnBuilt(spec, spec.Model)
+			if err == nil && a != nil && !a.IsRoom() {
+				// The first worker brings the Room host into being; the
+				// build hops to the UI thread, so it runs here, never in
+				// the posted callback (see launchSpawn).
+				if _, herr := ui.fleet.EnsureHost(); herr != nil {
+					debug.Log("peers", "room host: %v", herr)
+				}
+			}
+			ui.app.Post(func() { ui.batchSettled(spec, a, err) })
+		}
+		ui.app.Post(func() { ui.batchSummary(b) })
+	})
+}
+
+// batchSettled records one agent of the batch (on the UI thread) and shows
+// its panel like a single spawn does.
+func (ui *fleetUI) batchSettled(spec peers.AgentSpec, a *peers.Agent, err error) {
+	b := ui.batch
+	if b == nil {
+		return
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if err != nil || a == nil {
+		b.failed = append(b.failed, spec.Name+" ("+ui.spawnFailure(spec.Name, err)+")")
+		return
+	}
+	b.joined = append(b.joined, a.Name)
+	ui.afterSpawn(a)
+}
+
+// batchSummary posts the batch's one card and lifts the quiet mode when no
+// batch is left.
+func (ui *fleetUI) batchSummary(b *spawnBatch) {
+	if ui.batches > 0 {
+		ui.batches--
+	}
+	if ui.batches == 0 {
+		ui.fleet.SetJoinNoticesQuiet(false)
+	}
+	if ui.batch == b {
+		ui.batch = nil
+	}
+	b.mu.Lock()
+	joined, failed := append([]string(nil), b.joined...), append([]string(nil), b.failed...)
+	b.mu.Unlock()
+	switch {
+	case len(joined) > 0 && len(failed) > 0:
+		ui.notice(ui.trf("Added %d agents: %s", len(joined), strings.Join(joined, " ")) + " · " + ui.trf("%d failed: %s", len(failed), strings.Join(failed, ", ")))
+	case len(joined) > 0:
+		ui.notice(ui.trf("Added %d agents: %s", len(joined), strings.Join(joined, " ")))
+	case len(failed) > 0:
+		ui.notice(ui.trf("%d failed: %s", len(failed), strings.Join(failed, ", ")))
+	}
+}
+
+// agentNameFromTitle derives an agent's name from its session title ("fix
+// login page" -> "fix-login-page"); a title without ASCII letters or digits
+// falls back to the session id's tail.
+func agentNameFromTitle(title, id string) string {
+	var b strings.Builder
+	dash := false
+	for _, r := range strings.ToLower(title) {
+		switch {
+		case r >= 'a' && r <= 'z' || r >= '0' && r <= '9' || r == '_':
+			b.WriteRune(r)
+			dash = false
+		case !dash && b.Len() > 0:
+			b.WriteByte('-')
+			dash = true
+		}
+	}
+	name := strings.Trim(b.String(), "-")
+	if name == "" {
+		tail := id
+		if len(tail) > 8 {
+			tail = tail[len(tail)-8:]
+		}
+		name = "s-" + tail
+	}
+	if len(name) > 32 {
+		name = strings.Trim(name[:32], "-")
+	}
+	return name
+}
+
 func (ui *fleetUI) launchSpawn(spec peers.AgentSpec) {
 	ui.notice(ui.trf("Creating %s …", spec.Name))
 	safego.Go("fleet.spawn", func() {

@@ -31,6 +31,8 @@ import (
 
 	"github.com/creack/pty/v2"
 	"github.com/gorilla/websocket"
+	"github.com/topcheer/ggcode/internal/provider"
+	"github.com/topcheer/ggcode/internal/session"
 	"github.com/topcheer/ggcode/internal/tui2"
 )
 
@@ -827,6 +829,38 @@ func TestUXJourneyRoomFromScratch(t *testing.T) {
 		j.pause(3000 * time.Millisecond)
 	}
 
+	// 6f''''. Add agents by picking old sessions: the dialog lists the
+	//         directories on the left and the sessions of the highlighted
+	//         one on the right; two clicks join two agents with one card
+	//         (owner request 2026-12-29: pick old sessions from another
+	//         directory inside the add-agent dialog, no command to type).
+	seedJourneySessions(t, home, ws, "Journey old session one", "Journey old session two")
+	j.focusComposer()
+	j.command("/agent add")
+	j.expect("the add-agents dialog", 30*time.Second, func(s string) bool {
+		return strings.Contains(s, j.tr("Add agents · pick sessions")) && strings.Contains(s, j.tr("+ Browse a directory…")) &&
+			strings.Contains(slex(s), slex("Journey old session two"))
+	})
+	j.key("Enter") // check the first session
+	j.expect("one session checked", 15*time.Second, j.hasf("%d selected · tab pane · enter pick · ctrl+enter add · esc close", 1))
+	j.key("Down")
+	j.pause(400 * time.Millisecond)
+	j.key("Enter")
+	j.expect("two sessions checked", 15*time.Second, j.hasf("%d selected · tab pane · enter pick · ctrl+enter add · esc close", 2))
+	j.shot("add-agents-dialog")
+	j.key("Tab") // the Add 2 button
+	j.pause(400 * time.Millisecond)
+	j.key("Enter")
+	j.expect("the batch card", 240*time.Second, j.hasf("Added %d agents: %s", 2, "journey-old-session-two journey-old-session-one"))
+	txt = j.shot("add-agents-joined")
+	j.note("add agents: two=%v one=%v", strings.Contains(txt, "journey-old-session-two"), strings.Contains(txt, "journey-old-session-one"))
+	for _, name := range []string{"journey-old-session-two", "journey-old-session-one"} {
+		j.focusComposer()
+		j.command("/agent close " + name)
+	}
+	j.pause(3000 * time.Millisecond)
+	j.focusComposer()
+
 	// 7. /room close lands on the home panel (skipped on the restart run:
 	//    the human quits with the Room on and expects it back).
 	restart := os.Getenv("GGCODE_UX_RESTART") == "1" && sess != ""
@@ -1096,6 +1130,37 @@ func oldestHeldSession(home string) string {
 // TestUXJourneyHasfReadsTheCatalog pins the journey's language-neutral
 // checks (i18n 2026-12-29): a notice matches in zh and in en, and a notice
 // the stream wrapped between two words matches too.
+// seedJourneySessions writes sessions into the journey HOME's store so the
+// add-agents dialog has old sessions to pick (the real binary lists them
+// from disk).
+func seedJourneySessions(t *testing.T, home, ws string, titles ...string) {
+	t.Helper()
+	dir := filepath.Join(home, ".ggcode", "sessions")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatalf("sessions dir: %v", err)
+	}
+	store, err := session.NewJSONLStore(dir)
+	if err != nil {
+		t.Fatalf("session store: %v", err)
+	}
+	for _, title := range titles {
+		s := session.NewSession("zai", "https://example.invalid", "glm-5.3")
+		s.Workspace = ws
+		s.Title = title
+		if err := store.Save(s); err != nil {
+			t.Fatalf("save session: %v", err)
+		}
+		msg := provider.Message{Role: "user", Content: []provider.ContentBlock{{Type: "text", Text: title}}}
+		if err := store.AppendMessageToDisk(s, msg); err != nil {
+			t.Fatalf("append session message: %v", err)
+		}
+	}
+}
+
+// slex squeezes the blanks a wide-glyph terminal echoes between letters,
+// for checks that must survive both spacings.
+func slex(s string) string { return strings.ReplaceAll(s, " ", "") }
+
 func TestUXJourneyHasfReadsTheCatalog(t *testing.T) {
 	j := &uxJourney{}
 	t.Setenv("GGCODE_UX_LANG", "")
