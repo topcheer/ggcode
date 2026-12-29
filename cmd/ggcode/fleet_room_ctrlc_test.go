@@ -24,7 +24,13 @@ func TestRoomDoubleCtrlCExitsTheTUI(t *testing.T) {
 	host := &peerHost{fleet: fleet, app: app}
 	ui := newFleetUI(app, fleet, host, zhTestConfig())
 	homeFrame := core.NewNode("tui2.frame.home")
+	// IsVisible as the real host installs it (tui2_open.go): hidden under
+	// the Room, the home shell's shortcuts must not act. The keymap stays
+	// bound to this shell in the Room (ShowRoom re-binds nothing), so this
+	// is the shape that swallowed Ctrl+C on the real binary (owner report
+	// 2026-12-29: "room界面根本不响应ctrl-c").
 	home := tui2.New(tui2.Options{App: app, FrameHost: homeFrame, NoFocus: true, OnSubmit: func(string) {},
+		IsVisible:       func() bool { return ui.screens.Current() == homeFrame },
 		ActiveSessionID: "s-home", Sessions: []tui2.SessionSummary{{ID: "s-home", Title: "HOME PANEL"}}})
 	if err := fleet.Add(&peers.Agent{Name: homeAgentName, Role: "main", Workspace: hostWs, Home: true, Status: peers.StatusIdle, Ring: peers.NewRing(10)}, &fakeRunner{}); err != nil {
 		t.Fatal(err)
@@ -49,6 +55,20 @@ func TestRoomDoubleCtrlCExitsTheTUI(t *testing.T) {
 	waitScreen(t, app, sim, "AI CODING CLI TOOL")
 	uiShowRoom(ui)
 	waitScreen(t, app, sim, "Alt+B board")
+
+	// The owner's flow: agents were added through the picker (a layer on the
+	// home shell's navigator) before Ctrl+C. A closed picker must not leave
+	// a layer behind that swallows every Ctrl+C ("根本没有效果").
+	ui.callOnUI(func() { ui.openAddAgents() })
+	waitScreen(t, app, sim, "WORKSPACES")
+	sim.InjectKey(tcell.KeyEsc, 0, 0)
+	goneBy := time.Now().Add(2 * time.Second)
+	for strings.Contains(simTextOn(app, sim), "WORKSPACES") {
+		if time.Now().After(goneBy) {
+			t.Fatalf("Esc must close the picker:\n%s", simTextOn(app, sim))
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
 
 	sim.InjectKey(tcell.KeyCtrlC, 0, 0)
 	// The arming must be visible on the Room itself (owner report: it

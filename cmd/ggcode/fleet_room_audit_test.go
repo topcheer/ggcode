@@ -44,7 +44,10 @@ func addRoomPanel(t *testing.T, fleet *peers.Fleet, ui *fleetUI, name string) *t
 		t.Fatal(err)
 	}
 	frame := core.NewNode("tui2.frame.peer." + name)
+	// IsVisible as the fleet host installs it (fleet_ui.go): a panel hidden
+	// under the Room must not act on its shortcuts - the keymap is shared.
 	sh := tui2.New(tui2.Options{App: ui.app, FrameHost: frame, NoFocus: true, OnSubmit: func(string) {},
+		IsVisible:       func() bool { return ui.screens.Current() == frame },
 		ActiveSessionID: "s-" + name, Sessions: []tui2.SessionSummary{{ID: "s-" + name, Title: strings.ToUpper(name)}}})
 	ui.callOnUI(func() { ui.RegisterAgent(name, frame, sh) })
 	return sh
