@@ -1044,7 +1044,11 @@ func TestRoomAgentsRowShowsTheDirectoryNameOnly(t *testing.T) {
 	if fg == tcell.ColorDefault || fg == nameFg {
 		t.Fatalf("the workspace line must have a colour of its own: fg=%v (status line fg=%v)\n%s", fg, nameFg, text)
 	}
-	for ws, want := range map[string]string{"": "", "/Users/zhanju": "~", "/Users/zhanju/": "~", "./.ggcode/worktrees/dev": "dev", "/Volumes/new/ggai/ggcode": "ggcode", "/Volumes/new/ggai/ggcode/.ggcode/worktrees/peer-agents-spec": "peer-agents-spec", " ": ""} {
+	home := util.HomeDir()
+	for ws, want := range map[string]string{"": "", home: "~", home + "/": "~", "./.ggcode/worktrees/dev": "dev", "/Volumes/new/ggai/ggcode": "ggcode", "/Volumes/new/ggai/ggcode/.ggcode/worktrees/peer-agents-spec": "peer-agents-spec", " ": ""} {
+		if ws == "" && home == "" {
+			continue
+		}
 		if got := workspaceName(ws); got != want {
 			t.Fatalf("workspaceName(%q) = %q, want %q", ws, got, want)
 		}
@@ -1052,7 +1056,7 @@ func TestRoomAgentsRowShowsTheDirectoryNameOnly(t *testing.T) {
 	if wd, err := os.Getwd(); err == nil && workspaceName(".") != filepath.Base(wd) || workspaceName("./") != filepath.Base(wd) {
 		t.Fatalf("workspaceName(\".\") = %q, want the process directory %q", workspaceName("."), filepath.Base(wd))
 	}
-	if home := util.HomeDir(); home != "" && workspaceName(home) != "~" {
+	if home != "" && workspaceName(home) != "~" {
 		t.Fatalf("workspaceName(home %q) = %q, want ~", home, workspaceName(home))
 	}
 }
