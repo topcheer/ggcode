@@ -1238,7 +1238,7 @@ func (ui *fleetUI) ensureFocus() {
 	if cur == nil {
 		return
 	}
-	if foc := ui.app.Focused(); foc != nil && nodeWithin(foc, cur) {
+	if foc := ui.app.Focused(); foc != nil && (nodeWithin(foc, cur) || ui.anyDialogOpen()) {
 		return
 	}
 	if sh := ui.panelByFrame(cur); sh != nil {
@@ -1250,6 +1250,27 @@ func (ui *fleetUI) ensureFocus() {
 	if cur == ui.roomFrame && ui.room != nil {
 		ui.room.Focus()
 	}
+}
+
+// anyDialogOpen reports whether any shell of the process - the home panel or
+// an agent's, shown or hidden - has a live layer: a dialog is an app-level
+// modal and owns the keyboard wherever it opened (a hidden agent's ask_user
+// shows over the Room; the watchdog must not pull the keys off it - UX
+// journey 2026-12-29, rounds 34-35).
+func (ui *fleetUI) anyDialogOpen() bool {
+	if ui.host != nil {
+		if home := ui.host.homeShell(); home != nil && home.DialogOpen() {
+			return true
+		}
+	}
+	ui.mu.Lock()
+	defer ui.mu.Unlock()
+	for _, sh := range ui.panels {
+		if sh != nil && sh.DialogOpen() {
+			return true
+		}
+	}
+	return false
 }
 
 // nodeWithin reports whether node is frame itself or one of its descendants.

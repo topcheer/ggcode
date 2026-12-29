@@ -518,6 +518,44 @@ func TestUXJourneyRoomFromScratch(t *testing.T) {
 		}
 		j.note("/all: %s answered in the Room: %v", name, said)
 	}
+	// 6h. A question back: a hidden agent's ask_user opens over the Room as
+	//      a modal titled with the agent's name, the badge counts it, and
+	//      the keyboard answers it right there (Space picks, Enter submits);
+	//      the agent's reply lands in the Room and the composer has the
+	//      keys again.
+	j.focusComposer()
+	j.typeText(`@ux-worker please call ask_user with ONE single-choice question titled "Tea or coffee?" with choices "tea" and "coffee"; then reply in one short line with my answer`)
+	j.pause(400 * time.Millisecond)
+	j.key("Enter")
+	// The title is the request's title (the model may leave it empty: the
+	// dialog says "Clarification") with the agent's name appended; the
+	// question text is the prompt below it. The modal covers the whole
+	// screen, header included.
+	j.expect("the question over the Room, naming the agent", 180*time.Second, j.has("· ux-worker"))
+	j.expect("the question text", 5*time.Second, j.has("Tea or coffee?"))
+	txt = j.shot("ask-pending")
+	j.note("ask_user from a hidden agent over the Room: title names the agent=%v", strings.Contains(txt, "· ux-worker"))
+	j.key("Space")
+	j.pause(500 * time.Millisecond)
+	txt = j.shot("ask-picked")
+	j.note("Space picks the choice: %v", strings.Contains(txt, "1/1 answered"))
+	j.key("Enter")
+	j.pause(1500 * time.Millisecond)
+	j.shot("ask-answered")
+	j.focusComposer()
+	j.expect("ux-worker idle after the answer", 240*time.Second, j.has("◆ 0 working"))
+	j.pause(1500 * time.Millisecond)
+	txt = j.shot("ask-reply")
+	replied := false
+	for _, l := range j.rows() {
+		l = strings.TrimSpace(l)
+		if (strings.HasPrefix(l, "ux-worker ") || strings.HasPrefix(l, "ux-worker_")) && strings.Contains(l, "tea") {
+			replied = true
+		}
+	}
+	j.note("ux-worker's reply with the answer in the Room: %v", replied)
+	j.focusComposer()
+
 	j.command("/agent close dev")
 	j.expect("dev left", 60*time.Second, j.has("dev 离开"))
 	j.pause(1000 * time.Millisecond)

@@ -115,6 +115,49 @@ type peerSeat struct {
 	frame    *core.Node
 	stops    []func()
 	once     sync.Once
+	// approvalsPending / askPending feed the Room badge together (UI thread
+	// only): a hidden panel's open question counts like a pending approval.
+	approvalsPending int
+	askPending       bool
+}
+
+// badgeCount is what the Room shows on the agent: pending approvals plus an
+// open question.
+func (s *peerSeat) badgeCount() int {
+	n := s.approvalsPending
+	if s.askPending {
+		n++
+	}
+	return n
+}
+
+// askUserOpened / askUserResolved are the Shell's question hooks. The dialog
+// is an app-level layer and shows over the screen the human looks at (the
+// Room included, titled with the agent's name); the open question also counts
+// on the Room badge while it waits - the WebUI/phone read that count - and
+// the resolve hook clears it. The open hook fires again on every question
+// switch: the badge moves once per questionnaire.
+func (s *peerSeat) askUserOpened(name string) func(string, toolpkg.AskUserRequest, int) {
+	return func(_ string, _ toolpkg.AskUserRequest, _ int) {
+		h := s.host
+		if h == nil || h.fleet == nil || s.askPending {
+			return
+		}
+		s.askPending = true
+		h.fleet.SetApprovals(name, s.badgeCount())
+	}
+}
+
+func (s *peerSeat) askUserResolved(name string) func(string, toolpkg.AskUserRequest, toolpkg.AskUserResponse) {
+	return func(_ string, _ toolpkg.AskUserRequest, _ toolpkg.AskUserResponse) {
+		if !s.askPending {
+			return
+		}
+		s.askPending = false
+		if s.host != nil && s.host.fleet != nil {
+			s.host.fleet.SetApprovals(name, s.badgeCount())
+		}
+	}
 }
 
 // buildPeerSeat builds a main agent for spec on the host.
@@ -476,10 +519,18 @@ func (h *peerHost) buildPeerSeat(spec peers.AgentSpec) (*peerSeat, error) {
 		},
 		ApprovalBridge: h.approvalBridgeFor(name),
 		OnApprovalQueue: func(pending int) {
+			s.approvalsPending = pending
 			if h.fleet != nil {
-				h.fleet.SetApprovals(name, pending)
+				h.fleet.SetApprovals(name, s.badgeCount())
 			}
 		},
+		// A question opens on the panel's own frame. Hidden (the human is on
+		// the Room), it used to be invisible: the agent just sat "working".
+		// It counts on the badge now, and the Room says where to answer (UX
+		// journey 2026-12-29). The hook fires again on every question switch;
+		// the notice goes out once per questionnaire.
+		OnAskUserQuestion: s.askUserOpened(name),
+		OnAskUserResolved: s.askUserResolved(name),
 		IsForeground: func() bool {
 			// IM = Room (US9) / mobile (US8) / WebUI (US10): with a remote human
 			// who can answer, a hidden panel opens its approval dialog right away

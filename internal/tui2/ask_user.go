@@ -131,6 +131,13 @@ func (s *Shell) openAskUserDialog(id string, req toolpkg.AskUserRequest, resp ch
 	if title == "" {
 		title = s.trUI("Clarification")
 	}
+	// The dialog is an app-level layer: a fleet seat's question shows over
+	// whatever screen the human looks at (the Room, say), so it must say
+	// who asks, like the approval dialog does (UX journey 2026-12-29: a
+	// bare "Tea or coffee?" popped over the Room with no agent named).
+	if label := strings.TrimSpace(s.opts.AgentLabel); label != "" {
+		title = fmt.Sprintf("%s · %s", title, label)
+	}
 	dlg := widgets.NewDialog(widgets.DialogOptions{
 		ID:          "askuser",
 		Title:       title,

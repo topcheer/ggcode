@@ -46,6 +46,11 @@ This page describes the terminal UI; the other surfaces of the same Room
 - **Approvals** open one dialog at a time and name the agent in the title
   (`Permission required · reviewer`). A request on a hidden panel only raises
   its `⚠` badge (and the summary); open the panel and it comes up.
+- **Questions** (`ask_user`) from an agent open right where you are: the
+  dialog is a modal over the current screen (the Room included), titled with
+  the agent's name - `Tea or coffee? · dev` - and counts on the `⚠` badge
+  while it waits. Pick with `Space`, submit with `Enter`, `Esc` cancels; the
+  keyboard stays on the dialog until then and returns to the composer after.
 - Posting a message **without an @mention** reaches the **Room host** - a small
   agent (`room`) that answers fleet questions, hands work to the right agent by
   @mention, spawns agents when none fits and creates plans. With exactly one

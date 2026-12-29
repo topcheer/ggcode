@@ -12,8 +12,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/gdamore/tcell/v2"
 	"github.com/topcheer/ggcode/internal/config"
 	"github.com/topcheer/ggcode/internal/peers"
+	toolpkg "github.com/topcheer/ggcode/internal/tool"
 	"github.com/topcheer/ggcode/internal/tui2"
 	"github.com/topcheer/go-opentui/core"
 	"github.com/topcheer/go-opentui/opentui"
@@ -344,4 +346,110 @@ func TestFleetUIEnsureFocus(t *testing.T) {
 			t.Fatalf("a hidden panel held the keys: ensureFocus must give them to the Room composer, got %v", f)
 		}
 	})
+}
+
+// A hidden panel's open question counts on the Room badge (the dialog itself
+// is an app-level layer shown over the Room, titled with the agent's name)
+// and the resolve hook clears it (UX journey 2026-12-29: ask_user from a
+// hidden agent left the agent sitting "working" with nothing to see).
+func TestSeatAskUserCountsOnTheRoomBadge(t *testing.T) {
+	fleet, ui, _, sim := roomUI(t)
+	uiCommand(ui, "/room")
+	waitScreen(t, ui.app, sim, "Alt+B board")
+	_ = fleet.Add(&peers.Agent{Name: "worker", Role: "developer", Workspace: fleet.HostWorkspace(),
+		Status: peers.StatusIdle, Ring: peers.NewRing(10)}, &fakeRunner{})
+	hidden := &peerSeat{host: ui.host, frame: core.NewNode("tui2.frame.peer.worker")}
+	opened := hidden.askUserOpened("worker")
+	ui.callOnUI(func() { opened("ask-1", toolpkg.AskUserRequest{Title: "Tea or coffee?"}, 0) })
+	if a := agentByName(fleet, "worker"); a == nil || a.Approvals != 1 {
+		t.Fatalf("an open question must count on the badge: %+v", a)
+	}
+	// A question switch fires the open hook again: the badge moves once.
+	ui.callOnUI(func() { opened("ask-1", toolpkg.AskUserRequest{Title: "Tea or coffee?"}, 1) })
+	if a := agentByName(fleet, "worker"); a == nil || a.Approvals != 1 {
+		t.Fatalf("one question, one badge: %+v", a)
+	}
+	resolved := hidden.askUserResolved("worker")
+	ui.callOnUI(func() { resolved("ask-1", toolpkg.AskUserRequest{}, toolpkg.AskUserResponse{}) })
+	if a := agentByName(fleet, "worker"); a == nil || a.Approvals != 0 {
+		t.Fatalf("the resolve hook must clear the badge: %+v", a)
+	}
+	// An approval waiting behind the question adds up; the resolve hook
+	// leaves the approval's count (OnApprovalQueue reports approvals + open
+	// questions together).
+	hidden.approvalsPending = 1
+	fleet.SetApprovals("worker", hidden.badgeCount())
+	ui.callOnUI(func() { opened("ask-2", toolpkg.AskUserRequest{Title: "Again?"}, 0) })
+	if a := agentByName(fleet, "worker"); a == nil || a.Approvals != 2 {
+		t.Fatalf("approval + question = 2 on the badge: %+v", a)
+	}
+	ui.callOnUI(func() { resolved("ask-2", toolpkg.AskUserRequest{}, toolpkg.AskUserResponse{}) })
+	if a := agentByName(fleet, "worker"); a == nil || a.Approvals != 1 {
+		t.Fatalf("the resolve hook must drop only the question: %+v", a)
+	}
+	ui.callOnUI(func() { resolved("ask-2", toolpkg.AskUserRequest{}, toolpkg.AskUserResponse{}) })
+	if a := agentByName(fleet, "worker"); a == nil || a.Approvals != 1 {
+		t.Fatalf("a second resolve (no question open) changes nothing: %+v", a)
+	}
+}
+
+// The focus watchdog never pulls the keys off a dialog: a hidden agent's
+// ask_user shows over the Room as an app-level modal and must keep the
+// keyboard (journey rounds 34-35: Space/Enter went to the Room composer
+// instead, the question stayed "0/1 answered").
+func TestFleetUIEnsureFocusLeavesADialogAlone(t *testing.T) {
+	fleet, ui, _, sim := roomUI(t)
+	uiCommand(ui, "/room")
+	waitScreen(t, ui.app, sim, "Alt+B board")
+	worker := addRoomPanel(t, fleet, ui, "worker")
+	ui.callOnUI(func() {
+		worker.OpenPalette() // a live layer on the hidden panel, owning the keyboard
+		if !worker.DialogOpen() {
+			t.Fatalf("fixture: the hidden panel should have a dialog open")
+		}
+		if f := ui.app.Focused(); f == nil || f.ID != "palette.filter" {
+			t.Fatalf("fixture: the dialog's filter should hold the keys, got %v", f)
+		}
+		ui.ensureFocus()
+		if f := ui.app.Focused(); f == nil || f.ID != "palette.filter" {
+			t.Fatalf("the watchdog pulled the keys off a dialog: focused %v", f)
+		}
+	})
+	// Esc on the dialog's filter closes it (a human's way out); with no
+	// layer left, the watchdog hands the keys back to the Room composer.
+	sim.InjectKey(tcell.KeyEsc, 0, 0)
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) && worker.DialogOpen() {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if worker.DialogOpen() {
+		t.Fatal("Esc did not close the hidden panel's dialog")
+	}
+	ui.callOnUI(func() {
+		ui.ensureFocus()
+		if f := ui.app.Focused(); f == nil || f.ID != "tui2.room.composer" {
+			t.Fatalf("after the dialog closes the Room composer takes the keys back, got %v", f)
+		}
+	})
+}
+
+func agentByName(fleet *peers.Fleet, name string) *peers.Agent {
+	for _, a := range fleet.Agents() {
+		if a.Name == name {
+			return a
+		}
+	}
+	return nil
+}
+
+func roomHasText(fleet *peers.Fleet, want string) bool { return countRoomText(fleet, want) > 0 }
+
+func countRoomText(fleet *peers.Fleet, want string) int {
+	n := 0
+	for _, s := range roomTexts(fleet) {
+		if strings.Contains(s, want) {
+			n++
+		}
+	}
+	return n
 }
