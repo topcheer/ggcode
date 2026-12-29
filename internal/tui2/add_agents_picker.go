@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/topcheer/ggcode/internal/util"
 	"github.com/topcheer/go-opentui/core"
 	"github.com/topcheer/go-opentui/opentui"
 	"github.com/topcheer/go-opentui/route"
@@ -579,7 +580,7 @@ func (p *addAgentsPicker) goToPath(q string) bool {
 	}
 	path := q
 	if strings.HasPrefix(path, "~") {
-		if home, err := os.UserHomeDir(); err == nil {
+		if home := util.HomeDir(); home != "" {
 			path = filepath.Join(home, strings.TrimPrefix(path, "~"))
 		}
 	}
