@@ -8,9 +8,15 @@ import (
 // The share panel prints the connect URL as a ws:// URL wrapped over several
 // framed rows; the parser must strip the frame and reassemble the rows.
 func TestRoomE2EExtractURLReassemblesWrappedShareURL(t *testing.T) {
-	const head = "ws://127.0.0.1:18080/ws?auth_ticket=eyJyb29tX2lkIjoiODRiYmM2NDk5ZDBjZjJjODNlODI3MjAwNDQ1NjZjOWQiLCJyb2xlIjoiY2xpZW50Iiwia2luZCI6ImNvbm5lY3QiLCJleHAiOjE3OTg0MjI2"
-	const mid = "OTksInYiOjN9.O1ZvntRR_Jkx74Xh_udEWOIlXqVlxHSvWqCbcnw1bk8&kx_pub=b03a3fa740479d3308214bdc63c7538bf7ff342a1f10feed76ef435ef2a08909&proto=3&role=client&room_id=84bbc6499d0c"
-	const tail = "f2c83e82720044566c9d"
+	// A synthetic ticket and key: repeated blocks in the shapes the share
+	// URL carries (three base64url parts, a 64-hex key, a 32-hex room id),
+	// so no secret scanner mistakes the fixture for a credential.
+	b64 := strings.Repeat("QWxsX2Zha2Vf", 6)
+	const hexKey = "ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12"
+	const roomID = "0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f"
+	head := "ws://127.0.0.1:18080/ws?auth_ticket=" + b64
+	mid := "." + b64 + "." + b64 + "&kx_pub=" + hexKey + "&proto=3&role=client&room_id=" + roomID[:16]
+	tail := roomID[16:]
 	want := head + mid + tail
 
 	// A framed panel: the URL starts in a row after the left border and runs
