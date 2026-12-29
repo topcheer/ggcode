@@ -274,7 +274,12 @@ func (v *BoardView) headerSummary() string {
 		}
 	}
 	if len(parts) == 0 {
-		return fmt.Sprintf(" · %d plans · no tasks", len(v.snap.Plans))
+		if tasks == 0 {
+			return fmt.Sprintf(" · %d plans · no tasks", len(v.snap.Plans))
+		}
+		// The rows still list every accepted or dropped task (UX journey
+		// 2026-12-29: "no tasks" over a listed, just-accepted task).
+		return fmt.Sprintf(" · %d plans · %d tasks · all closed", len(v.snap.Plans), tasks)
 	}
 	return fmt.Sprintf(" · %d plans · %d tasks · %s", len(v.snap.Plans), tasks, strings.Join(parts, " · "))
 }

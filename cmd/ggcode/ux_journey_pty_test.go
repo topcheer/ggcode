@@ -550,6 +550,28 @@ func TestUXJourneyRoomFromScratch(t *testing.T) {
 	j.note("dev mentioned ux-worker through the Room: %v; ux-worker answered after it: %v", seenDevAsk, workerAnswered)
 	j.focusComposer()
 
+	// 6g''. The Board with real content: dev plans one task for itself and
+	//        delivers it; the human accepts it on the Board (Alt+B, Enter).
+	j.focusComposer()
+	j.command("@dev please use plan_create to create a plan with one task for yourself, task_assign it to dev, task_start it, then task_done it")
+	j.expect("dev working on the plan", 60*time.Second, j.has("◆ 1 working"))
+	j.expect("dev idle again (task delivered)", 300*time.Second, j.has("◆ 0 working"))
+	j.key("M-b")
+	j.pause(2500 * time.Millisecond)
+	txt = j.shot("board-task")
+	j.note("the Board lists dev's task: %v", strings.Contains(txt, "dev"))
+	delivered := strings.Contains(txt, "delivered")
+	j.note("the task waits for acceptance (delivered): %v", delivered)
+	if delivered {
+		j.key("Enter")
+		j.pause(2000 * time.Millisecond)
+		txt = j.shot("board-accepted")
+		j.note("the task accepted on the Board: %v", !strings.Contains(txt, "delivered"))
+	}
+	j.key("M-b")
+	j.pause(1500 * time.Millisecond)
+	j.focusComposer()
+
 	// 6h. A question back: a hidden agent's ask_user opens over the Room as
 	//      a modal titled with the agent's name, the badge counts it, and
 	//      the keyboard answers it right there (Space picks, Enter submits);

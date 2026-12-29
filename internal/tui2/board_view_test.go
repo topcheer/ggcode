@@ -203,3 +203,16 @@ func TestBoardViewUpdateKeepsSelection(t *testing.T) {
 	}
 	_ = core.NewNode
 }
+
+// A plan whose only task was just accepted still lists the task row, so the
+// header must not say "no tasks" above it (UX journey 2026-12-29).
+func TestBoardHeaderSummaryAllClosed(t *testing.T) {
+	v := &BoardView{snap: BoardSnapshot{Plans: []peers.Plan{{ID: "p", Tasks: []peers.Task{{ID: "t", State: "accepted"}}}}}}
+	if got := v.headerSummary(); got != " · 1 plans · 1 tasks · all closed" {
+		t.Fatalf("all closed: %q", got)
+	}
+	v = &BoardView{snap: BoardSnapshot{Plans: []peers.Plan{{ID: "p"}}}}
+	if got := v.headerSummary(); got != " · 1 plans · no tasks" {
+		t.Fatalf("no tasks: %q", got)
+	}
+}

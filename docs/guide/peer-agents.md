@@ -394,7 +394,8 @@ a reviewer reads the experience instead of the code:
   unread badge cleared by looking at it, closed), `/agent list`, a duplicate
   and an impossible spawn name refused in the Room's language, an agent
   spawned with a model nobody has (its row turns `● failed`, the reason in
-  the stream), `/help`, `Ctrl+P`,
+  the stream), `/help`, `Ctrl+P`, the Board with a task dev planned, assigned
+  to itself and delivered - accepted by the human with Enter,
   the Board, the AGENTS
   list keys, a post the host answers, the spawn session picker, `/room close`,
   Ctrl+C, and with `GGCODE_UX_RESTART=1` a relaunch in the same HOME that
@@ -446,6 +447,7 @@ clients' sink, so without a client nobody "looked" at anything (the focus
 is the fleet's own now, and a client connecting later learns which panel is
 shown); a refused `/agent spawn` printed the fleet's English error with its
 package prefix (`创建失败：peers: agent "x" already exists` - now `x 已存在`,
-`名字 "…" 不行：1-32 个字符…`); the
+`名字 "…" 不行：1-32 个字符…`); the Board's header said "no tasks" right
+above the task the human had just accepted (it says "all closed" now); the
 browser's panel click was undone by the next snapshot (one focus for every
 surface now, `Fleet.OnFocusChange`).
