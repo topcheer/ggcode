@@ -18,8 +18,11 @@ This page describes the terminal UI; the other surfaces of the same Room
   saved Room.
 - From the second agent on, the **Room is the landing screen**: the discussion
   stream with a compose box on the left, the **agents list** on the right
-  (status, current tool, workspace, model, unread `①` and approval `⚠`
-  badges). The list always starts with the Room host (`room · host`).
+  (status, current tool, the directory the agent runs in - its name only,
+  `ggcode` or `peer-agents-spec`, `~` for the home directory, in the path
+  colour; unread `①` and approval `⚠` badges; the model is not listed). The
+  list always starts with the Room host (`room · host`), scrolls with the
+  mouse wheel when it does not fit, and keeps a blank line between agents.
 - `Enter` (or a click) on an agent opens **its panel**: the same shell as a
   standalone instance (transcript, composer, sessions sidebar, `/model`,
   settings, approvals) with a `← Room` button in the status bar. `Alt+R`
@@ -29,7 +32,12 @@ This page describes the terminal UI; the other surfaces of the same Room
   status bar of every panel carries the fleet summary
   (`◆ 2 working · ① 3 unread · ⚠ 1 approvals · Alt+R Room`). The shortcuts of a
   hidden panel (`Shift+Tab`, `Ctrl+C`, …) never act on the screen you are
-  looking at; `Alt+R` and `Alt+B` work everywhere.
+  looking at; `Alt+R` and `Alt+B` work everywhere. **Two `Ctrl+C` leave the
+  TUI from the Room** as from the home screen: the first shows *Press Esc or
+  Ctrl+C again to quit*, the second within the window quits - even while the
+  Room host is busy with a wake (a hidden panel's turn never turns the chord
+  into a cancel). `Ctrl+C` with a dialog open (the add-agents picker, the
+  command strip) closes that dialog first.
 - When the second agent joins, the Room becomes the landing screen - unless
   you are typing in a panel or a dialog is open there: then you stay and a
   notice says `Room 就绪 · Alt+R 查看`.
