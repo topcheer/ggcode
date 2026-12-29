@@ -1252,7 +1252,13 @@ func (ui *fleetUI) launchSpawnBatch(picks []tui2.AddAgentsPick) {
 	}
 	specs := make([]peers.AgentSpec, 0, len(picks))
 	for _, p := range picks {
-		base := agentNameFromTitle(p.Title, p.SessionID)
+		// A pick without a session (the directory's "New session" row)
+		// starts fresh there; it has no title, so the directory names it.
+		title := p.Title
+		if p.SessionID == "" {
+			title = filepath.Base(p.Workspace)
+		}
+		base := agentNameFromTitle(title, p.SessionID)
 		name := base
 		for i := 2; names[name]; i++ {
 			name = fmt.Sprintf("%s-%d", base, i)

@@ -98,7 +98,7 @@ func addAgentsPicks(t *testing.T, app *opentui.App, sh *Shell) (bool, []AddAgent
 func TestAddAgentsPickerListsChecksAndAddsAcrossDirectories(t *testing.T) {
 	sh, app, sim, picks, listed := newAddAgentsShell(t)
 	text := waitText(t, app, sim, "Add agents")
-	for _, want := range []string{"WORKSPACES", "SESSIONS", "home", "other", "here", "fix login page", "home held", "in use by home", "Browse a directory", "0 selected", "Add 0"} {
+	for _, want := range []string{"WORKSPACES", "SESSIONS", "home", "other", "here", "New session", "start fresh", "fix login page", "home held", "in use by home", "Browse a directory", "0 selected", "Add 0"} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("the picker must show %q:\n%s", want, text)
 		}
@@ -107,18 +107,32 @@ func TestAddAgentsPickerListsChecksAndAddsAcrossDirectories(t *testing.T) {
 	if got := *listed; len(got) != 1 || got[0] != "/w/home" {
 		t.Fatalf("listed %v, want [/w/home]", got)
 	}
-	// Enter on the first row checks it; the hint and the button follow.
+	// Enter on the pinned row checks a new session for the home
+	// directory; the next row is its first session.
 	sim.InjectKey(tcell.KeyEnter, 0, 0)
 	text = waitText(t, app, sim, "1 selected")
-	if !strings.Contains(text, "Add 1") || !strings.Contains(text, "☑ fix login page") {
-		t.Fatalf("the checked row and the button must show one pick:\n%s", text)
+	if !strings.Contains(text, "Add 1") || !strings.Contains(text, "☑ New session") || strings.Contains(text, "☑ fix login page") {
+		t.Fatalf("the checked new-session row and the button must show one pick:\n%s", text)
 	}
-	// The held session is dimmed and refuses a click.
+	// The first session joins the pick; the held one is dimmed and
+	// refuses a click.
+	sim.InjectKey(tcell.KeyDown, 0, 0)
+	sim.InjectKey(tcell.KeyEnter, 0, 0)
+	text = waitText(t, app, sim, "2 selected")
+	// The cursor stays on the row just checked: Enter again unchecks that
+	// session, not the pinned row (journey 52 regressed to the top).
+	sim.InjectKey(tcell.KeyEnter, 0, 0)
+	text = waitText(t, app, sim, "1 selected")
+	if !strings.Contains(text, "☑ New session") || !strings.Contains(text, "☐ fix login page") {
+		t.Fatalf("Enter must act on the row under the cursor:\n%s", text)
+	}
+	sim.InjectKey(tcell.KeyEnter, 0, 0)
+	waitText(t, app, sim, "2 selected")
 	y := settledRowContaining(t, app, sim, "home held")
 	x := strings.Index(strings.Split(uiText(t, app, sim), "\n")[y], "home held") + 1
 	clickCell(t, sim, x, y)
 	time.Sleep(120 * time.Millisecond)
-	if open, got := addAgentsPicks(t, app, sh); !open || len(got) != 1 {
+	if open, got := addAgentsPicks(t, app, sh); !open || len(got) != 2 {
 		t.Fatalf("a held session must not be picked: open=%v picks=%v", open, got)
 	}
 	// Left moves to the directories; Enter on "other" loads its sessions
@@ -127,7 +141,7 @@ func TestAddAgentsPickerListsChecksAndAddsAcrossDirectories(t *testing.T) {
 	sim.InjectKey(tcell.KeyDown, 0, 0)
 	sim.InjectKey(tcell.KeyEnter, 0, 0)
 	text = waitText(t, app, sim, "PR review")
-	for _, want := range []string{"write docs", "1 selected"} {
+	for _, want := range []string{"write docs", "2 selected"} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("the other directory must list %q with the earlier pick kept:\n%s", want, text)
 		}
@@ -135,18 +149,20 @@ func TestAddAgentsPickerListsChecksAndAddsAcrossDirectories(t *testing.T) {
 	if strings.Contains(text, "fix login page") {
 		t.Fatalf("the right pane must show only the chosen directory:\n%s", text)
 	}
-	// Check one there, then Ctrl+Enter joins both with their own
-	// directories and closes the dialog.
+	// Check one there (below its own pinned new-session row), then
+	// Ctrl+Enter joins all three with their own directories and closes
+	// the dialog.
 	sim.InjectKey(tcell.KeyRight, 0, 0)
+	sim.InjectKey(tcell.KeyDown, 0, 0)
 	sim.InjectKey(tcell.KeyEnter, 0, 0)
-	waitText(t, app, sim, "2 selected")
+	waitText(t, app, sim, "3 selected")
 	sim.InjectKey(tcell.KeyEnter, 0, tcell.ModCtrl)
-	waitForPick(t, 3*time.Second, func() bool { return len(*picks) == 2 })
+	waitForPick(t, 3*time.Second, func() bool { return len(*picks) == 3 })
 	if open, _ := addAgentsPicks(t, app, sh); open {
 		t.Fatalf("Add must close the dialog")
 	}
 	got := *picks
-	want := []AddAgentsPick{{Workspace: "/w/home", SessionID: "h1", Title: "fix login page"}, {Workspace: "/w/other", SessionID: "o2", Title: "write docs"}}
+	want := []AddAgentsPick{{Workspace: "/w/home"}, {Workspace: "/w/home", SessionID: "h1", Title: "fix login page"}, {Workspace: "/w/other", SessionID: "o2", Title: "write docs"}}
 	for i := range want {
 		if got[i] != want[i] {
 			t.Fatalf("pick %d = %+v, want %+v", i, got[i], want[i])
@@ -248,7 +264,7 @@ func TestAddAgentsPickerSpeaksTheLanguage(t *testing.T) {
 		return len(got) > 0
 	})
 	joined := strings.Join(got, "\n")
-	for _, want := range []string{"加入 agent · 选取 session", "会话 · …/home", "已选 0", "加入 0", "当前 · /w/home", "正被 home 使用", "+ 浏览目录…"} {
+	for _, want := range []string{"加入 agent · 选取 session", "会话 · …/home", "已选 0", "加入 0", "当前 · /w/home", "正被 home 使用", "+ 浏览目录…", "从头开始"} {
 		if !strings.Contains(joined, want) {
 			t.Fatalf("the zh picker must show %q:\n%s", want, joined)
 		}

@@ -1314,4 +1314,5 @@ var ptUIStrings = map[string]string{
 	"Add %d":              "Adicionar %d",
 	"Added %d agents: %s": "%d agentes adicionados: %s",
 	"%d failed: %s":       "%d falharam: %s",
+	"start fresh":         "começar do zero",
 }

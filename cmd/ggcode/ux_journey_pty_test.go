@@ -851,20 +851,25 @@ func TestUXJourneyRoomFromScratch(t *testing.T) {
 		return strings.Contains(s, j.tr("Add agents · pick sessions")) && strings.Contains(s, j.tr("+ Browse a directory…")) &&
 			strings.Contains(slex(s), slex("Journey old session two"))
 	})
-	j.key("Enter") // check the first session
-	j.expect("one session checked", 15*time.Second, j.hasf("%d selected · tab pane · enter pick · ctrl+enter add · esc close", 1))
+	// The pinned "New session" row (an agent that starts fresh in the
+	// workspace, named after the directory) and the two old sessions.
+	j.key("Enter")
+	j.expect("the new-session row checked", 15*time.Second, j.hasf("%d selected · tab pane · enter pick · ctrl+enter add · esc close", 1))
 	j.key("Down")
 	j.pause(400 * time.Millisecond)
 	j.key("Enter")
-	j.expect("two sessions checked", 15*time.Second, j.hasf("%d selected · tab pane · enter pick · ctrl+enter add · esc close", 2))
-	j.shot("add-agents-dialog")
-	j.key("Tab") // the Add 2 button
+	j.key("Down")
 	j.pause(400 * time.Millisecond)
 	j.key("Enter")
-	j.expect("the batch card", 240*time.Second, j.hasf("Added %d agents: %s", 2, "journey-old-session-two journey-old-session-one"))
+	j.expect("three picked", 15*time.Second, j.hasf("%d selected · tab pane · enter pick · ctrl+enter add · esc close", 3))
+	j.shot("add-agents-dialog")
+	j.key("Tab") // the Add 3 button
+	j.pause(400 * time.Millisecond)
+	j.key("Enter")
+	j.expect("the batch card", 240*time.Second, j.hasf("Added %d agents: %s", 3, "ws journey-old-session-two journey-old-session-one"))
 	txt = j.shot("add-agents-joined")
-	j.note("add agents: two=%v one=%v", strings.Contains(txt, "journey-old-session-two"), strings.Contains(txt, "journey-old-session-one"))
-	for _, name := range []string{"journey-old-session-two", "journey-old-session-one"} {
+	j.note("add agents: new=%v two=%v one=%v", strings.Contains(txt, "ws "), strings.Contains(txt, "journey-old-session-two"), strings.Contains(txt, "journey-old-session-one"))
+	for _, name := range []string{"ws", "journey-old-session-two", "journey-old-session-one"} {
 		j.focusComposer()
 		j.command("/agent close " + name)
 	}

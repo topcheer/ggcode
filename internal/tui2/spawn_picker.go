@@ -40,7 +40,7 @@ func (s *Shell) OpenSpawnSessionPicker(opts SpawnSessionPickerOptions) {
 		Width:       82,
 		Items: func(q string) []widgets.SelectItem {
 			q = strings.ToLower(strings.TrimSpace(q))
-			items := []widgets.SelectItem{{ID: SpawnNewSessionID, Label: "New session", Description: "start fresh"}}
+			items := []widgets.SelectItem{{ID: SpawnNewSessionID, Label: s.trUI("New session"), Description: s.trUI("start fresh")}}
 			for _, sess := range opts.Sessions {
 				hay := strings.ToLower(sess.ID + " " + sess.Title + " " + sess.Detail + " " + sess.Preview)
 				if q != "" && !strings.Contains(hay, q) {

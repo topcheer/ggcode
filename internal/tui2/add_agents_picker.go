@@ -71,6 +71,7 @@ const (
 	addAgentsRecentID  = "__recent__"
 	addAgentsUpID      = "__up__"
 	addAgentsEmptyID   = "__empty__"
+	addAgentsNewID     = "__new__"
 	addAgentsFailedID  = "__failed__"
 	addAgentsDialogID  = "sessions.add-agents"
 	addAgentsPanelPath = "sessions.add-agents"
@@ -101,8 +102,12 @@ type addAgentsPicker struct {
 	browsing  bool
 	browseDir string
 	checked   map[string]bool
-	picks     []AddAgentsPick
-	closed    bool
+	// newChecked marks the directories whose pinned "New session" row is
+	// checked: an agent there starts a fresh session (owner question
+	// 2026-12-29: every directory still offers a new session, right?).
+	newChecked map[string]bool
+	picks      []AddAgentsPick
+	closed     bool
 }
 
 // OpenAddAgentsPicker opens the add-agents dialog (an overlay, works from
@@ -118,7 +123,7 @@ func (s *Shell) OpenAddAgentsPicker(opts AddAgentsOptions) {
 	if opts.Current == "" {
 		opts.Current = s.opts.ActiveWorkspace
 	}
-	p := &addAgentsPicker{sh: s, opts: opts, checked: map[string]bool{}, focus: addAgentsFocusSessions, wsPath: opts.Current}
+	p := &addAgentsPicker{sh: s, opts: opts, checked: map[string]bool{}, newChecked: map[string]bool{}, focus: addAgentsFocusSessions, wsPath: opts.Current}
 	s.buildAddAgents(p)
 }
 
@@ -525,8 +530,18 @@ func (p *addAgentsPicker) rebuildSessions() {
 	if p.sess == nil {
 		return
 	}
+	// The cursor stays on the row the user just checked: a rebuild after a
+	// toggle that jumped back to the top made the next Down+Enter uncheck
+	// the same session again (journey 52).
+	prev, hadPrev := p.sess.SelectedItem()
 	q := strings.ToLower(strings.TrimSpace(p.filter.Value()))
-	items := []widgets.SelectItem{}
+	// Every directory offers a new session on top, the way the spawn
+	// picker does: an agent that starts fresh there.
+	box := "☐ "
+	if p.newChecked[p.wsPath] {
+		box = "☑ "
+	}
+	items := []widgets.SelectItem{{ID: addAgentsNewID, Label: box + p.sh.trUI("New session"), Description: p.sh.trUI("start fresh")}}
 	if p.loaded != nil {
 		items = append(items, widgets.SelectItem{ID: addAgentsFailedID, Label: p.sh.trUI("Could not list this directory"), Description: p.loaded.Error(), Disabled: true})
 	}
@@ -553,8 +568,17 @@ func (p *addAgentsPicker) rebuildSessions() {
 		items = append(items, widgets.SelectItem{ID: addAgentsEmptyID, Label: p.sh.trUI("No sessions in this directory yet"), Description: p.sh.trUI("run ggcode there once and it shows up here"), Disabled: true})
 	}
 	p.sess.SetItems(items)
+	sel := 0
+	if hadPrev {
+		for i, it := range items {
+			if it.ID == prev.ID {
+				sel = i
+				break
+			}
+		}
+	}
 	if len(p.sess.Items) > 0 {
-		p.sess.SetSelected(0)
+		p.sess.SetSelected(sel)
 	}
 	if p.right != nil {
 		p.right.SetText(p.rightTitle())
@@ -607,6 +631,10 @@ func (p *addAgentsPicker) toggleCurrent() {
 
 // toggle checks or unchecks one session; held sessions never toggle.
 func (p *addAgentsPicker) toggle(id string) {
+	if id == addAgentsNewID {
+		p.toggleNew()
+		return
+	}
 	for _, s := range p.sessions {
 		if s.ID != id {
 			continue
@@ -627,6 +655,24 @@ func (p *addAgentsPicker) toggle(id string) {
 			p.picks = append(p.picks, AddAgentsPick{Workspace: p.wsPath, SessionID: id, Title: s.Title})
 		}
 		break
+	}
+	p.rebuildSessions()
+}
+
+// toggleNew checks or unchecks the directory's "New session" row: the
+// pick carries no session id, the host starts a fresh one there.
+func (p *addAgentsPicker) toggleNew() {
+	if p.newChecked[p.wsPath] {
+		delete(p.newChecked, p.wsPath)
+		for i, pk := range p.picks {
+			if pk.Workspace == p.wsPath && pk.SessionID == "" {
+				p.picks = append(p.picks[:i], p.picks[i+1:]...)
+				break
+			}
+		}
+	} else {
+		p.newChecked[p.wsPath] = true
+		p.picks = append(p.picks, AddAgentsPick{Workspace: p.wsPath})
 	}
 	p.rebuildSessions()
 }

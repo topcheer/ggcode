@@ -1314,4 +1314,5 @@ var koUIStrings = map[string]string{
 	"Add %d":              "%d개 추가",
 	"Added %d agents: %s": "agent %d개를 추가했습니다: %s",
 	"%d failed: %s":       "%d개 실패: %s",
+	"start fresh":         "새로 시작",
 }

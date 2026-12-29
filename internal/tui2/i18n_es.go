@@ -1314,4 +1314,5 @@ var esUIStrings = map[string]string{
 	"Add %d":              "Añadir %d",
 	"Added %d agents: %s": "Se añadieron %d agentes: %s",
 	"%d failed: %s":       "%d fallaron: %s",
+	"start fresh":         "empezar de cero",
 }

@@ -1314,4 +1314,5 @@ var viUIStrings = map[string]string{
 	"Add %d":              "Thêm %d",
 	"Added %d agents: %s": "Đã thêm %d agent: %s",
 	"%d failed: %s":       "%d thất bại: %s",
+	"start fresh":         "bắt đầu mới",
 }

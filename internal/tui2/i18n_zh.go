@@ -1325,4 +1325,5 @@ var zhUIStrings = map[string]string{
 	"Add %d":              "加入 %d",
 	"Added %d agents: %s": "已加入 %d 个 agent：%s",
 	"%d failed: %s":       "%d 个失败：%s",
+	"start fresh":         "从头开始",
 }

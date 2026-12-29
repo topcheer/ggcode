@@ -1315,4 +1315,5 @@ var zhTWUIStrings = map[string]string{
 	"Add %d":              "加入 %d",
 	"Added %d agents: %s": "已加入 %d 個 agent：%s",
 	"%d failed: %s":       "%d 個失敗：%s",
+	"start fresh":         "從頭開始",
 }

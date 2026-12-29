@@ -1314,4 +1314,5 @@ var deUIStrings = map[string]string{
 	"Add %d":              "%d hinzufügen",
 	"Added %d agents: %s": "%d Agents hinzugefügt: %s",
 	"%d failed: %s":       "%d fehlgeschlagen: %s",
+	"start fresh":         "frisch beginnen",
 }

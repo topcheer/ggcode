@@ -1314,4 +1314,5 @@ var jaUIStrings = map[string]string{
 	"Add %d":              "%d 件を追加",
 	"Added %d agents: %s": "%d 体の agent を追加：%s",
 	"%d failed: %s":       "%d 件失敗：%s",
+	"start fresh":         "新しく始める",
 }

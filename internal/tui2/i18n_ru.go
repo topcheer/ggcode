@@ -1314,4 +1314,5 @@ var ruUIStrings = map[string]string{
 	"Add %d":              "Добавить %d",
 	"Added %d agents: %s": "Добавлено агентов: %d — %s",
 	"%d failed: %s":       "не удалось: %d — %s",
+	"start fresh":         "начать заново",
 }

@@ -150,10 +150,16 @@ func TestAddAgentsBatchJoinsWithOneCard(t *testing.T) {
 		{Workspace: hostWs, SessionID: a.ID, Title: a.Title},
 		{Workspace: other, SessionID: b.ID, Title: b.Title},
 		{Workspace: hostWs, SessionID: dupe.ID, Title: dupe.Title},
+		// The pinned "New session" row: no session, the directory names it.
+		{Workspace: other},
 	})
 	// The names are language-neutral; the card's words are read through the
 	// host translator once the language has settled on the UI thread.
-	names := "fix-login-page-2 pr-5257-review fix-login-page-3"
+	fresh := agentNameFromTitle(filepath.Base(other), "")
+	if fresh == "" || fresh == "s-" {
+		t.Fatalf("a new-session agent is named after its directory, got %q", fresh)
+	}
+	names := "fix-login-page-2 pr-5257-review fix-login-page-3 " + fresh
 	var card strings.Builder
 	dump := func() string {
 		card.Reset()
@@ -166,11 +172,11 @@ func TestAddAgentsBatchJoinsWithOneCard(t *testing.T) {
 	for time.Now().Before(deadline) && !strings.Contains(dump(), names) {
 		time.Sleep(20 * time.Millisecond)
 	}
-	wantCard := ui.trf("Added %d agents: %s", 3, names)
+	wantCard := ui.trf("Added %d agents: %s", 4, names)
 	if !strings.Contains(dump(), wantCard) {
 		t.Fatalf("the batch must post one card %q; agents=%v; room:\n%s", wantCard, fleet.Agents(), dump())
 	}
-	for _, want := range []string{"fix-login-page-2", "pr-5257-review", "fix-login-page-3"} {
+	for _, want := range []string{"fix-login-page-2", "pr-5257-review", "fix-login-page-3", fresh} {
 		agent, ok := fleet.Agent(want)
 		if !ok {
 			t.Fatalf("agent %s must have joined:\n%s", want, card.String())
@@ -182,11 +188,14 @@ func TestAddAgentsBatchJoinsWithOneCard(t *testing.T) {
 	if agent, _ := fleet.Agent("fix-login-page-2"); agent.SessionID != a.ID {
 		t.Fatalf("the agent must load the picked session, got %q", agent.SessionID)
 	}
+	if agent, _ := fleet.Agent(fresh); agent.SessionID == a.ID || agent.SessionID == "" && agent.Status != peers.StatusIdle {
+		t.Fatalf("the new-session agent starts fresh, got %q", agent.SessionID)
+	}
 	// One row per name: the card. A join row would be a second one.
 	msgs := fleet.Room().Messages()
 	rows := map[string]int{}
 	for _, m := range msgs[roomBefore:] {
-		for _, name := range []string{"fix-login-page-2", "pr-5257-review", "fix-login-page-3"} {
+		for _, name := range []string{"fix-login-page-2", "pr-5257-review", "fix-login-page-3", fresh} {
 			if strings.Contains(m.Text, name) {
 				rows[name]++
 			}

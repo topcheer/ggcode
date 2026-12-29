@@ -1314,4 +1314,5 @@ var frUIStrings = map[string]string{
 	"Add %d":              "Ajouter %d",
 	"Added %d agents: %s": "%d agents ajoutés : %s",
 	"%d failed: %s":       "%d échecs : %s",
+	"start fresh":         "repartir de zéro",
 }
