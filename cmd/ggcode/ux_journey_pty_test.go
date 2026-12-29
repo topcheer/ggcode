@@ -518,6 +518,38 @@ func TestUXJourneyRoomFromScratch(t *testing.T) {
 		}
 		j.note("/all: %s answered in the Room: %v", name, said)
 	}
+	// 6g'. Agent to agent: the human asks dev to get a word from ux-worker;
+	//       dev mentions ux-worker through the Room (room_say), ux-worker
+	//       wakes and answers under its own name - the conversation between
+	//       the two is the human's to read.
+	j.focusComposer()
+	j.command("@dev please ask ux-worker to say hello back to the Room: use room_say with a message that mentions @ux-worker, nothing else")
+	j.expect("dev working for ux-worker", 60*time.Second, j.has("◆ 1 working"))
+	j.expect("dev idle again", 240*time.Second, j.has("◆ 0 working"))
+	// ux-worker's turn may start right after dev's ends (dev's room_say
+	// wakes it) or be over already: wait for its row after dev's mention.
+	workerAnswered := false
+	seenDevAsk := false
+	for i := 0; i < 60 && !workerAnswered; i++ {
+		seenDevAsk = false
+		for _, l := range j.rows() {
+			l = strings.TrimSpace(l)
+			// A speaker row reads "name_role  text" (dev_main: spawned without
+			// --role); system notices start with "system ".
+			if (strings.HasPrefix(l, "dev ") || strings.HasPrefix(l, "dev_")) && strings.Contains(l, "@ux-worker") {
+				seenDevAsk = true
+			} else if seenDevAsk && (strings.HasPrefix(l, "ux-worker ") || strings.HasPrefix(l, "ux-worker_")) {
+				workerAnswered = true
+			}
+		}
+		if !workerAnswered {
+			j.pause(5 * time.Second)
+		}
+	}
+	txt = j.shot("agent-to-agent")
+	j.note("dev mentioned ux-worker through the Room: %v; ux-worker answered after it: %v", seenDevAsk, workerAnswered)
+	j.focusComposer()
+
 	// 6h. A question back: a hidden agent's ask_user opens over the Room as
 	//      a modal titled with the agent's name, the badge counts it, and
 	//      the keyboard answers it right there (Space picks, Enter submits);
@@ -629,6 +661,29 @@ func TestUXJourneyRoomFromScratch(t *testing.T) {
 	j.expect("an impossible name refused", 30*time.Second, j.has("名字"))
 	j.shot("spawn-errors")
 	j.focusComposer()
+
+	// 6f''. An agent that cannot work: spawn with a model nobody has. The
+	//        human must see why without opening a panel.
+	j.focusComposer()
+	j.command("/agent spawn broken --new --model no-such-model-xyz")
+	j.pause(5000 * time.Millisecond)
+	txt = j.shot("broken-spawn")
+	brokenJoined := strings.Contains(txt, "broken 加入")
+	j.note("spawn with an unknown model: joined=%v refused=%v", brokenJoined, strings.Contains(txt, "创建失败"))
+	if brokenJoined {
+		j.focusComposer()
+		j.command("@broken please reply in one short line")
+		j.pause(30000 * time.Millisecond)
+		txt = j.shot("broken-after-mention")
+		for _, l := range j.rows() {
+			if strings.Contains(l, "broken") {
+				j.note("broken row: %s", strings.TrimSpace(l))
+			}
+		}
+		j.focusComposer()
+		j.command("/agent close broken")
+		j.pause(3000 * time.Millisecond)
+	}
 
 	// 7. /room close lands on the home panel (skipped on the restart run:
 	//    the human quits with the Room on and expects it back).

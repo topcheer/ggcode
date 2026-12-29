@@ -388,10 +388,13 @@ a reviewer reads the experience instead of the code:
   then walks a journey rune by rune with human pauses: `/room`, `/webui`, a
   terminal resize, `/agent spawn` (and a worktree agent spawned, listed,
   `@`-mentioned from the Room - its answer must come back as its own row -
-  `/all` answered by every agent, a question (`ask_user`) from a hidden agent
-  answered right on the Room, the agent's unread badge cleared by looking at
-  it, closed), `/agent list`, a duplicate and an impossible spawn name
-  refused in the Room's language, `/help`, `Ctrl+P`,
+  `/all` answered by every agent, dev asked to get a word from ux-worker -
+  its mention wakes ux-worker, whose answer is its own row - a question
+  (`ask_user`) from a hidden agent answered right on the Room, the agent's
+  unread badge cleared by looking at it, closed), `/agent list`, a duplicate
+  and an impossible spawn name refused in the Room's language, an agent
+  spawned with a model nobody has (its row turns `● failed`, the reason in
+  the stream), `/help`, `Ctrl+P`,
   the Board, the AGENTS
   list keys, a post the host answers, the spawn session picker, `/room close`,
   Ctrl+C, and with `GGCODE_UX_RESTART=1` a relaunch in the same HOME that
