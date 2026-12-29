@@ -125,3 +125,47 @@ func TestIdlePassReclaimsOnlyWhileIdleAndSpaced(t *testing.T) {
 		t.Fatalf("no reclaim after the gap: %d calls", n)
 	}
 }
+
+// A Room host runs every agent in one process: the single-seat ceiling
+// (768 MiB) sits under the live heap of 30 agents and the GC spins at its
+// CPU cap. HostSeats raises the limit by the per-agent budget, never lowers
+// it, gives a multi-agent host Go's GOGC back, and leaves operator env alone.
+func TestHostSeatsSizesTheLimitForHostedAgents(t *testing.T) {
+	t.Setenv("GGCODE_MEM_DEFAULTS", "")
+	t.Setenv("GOMEMLIMIT", "")
+	t.Setenv("GOGC", "")
+	savedLimit, savedPct := stddebug.SetMemoryLimit(-1), stddebug.SetGCPercent(-1)
+	t.Cleanup(func() {
+		stddebug.SetMemoryLimit(savedLimit)
+		stddebug.SetGCPercent(savedPct)
+	})
+
+	ApplyGCDefaults()
+	HostSeats(30)
+	want := int64(DefaultMemoryLimit) + 30*int64(HostedSeatBudget)
+	if got := stddebug.SetMemoryLimit(-1); got != want {
+		t.Fatalf("soft limit for 30 agents = %d, want %d", got, want)
+	}
+	if got := stddebug.SetGCPercent(-1); got != FleetGCPercent {
+		t.Fatalf("GOGC for a multi-agent host = %d, want %d", got, int64(FleetGCPercent))
+	}
+	// Agents leaving never shrink the ceiling, and one agent keeps the
+	// seat's GOGC.
+	stddebug.SetGCPercent(DefaultGCPercent)
+	HostSeats(2)
+	if got := stddebug.SetMemoryLimit(-1); got != want {
+		t.Fatalf("soft limit shrank to %d, want %d", got, want)
+	}
+	// Operator env wins per knob.
+	t.Setenv("GOMEMLIMIT", "4GiB")
+	stddebug.SetMemoryLimit(4 << 30)
+	stddebug.SetGCPercent(70)
+	t.Setenv("GOGC", "70")
+	HostSeats(40)
+	if got := stddebug.SetMemoryLimit(-1); got != 4<<30 {
+		t.Fatalf("GOMEMLIMIT env overridden: %d", got)
+	}
+	if got := stddebug.SetGCPercent(-1); got != 70 {
+		t.Fatalf("GOGC env overridden: %d", got)
+	}
+}

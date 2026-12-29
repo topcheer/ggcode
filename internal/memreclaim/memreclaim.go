@@ -56,6 +56,18 @@ const (
 	// 40-80 MB/s of allocation the TUI layout produces on a busy seat.
 	DefaultGCPercent = 50
 
+	// HostedSeatBudget is what one agent hosted in the same process (a Room
+	// seat's runtime: tools, MCP clients, session) adds to the live heap -
+	// the seat survey's p90 (~200 MB) plus headroom. A Room host runs them
+	// all in one process, where the single-seat ceiling sits below the live
+	// heap and the GC spins at its CPU cap trying to reach it (owner report
+	// 2026-12-29: 985% CPU on 24 cores with 30 mostly idle agents).
+	HostedSeatBudget = 256 << 20
+	// FleetGCPercent is Go's own growth target, restored for a host with
+	// several agents: at GOGC 50 every cycle marks the whole multi-GB heap
+	// twice as often as it needs to.
+	FleetGCPercent = 100
+
 	// IdleGrace is how long a seat must have been without a turn before the
 	// idle pass may reclaim (registered by the TUI as its predicate).
 	IdleGrace = time.Minute
@@ -177,6 +189,34 @@ func ApplyGCDefaults() {
 	if os.Getenv("GOGC") == "" {
 		prev := stddebug.SetGCPercent(DefaultGCPercent)
 		debug.Log("memreclaim", "gc defaults: GOGC %d (was %d)", DefaultGCPercent, prev)
+	}
+}
+
+// HostSeats sizes the GC knobs for a process hosting n agent runtimes
+// (the Room host): the soft limit grows by HostedSeatBudget per agent over
+// the single-seat default and never comes down, and with more than one
+// agent the growth target goes back to Go's default. Operator env wins per
+// knob (GOMEMLIMIT, GOGC), as in ApplyGCDefaults; GGCODE_MEM_DEFAULTS=0
+// leaves everything alone. Safe to call on every roster change.
+func HostSeats(n int) {
+	if n < 0 {
+		n = 0
+	}
+	if os.Getenv("GGCODE_MEM_DEFAULTS") == "0" {
+		return
+	}
+	if os.Getenv("GOMEMLIMIT") == "" {
+		want := int64(DefaultMemoryLimit) + int64(n)*int64(HostedSeatBudget)
+		if cur := stddebug.SetMemoryLimit(-1); cur < want {
+			stddebug.SetMemoryLimit(want)
+			debug.Log("memreclaim", "gc: soft memory limit %s for %d hosted agents (was %s)", MiB(uint64(want)), n, MiB(uint64(max(cur, 0))))
+		}
+	}
+	if n > 1 && os.Getenv("GOGC") == "" {
+		if cur := stddebug.SetGCPercent(-1); cur != FleetGCPercent {
+			stddebug.SetGCPercent(FleetGCPercent)
+			debug.Log("memreclaim", "gc: GOGC %d for %d hosted agents (was %d)", FleetGCPercent, n, cur)
+		}
 	}
 }
 

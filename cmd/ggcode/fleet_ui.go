@@ -20,6 +20,7 @@ import (
 	"github.com/topcheer/ggcode/internal/provider"
 	"time"
 
+	"github.com/topcheer/ggcode/internal/memreclaim"
 	"github.com/topcheer/ggcode/internal/safego"
 	"github.com/topcheer/ggcode/internal/session"
 	toolpkg "github.com/topcheer/ggcode/internal/tool"
@@ -344,7 +345,12 @@ func newFleetUI(app *opentui.App, fleet *peers.Fleet, host *peerHost, cfg *confi
 			}
 		})
 	})
-	fleet.OnChange = ui.refreshAsync
+	fleet.OnChange = func() {
+		// The host runs every agent's runtime in this process: the GC knobs
+		// ApplyGCDefaults sized for one seat must follow the roster.
+		memreclaim.HostSeats(len(fleet.Agents()))
+		ui.refreshAsync()
+	}
 	// One focus for every surface: a client (browser, phone) that looks at an
 	// agent moves the TUI there too, as the TUI's focus moves the clients
 	// (UX journey 2026-12-29: the browser's panel click was undone by the
