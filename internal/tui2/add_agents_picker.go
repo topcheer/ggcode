@@ -2,6 +2,7 @@ package tui2
 
 import (
 	"fmt"
+	"os"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -198,8 +199,12 @@ func (s *Shell) buildAddAgents(p *addAgentsPicker) {
 		CursorStyle: core.Style{Bg: th.Accent, Fg: th.Bg},
 		Placeholder: s.trUI("Search sessions by keyword…"),
 		OnChange:    func(string) { p.rebuildSessions() },
-		OnSubmit:    func(string) { p.toggleCurrent() },
-		OnCancel:    func() { dlg.Close() },
+		OnSubmit: func(q string) {
+			if !p.goToPath(q) {
+				p.toggleCurrent()
+			}
+		},
+		OnCancel: func() { dlg.Close() },
 	})
 	p.filter.Node.Style.FlexShrink = 0
 	right.AddChild(p.filter.Node)
@@ -243,11 +248,13 @@ func (s *Shell) buildAddAgents(p *addAgentsPicker) {
 
 	// Keys: Tab and the arrows move between the panes and the button,
 	// Ctrl+Enter joins, Esc closes; everything else is the widgets' own.
+	// The sessions stop is the filter (typing filters, a path and Enter
+	// jumps), with the arrow keys forwarded to the list beside it.
 	p.keyHook(p.ws.Node)
 	p.keyHook(p.sess.Node)
-	p.keyHook(p.filter.Node)
 	p.keyHook(p.addBtn.Node)
 	p.keyHook(dlg.Root)
+	p.filterHook()
 
 	p.dlg = dlg
 	s.addAgentsPanel = p
@@ -333,7 +340,29 @@ func (p *addAgentsPicker) focusNode() *core.Node {
 	case addAgentsFocusButton:
 		return p.addBtn.Node
 	}
-	return p.sess.Node
+	return p.filter.Node
+}
+
+// filterHook gives the filter the shared keys and forwards the list's
+// navigation to the sessions list, so one focus stop types and walks.
+func (p *addAgentsPicker) filterHook() {
+	n := p.filter.Node
+	orig := n.KeyFunc
+	n.KeyFunc = func(n *core.Node, ev *core.KeyEvent) bool {
+		if p.sharedKey(ev) {
+			return true
+		}
+		switch ev.Key {
+		case core.KeyUp, core.KeyDown, core.KeyHome, core.KeyEnd:
+			if p.sess != nil && p.sess.Node.KeyFunc != nil && p.sess.Node.KeyFunc(p.sess.Node, ev) {
+				return true
+			}
+		}
+		if orig != nil {
+			return orig(n, ev)
+		}
+		return false
+	}
 }
 
 func (p *addAgentsPicker) focusCurrent() {
@@ -380,7 +409,7 @@ func (p *addAgentsPicker) rebuildWorkspaces() {
 			items = append(items, widgets.SelectItem{ID: w.Path, Label: w.Name, Description: desc, Data: w.Path})
 		}
 		if p.opts.Browse != nil {
-			items = append(items, widgets.SelectItem{ID: addAgentsBrowseID, Label: p.sh.trUI("+ Browse a directory…"), Description: p.sh.trUI("walk the directories from here")})
+			items = append(items, widgets.SelectItem{ID: addAgentsBrowseID, Label: p.sh.trUI("+ Browse a directory…"), Description: p.sh.trUI("walk the directories from here · or type a path (/ or ~) and press enter")})
 		}
 	}
 	p.ws.SetItems(items)
@@ -530,6 +559,42 @@ func (p *addAgentsPicker) rebuildSessions() {
 		p.right.SetText(p.rightTitle())
 	}
 	p.syncAddAgents()
+}
+
+// goToPath answers a typed directory in the filter ("/…", "~/…", "./…",
+// "../…") with Enter: the tree lands on it and its sessions show - the
+// keyboard way to a directory the recent list and the tree do not have
+// nearby.
+func (p *addAgentsPicker) goToPath(q string) bool {
+	q = strings.TrimSpace(q)
+	if q == "" {
+		return false
+	}
+	known := false
+	for _, prefix := range []string{"/", "~", "./", "../"} {
+		known = known || strings.HasPrefix(q, prefix)
+	}
+	if !known {
+		return false
+	}
+	path := q
+	if strings.HasPrefix(path, "~") {
+		if home, err := os.UserHomeDir(); err == nil {
+			path = filepath.Join(home, strings.TrimPrefix(path, "~"))
+		}
+	}
+	if abs, err := filepath.Abs(path); err == nil {
+		path = abs
+	}
+	if info, err := os.Stat(path); err != nil || !info.IsDir() {
+		return false
+	}
+	p.filter.SetValue("")
+	p.browsing = true
+	p.browseDir = path
+	p.loadSessions(path)
+	p.rebuildWorkspaces()
+	return true
 }
 
 // toggleCurrent checks or unchecks the highlighted session.

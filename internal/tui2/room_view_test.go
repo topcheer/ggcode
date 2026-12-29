@@ -1062,3 +1062,50 @@ func TestRoomAgentsRowKeepsTheNameOverTheStatusWord(t *testing.T) {
 		t.Fatalf("a short name keeps its status word: %q", flat)
 	}
 }
+
+// The + at the right end of the AGENTS title row and Alt+N open the
+// add-agents picker (the owner's "the user only clicks" entry).
+func TestRoomViewPlusAndAltNOpenAddAgents(t *testing.T) {
+	var mu sync.Mutex
+	opened := 0
+	sim := newSim(t, 120, 30)
+	app := opentui.New(opentui.Options{Screen: sim, Mouse: true})
+	v := NewRoomView(RoomViewOptions{
+		App:         app,
+		Tr:          func(text string) string { return trUILang("en", text) },
+		OnAddAgents: func() { mu.Lock(); opened++; mu.Unlock() },
+	})
+	v.Update(roomTestSnapshot())
+	NewScreens(app).Show(v.Frame())
+	roomRunAtSizeWH(t, app, sim, v.Frame(), 120, 30)
+	waitText(t, app, sim, "AGENTS")
+	// The + sits at the title row's right end inside the AGENTS column.
+	plus := uiEval(t, app, func() core.Rect {
+		inner := v.agents.Bounds.Inset(v.agents.Style.Padding)
+		return core.Rect{X: inner.Right() - 1, Y: inner.Y, W: 1, H: 1}
+	})
+	x, y := plus.X, plus.Y
+	if got := uiText(t, app, sim); !strings.Contains(strings.Split(got, "\n")[y], "+") {
+		t.Fatalf("the AGENTS title row must carry the +:\n%s", got)
+	}
+	clickCell(t, sim, x, y)
+	waitForPick(t, 3*time.Second, func() bool { mu.Lock(); defer mu.Unlock(); return opened == 1 })
+	sim.InjectKey(tcell.KeyRune, 'n', tcell.ModAlt)
+	waitForPick(t, 3*time.Second, func() bool { mu.Lock(); defer mu.Unlock(); return opened == 2 })
+	// Without the hook there is no + to click: the Room of a host that
+	// does not wire the picker looks as before.
+	v2, app2, sim2 := func() (*RoomView, *opentui.App, tcell.SimulationScreen) {
+		sim2 := newSim(t, 120, 30)
+		app2 := opentui.New(opentui.Options{Screen: sim2, Mouse: true})
+		v2 := NewRoomView(RoomViewOptions{App: app2})
+		v2.Update(roomTestSnapshot())
+		NewScreens(app2).Show(v2.Frame())
+		roomRunAtSizeWH(t, app2, sim2, v2.Frame(), 120, 30)
+		return v2, app2, sim2
+	}()
+	_ = v2
+	waitText(t, app2, sim2, "AGENTS")
+	if row := strings.Split(uiText(t, app2, sim2), "\n")[y]; strings.Contains(row, "+") {
+		t.Fatalf("without the hook the title row must not offer the +: %q", row)
+	}
+}

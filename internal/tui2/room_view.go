@@ -110,6 +110,10 @@ type RoomViewOptions struct {
 	OnToggle func()
 	// OnBoard asks the host to show the Board (Alt+B when the host maps it so).
 	OnBoard func()
+	// OnAddAgents asks the host to open the add-agents picker (the + on
+	// the AGENTS title row, or Alt+N): old sessions picked across
+	// directories join the Room as agents (2026-12-29).
+	OnAddAgents func()
 }
 
 // RoomRow is one line of the Room stream.
@@ -179,6 +183,7 @@ type RoomView struct {
 	agentsRows []AgentRow // Room host first, then the snapshot order
 	sel        int        // selected block index into agentsRows; -1 when none
 	hover      int        // hovered block index; -1 when none
+	hoverAdd   bool       // the mouse is on the + of the AGENTS title row
 	top        int        // first block drawn (keeps the selection in view)
 
 	// mention is the @mention being typed at the end of the composer; while
@@ -627,6 +632,15 @@ func (v *RoomView) drawAgents(n *core.Node, ctx *core.DrawContext) {
 		titleStyle = core.Style{Fg: th.Accent, Bold: true, Bg: th.Panel}
 	}
 	ctx.Text(inner.X, inner.Y, v.tr(roomAgentsTitle), titleStyle, "")
+	// The + at the row's right end opens the add-agents picker (a click
+	// target, two cells wide); it lights up under the mouse.
+	if v.opts.OnAddAgents != nil && inner.W >= 3 {
+		plusStyle := core.Style{Fg: th.Accent, Bold: true, Bg: th.Panel}
+		if v.hoverAdd {
+			plusStyle = core.Style{Fg: th.Accent, Bold: true, Bg: th.Hover}
+		}
+		ctx.Text(inner.Right()-1, inner.Y, "+", plusStyle, "")
+	}
 	if len(v.agentsRows) == 0 {
 		return
 	}
@@ -823,14 +837,25 @@ func (v *RoomView) agentsEvent(n *core.Node, ev *core.Event) bool {
 			v.hover = idx
 			n.MarkDirty()
 		}
+		if over := v.addAt(n, ev.Mouse.X, ev.Mouse.Y); over != v.hoverAdd {
+			v.hoverAdd = over
+			n.MarkDirty()
+		}
 		return true
 	case core.MouseLeave:
-		if v.hover != -1 {
+		if v.hover != -1 || v.hoverAdd {
 			v.hover = -1
+			v.hoverAdd = false
 			n.MarkDirty()
 		}
 		return true
 	case core.MouseClick:
+		if v.addAt(n, ev.Mouse.X, ev.Mouse.Y) {
+			if fn := v.opts.OnAddAgents; fn != nil {
+				fn()
+			}
+			return true
+		}
 		if idx := v.agentAt(n, ev.Mouse.X, ev.Mouse.Y); idx >= 0 {
 			v.disarmClose()
 			v.selectAgent(idx)
@@ -839,6 +864,16 @@ func (v *RoomView) agentsEvent(n *core.Node, ev *core.Event) bool {
 		}
 	}
 	return false
+}
+
+// addAt reports whether a screen position is on the + of the AGENTS title
+// row (the add-agents picker's click target).
+func (v *RoomView) addAt(n *core.Node, x, y int) bool {
+	if v.opts.OnAddAgents == nil {
+		return false
+	}
+	inner := n.Bounds.Inset(n.Style.Padding)
+	return inner.W >= 3 && y == inner.Y && x >= inner.Right()-1 && x < inner.Right()
 }
 
 // agentAt maps a screen position to the agent block under it (-1 outside).
@@ -1007,6 +1042,13 @@ func (v *RoomView) disarmClose() {
 // else is claimed here, so keys bubble from the focused widget.
 func (v *RoomView) key(ev *core.KeyEvent) bool {
 	v.disarmClose()
+	// Alt+N opens the add-agents picker (Alt+A is the agents panel's).
+	if ev.Key == core.KeyRune && ev.Mods == core.ModAlt && ev.Rune == 'n' {
+		if fn := v.opts.OnAddAgents; fn != nil {
+			fn()
+			return true
+		}
+	}
 	// Alt+R toggles Room / last panel; Alt+B opens the Board.
 	if ev.Key == core.KeyRune && ev.Mods == core.ModAlt && (ev.Rune == 'r' || ev.Rune == 'b') {
 		if ev.Rune == 'b' {

@@ -51,6 +51,7 @@ var slashCommandSpecs = []slashCommandSpec{
 	{"/im", "Open IM adapters panel"},
 	{"/pc", "Manage PrivateClaw relay sessions (create, invite QR, renew, close, bind)"},
 	{"/agents", "Live subagent and teammate streaming panel"},
+	{"/agent add", "add several agents at once by picking old sessions (any directory)"},
 	{"/agent", "spawn <role> [--workspace W|--worktree] [--model M] [--session ID|--new] · close <name> · list · subscribe <name> mentions|all|none · /agent <name> <text>"},
 	{"/room", "Room mode: /room turns it on (room + home), /room close turns it off and deletes the saved Room, /room setname <name> renames it"},
 	{"/continue", "Lift the conversation limit: agents may speak again"},

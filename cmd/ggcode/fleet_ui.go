@@ -322,6 +322,9 @@ func newFleetUI(app *opentui.App, fleet *peers.Fleet, host *peerHost, cfg *confi
 		OnCatchUp:    func() { app.Post(ui.catchUp) },
 		OnToggle:     func() { app.Post(ui.toggle) },
 		OnBoard:      func() { app.Post(ui.ToggleBoard) },
+		// The + on the AGENTS title row (and Alt+A): pick old sessions
+		// across directories, they join as agents.
+		OnAddAgents: ui.openAddAgents,
 	})
 	ui.roomFrame = ui.room.Frame()
 	ui.screens = tui2.NewScreens(app)
@@ -329,6 +332,18 @@ func newFleetUI(app *opentui.App, fleet *peers.Fleet, host *peerHost, cfg *confi
 	km := app.Keymap()
 	km.Bind("alt+r", "fleet.room")
 	km.On("fleet.room", func() { app.Post(ui.toggle) })
+	// Alt+N on the Room opens the add-agents picker (Alt+A is the agents
+	// panel's; the focused composer
+	// would swallow an unbound Alt+key before the Room's own handler saw
+	// it - UX journey 2026-12-29); on the Board it does nothing.
+	km.Bind("alt+n", "fleet.addAgents")
+	km.On("fleet.addAgents", func() {
+		app.Post(func() {
+			if ui.screens.Current() == ui.roomFrame {
+				ui.openAddAgents()
+			}
+		})
+	})
 	fleet.OnChange = ui.refreshAsync
 	// One focus for every surface: a client (browser, phone) that looks at an
 	// agent moves the TUI there too, as the TUI's focus moves the clients

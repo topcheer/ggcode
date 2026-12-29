@@ -1,6 +1,7 @@
 package tui2
 
 import (
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -251,5 +252,36 @@ func TestAddAgentsPickerSpeaksTheLanguage(t *testing.T) {
 		if !strings.Contains(joined, want) {
 			t.Fatalf("the zh picker must show %q:\n%s", want, joined)
 		}
+	}
+}
+
+// A path typed into the filter ("/…", "~/…", "./…") and Enter lands the
+// tree on that directory: the keyboard way to a directory neither the
+// recent list nor the tree shows nearby.
+func TestAddAgentsPickerTypedPathJumpsToTheDirectory(t *testing.T) {
+	dir := t.TempDir()
+	sim := newSim(t, 120, 34)
+	app := opentui.New(opentui.Options{Screen: sim, Mouse: true})
+	sh := New(Options{App: app, Backend: &fakeBackend{info: SessionInfo{Model: "m"}}, ActiveSessionID: "s1",
+		Sessions: []SessionSummary{{ID: "s1", Title: "current"}}, ActiveWorkspace: "/w/home"})
+	startRun(t, app)
+	app.Post(func() {
+		sh.OpenAddAgentsPicker(AddAgentsOptions{
+			Current: "/w/home",
+			Sessions: func(ws string) ([]AddAgentsSession, error) {
+				if ws == dir {
+					return []AddAgentsSession{{ID: "t1", Title: "typed path work", UpdatedAt: time.Now()}}, nil
+				}
+				return nil, nil
+			},
+			OnAdd: func([]AddAgentsPick) {},
+		})
+	})
+	waitText(t, app, sim, "Add agents")
+	sim.InjectKeyBytes([]byte(dir))
+	sim.InjectKey(tcell.KeyEnter, 0, 0)
+	text := waitText(t, app, sim, "typed path work")
+	if !strings.Contains(text, "Recent workspaces") || !strings.Contains(text, "…/"+filepath.Base(dir)) {
+		t.Fatalf("Enter on a typed path must land the tree on it:\n%s", text)
 	}
 }

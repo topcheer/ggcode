@@ -835,6 +835,16 @@ func TestUXJourneyRoomFromScratch(t *testing.T) {
 	//         (owner request 2026-12-29: pick old sessions from another
 	//         directory inside the add-agent dialog, no command to type).
 	seedJourneySessions(t, home, ws, "Journey old session one", "Journey old session two")
+	// Alt+N on the Room opens it too (the + on the AGENTS title row is
+	// the mouse way); Escape closes without adding.
+	j.key("M-n")
+	if _, ok := j.expect("Alt+N opens the add-agents dialog", 15*time.Second, func(s string) bool {
+		return strings.Contains(s, j.tr("Add agents · pick sessions"))
+	}); !ok {
+		j.note("Alt+N did not open the picker (the + and /agent add remain)")
+	}
+	j.key("Escape")
+	j.pause(1500 * time.Millisecond)
 	j.focusComposer()
 	j.command("/agent add")
 	j.expect("the add-agents dialog", 30*time.Second, func(s string) bool {
