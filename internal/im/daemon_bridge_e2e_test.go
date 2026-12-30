@@ -429,17 +429,17 @@ func TestE2EHandleInteractiveCallback_MultiSelect(t *testing.T) {
 		})
 	}()
 
-	time.Sleep(200 * time.Millisecond)
+	// Callbacks are only honoured once the question is pending (HandleAskUser
+	// owns the pending entry); toggles are synchronous, so no pacing is needed.
+	waitUntil(t, "pending multi-select ask", func() bool {
+		bridge.mu.Lock()
+		defer bridge.mu.Unlock()
+		return bridge.pendingAsk != nil
+	})
 
 	mgr.HandleInteractiveCallback(InteractiveCallback{Values: []string{"a"}})
-	time.Sleep(100 * time.Millisecond)
-
 	mgr.HandleInteractiveCallback(InteractiveCallback{Values: []string{"b"}})
-	time.Sleep(100 * time.Millisecond)
-
 	mgr.HandleInteractiveCallback(InteractiveCallback{Values: []string{"a"}})
-	time.Sleep(100 * time.Millisecond)
-
 	mgr.HandleInteractiveCallback(InteractiveCallback{Values: []string{"__done__"}})
 
 	wg.Wait()

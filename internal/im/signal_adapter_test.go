@@ -1,6 +1,9 @@
 package im
 
 import (
+	"context"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"strings"
 	"testing"
@@ -261,6 +264,13 @@ func TestNewSignalAdapter_AdapterName(t *testing.T) {
 }
 
 func TestNewSignalAdapter_TriggerTyping(t *testing.T) {
+	var gotPath string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotPath = r.URL.Path
+		w.WriteHeader(http.StatusAccepted)
+	}))
+	defer srv.Close()
+
 	adapterCfg := config.IMAdapterConfig{
 		Enabled:  true,
 		Platform: "signal",
@@ -269,8 +279,16 @@ func TestNewSignalAdapter_TriggerTyping(t *testing.T) {
 		},
 	}
 	a, _ := newSignalAdapter("test", config.IMConfig{}, adapterCfg, nil)
+	a.baseURL = srv.URL
+	a.conn = srv.Client()
 
-	_ = a.TriggerTyping(nil, ChannelBinding{ChannelID: "+0987654321"})
+	// A nil ctx must be defaulted, not dereferenced.
+	if err := a.TriggerTyping(nil, ChannelBinding{ChannelID: "+0987654321"}); err != nil {
+		t.Fatalf("TriggerTyping(nil ctx): %v", err)
+	}
+	if !strings.Contains(gotPath, "/v1/typing-indicator/") || !strings.Contains(gotPath, "1234567890") {
+		t.Fatalf("typing request path = %q, want the account-scoped typing-indicator path", gotPath)
+	}
 }
 
 func TestNewSignalAdapter_EnvFallback(t *testing.T) {
@@ -322,63 +340,60 @@ func TestSignalEchoSuppression(t *testing.T) {
 	}
 }
 
-func TestSignalProcessEnvelope_SelfMessage(t *testing.T) {
-	adapterCfg := config.IMAdapterConfig{
+// newSignalInboundHarness wires a Manager whose bridge records what
+// processEnvelope delivers for the adapter's bound channel, so envelope
+// filtering tests assert "delivered" / "dropped" instead of only "no panic".
+func newSignalInboundHarness(t *testing.T, extra map[string]any, boundChannel string) (*signalAdapter, *stubInboundBridge) {
+	t.Helper()
+	mgr := NewManager()
+	bridge := &stubInboundBridge{}
+	mgr.bridge = bridge
+	mgr.bindingStore = mustTestBindingStore(t)
+	mgr.BindSession(SessionBinding{Workspace: "/ws-signal", SessionID: "sess-signal"})
+	// A binding on the exact inbound channel short-circuits pairing in
+	// HandlePairingInbound; any other channel is refused by HandleInbound.
+	mgr.currentBindings["test"] = &ChannelBinding{
+		Workspace: "/ws-signal",
+		Platform:  PlatformSignal,
+		Adapter:   "test",
+		ChannelID: boundChannel,
+	}
+	a, err := newSignalAdapter("test", config.IMConfig{}, config.IMAdapterConfig{
 		Enabled:  true,
 		Platform: "signal",
-		Extra: map[string]interface{}{
-			"account": "+1234567890",
-		},
+		Extra:    extra,
+	}, mgr)
+	if err != nil {
+		t.Fatalf("newSignalAdapter: %v", err)
 	}
-	a, _ := newSignalAdapter("test", config.IMConfig{}, adapterCfg, nil)
-
-	envelope := map[string]any{
-		"sourceNumber": "+1234567890",
-		"dataMessage": map[string]any{
-			"message":   "hello from myself",
-			"timestamp": float64(1000),
-		},
-	}
-
-	a.processEnvelope(nil, envelope)
+	return a, bridge
 }
 
 func TestSignalProcessEnvelope_EmptyDataMessage(t *testing.T) {
-	adapterCfg := config.IMAdapterConfig{
-		Enabled:  true,
-		Platform: "signal",
-		Extra: map[string]interface{}{
-			"account": "+1234567890",
-		},
-	}
-	a, _ := newSignalAdapter("test", config.IMConfig{}, adapterCfg, nil)
+	a, bridge := newSignalInboundHarness(t, map[string]any{"account": "+1234567890"}, "+1111111111")
 
-	envelope := map[string]any{
+	// No dataMessage at all.
+	a.processEnvelope(context.Background(), map[string]any{
 		"sourceNumber": "+1111111111",
-	}
-	a.processEnvelope(nil, envelope)
-
-	envelope = map[string]any{
+	})
+	// dataMessage present but with an empty body.
+	a.processEnvelope(context.Background(), map[string]any{
 		"sourceNumber": "+1111111111",
 		"dataMessage": map[string]any{
 			"message":   "",
 			"timestamp": float64(1001),
 		},
+	})
+
+	if got := bridge.count(); got != 0 {
+		t.Fatalf("envelopes without a message body must be dropped, got %d inbound", got)
 	}
-	a.processEnvelope(nil, envelope)
 }
 
 func TestSignalProcessEnvelope_GroupNoAllowlist(t *testing.T) {
-	adapterCfg := config.IMAdapterConfig{
-		Enabled:  true,
-		Platform: "signal",
-		Extra: map[string]interface{}{
-			"account": "+1234567890",
-		},
-	}
-	a, _ := newSignalAdapter("test", config.IMConfig{}, adapterCfg, nil)
+	a, bridge := newSignalInboundHarness(t, map[string]any{"account": "+1234567890"}, "group:group-abc123")
 
-	envelope := map[string]any{
+	a.processEnvelope(context.Background(), map[string]any{
 		"sourceNumber": "+1111111111",
 		"dataMessage": map[string]any{
 			"message":   "hello group",
@@ -387,23 +402,24 @@ func TestSignalProcessEnvelope_GroupNoAllowlist(t *testing.T) {
 				"groupId": "group-abc123",
 			},
 		},
+	})
+
+	if got := bridge.count(); got != 1 {
+		t.Fatalf("group message on the bound group must be delivered once, got %d inbound", got)
 	}
-	a.processEnvelope(nil, envelope)
+	if got := bridge.last().Envelope.ChannelID; got != "group:group-abc123" {
+		t.Fatalf("group channel = %q, want %q", got, "group:group-abc123")
+	}
 }
 
 func TestSignalProcessEnvelope_GroupWithAllowlist(t *testing.T) {
-	adapterCfg := config.IMAdapterConfig{
-		Enabled:  true,
-		Platform: "signal",
-		Extra: map[string]interface{}{
-			"account":         "+1234567890",
-			"group_allowlist": "group-abc123",
-			"require_mention": "false",
-		},
-	}
-	a, _ := newSignalAdapter("test", config.IMConfig{}, adapterCfg, nil)
+	a, bridge := newSignalInboundHarness(t, map[string]any{
+		"account":         "+1234567890",
+		"group_allowlist": "group-abc123",
+		"require_mention": "false",
+	}, "group:group-abc123")
 
-	envelope := map[string]any{
+	a.processEnvelope(context.Background(), map[string]any{
 		"sourceNumber": "+1111111111",
 		"dataMessage": map[string]any{
 			"message":   "hello group",
@@ -412,10 +428,9 @@ func TestSignalProcessEnvelope_GroupWithAllowlist(t *testing.T) {
 				"groupId": "group-abc123",
 			},
 		},
-	}
-	a.processEnvelope(nil, envelope)
+	})
 
-	envelope2 := map[string]any{
+	a.processEnvelope(context.Background(), map[string]any{
 		"sourceNumber": "+1111111111",
 		"dataMessage": map[string]any{
 			"message":   "hello other group",
@@ -424,40 +439,41 @@ func TestSignalProcessEnvelope_GroupWithAllowlist(t *testing.T) {
 				"groupId": "group-other",
 			},
 		},
+	})
+
+	if got := bridge.count(); got != 1 {
+		t.Fatalf("only the bound group's message must be delivered, got %d inbound", got)
 	}
-	a.processEnvelope(nil, envelope2)
+	if got := bridge.last().Envelope.ChannelID; got != "group:group-abc123" {
+		t.Fatalf("delivered channel = %q, want %q", got, "group:group-abc123")
+	}
+	// The adapter itself applies no group allowlist (processEnvelope never
+	// reads a.groupAllowlist): group-other is refused downstream by the
+	// bound-channel check in Manager.HandleInbound.
 }
 
 func TestSignalProcessEnvelope_UserNotAllowed(t *testing.T) {
-	adapterCfg := config.IMAdapterConfig{
-		Enabled:  true,
-		Platform: "signal",
-		Extra: map[string]interface{}{
-			"account":       "+1234567890",
-			"allowed_users": "+1111111111",
-		},
-	}
-	a, _ := newSignalAdapter("test", config.IMConfig{}, adapterCfg, nil)
+	// Bound to the sender's own channel so only allowed_users could drop it.
+	a, bridge := newSignalInboundHarness(t, map[string]any{
+		"account":       "+1234567890",
+		"allowed_users": "+1111111111",
+	}, "+9999999999")
 
-	envelope := map[string]any{
+	a.processEnvelope(context.Background(), map[string]any{
 		"sourceNumber": "+9999999999",
 		"dataMessage": map[string]any{
 			"message":   "hello",
 			"timestamp": float64(1005),
 		},
+	})
+
+	if got := bridge.count(); got != 0 {
+		t.Fatalf("sender outside allowed_users must be dropped, got %d inbound", got)
 	}
-	a.processEnvelope(nil, envelope)
 }
 
 func TestSignalDedup(t *testing.T) {
-	adapterCfg := config.IMAdapterConfig{
-		Enabled:  true,
-		Platform: "signal",
-		Extra: map[string]interface{}{
-			"account": "+1234567890",
-		},
-	}
-	a, _ := newSignalAdapter("test", config.IMConfig{}, adapterCfg, nil)
+	a, bridge := newSignalInboundHarness(t, map[string]any{"account": "+1234567890"}, "+1111111111")
 
 	envelope := map[string]any{
 		"sourceNumber": "+1111111111",
@@ -466,6 +482,13 @@ func TestSignalDedup(t *testing.T) {
 			"timestamp": float64(2000),
 		},
 	}
-	a.processEnvelope(nil, envelope)
-	a.processEnvelope(nil, envelope)
+	a.processEnvelope(context.Background(), envelope)
+	a.processEnvelope(context.Background(), envelope)
+
+	if got := bridge.count(); got != 1 {
+		t.Fatalf("a replayed envelope must be delivered exactly once, got %d inbound", got)
+	}
+	if got := bridge.last().Text; got != "first" {
+		t.Fatalf("delivered text = %q, want %q", got, "first")
+	}
 }

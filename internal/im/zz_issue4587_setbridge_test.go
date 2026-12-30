@@ -42,5 +42,10 @@ func (b *plainFakeBridge) SubmitInboundMessage(ctx context.Context, msg InboundM
 func TestIssue4587_SetBridgePlainBridgeSafe(t *testing.T) {
 	m := &Manager{}
 	m.SetBridge(&plainFakeBridge{})
-	m.SetBridge(&plainFakeBridge{})
+	// A bridge without detach() must not trip the type assertion and must be installed.
+	second := &plainFakeBridge{}
+	m.SetBridge(second)
+	if m.bridge != second {
+		t.Fatalf("bridge = %T, want the second plain bridge installed", m.bridge)
+	}
 }

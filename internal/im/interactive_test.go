@@ -484,6 +484,9 @@ func TestTGHandleCallbackQuery_ExtractsData(t *testing.T) {
 
 func TestTGHandleUpdate_IgnoresNonCallbackNonMessage(t *testing.T) {
 	mgr := NewManager()
+	mgr.SetInteractiveCallback(func(cb InteractiveCallback) {
+		t.Errorf("edited_message is neither a callback nor a message and must be ignored, got callback %+v", cb)
+	})
 	adapter := newTGAdapterForTest(mgr)
 
 	update := map[string]any{
@@ -545,13 +548,23 @@ func TestSlackHandleInteractive_ExtractsButtonValue(t *testing.T) {
 
 func TestSlackHandleInteractive_IgnoresNonBlockActions(t *testing.T) {
 	mgr := NewManager()
+	mgr.SetInteractiveCallback(func(cb InteractiveCallback) {
+		t.Errorf("non block_actions payloads must be ignored, got callback %+v", cb)
+	})
 	adapter := &slackAdapter{
 		name:    "test_slack",
 		manager: mgr,
 	}
 
+	// A full button payload under a non-block_actions type: only the type gate
+	// can drop it.
 	payload := map[string]any{
 		"type": "message_action",
+		"actions": []any{
+			map[string]any{"type": "button", "value": "9"},
+		},
+		"user":    map[string]any{"id": "U123"},
+		"channel": map[string]any{"id": "C456"},
 	}
 	adapter.handleInteractive(context.Background(), payload)
 
@@ -635,6 +648,9 @@ func TestDiscordHandleInteraction_ExtractsCustomID(t *testing.T) {
 
 func TestDiscordHandleInteraction_MissingData(t *testing.T) {
 	mgr := NewManager()
+	mgr.SetInteractiveCallback(func(cb InteractiveCallback) {
+		t.Errorf("an interaction without data must be ignored, got callback %+v", cb)
+	})
 	adapter := &discordAdapter{
 		name:       "test_discord",
 		manager:    mgr,

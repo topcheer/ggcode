@@ -129,7 +129,7 @@ func TestIMEmitterEmitStatus(t *testing.T) {
 
 	e := NewIMEmitter(mgr, "en", "/tmp")
 	e.EmitStatus("thinking")
-	time.Sleep(150 * time.Millisecond)
+	waitUntil(t, "status event", func() bool { return len(sink.events()) > 0 })
 
 	events := sink.events()
 	if len(events) == 0 {
@@ -144,16 +144,17 @@ func TestIMEmitterEmitStatus(t *testing.T) {
 	}
 
 	sink.reset()
+	// The duplicate check runs synchronously under e.lastStatus, so a repeated
+	// status queues nothing: the dispatcher is already drained here.
 	e.EmitStatus("thinking")
-	time.Sleep(50 * time.Millisecond)
 	if len(sink.events()) != 0 {
 		t.Error("duplicate status should be suppressed")
 	}
 
 	e.EmitStatus("writing")
-	time.Sleep(50 * time.Millisecond)
-	if len(sink.events()) == 0 {
-		t.Error("new status should emit")
+	waitUntil(t, "new status event", func() bool { return len(sink.events()) > 0 })
+	if got := sink.events()[0].Status; got != "writing" {
+		t.Errorf("new status = %q, want %q", got, "writing")
 	}
 }
 

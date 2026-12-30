@@ -169,11 +169,8 @@ func TestDefaultBindingsPath(t *testing.T) {
 }
 
 func TestDefaultBindingsPath_RespectsHomeOverride(t *testing.T) {
-	orig := os.Getenv("HOME")
-	defer os.Setenv("HOME", orig)
-
 	tmp := t.TempDir()
-	os.Setenv("HOME", tmp)
+	t.Setenv("HOME", tmp)
 
 	path, err := DefaultBindingsPath()
 	if err != nil {
@@ -186,11 +183,8 @@ func TestDefaultBindingsPath_RespectsHomeOverride(t *testing.T) {
 }
 
 func TestDefaultBindingsPath_WriteReadUnderOverrideHome(t *testing.T) {
-	orig := os.Getenv("HOME")
-	defer os.Setenv("HOME", orig)
-
 	tmp := t.TempDir()
-	os.Setenv("HOME", tmp)
+	t.Setenv("HOME", tmp)
 	os.MkdirAll(tmp+"/.ggcode", 0755)
 
 	bindingsPath, err := DefaultBindingsPath()
@@ -341,11 +335,8 @@ func TestJSONFileBindingStore_OldFileWithoutContextToken(t *testing.T) {
 }
 
 func TestDefaultPairingStatePath_RespectsHomeOverride(t *testing.T) {
-	orig := os.Getenv("HOME")
-	defer os.Setenv("HOME", orig)
-
 	tmp := t.TempDir()
-	os.Setenv("HOME", tmp)
+	t.Setenv("HOME", tmp)
 
 	path, err := DefaultPairingStatePath()
 	if err != nil {
@@ -358,11 +349,8 @@ func TestDefaultPairingStatePath_RespectsHomeOverride(t *testing.T) {
 }
 
 func TestDefaultPCSessionStorePath_RespectsHomeOverride(t *testing.T) {
-	orig := os.Getenv("HOME")
-	defer os.Setenv("HOME", orig)
-
 	tmp := t.TempDir()
-	os.Setenv("HOME", tmp)
+	t.Setenv("HOME", tmp)
 
 	path, err := DefaultPCSessionStorePath()
 	if err != nil {
