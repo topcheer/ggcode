@@ -6,7 +6,7 @@ Four hardenings of the `browser` tool (chromedp/CDP) that came out of studying o
 
 ## 1. Layered snapshot budget (`browser_refs.go`)
 
-A snapshot of a deep SPA used to run under the generic CDP timeout. Now the traversal is bounded at three levels:
+The snapshot traversal is bounded at three levels instead of running under the generic CDP timeout:
 
 - top level: `snapshotTopLevelBudget(wait_timeout)` = the user-supplied `wait_timeout` (default `snapshotTopLevelDefault` 3 s) clamped to `snapshotTopLevelHardCap` 8 s, enforced through the action context (`actionCtx`);
 - iframes: a shared 1 s budget across all child frames (`IFRAME_TOTAL_MS`), 500 ms per child frame (`IFRAME_CHILD_MS`), each frame checked against the deadline before it is walked;

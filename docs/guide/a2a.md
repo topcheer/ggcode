@@ -1,14 +1,6 @@
 # Agent-to-Agent (A2A) Protocol
 
-A2A lets ggcode instances communicate and delegate tasks across workspaces and projects.
-
-## Overview
-
-In a monorepo with multiple services, each project can run its own ggcode instance. A2A allows these instances to talk to each other: delegating work, requesting code reviews, or executing commands remotely.
-
-## Starting an A2A Server
-
-ggcode starts the A2A server automatically in the TUI (also `--plain`) and daemon modes unless `a2a.disabled: true` is set. No manual server startup is required; `pipe` runs do not start one.
+A2A lets ggcode instances delegate work, request code reviews or run commands on each other across workspaces and projects - for example one instance per service of a monorepo. The server starts automatically in the TUI (also `--plain`) and daemon modes unless `a2a.disabled: true` is set; `pipe` runs start none.
 
 ## Discovering Agents
 
@@ -101,7 +93,7 @@ a2a:
 
 ## Security
 
-- Multiple auth schemes can be enabled simultaneously; a presented credential is classified before any other arm is tried.
+- Multiple auth schemes can be enabled at once; a presented credential is classified before any other arm is tried.
 - 401 responses carry an `X-Auth-Reason` header (`api_key_missing` / `api_key_invalid` / `bearer_validator_absent` / `bearer_invalid` / `mtls_client_cert_missing` / `unauthenticated_denied`) and a `WWW-Authenticate` challenge listing the accepted schemes; `ggcode a2a introspect` surfaces both as a remediation hint.
 - A server configured with OAuth2 / OIDC / mTLS only has no API key, so a default-configured peer (which always sends `ggcode-lan-a2a-v1`) gets `401 api_key_invalid`. Such a peer must be configured with a credential the server accepts.
 - OAuth2 presets support PKCE and Device Flow; OIDC validates tokens against the provider's JWKS (keys are re-fetched on rotation); mTLS requires a client certificate.
@@ -116,16 +108,7 @@ The client verifies signatures during discovery and fails closed: a card whose s
 
 ## Delegation declarations
 
-Agents can attach declarations to outgoing tasks (`ggcode.dev/on-behalf-of` and `ggcode.dev/delegation` message metadata) recording who the agent acts for and why (intent summary, delegation depth). A receiving instance can enforce an inbound policy:
-
-```yaml
-a2a:
-  delegation:
-    require_on_behalf_of: true  # reject tasks without an on-behalf-of declaration
-    max_depth: 3                # reject delegation chains deeper than 3
-```
-
-Both default to off. These are declarations, not signatures: they do not prevent forgery or tampering and are never an authentication basis.
+Agents can attach declarations to outgoing tasks (`ggcode.dev/on-behalf-of` and `ggcode.dev/delegation` message metadata) recording who the agent acts for and why (intent summary, delegation depth). A receiving instance can enforce them with `a2a.delegation.require_on_behalf_of: true` (reject tasks without an on-behalf-of declaration) and `a2a.delegation.max_depth` (reject deeper chains); both default to off. These are declarations, not signatures: they never prevent forgery and are never an authentication basis.
 
 ## Protocol Extensions (A2A v1.0)
 
@@ -147,9 +130,9 @@ a2a:
       required: true   # clients must activate it or get -32004
 ```
 
-Client side (`activate_extensions`): outgoing calls attach the header, and before sending, the client checks the remote card; a remote `required` extension that is not activated here fails fast with a clear error.
+Client side (`activate_extensions`): outgoing calls attach the header; a remote `required` extension not activated here fails fast before sending.
 
-The card is served at `/.well-known/agent-card.json`, `/.well-known/agent.json` and `/.well-known/a2a.json`. `Discover` probes `agent-card.json` first and falls back to `agent.json` only on 404/405 or an unusable card; errors on a real card (bad signature) surface as-is.
+The card is served at `/.well-known/agent-card.json`, `/.well-known/agent.json` and `/.well-known/a2a.json`; `Discover` probes `agent-card.json` first and falls back to `agent.json` only on 404/405 or an unusable card.
 
 ## A2A v1.0 compatibility
 

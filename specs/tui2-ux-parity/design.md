@@ -203,7 +203,7 @@ Table-driven tests open every panel with fake providers, assert focus, press Up/
 
 ### 3.7 Panel/UX audit matrix
 
-New doc: `internal/tui2/UX_MATRIX.md` (or extend `PARITY_AUDIT.md`):
+New doc: `internal/tui2/UX_MATRIX.md` (or extend `docs/archive/reviews/tui2-retirement/PARITY_AUDIT.md` (archived)):
 
 | Panel | Entry points | Keyboard map | Mouse actions | Loading/empty/error | Refresh | Focus return | Status |
 |---|---|---|---|---|---|---|---|

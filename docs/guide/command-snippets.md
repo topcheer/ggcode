@@ -1,64 +1,28 @@
 # Command Snippets
 
-## What Command Snippets Are
+`cmd_snippet` keeps a project-scoped library of reusable shell commands the agent discovers while working (build, test, deploy, debug), so later sessions do not re-discover them. Stored in `<project>/.ggcode/cmd-snippets.json` (git-ignored, local to the workspace).
 
-Command snippets are a persistent, project-scoped library of reusable shell commands. The agent saves commands it discovers during a session (build, test, deploy, debug) and retrieves them in future sessions -- avoiding the need to re-discover project-specific commands from scratch.
-
-## Storage
-
-Snippets are stored in `<project>/.ggcode/cmd-snippets.json`. This file is git-ignored and local to each developer's workspace.
-
-## Using the `cmd_snippet` Tool
-
-The `cmd_snippet` tool supports five actions:
-
-### Save a Command
-
-Store a new command or update an existing one:
+| Action | Parameters | Effect |
+|--------|-----------|--------|
+| `save` | `name`, `command`, `description_field`, `tags` | Store or update a command |
+| `list` | - | All snippets |
+| `get` | `name` | One command; increments its usage counter |
+| `search` | `query` | Relevance search over name, command, description and tags |
+| `delete` | `name` | Remove a snippet |
 
 ```
 cmd_snippet(action="save", name="build-go", command="go build -tags goolm ./...", description_field="Build the Go project with goolm tag", tags=["build", "go"])
-```
-
-### List All Snippets
-
-```
-cmd_snippet(action="list")
-```
-
-### Get a Specific Command
-
-Retrieve a command by name. This increments the usage counter for relevance tracking:
-
-```
-cmd_snippet(action="get", name="build-go")
-```
-
-### Search for Commands
-
-Search across name, command, description, and tags with relevance scoring:
-
-```
 cmd_snippet(action="search", query="build")
 ```
 
-### Delete a Command
+## Snippets vs skills
 
-```
-cmd_snippet(action="delete", name="old-deploy-cmd")
-```
-
-## How It Differs from Skills
-
-| Feature | Skills | Command Snippets |
-|---------|--------|-----------------|
+| | Skills | Command snippets |
+|---|---|---|
 | Content | Markdown workflow instructions | Shell commands |
 | Scope | Global or project | Project only |
-| Purpose | Guide agent through task patterns | Store executable commands |
 | Invocation | `skill` tool | `cmd_snippet` tool |
 
 ## Limits
 
-- Maximum 200 snippets per project (oldest evicted)
-- Maximum 120 characters for command names, 2000 for commands, 500 for descriptions
-- Maximum 8 tags per snippet; search returns at most 20 matches
+200 snippets per project (oldest evicted); names 120 characters, commands 2000, descriptions 500; 8 tags per snippet; search returns at most 20 matches. Macros compose tool calls instead of shell commands - see [tool-macros.md](tool-macros.md).

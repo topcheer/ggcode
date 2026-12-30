@@ -11,7 +11,7 @@ ggcode is one Go module (plus two sibling modules, `desktop/ggcode-desktop-wails
 
 | Surface | Entry point | Notes |
 |---------|-------------|-------|
-| TUI | `cmd/ggcode/root.go` → `internal/tui2` | go-opentui shell; the only TUI (the legacy Bubble Tea package was deleted in v1.3.311) |
+| TUI | `cmd/ggcode/root.go` → `internal/tui2` | go-opentui shell; the only TUI |
 | Plain frontend | `--plain` (`cmd/ggcode/plain*.go`) | line-oriented IO for dumb terminals and screen readers |
 | Pipe mode | `-p/--prompt` (`cmd/ggcode/pipe.go`) | non-interactive; mirrors the TUI startup path |
 | Daemon | `ggcode daemon` (`cmd/ggcode/daemon*.go`) | headless; hosts the IM adapters, LAN chat hub, WebUI and mobile tunnel |

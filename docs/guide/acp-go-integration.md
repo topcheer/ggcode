@@ -47,26 +47,7 @@ It does not implement process lifecycle, transport or discovery.
 
 ## Discovered agents
 
-The library's built-in registry lists these launch targets; a target is offered only when its check binary is found on `PATH` (an absolute path outside the working directory):
-
-| Agent | Check binary | Launched as |
-| --- | --- | --- |
-| `pi` | `npx` | `npx pi-acp@^0.0.26` |
-| `codex` | `npx` | `npx -y @agentclientprotocol/codex-acp@^0.0.44` |
-| `claude` | `npx` | `npx -y @agentclientprotocol/claude-agent-acp@^0.37.0` |
-| `gemini` | `gemini` | `gemini --acp` |
-| `cursor` | `agent` or `cursor-agent` | `agent acp` |
-| `copilot` | `copilot` | `copilot --acp --stdio` |
-| `droid` (aliases `factory-droid`, `factorydroid`) | `droid` | `droid exec --input-format stream-jsonrpc --output-format stream-jsonrpc` |
-| `fast-agent` | `uvx` | `uvx fast-agent-mcp acp` |
-| `kilocode` | `npx` | `npx -y @kilocode/cli@rc acp` |
-| `kimi` | `kimi` | `kimi acp` |
-| `kiro` | `kiro-cli` or `kiro-cli-chat` | `kiro-cli acp` |
-| `opencode` | `npx` or `opencode` | `npx -y opencode-ai acp` |
-| `qoder` | `qodercli` | `qodercli --acp` |
-| `qwen` | `qwen` | `qwen --acp` |
-| `trae` | `traecli` | `traecli acp serve` |
-| `ggcode` | `ggcode` | `ggcode acp` |
+The library's built-in registry lists 16 launch targets (pi, codex, claude, gemini, cursor, copilot, droid, fast-agent, kilocode, kimi, kiro, opencode, qoder, qwen, trae, ggcode); a target is offered only when its check binary is found on `PATH` as an absolute path outside the working directory. The table with check binaries and launch commands lives in [delegation.md](delegation.md#supported-agents).
 
 ## Local development
 

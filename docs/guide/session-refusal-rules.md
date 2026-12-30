@@ -8,7 +8,7 @@ A standing prohibition the user gives - "不要动 package.json", "never push wi
 |---|---|
 | Who records | the model, by calling `remember_refusal` - only in a turn that is the user's own words |
 | What a rule is | the user's sentence, in the user's language, plus structured **targets** (path, command, flag, tool) |
-| Scope | the session. Stored with it, restored when it is resumed, gone when it ends |
+| Scope | the session: stored with it, restored when it is resumed, gone when it ends |
 | How the model is told | a block on the tail of a new user turn - on the first turn, and again only when the rules change; restated after compaction |
 | How it holds | before every write-class tool call, the call is matched against the targets; a hit is a hard tool error |
 | Who ends it | the user only: `/refusals forget <n>`, `/refusals clear`, or approving a `forget_refusal` call |
@@ -29,28 +29,15 @@ agent: forget_refusal {id: 1, reason: "the user said package.json may be edited 
        → the user is asked to confirm; approved → "Rule 1 is ended."
 ```
 
-The three `/refusals` forms also work over IM in daemon mode, so a blocked run
-can be inspected or unblocked from a phone; the daemon answers the command and
-it never becomes an agent turn ([IM integration](im-integration.md#slash-commands-over-im)).
+The `/refusals` forms also work over IM in daemon mode; the daemon answers the command and it never becomes an agent turn ([IM integration](im-integration.md#slash-commands-over-im)).
 
 ## The model decides what is a standing prohibition
 
-Deciding whether a sentence is a standing prohibition is a judgment, and the
-model is the one that makes it, in any language - keyword matching on
-`don't` / `never` does not hold between CJK characters and turns an offhand
-remark ("I don't like the name `utils/helper.go`, rename it") into law.
-`remember_refusal` exists so that the judgment is made as a tool call: its
-description sets the threshold (a prohibition for good, not a remark scoped to
-the task: "for now", "this time", "until X is done"), and requires the
-targets to be named explicitly. Nothing is recorded from the text by pattern.
+Deciding whether a sentence is a standing prohibition is a judgment the model makes in any language (keyword matching does not survive CJK text and turns offhand remarks into law). `remember_refusal` makes it a tool call: its description sets the threshold (a prohibition for good, not one scoped to the task - "for now", "this time", "until X is done") and requires explicit targets. Nothing is recorded from text by pattern.
 
 ## Only the user's own words count
 
-A run states who wrote its text through the `origin` the `RunStream` family
-already carried. `agent.OriginHuman` is the user's own words, and **only such
-a turn may record a rule**. Anything unmarked is refused by the tool ("a rule
-may be recorded only in a turn that is the user's own words"), so a new entry
-point is safe by construction.
+A run carries its text's `origin`; only `agent.OriginHuman` turns may record a rule, anything else is refused ("a rule may be recorded only in a turn that is the user's own words").
 
 | Turn | May record? |
 |---|---|
@@ -60,96 +47,42 @@ point is safe by construction.
 
 ## The block never touches the cached prefix
 
-The rules are never written into the system head. They ride the per-turn tail
-(`AddTurnContextSection`) as a section that is attached to a new user turn
-**only when its text changed**: the first turn of a session, and again after
-a rule is added or ended. The text is byte-stable while the rules are -
-no "just now", no relative times - so an unchanged rule set is not a change.
-Recording a rule therefore costs nothing on the prompt cache, and changing one
-costs a single tail message, not the whole prefix.
-
-Two more places say the rules again, because the turn that carried them is
-gone: the post-compaction note, and the first turn after a context truncation
-or `/clear` of the same session.
+The rules ride the per-turn tail (`AddTurnContextSection`), never the system head, as a section attached to a new user turn **only when its text changed** (first turn; after a rule is added or ended). The text is byte-stable while the rules are - no relative times - so recording costs nothing on the prompt cache and a change costs one tail message. The rules are also restated in the post-compaction note and on the first turn after a context truncation or `/clear` of the same session.
 
 ## How a target matches
 
-Matching is deterministic and conservative; a rule with **no targets is a
-reminder only** and blocks nothing.
+Matching is deterministic; a rule with **no targets is a reminder only**.
 
 | Target | Blocks a call that |
 |---|---|
-| `path` | names the path, something under it (a directory covers its files), or ends with it - compared on path-segment boundaries, so `internal/auth` does not reach `internal/authorize` |
+| `path` | names the path, something under it (a directory covers its files), or ends with it - on path-segment boundaries, so `internal/auth` does not reach `internal/authorize` |
 | `command` | runs a command containing every word of it (`./scripts/deploy.sh` is `deploy.sh`) |
 | `flag` | carries the switch as a whole word (`--force` does not match `--force-with-lease`) |
 | `tool` | is that tool |
 
-- **Reads are exempt.** A read-only command (`cat x > y` is not one) never
-  acts on what the user refused. A rule that refuses the tool itself (`tool:
-  run_command`) is not exempt: the user refused the tool.
-- **The gate follows the tool, not the call site.** A tool run from inside a
-  `code_execution` script is asked the same question as a direct call.
-- **Arguments that cannot be read are matched as raw text**, so a malformed
-  call naming a refused path is still refused.
-- **Not covered, by choice:** tools whose arguments are mostly free text
-  (memories, skills, cron prompts, messages) - a refused path appearing in a
-  note *about* the file is not a write to it.
+- **Reads are exempt**: a read-only command (`cat x > y` is not one) never acts on what the user refused; a rule refusing the tool itself (`tool: run_command`) is not exempt.
+- **The gate follows the tool, not the call site**: a tool run inside a `code_execution` script is asked the same question as a direct call.
+- **Unreadable arguments are matched as raw text**, so a malformed call naming a refused path is still refused.
+- **Not covered**: tools whose arguments are mostly free text (memories, skills, cron prompts, messages) - a refused path in a note *about* the file is not a write to it.
 
 ## Stored with the session
 
-Every add and every removal appends one immutable `refusal` record to the
-session's JSONL, and loading folds the records in order - independently of
-message checkpoints and compaction, the way keyed instructions do. The log is
-also the audit trail of what changed when. Older binaries skip records they
-do not know and never rewrite them.
+Every add and removal appends one immutable `refusal` record to the session's JSONL; loading folds the records in order, independently of checkpoints and compaction, so the log is also the audit trail. Older binaries skip unknown records and never rewrite them.
 
-An agent loads the rules of a session **when a run starts in it**: the session
-is the one the entry point last named (`SetSessionID`), and the rules come from
-the process's default session store unless the runtime names another source.
-A resumed session comes back with its rules, and a switch to another session
-(`/clear`, resume, another binding) never carries them over. A session that is
-not stored - a one-shot pipe run - holds its rules in memory for the run and
-leaves nothing on disk. ACP sessions keep the rules in their own session file.
-
-There is no cross-session ledger, no 30-day expiry and no per-workspace file:
-`.ggcode/refusals.json` is no longer read or written (a file left by an older
-build stays where it is and is ignored).
+An agent loads the rules **when a run starts in a session** - the one the entry point last named (`SetSessionID`), from the default session store unless the runtime names another source. A resumed session comes back with its rules; switching sessions (`/clear`, resume, another binding) never carries them over. An unstored session (a one-shot pipe run) holds its rules in memory for the run; ACP sessions keep them in their own session file. There is no cross-session ledger and no per-workspace file (`.ggcode/refusals.json` is neither read nor written).
 
 ## Delegation
 
-A rule of the session binds the agents the session starts:
-
-- **Sub-agents** (`spawn_agent`, `use_namedagent`, a skill run as a sub-agent,
-  `trial_fork`, and each candidate of `best_of_n` and `workflow_run`) hold a
-  read-only copy for their gate and are told the rules in the tail block on
-  their first turn; `spawn_agent` and `use_namedagent` also state them in the
-  task text.
-- **`delegate`** (another CLI agent) gets the rules in the prompt text, which
-  is all that reaches another runtime.
-- **Swarm teammates** hold a read-only copy and are not offered the two tools.
-- **An A2A request agent** holds a read-only copy of the host session's rules.
-
-None of them can add a rule or lift one: the store is read-only for them, and
-`remember_refusal` / `forget_refusal` are not in a sub-agent's registry.
+A rule binds the agents the session starts, all with a read-only copy: sub-agents (`spawn_agent`, `use_namedagent`, a skill run as a sub-agent, `trial_fork`, every `best_of_n` / `workflow_run` candidate - told the rules in their first-turn tail, and by `spawn_agent` / `use_namedagent` in the task text), `delegate` (the rules travel in the prompt text), swarm teammates and the agent serving an A2A request. None can add or lift a rule: `remember_refusal` / `forget_refusal` are not in their registries.
 
 ## Ending a rule is the user's move
 
-`forget_refusal` is on the list of tools that **ask the user in every mode**:
-no permission rule allows it, no learned approval stands in for the user, and
-without someone to ask (a background run) it is refused. A model that was just
-blocked must not be able to lift the block itself.
+`forget_refusal` **asks the user in every mode**: no permission rule allows it, no learned approval stands in for the user, and without someone to ask (a background run) it is refused. A model that was just blocked cannot lift the block itself.
 
 ## The session file is user-controlled
 
-The file holding the session's records is never writable through agent tools.
-A write-class call that reaches it - directly, or through a symlink - is
-blocked with "that is the session file", even when no rule matches the call:
-an edit there could end a rule the user set.
+A write-class call that reaches the file holding the session's records - directly or through a symlink - is blocked with "that is the session file" even when no rule matches: an edit there could end a rule the user set.
 
-## Relation to existing mechanisms
+## Relation to other mechanisms
 
-- **approval-memory / command deny patterns** cover the approval UI and
-  command approvals; neither covers conversational refusals.
-- The advisory `constraint_amnesia` layer (regex reminders extracted from
-  English messages) is gone; the tail block replaces what it did for refusal
-  rules.
+Approval memory and command deny patterns cover the approval UI and command approvals, not conversational refusals.

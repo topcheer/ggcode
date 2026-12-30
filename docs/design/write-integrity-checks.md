@@ -1,55 +1,48 @@
 # Post-write integrity checks
 
 Code: `internal/agent/write_integrity.go` (gate + registry), `internal/agent/check_registry.go`
-(runner), one `internal/agent/*_check.go` per detector.
+(runner), one `internal/agent/*_check.go` per detector. User-facing summary:
+[`docs/guide/write-time-checks.md`](../guide/write-time-checks.md).
 
 ## The gate
 
 `checkWriteIntegrity(filePath, oldContent, newContent)` runs after every successful
-`edit_file` / `write_file` write (`executeFileTool` in `internal/agent/agent_tool.go`) and
-after every written file of `multi_file_edit` / `multi_edit_file` / `multi_file_write` /
-`batch_replace` (`executeMultiFileTool` -> `runPostWriteWarnings`). Go content is `gofmt`-
-mirrored first (`mirrorWriteTimeGoFormat`) so the agent sees what the formatter leaves on disk.
+`edit_file` / `write_file` write (`executeFileTool`) and after every written file of
+`multi_file_edit` / `multi_edit_file` / `multi_file_write` / `batch_replace`
+(`executeMultiFileTool` -> `runPostWriteWarnings`), both in `internal/agent/agent_tool.go`;
+Go content is gofmt-mirrored first (`mirrorWriteTimeGoFormat`).
 
-1. Re-read the file from disk. If it differs from what was written, the result starts with
+1. Re-read the file; a difference from what was written prefixes the result with
    `post-write mismatch: file on disk differs from what was written (starts "...") - the write
    may be partial, or something (formatter/other agent) rewrote it immediately; re-read before
-   further edits`, followed by ` | ` and the check output for the on-disk content.
-2. Build a `CheckContext` (`FilePath`, `OldContent`, `NewContent`, `Lang` via
-   `detectLanguage`, and for Go a parsed `GoAST`/`GoFset` when the file parses).
-3. Run every registered check whose `Langs` matches (`runChecksParallel`): at most 8
-   workers, each check wrapped in `recover()` and a 2 s timeout (`checkTimeout`); a panic or
-   timeout yields no warnings and is logged under the `integrity` debug category.
-4. Sort results critical-severity first, then registry order. `formatWarnings` keeps only
-   the first warning (`maxIntegrityWarnings = 1`), logs every warning under `integrity`, and
-   appends `... and %d more integrity warning(s) suppressed (see debug log: integrity)`.
-5. The text is prefixed `[Post-write integrity check]` and appended to the tool result via
-   `appendGuidance` (`internal/agent/guidance_append.go`): identical text is deduplicated and
-   the per-turn guidance budget applies (see [guidance-injection-trim.md](guidance-injection-trim.md)).
-   The write itself is never blocked.
-
-There is no config key or env var to disable the gate; the only knobs are the constants in the
-check files.
+   further edits` + ` | ` + the check output for the on-disk content.
+2. Build a `CheckContext` (`FilePath`, `OldContent`, `NewContent`, `Lang` from
+   `detectLanguage`; for Go also `GoAST`/`GoFset` when the file parses).
+3. Run the checks whose `Langs` match (`runChecksParallel`): max 8 workers, each under
+   `recover()` and a 2 s timeout (`checkTimeout`); a panic or timeout yields nothing and is
+   logged under the `integrity` debug category.
+4. Sort critical severity first, then registry order; `formatWarnings` keeps only the first
+   warning (`maxIntegrityWarnings = 1`), logs all under `integrity`, appends
+   `... and %d more integrity warning(s) suppressed (see debug log: integrity)`.
+5. Prefix `[Post-write integrity check]` and append to the tool result via `appendGuidance`
+   (`guidance_append.go`: identical-text dedup, per-turn guidance budget - see
+   [guidance-injection-trim.md](guidance-injection-trim.md)). The write is never blocked.
+No config key or env var disables the gate; the knobs are the constants in the check files.
 
 ## Delta gating
 
-Almost every check reports only instances that are new in `NewContent` relative to
-`OldContent`, so a re-write that does not add instances stays silent. Three wrappers in
-`write_integrity.go` implement the common shapes:
-
-- `stringCheck` / `sliceCheck` pass `(path, old, new)` to the detector, which does its own
-  fingerprint comparison (most detectors) or none (binary-corruption, content-loss,
-  hardcoded-secret compares multisets of matches).
-- `deltaGateNew(fn)` runs `fn(path, new)` only when the content actually changed and suppresses
-  the result when `fn(path, old)` produces the same message after
-  `normalizeIntegrityMsg` strips line numbers (`line 12`, `lines 3, 4`). Used by
-  merge-conflict-markers, python-indentation, tag-balance, delimiter-balance, config-syntax.
+Most checks report only instances new in `NewContent` relative to `OldContent`:
+`stringCheck` / `sliceCheck` pass `(path, old, new)` and the detector compares fingerprints
+(binary-corruption, content-loss and hardcoded-secret compare match multisets); `deltaGateNew(fn)`
+runs `fn(path, new)` only when the content changed and suppresses a result identical to
+`fn(path, old)` after `normalizeIntegrityMsg` strips line numbers (merge-conflict-markers,
+python-indentation, tag-balance, delimiter-balance, config-syntax).
 
 ## Registered checks
 
-Registry order (`registerAllChecks`). Langs: **all** = every language, otherwise the
+Registry order (`registerAllChecks`). Langs: **all** = every language, else the
 `detectLanguage` class. Sev **C** = `SeverityCritical`. "Message" quotes the opening of the
-warning text verbatim; `%…` are format verbs.
+warning text; `%…` are format verbs.
 
 ### File integrity
 
@@ -77,10 +70,10 @@ warning text verbatim; `%…` are format verbs.
 | hardcoded-secret | all | new literal matching a secret pattern (API keys, tokens, private keys, ...; `_test.go` and fixture paths exempt) | `[SECURITY WARNING] Detected %d new %s %s hardcoded in this file. Hardcoded credentials are a critical security vulnerability (OWASP A02:2021). Move secrets to environment variables...` |
 | insecure-patterns | Go, JS/TS, Python | weak crypto (MD5/SHA1/DES), TLS bypass (`InsecureSkipVerify`, `rejectUnauthorized: false`), command / code injection, XSS, `math/rand` for security variables | `[Security] %s%s: %s. Review and use a secure alternative.` (`%s` = category, optional ` (line %d)`) |
 | http-plaintext | all | new `http://` URL literal | `[Security] Plaintext HTTP URL http://%s introduced in this file. HTTP traffic is unencrypted and vulnerable to interception (OWASP A02:2021). Use https:// instead. If this is a legitimate non-TLS endpoint, add a comment explaining why.` |
-| logging-intel | Go, JS/TS | a variable with a sensitive name is passed to a log call / `console.*`; `log.Fatal` inside a library | `[LOGGING WARNING] Sensitive variable in log call at line %d: ... passes sensitive data (%s) to a log function. ...` / `[LOGGING WARNING] Sensitive variable in console.%s at line %d: ...` / `Calling log.Fatal in a library terminates the entire process without giving callers a chance to handle the error. ...` |
-| race-verify-hint | Go | the count of `sync.*` / `.Lock()` / `chan ` / `atomic.` markers increased, or sync markers decreased while goroutine launches stayed (`race_verify_hint.go`) | `Concurrency code modified -- data races are invisible to static analysis. Verify with ` + "`go test -race ./...`" + ` to catch concurrent read-write hazards that compile fine but fail non-deterministically at runtime.` |
-| dep-major-bump | all | `go.mod` / `package.json` dependency moved to a higher major version (`breaking_change_dep.go`) | `[Major Version Bump] %s upgraded v%d -> v%d in %s. Breaking changes likely under SemVer. %s` (Go: module path changed, update import paths) |
-| dependency-vuln | all | added/changed dependency matches a known CVE (`dependency_vuln_check.go`) | `[Dependency Vulnerability] %s %s@%s has %s severity issue (%s): %s. Upgrade to %s+.` / `[Dependency Change] %d dependency(ies) %s in %s - consider running %s to check for known vulnerabilities.` |
+| logging-intel | Go, JS/TS | `.go .js .jsx .ts .tsx` (first 256 KiB scanned, `maxLogScanLen`; max 5 warnings; `testdata/ fixtures/ mocks/ __mocks__/ vendor/ third_party/` paths exempt): an identifier matching password, passwd, secret, token, apiKey/api_key, accessKey, credential, privateKey, authHeader, bearer, sessionKey, clientSecret, refreshToken, authToken, accessToken, idToken or `<x>_token\|_secret\|_password\|_apikey` is passed to a Go `log.`/`logger.`/`slog.`/`logr.`/`zap.` exported method or to JS `console.log\|error\|warn\|info\|debug` (mentions inside string literals ignored, `${}` template expressions count; `redact(`/`mask(`/`sanitize(`/`scrub(`/`obfuscate(` wrappers ignored); `log.Fatal` inside a library (`init()` exempt) | `[LOGGING WARNING] Sensitive variable in log call at line %d: ... passes sensitive data (%s) to a log function. ...` / `[LOGGING WARNING] Sensitive variable in console.%s at line %d: ...` / `Calling log.Fatal in a library terminates the entire process without giving callers a chance to handle the error. ...` |
+| race-verify-hint | Go (`_test.go` skipped) | the count of `sync.*` / `.Lock()` / `chan ` / `atomic.` markers increased, or sync markers decreased while goroutine launches stayed (`race_verify_hint.go`) | `` Concurrency code modified -- data races are invisible to static analysis. Verify with `go test -race ./...` to catch concurrent read-write hazards that compile fine but fail non-deterministically at runtime.`` |
+| dep-major-bump | all | a dependency in a manifest matched by basename (`go.mod`, `package.json`, `requirements.txt`, `Pipfile`, `pyproject.toml`, `Cargo.toml`; `depVulnFiles`) moves to a higher major version; migration hints are keyed on (ecosystem, package, exact from->to): go gin 1->2, golang-jwt/jwt 3->4, viper 0->1; npm react 17->18 and 18->19, next 12->13 and 13->14, express 3->4, typescript 4->5, vite 4->5, tailwindcss 2->3, vue 2->3; pypi django 3->4 and 4->5, flask 1->2, fastapi 0->1, pydantic 1->2; cargo tokio 0->1, actix-web 3->4; any other bump gets generic per-ecosystem advice; a Go module appearing under a new `/vN` path reports the module path change with old and new import prefixes (`breaking_change_dep.go`) | `[Major Version Bump] %s upgraded v%d -> v%d in %s. Breaking changes likely under SemVer. %s` / `... (module path changed to %s) in %s. ... Update all import paths from %s to %s.` |
+| dependency-vuln | all | a changed dependency in the same six manifests (`depVulnFiles`) is below the `maxSafeV` of one of 28 table entries - go golang.org/x/crypto (2), x/net (2), x/text, gin, golang-jwt/jwt, dgrijalva/jwt-go; npm lodash, minimist, handlebars, marked, node-forge, qs, ws, event-stream, moment, axios, jsonwebtoken; pypi urllib3, requests, pyyaml, cryptography, jinja2, django, pillow, aiohttp; cargo openssl. Numeric version compare; Go pseudo-versions (`v0.0.0-2020...`) never flagged; Pipfile/pyproject.toml are parsed with the requirements.txt line grammar (`name==\|>=\|~=\|>\|< version`), so TOML entries are not detected. The `[Dependency Change]` scanner reminder (`govulncheck ./...` / `npm audit` / `pip-audit` / `cargo audit`) appears only when no changed package is in the table (`dependency_vuln_check.go`) | `[Dependency Vulnerability] %s %s@%s has %s severity issue (%s): %s. Upgrade to %s+.` / `[Dependency Change] %d dependency(ies) %s in %s - consider running %s to check for known vulnerabilities.` |
 | typosquat | all | package name within small edit distance of a well-known package (`typosquat_check.go`) | `[Supply Chain Alert] Package %q closely resembles well-known package %q (edit distance %d). This is a common typosquatting pattern - verify this is the INTENDED package...` |
 | new-dep-verify (default sev) | all | new dependency names in a manifest (`new_dep_verify_check.go`) | `[Dependency Verification] New dependencies added to %s: %s. Confirm each name exists in the package registry before proceeding - hallucinated package names that attackers register (slopsquatting)...` |
 
@@ -88,21 +81,21 @@ warning text verbatim; `%…` are format verbs.
 
 | Name | Fires when | Message |
 |---|---|---|
-| nil-map-write | `var m map[K]V` or a nil map is written without `make()` (`nil_map_write_check.go`) | `  - %s: map '%s' needs ` + "`make()`" + ` before write.` plus `Note: nil maps are valid for reads (return zero value) but PANIC on any write operation.` |
+| nil-map-write | `var m map[K]V` or a nil map is written without `make()` (`nil_map_write_check.go`) | `` - %s: map '%s' needs `make()` before write.`` plus `Note: nil maps are valid for reads (return zero value) but PANIC on any write operation.` |
 | concurrent-map-access | a map is accessed in a function that spawns goroutines without a Mutex/RWMutex/sync.Map (`concurrent_map_check.go`) | `  - %s: map '%s' is accessed in a function that spawns goroutines without sync (Mutex/RWMutex/sync.Map). Protect with sync.RWMutex, or use sync.Map for concurrent access patterns.` |
 | context-leak | `context.Background()` / `context.TODO()` in a function that already receives a `context.Context` (`context_leak_check.go`) | `L%d: context.%s() used in function that receives %s context.Context. Use the passed %s instead to propagate cancellation, deadlines, and trace context.` |
-| resource-leak | `os.Open/Create/OpenFile`, `net.Listen`, `http.Get/Post/Head/PostForm` (body) assigned without a `defer .Close()` / cleanup in the same function (`resource_leak_check.go`) | `Possible resource leak: %s acquired (variable %s at %s) but no defer .Close() or cleanup call found in the same function. Verify ownership: ...` |
+| resource-leak | `os.Open/Create/OpenFile`, `net.Listen`, `http.Get/Post/Head/PostForm` (body) assigned without a cleanup call on the same variable in the same function (`resource_leak_check.go`); cleanup methods recognised: `Close`, `CloseAll`, `Cleanup`, `Release`, `Free`, `Shutdown`, `Stop`, `Unlock`, `RUnlock`; a variable returned or passed to a known body consumer (`bodyConsumerFuncs`) counts as ownership transferred | `Possible resource leak: %s acquired (variable %s at %s) but no defer .Close() or cleanup call found in the same function. Verify ownership: ...` |
 | unchecked-type-assert | new `x.(T)` without comma-ok (`unchecked_assert_check.go`) | `Introduced %d %s: x.(T) without comma-ok guard. If the assertion fails, Go panics with 'interface conversion'. ...` |
 | type-switch-exhaustive | type switch without `default` (max 3, `type_switch_check.go`) | `Type switch at %s has %d case(s) but no default branch: unknown concrete types will silently fall through, potentially returning zero-values or skipping critical logic. ...` |
-| lock-without-unlock | `Lock()/RLock()/TryLock()` with no matching unlock on any path of the same function (lock simulation, `lock_without_unlock_check.go`) | `Possible deadlock: ` + "`%s.%s()`" + ` at %s has no corresponding ` + "`%s.%s()`" + ` in the same function. Without an unlock, the goroutine holds the lock forever, blocking all other goroutines. Add ` + "`defer %s.%s()`" + ` immediately after the lock call.` |
+| lock-without-unlock | `Lock()/RLock()/TryLock()` with no matching unlock on any path of the same function (lock simulation, `lock_without_unlock_check.go`) | `` Possible deadlock: `%s.%s()` at %s has no corresponding `%s.%s()` in the same function. Without an unlock, the goroutine holds the lock forever, blocking all other goroutines. Add `defer %s.%s()` immediately after the lock call.`` |
 | waitgroup-misuse | `wg.Done()` without `defer`; `Done()` without `Add()` in the function; `wg.Add(1)` inside the goroutine body (`waitgroup_check.go`) | `wg.Done() is called without defer. Any early return or panic between Add() and Done() will skip the decrement, causing wg.Wait() to hang forever. Use 'defer wg.Done()' immediately after wg.Add(1).` / `WaitGroup Done() is called but Add() is never called in this function. ...` / `wg.Add(1) is called inside a goroutine body (go func). This is a race condition: ...` (`(%d occurrences)` appended when repeated) |
 | copylock | value receiver, value parameter or value return of a struct containing a `sync` type (`copylock_check.go`, max 4) | `Copylock: %s at %s. Copying a sync type by value breaks its internal state (locks become independent, WaitGroup counters reset, sync.Once may run twice). Pass/return it by pointer (*sync.Type) instead.` (`%s` = `value receiver of type %s (contains sync field)` / `value parameter %s of type %s` / `value return of type %s`) |
 | channel-safety | double `close`, send after close, `close` inside a loop on a channel not recreated per iteration (`channel_safety_check.go`) | `Double channel close at %s: channel '%s' is closed more than once in the same function scope. The second close() will panic with 'close of closed channel'. ...` / `Send after close at %s: channel '%s' receives a send (ch <- v) after being closed in the same function scope. This will panic with 'send on closed channel'. ...` / `Channel close inside loop at %s: channel '%s' is closed inside a loop body, but the channel is not recreated per iteration. The second iteration's close() will panic. ...` |
 | slice-bounds-risk | `parts[1]` on the result of `strings.Split`/`Fields`, `bytes.Split`, `filepath.SplitList`, regexp `FindStringSubmatch`... without a `len()` check (`slice_bounds_check.go`) | `L%d: %s[%d] used after %s() without a length check. This function may return nil or an empty slice - indexing without ...` |
-| nil-deref-after-error | a value is dereferenced / used before the `if err != nil` check of its assignment (`nil_deref_check.go`) | `  - %s: '%s' is dereferenced before an 'if err != nil' check. When the error is non-nil, functions often return nil for the primary value. Add ` + "`if err != nil { return err }`" + ` before using '%s'.` |
+| nil-deref-after-error | a value is dereferenced / used before the `if err != nil` check of its assignment (`nil_deref_check.go`; `_test.go` skipped; error names err, e, errs, retErr, callErr, `*Err`, `*Error`, `err<digits>`; the risk is cleared only when the then-branch terminates - return, panic, `log.Fatal*`, `os.Exit`, `runtime.Goexit`, `t.Fatal*` - or by `v = &x` / `v = new(T)`; `if err == nil` and `v != nil` conjuncts suppress inside their branch; delta key = function + deref path + variable) | `` - %s: '%s' is dereferenced before an 'if err != nil' check. When the error is non-nil, functions often return nil for the primary value. Add `if err != nil { return err }` before using '%s'.`` |
 | empty-error-body | new `if err != nil { }` with an empty / comment-only body (`empty_error_check.go`) | `[Empty Error Check] if err != nil with empty body at line %d: error is checked but nothing is done about it. Either handle the error (return/log/panic) or explicitly suppress with a comment explaining why.` |
-| range-nil-ptr | `for ... range *p` without a nil check (max 6, `range_nil_ptr_check.go`) | `%s: range over *%s without nil check -- if %s is nil this will panic with nil pointer dereference. Add ` + "`if %s == nil { return }`" + ` before the loop.` |
-| panic-safety | bare `panic()` in library code (`panic_safety_check.go`; `cmd/` and `_test.go` exempt) | `Bare ` + "`panic()`" + ` at %s in library code. panic() crashes the entire process if unrecovered (especially dangerous in goroutines where there is no caller to recover), skips error-handling logic, and makes the function untestable. Return an error instead: ...` |
+| range-nil-ptr | `for ... range *p` without a nil check, max 6 (`range_nil_ptr_check.go`); a non-variable range expression (`range *getPtr()`) gets its own message | `` %s: range over *%s without nil check -- if %s is nil this will panic with nil pointer dereference. Add `if %s == nil { return }` before the loop.`` / `%s: range over pointer dereference of a non-variable expression -- if the pointer is nil this will panic. Store in a variable and check for nil first.` |
+| panic-safety | bare `panic()` in library code (`panic_safety_check.go`; `cmd/` and `_test.go` exempt) | `` Bare `panic()` at %s in library code. panic() crashes the entire process if unrecovered (especially dangerous in goroutines where there is no caller to recover), skips error-handling logic, and makes the function untestable. Return an error instead: ...`` |
 | retry-quality | retry loop without backoff; unbounded `for {}` retry (`retry_quality_check.go`) | `Retry loop at %s re-attempts on failure with no backoff delay (no time.Sleep/time.After in body) -- this causes retry storms and thundering-herd effects under load. Add exponential backoff ...` / `Unbounded retry loop (for {}) at %s has no attempt cap or max-retries guard -- it will loop forever if the target stays down, ...` |
 | init-sideeffect | `init()` launches a goroutine, calls `panic()`, or does I/O / logging (`init_sideeffect_check.go`, max 5) | `%s:%d: init() launches goroutine (go statement). Side effects in init() make packages hard to test and can cause import-time failures. Move to an explicit Setup().` / `%s:%d: init() calls panic() - the package becomes unimportable whenever the guard condition trips. ...` / `%s:%d: init() calls %s() which %s at import time. This makes the package unimportable in test environments. Return an error instead.` / `%s:%d: init() calls %s (%s). I/O and side effects in init() run at import time, ...` |
 | constant-conditional | `if` condition folds to a constant boolean (`constant_conditional_check.go`, max 5) | `%s:%d: if-statement has an always-true condition; the else-branch (if any) is dead code. Replace with the real predicate or remove the condition.` / `%s:%d: if-statement has an always-false condition; the then-branch is dead code and will never execute. This is likely a stubbed-out predicate or a logic bug.` |
@@ -119,11 +112,11 @@ warning text verbatim; `%…` are format verbs.
 
 | Name | Fires when | Message |
 |---|---|---|
-| append-ignored | `append(s, x)` used as a statement (max 4, `append_ignored_check.go`) | `append() return value is discarded at %s -- the original slice is unchanged. Assign the result: ` + "`slice = append(slice, item)`" + `.` |
+| append-ignored | `append(s, x)` used as a statement (max 4, `append_ignored_check.go`) | `` append() return value is discarded at %s -- the original slice is unchanged. Assign the result: `slice = append(slice, item)`.`` |
 | interface-design | new interface with > 7 methods; single-method interface with a generic name (`Run`, `Execute`, `Handle`, ...); `any` in a method or return; exported interface with an unexported method; interface with one implementation (max 5, `interface_design_check.go`) | `Interface '%s' has %d methods (>%d threshold): violates the Interface Segregation Principle (ISP). ...` / `Single-method interface '%s' uses generic method '%s' that doesn't match its name. ...` / `Interface '%s' has a method using 'any' (interface{}) in params or returns: ...` / `Exported interface '%s' has an unexported method: ...` / `Function '%s' returns 'any' (interface{}): ...` / `Interface '%s' has only 1 implementation in this package. ...` |
-| param-count | function with >= 6 parameters (max 3, `param_count_check.go`) | `Too many parameters: function ` + "`%s`" + ` at %s has %d parameters (%s). Functions with %d+ parameters are hard to maintain and call correctly — consider grouping related parameters into a struct or using a builder/options pattern. (SonarQube S107, Clean Code)` |
-| return-count | function with >= 6 `return` statements (max 3, `return_count_check.go`) | `Too many return statements: function ` + "`%s`" + ` at %s has %d return statements. Functions with %d+ returns are harder to maintain and reason about - consider extracting helper functions or restructuring control flow. (SonarQube S114, Structured Programming)` |
-| regex-loop | `regexp.Compile` / `MustCompile` inside a loop (`regex_loop_check.go`) | `%s call inside loop at %s:%d. The regex is recompiled on every iteration. Move compilation outside the loop (e.g., to a package-level ...` (single-issue form: `Detected %d regexp.Compile/MustCompile call(s) inside a loop in %s. ...`) |
+| param-count | function with >= 6 parameters (max 3, `param_count_check.go`) | `` Too many parameters: function `%s` at %s has %d parameters (%s). Functions with %d+ parameters are hard to maintain and call correctly — consider grouping related parameters into a struct or using a builder/options pattern. (SonarQube S107, Clean Code)`` |
+| return-count | function with >= 6 `return` statements (max 3, `return_count_check.go`) | `` Too many return statements: function `%s` at %s has %d return statements. Functions with %d+ returns are harder to maintain and reason about - consider extracting helper functions or restructuring control flow. (SonarQube S114, Structured Programming)`` |
+| regex-loop | `regexp.Compile`, `MustCompile`, `CompilePOSIX`, `MustCompilePOSIX` inside a `for`/`range` body (nested closures skipped; max 2 warnings + `...and %d more regex-compile-in-loop pattern(s) in %s`) (`regex_loop_check.go`) | `%s call inside loop at %s:%d. The regex is recompiled on every iteration. Move compilation outside the loop (e.g., to a package-level ...` (single-issue form: `Detected %d regexp.Compile/MustCompile call(s) inside a loop in %s. ...`) |
 | nplus1-loop | database / HTTP call inside a loop (`nplus1_loop_check.go`) | `N+1 I/O anti-pattern: %s call inside loop at %s:%d. Each iteration triggers a separate I/O round-trip (N iterations = N calls). Consider batching: use a single query with WHERE IN, bulk insert, or collect IDs first then fetch in one call.` |
 | map-prealloc | `make(map[K]V)` without a size hint populated in a loop (max 3, `map_prealloc_check.go`) | `Map preallocation: %q created with make(map[K]V) (no size hint) and populated inside a loop at %s:%d. Each growth triggers a full rehash (O(N) per rehash, ~log(N) rehashes for N entries). ...` |
 | missing-prealloc | slice appended in a loop without `make([]T, 0, N)` (max 3, `prealloc_check.go`) | `Missing preallocation: slice %q appended in loop at %s:%d without make([]T, 0, N). Each append beyond capacity triggers a full copy (O(N log N) total allocations for N iterations). ...` |
@@ -136,35 +129,20 @@ warning text verbatim; `%…` are format verbs.
 
 | Name | Langs | Fires when | Message |
 |---|---|---|---|
-| jsts-antipattern | JS/TS | new `==`/`!=`, `var`, `: any`, `as any`, empty `catch`, `@ts-ignore` (`jsts_antipattern_check.go`) | `[JS/TS Anti-Pattern Warning] Detected %d new anti-pattern(s) introduced by this edit:` + newline + `%d x %s - %s` |
+| jsts-antipattern | JS/TS | `.js .jsx .mjs .cjs .ts .tsx .mts .cts` (`node_modules/ vendor/ dist/ build/`, `*.min.js`, `bundle.js` exempt): new `==`/`!=`, `var`, `: any`, `as any`, empty `catch`, `@ts-ignore\|nocheck\|expect-error` (`: any`, `as any` and the `@ts-*` directives are `tsOnly`); counts compared after stripping comments and strings, except that the `@ts-*` directives are scanned with comments kept and strings stripped (`jsts_antipattern_check.go`) | `[JS/TS Anti-Pattern Warning] Detected %d new anti-pattern(s) introduced by this edit:` + newline + `%d x %s - %s` |
 | python-indentation | Python / C, deltaGateNew | lines mixing tabs and spaces in indentation | `line %d: mixed tabs and spaces in indentation - this can cause TabError/IndentationError in Python 3. Use only spaces (PEP 8 recommends 4 spaces per level).` (or `lines %s: ... (%d occurrences)`) |
-| hardcoded-output | Go, Python, JS/TS | >= 5 literal entries in a dict/object/map literal, switch or if/elif chain returning literals with <= 30 % non-literal values (`hardcoded_output_check.go`) | `large dict literal with %d hardcoded string-to-literal entries - verify this implements real logic, not input memorization` (variants: `if/elif chain with %d hardcoded string comparisons`, `large object literal with %d ...`, `switch statement with %d hardcoded string cases returning literals`, `large map[string]string with %d hardcoded entries`) |
-| placeholder-code | Go, Python, JS/TS, Rust, Java, Kotlin, ... | new `panic("not implemented")`, `raise NotImplementedError`, `throw new Error("TODO")`, `unimplemented!()`, ... (`placeholder_check.go`) | `Introduced %d %s of placeholder/stub code (%s). This looks like incomplete implementation — implement the actual logic or remove the placeholder before reporting the task as done.` |
-| suppression-directives | Go, Python, JS/TS, Markup | new `//nolint`, `# type: ignore`, `# pragma: no cover`, `# pylint: disable`, `eslint-disable` (`suppression_directive_check.go`) | `Added %d suppression directive(s): %s%s. This silences diagnostic signals instead of fixing the root cause. Consider addressing the underlying lint/type/coverage issue rather than suppressing it.` |
+| hardcoded-output | all registered; detector handles Go, Python, JS/TS | >= 5 literal entries in a dict/object/map literal, switch or if/elif chain returning literals with <= 30 % non-literal values (`hardcoded_output_check.go`) | `large dict literal with %d hardcoded string-to-literal entries - verify this implements real logic, not input memorization` (variants: `if/elif chain with %d hardcoded string comparisons`, `large object literal with %d ...`, `switch statement with %d hardcoded string cases returning literals`, `large map[string]string with %d hardcoded entries`) |
+| placeholder-code | all registered; per-extension pattern table (Go, Python, JS/TS, Rust, Java, Kotlin, ...) | new `panic("not implemented")`, `raise NotImplementedError`, `throw new Error("TODO")`, `unimplemented!()`, ... (`placeholder_check.go`) | `Introduced %d %s of placeholder/stub code (%s). This looks like incomplete implementation — implement the actual logic or remove the placeholder before reporting the task as done.` |
+| suppression-directives | all registered; each pattern carries its own language list (Go, Python, JS/TS, Markup) | new `//nolint`, `# type: ignore`, `# pragma: no cover`, `# pylint: disable`, `eslint-disable` (`suppression_directive_check.go`) | `Added %d suppression directive(s): %s%s. This silences diagnostic signals instead of fixing the root cause. Consider addressing the underlying lint/type/coverage issue rather than suppressing it.` |
 
 ## Other checks on the same write path
 
-Two detectors run through `runPostWriteWarnings` instead of the registry:
+Two detectors run via `runPostWriteWarnings` after each written file of the multi-file tools only
+(`executeMultiFileTool`, lines 916-931 of `agent_tool.go`); `edit_file` / `write_file` do not run them:
 
-- `checkDebugStmts` (`debug_stmt_check.go`): new debug prints - Go `fmt.Print*` and builtin
-  `print`/`println`, JS/TS `console.*` and `debugger`, Python `pprint`/`breakpoint()`, Rust
-  `dbg!`, PHP `var_dump`/`print_r`/`dump`, Swift `debugPrint`/`dump` - produce
-  `[DEBUG STATEMENT WARNING] Detected new debug print statement(s): %s. These are typically
-  added during debugging and forgotten. Remove them before completing the task, or use a proper
-  logging framework if the output is intentional.`
-- `CheckMissingTestCompanionWithFS` (`missing_test_check.go`): a new non-`_test.go` Go file
-  with >= 10 substantive lines that adds exported functions while no `*_test.go` exists in the
-  directory produces `New file %q has %d substantive lines but no test companion (%s_test.go not
-  found in %s/). Consider adding tests for the exported functions to maintain coverage and
-  prevent regressions.` (`missingTestMinNewExportedFuncs = 1`, `missingTestMinNewLines = 10`).
-  Generated and vendored paths are skipped.
+- `checkDebugStmts` (`debug_stmt_check.go`): new debug prints (Go `fmt.Print*` / builtin `print`/`println`, JS/TS `console.*` / `debugger`, Python `pprint` / `breakpoint()`, Rust `dbg!`, PHP `var_dump`/`print_r`/`dump`, Swift `debugPrint`/`dump`) -> `[DEBUG STATEMENT WARNING] Detected new debug print statement(s): %s. These are typically added during debugging and forgotten. Remove them before completing the task, or use a proper logging framework if the output is intentional.`
+- `CheckMissingTestCompanionWithFS` (`missing_test_check.go`): a new non-`_test.go` Go file with >= 10 substantive lines (`missingTestMinNewLines`) that adds an exported function (`missingTestMinNewExportedFuncs = 1`) while no `*_test.go` exists in the directory -> `New file %q has %d substantive lines but no test companion (%s_test.go not found in %s/). Consider adding tests for the exported functions to maintain coverage and prevent regressions.`
 
-## History
+## Remnants
 
-The registry was cut twice (critical-only in `fc5c4aada`, then ten more overlapping/advisory
-checks in `1a51b8ef3`) and several stripped detectors were later deleted outright after
-false-positive probes (#506-#512). Nothing in `internal/agent/write_integrity.go` references
-the removed checks; the small leftover type/const declarations in
-`exit_call_check.go`, `exit_path_check.go`, `doc_exported_check.go`, `loop_capture_check.go`,
-`struct_tag_check.go`, `receiver_consistency_check.go`, `range_copy_check.go` and
-`commented_code_check.go` are unused remnants, not checks. Do not document them as live.
+`exit_call_check.go` (except the live helpers `qualifiedCallName`, `isCmdPackage`), `exit_path_check.go`, `doc_exported_check.go`, `loop_capture_check.go`, `struct_tag_check.go`, `receiver_consistency_check.go`, `range_copy_check.go` and `commented_code_check.go` hold only unused leftovers of unregistered checks; they are not checks.

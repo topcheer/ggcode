@@ -1,23 +1,23 @@
 # IM Platform Integration
 
-Connect ggcode to instant messaging platforms so you can send prompts and receive responses directly from your chat client.
+Connect ggcode to chat platforms: send prompts and receive the agent's output from your chat client.
 
-## Supported Platforms
+## Supported platforms
 
-| Platform | Key (`im.adapters.<name>.platform`) | Credentials (`extra` keys) |
-|----------|-----|---------------------|
+| Platform | `platform` key | Credentials (`extra` keys) |
+|----------|---------------|----------------------------|
 | QQ | `qq` | `app_id` (or `appid`), `app_secret` (or `appsecret`); the bot token is obtained from the QQ API |
 | Telegram | `telegram` | `bot_token` (or `token`); optional `api_root`, `parse_mode` |
 | Discord | `discord` | `token` |
 | Slack | `slack` | `bot_token` (`xoxb-...`, Socket Mode), `app_token` (`xapp-...`) |
 | Feishu (Lark) | `feishu` | `app_id`, `app_secret`; optional `domain`, `encrypt_key`, `verification_token`, `webhook_port` |
 | DingTalk | `dingtalk` | `app_key`, `app_secret` |
-| WeChat | `wechat` | `bot_token` (iLink QR login, see below); optional `base_url` |
+| WeChat | `wechat` | `bot_token` (iLink QR login); optional `base_url` |
 | WeCom | `wecom` | `bot_id`, `secret` |
 | Mattermost | `mattermost` | `url`, `token` |
-| Matrix | `matrix` | `homeserver`, `access_token`, `user_id` (or the `GGCODE_IM_MATRIX_*` env vars) |
+| Matrix | `matrix` | `homeserver`, `access_token`, `user_id` (or `GGCODE_IM_MATRIX_*`) |
 | Signal | `signal` | `base_url` (signal-cli-rest-api, default `http://127.0.0.1:8080`), `account` |
-| IRC | `irc` | `host`, `nick`, `channels` (comma-separated; `IRC_CHANNELS` env fallback) |
+| IRC | `irc` | `host`, `nick`, `channels` (comma-separated; `IRC_CHANNELS` fallback) |
 | Nostr | `nostr` | `private_key` (generated when blank), `relays`; optional `proxy` |
 | Twitch | `twitch` | `token`, `nick`, `channels`; optional `client_id` |
 | WhatsApp | `whatsapp` | none (link-device QR); optional `store_dir`, `proxy` |
@@ -25,230 +25,110 @@ Connect ggcode to instant messaging platforms so you can send prompts and receiv
 
 ## Configuration
 
-### Add an Adapter
-
 ```bash
 ggcode im config add                 # interactive wizard
 ggcode im config add my-tg --platform telegram --extra bot_token=123456:ABC
 ggcode im config add my-qq --platform qq --extra app_id=cli_xxx --extra app_secret=sss
 ggcode im config add my-slack --platform slack --extra bot_token=xoxb-xxx --extra app_token=xapp-xxx
-```
-
-`--scope auto|global|instance` picks the config file (`global`: `~/.ggcode/im.yaml`; `instance`: the workspace's instance config).
-
-### Edit an Adapter from the TUI
-
-In the interactive frontend, `/im` → **Edit** opens the adapter's form (ctrl+s saves, esc cancels). Besides the platform fields, name, workspace and the enabled switch, the form lists every other `extra` key the adapter carries under **Extra options**, and its `env.*` keys as `env.NAME` rows. **Add key** appends a row: a name becomes an extra key, `env.NAME` an environment variable (env rows have a **Delete** button, which drops the key on save). Secret-looking values (tokens, passwords, API keys) are never echoed - the row shows `•••• (leave blank to keep current)`, so overwrite by typing a new value and leave it blank to keep the stored one; a saved secret key deleted and added back in the same form session gets the same hint, because a blank value still keeps the stored one. Saving restarts the edited adapter and also revives the other enabled adapters bound to this workspace that are not running.
-
-Saving writes through the config APIs key by key, so fields the form does not show (`targets`, `allow_from`, `transport`, ...) survive the edit. A running adapter is stopped and started again so the change takes effect immediately; a disabled adapter is stopped and not started.
-
-### List Adapters
-
-```bash
-ggcode im list              # configured adapters (ggcode im for the overview with bindings)
-ggcode im config show my-tg  # one adapter's details
-```
-
-### Remove an Adapter
-
-```bash
+ggcode im list                       # configured adapters (ggcode im = overview with bindings)
+ggcode im config show my-tg
 ggcode im config remove my-tg
 ```
 
+`--scope auto|global|instance` picks the file: `global` = `~/.ggcode/im.yaml`, `instance` = the workspace's instance config.
+
+`/im` > **Edit** opens the adapter form (`ctrl+s` saves, `esc` cancels): platform fields, name, workspace, enabled switch, every other `extra` key under *Extra options* and `env.*` keys as `env.NAME` rows; *Add key* appends a row, env rows have a *Delete* button. Secret-looking values are never echoed (`•••• (leave blank to keep current)`): type to overwrite, leave blank to keep. Saving writes key by key through the config APIs (fields the form does not show, such as `targets`, `allow_from`, `transport`, survive), restarts the edited adapter and revives the other enabled adapters of this workspace that are not running; a disabled adapter is stopped and not started.
+
 ## Pairing from the TUI
 
-Open `/im`, select an adapter and press `q` (**Show QR**). Each platform hands out its QR differently, and the panel picks the one that platform uses:
+`/im`, select an adapter, `q` (**Show QR**):
 
-| Platform | What the QR is | After scanning |
-|----------|----------------|----------------|
-| QQ | a bot **share link** minted by the running adapter, carrying the workspace directory name as callback data | Add the bot in QQ, send it any message; the chat shows a 4-digit pairing code in the TUI |
-| WhatsApp | the link-device login QR the running adapter publishes | Scan with WhatsApp → Linked devices |
-| Signal | the device-link QR fetched from the signal-cli REST API (`base_url`), re-rendered for the terminal | Signal → Settings → Linked devices → Link new device |
-| Telegram, Discord, Slack, Feishu, DingTalk, WeCom, Matrix, Mattermost | the bot's contact link | Open the chat, send `bind` |
-| Nostr | the bot's npub (`nostr:npub…`), published by the running adapter | Open the profile in a Nostr client and DM the bot |
-| WeChat | no QR of its own: press `a` to log in with an iLink QR (see below) | Scan with WeChat, confirm on the phone |
+| Platform | QR | After scanning |
+|----------|----|----------------|
+| QQ | bot share link minted by the running adapter (workspace name as callback data) | add the bot in QQ and send it any message; the chat shows a 4-digit pairing code in the TUI |
+| WhatsApp | link-device login QR from the running adapter | WhatsApp > Linked devices |
+| Signal | device-link QR from the signal-cli REST API (`base_url`) | Signal > Settings > Linked devices > Link new device |
+| Telegram, Discord, Slack, Feishu, DingTalk, WeCom, Matrix, Mattermost | the bot's contact link | open the chat, send `bind` |
+| Nostr | the bot's npub (`nostr:npub...`) | DM the bot from a Nostr client |
+| WeChat | none of its own: `a` starts the iLink QR login | scan with WeChat, confirm on the phone |
 
-A configured QQ adapter is started on the way and the workspace's QQ channel is pre-bound, so the share link is available right after configuration - no login step exists for the official QQ bot API. An adapter bound in *another* workspace is not started from this seat (its QR belongs to the session that owns it). When a platform has nothing to show yet, the panel says what it still needs (start the adapter, start the signal-cli REST API, wait for the login QR) instead of a generic "no pairing contact".
+A configured QQ adapter is started on the way and its channel pre-bound (the official QQ bot API has no login step); an adapter bound in another workspace is not started from this seat. When a platform has nothing to show yet, the panel says what it needs (start the adapter, start the signal-cli REST API, wait for the login QR).
 
-**The pairing code goes in the chat, not the composer.** When a channel asks to bind, the dialog shows the 4-digit code and waits for it to arrive *from that chat*; typing it into the composer is recognised (a transcript line tells you where to send it and the dialog comes back) and is never sent to the model. `Esc` in the dialog rejects the request; three rejects blacklist the channel for 15 minutes. The peer is not left waiting either way: a reject answers in the requesting channel with "The current pairing request has been rejected. Please re-initiate to continue." (zh: "当前配对请求已被拒绝，如需继续请重新发起。"), and the reject that blacklists the channel answers "This channel has been blacklisted due to multiple rejections." (zh: "该渠道因多次被拒绝，已被加入黑名单。") - the language follows the IM runtime's language.
+**The pairing code goes in the chat, not the composer.** When a channel asks to bind, the dialog shows the 4-digit code and waits for it from that chat; typing it into the composer is recognised (a transcript line says where to send it) and never reaches the model. `Esc` rejects the request; three rejects blacklist the channel for 15 minutes. The requester is answered in its channel: "The current pairing request has been rejected. Please re-initiate to continue." / "This channel has been blacklisted due to multiple rejections." (localized with the IM runtime's language).
 
 ## Platform logins from the TUI
 
-Four platforms need more than a pasted token. The `/im` panel carries each flow:
-
-### WeChat QR login
-
-`/wechat` opens the IM panel scoped to WeChat. Press `a` (**Scan QR to log in**, zh "扫码登录") - it works with a WeChat adapter selected (that adapter gets the new token) and with none configured yet (the login creates the first one). ggcode requests a login QR from iLink (`get_bot_qrcode`), shows it in the QR dialog ("Scan QR Code with WeChat", zh "请用微信扫描二维码") and polls its status every 1.5 s:
-
-| Status | What happens |
-|--------|--------------|
-| `wait` / empty | keep polling |
-| `scanned` | the status line changes to "Scanned! Waiting for confirmation..." (zh "已扫码！等待确认中...") |
-| `confirmed` | the dialog closes, the `bot_token` is saved and the adapter starts: "WeChat Bot authorized successfully! (name)" (zh "微信机器人授权成功！（name）") |
-| anything else | the login ended: "QR auth ended (status). Press 'a' to restart." (zh "扫码授权已结束（status）。按 'a' 重新开始。") |
-
-Eight consecutive poll errors stop the login (the status line says so); closing the dialog ends it too. What is persisted is exactly the legacy payload: a `wechat` adapter (`wechat-2`, `wechat-3`, ... when taken) with `enabled: true` and `extra.bot_token`, or the new `bot_token` on the selected adapter - nothing else. A `base_url` extra on the adapter is honoured for both the QR request and the polls.
-
-### WhatsApp
-
-WhatsApp needs no token: create the adapter with a name only (`/whatsapp` or `/wa`, then `n`; the two optional extras are `store_dir` for the session database and `proxy`). Saving starts the adapter and opens its login QR right away - "Adapter \"name\" created — scan QR code to pair" (zh "适配器 \"name\" 已创建 — 扫码配对"). The QR itself comes from the running adapter once it has connected to WhatsApp, so the panel retries for a few seconds before it says "name is waiting for WhatsApp to emit the login QR - press q again in a moment"; `q` shows the login QR (or, once paired, the `wa.me` contact QR) at any time. Scan it with WhatsApp → Settings → Linked devices → Link a device.
-
-### Nostr keys
-
-Create the adapter with a name only: a blank **Private Key** generates one (the hint used to promise this without doing it), and blank **Relays** default to `wss://relay.damus.io,wss://nos.lol,wss://relay.nostr.band`; both are written to the adapter's `extra` (`private_key` as hex, `relays`), like the legacy panel did. After saving, the QR dialog shows the public key - title "Nostr — Public Key" (zh "Nostr — 公钥"), the QR encodes `nostr:<npub>`, the npub is listed under it - and the status line and toast carry the one-time message "Generated key for name — save this nsec: nsec…" (zh "已为 name 生成密钥 — 请保存此 nsec: nsec…"). The nsec is shown there and in the toast history only, never in the transcript; save it, it is not recoverable. From then on `q` shows the contact QR of the npub. An adapter created without a key (a pasted key is validated first) gets one through **Generate Nostr keys** (zh "生成 Nostr 密钥") on the nostr panel, which restarts the adapter and shows the same dialog.
-
-### Signal daemon check
-
-Signal adapters talk to a local [signal-cli-rest-api](https://github.com/bbernhard/signal-cli-rest-api) (`base_url`, default `http://127.0.0.1:8080`). The Signal form (`/signal`, then `n`) carries the legacy panel's daemon step: a **signal-cli Daemon** (zh "signal-cli 守护进程") status line that probes the `base_url` you entered - `GET /v1/about` with a 3 s deadline, off the UI thread - when the form opens and whenever you press `r` (**Re-check**, zh "重新检查"):
-
-| Line | Meaning |
-|------|---------|
-| "Checking..." (zh "检查中...") | a probe is running |
-| "✓ signal-cli-rest-api is reachable" (zh "✓ signal-cli-rest-api 可达") | the daemon answered (any status below 500 counts, so a reverse proxy's 404 still means it is up) |
-| "✕ signal-cli-rest-api is NOT reachable" (zh "✕ signal-cli-rest-api 不可达") + "Press d to install via Docker, r to re-check" (zh "按 d 通过 Docker 安装，按 r 重新检查") | nothing answered; the probe error is shown under the hint |
-| "Installing signal-cli-rest-api via Docker (this may take a minute)..." (zh "正在通过 Docker 安装 signal-cli-rest-api (可能需要一分钟)...") | `d` (**Install via Docker**, zh "通过 Docker 安装") is running |
-| "docker was not found on PATH — install signal-cli-rest-api yourself, r to re-check" (zh "未在 PATH 中找到 docker — 请自行安装 signal-cli-rest-api，按 r 重新检查") | no `docker` executable on `PATH`: the install is not offered (`d` does nothing), start the daemon yourself and press `r` |
-
-`d` runs exactly the legacy command under a 120 s limit - `docker run -d --name signal-cli-rest-api -p 8080:8080 -v signal-cli-config:/home/.local/share/signal-cli/ bbernhard/signal-cli-rest-api:latest` - records its combined output in the transcript, waits 3 s for the container's API and re-probes. The keys work when no text field has the focus (a field takes the letter as input); the buttons work from anywhere. The daemon result never blocks **Save & connect**: the adapter is saved and started either way, and its own start reports the daemon (health check against `/v1/health`), so you can configure the adapter first and bring the daemon up later.
+| Platform | Flow |
+|----------|------|
+| WeChat | `/wechat`, `a` (**Scan QR to log in**): ggcode requests a QR from iLink (`get_bot_qrcode`), shows it and polls every 1.5 s - `wait` keeps polling, `scanned` shows "Scanned! Waiting for confirmation...", `confirmed` saves `bot_token` and starts the adapter, anything else ends the login ("QR auth ended (status). Press 'a' to restart."). Eight consecutive poll errors or closing the dialog ends it. Works with a selected WeChat adapter (gets the token) or none (creates `wechat`, `wechat-2`, ... with `enabled: true` and `extra.bot_token`); an adapter `base_url` is used for the QR request and the polls |
+| WhatsApp | Create the adapter with a name only (`/whatsapp` or `/wa`, `n`; optional `store_dir`, `proxy`); saving starts it and opens the login QR ("Adapter \"name\" created - scan QR code to pair"); `q` shows the login QR or, once paired, the `wa.me` contact QR |
+| Nostr | A blank **Private Key** generates one; blank **Relays** default to `wss://relay.damus.io,wss://nos.lol,wss://relay.nostr.band`; both are stored in `extra` (`private_key` hex, `relays`). The QR dialog shows the public key (`nostr:<npub>`); the one-time "Generated key for name - save this nsec: nsec..." appears in the status line and toast history only - save it, it is not recoverable. **Generate Nostr keys** on an existing keyless adapter restarts it and shows the same dialog |
+| Signal | The form (`/signal`, `n`) probes the entered `base_url` (`GET /v1/about`, 3 s) when it opens and on `r` (**Re-check**): *signal-cli-rest-api is reachable* (any status below 500), *NOT reachable - Press d to install via Docker, r to re-check*, or *docker was not found on PATH* (`d` does nothing). `d` (**Install via Docker**) runs `docker run -d --name signal-cli-rest-api -p 8080:8080 -v signal-cli-config:/home/.local/share/signal-cli/ bbernhard/signal-cli-rest-api:latest` under a 120 s limit, records the output in the transcript and re-probes; Save & connect works regardless |
 
 ## Slash Commands Over IM
 
-The following slash commands are available in any connected IM channel - in daemon mode and in the interactive TUI once the session has a bound adapter. Every frontend routes them through the same registry (`internal/im/slash_registry.go`):
+Available in any bound channel (daemon and interactive TUI), through one registry (`internal/im/slash_registry.go`):
 
 | Command | Description |
 |---------|-------------|
-| `/help` | Show available commands |
-| `/listim` | List all IM adapters with status (online/muted/active) |
-| `/muteim <name>` | Mute a specific adapter (cannot mute yourself) |
-| `/muteall` | Mute all adapters except the one you're messaging from |
-| `/muteself` | Mute the current adapter - stops all replies |
-| `/restart` | Restart the daemon / exec a fresh TUI process (unmutes all - mute is in-memory) |
-| `/model <name>`, `/provider <vendor>` | Switch through the same path as the local pickers (persisted) |
-| `/mode <supervised\|bypass>` | Permission mode - `bypass` is refused unless `im.remote_dangerous_commands: true` (see below) |
+| `/help` | Available commands |
+| `/listim`, `/muteim <name>`, `/muteall`, `/muteself` | List adapters; mute one (not yourself); mute all except the current; mute the current |
+| `/restart` | Restart the daemon / exec a fresh TUI process (mute is in-memory, so everything unmutes) |
+| `/model <name>`, `/provider <vendor>` | Switch as the local pickers do (persisted) |
+| `/mode <supervised\|bypass>` | `bypass` is refused unless `im.remote_dangerous_commands: true` in the workspace instance config |
 | `/config`, `/tools`, `/files`, `/diff` | Config view; registered tools; workspace files; working-tree diff |
-| `/et [on\|off\|show\|setup \|login]` | Public WebUI tunnel control; the browser `login` needs the interactive TUI |
+| `/et [on\|off\|show\|setup\|login]` | Public WebUI tunnel control; the browser `login` needs the interactive TUI |
 | `/agents`, `/all <text>`, `/nick` | Room roster and broadcast (see [IM is the Room](#im-is-the-room)); LAN chat identity |
-| `/refusals [forget <n> \| clear]` | List this session's refusal rules, end rule `<n>`, or end all of them - see [Session refusal rules](session-refusal-rules.md) |
+| `/refusals [forget <n> \| clear]` | Refusal rules of the session - see [Session refusal rules](session-refusal-rules.md) |
 
-- The sender gets a receipt on the channel for every command (result or error); unknown commands get the registry's "Unknown command" reply instead of being run as a prompt.
-- `/mode` to `bypass`/`autopilot` is refused over IM unless `im.remote_dangerous_commands: true` is set in the instance config (`.ggcode/ggcode.yaml` of the workspace) - a zero-confirmation privilege escalation from a chat window is never the default.
-- TUI-only registry entries (`/stats`, `/status`, `/edit`, `/copy`, `/context`) answer that they need the terminal UI; panel and picker commands are not in the registry at all, so a remote `/quit` never exits the terminal session.
+Every command answers with a receipt; unknown commands get the "Unknown command" reply instead of running as a prompt. The TUI-only registry entries (`/stats`, `/status`, `/edit`, `/copy`, `/context`) answer that they need the terminal UI; panel and picker commands are not in the registry, so a remote `/quit` never exits the terminal session.
 
-## LLM Tool: `im`
+## LLM tool: `im`
 
-The agent can manage IM adapters and send messages via the `im` tool. This tool is available in all permission modes (always allowed, no confirmation needed).
+Always allowed, no confirmation.
 
-### Actions
+| Action | Parameters | Effect |
+|--------|-----------|--------|
+| `status` | - | Adapters of the current workspace with health, platform, muted/disabled state and channel info; warns when other instances have active channels |
+| `mute` / `unmute` | `adapter` | Drop the connection and suppress traffic (binding stays active) / reconnect and resume |
+| `disable` / `enable` | `adapter` | Move the binding to disabled, drop the connection (`enabled: false` persisted) / move it back and reconnect |
+| `send` | `adapter`, `message`, `auto_start?` | Text to the adapter's bound channel |
+| `send_file` | `adapter`, `path`, `caption?`, `auto_start?` | Local file (absolute path, up to 20 MB) to the bound channel: images (png/jpg/jpeg/gif/webp) as preview-capable media; any file type as a downloadable document on telegram / qq / discord / matrix / slack; the path as text on other adapters (WeChat carries only public http(s) image URLs). Message text containing local image paths also uploads them |
 
-| Action | Parameters | Description |
-|--------|-----------|-------------|
-| `status` | — | List all adapters for the current workspace with health, platform, muted/disabled state, and channel info. Shows a warning if other instances have active channels. |
-| `mute` | `adapter` | Mute an adapter: drops the connection, suppresses inbound/outbound. Binding stays active for fast restore. |
-| `unmute` | `adapter` | Unmute: reconnects and resumes message flow. |
-| `disable` | `adapter` | Disable an adapter: moves binding to disabled state, drops connection. |
-| `enable` | `adapter` | Re-enable: moves binding back, reconnects. |
-| `send` | `adapter`, `message`, `auto_start?` | Send a text message to the adapter's bound channel. |
-| `send_file` | `adapter`, `path`, `caption?`, `auto_start?` | Push a local file to the bound channel (absolute path, ≤20MB). Image files (png/jpg/jpeg/gif/webp) are uploaded as preview-capable media; on adapters implementing the file channel (telegram / qq / discord / matrix / slack) ANY file type is uploaded as a real downloadable file/document (caption rides the same message where the platform allows it, otherwise as a follow-up text). On other adapters non-image files are delivered as the file path text; wechat only carries public http(s) image URLs, so local files degrade to path text there. Message text that contains local image paths also triggers media upload automatically — no explicit call needed. |
-
-### Send with `auto_start`
-
-By default, `send` only works on active (unmuted + enabled + healthy) adapters. When `auto_start=true`:
-
-1. Checks if other instances in the same workspace have active IM channels (via `InstanceDetect`). If so, refuses to start a competing connection — reports the conflict instead.
-2. If no conflict: calls `unmute` or `enable` to activate the adapter.
-3. Waits up to 15 seconds for the adapter to become healthy.
-4. Sends the message via `SendDirect` (targets the specific adapter, not all bound channels).
-
-```
-{"action": "send", "adapter": "tg-bot", "message": "Deploy complete", "auto_start": true}
-```
-
-### Mute vs Disable
-
-Both operations **drop the connection** (cancel adapter context + close sink). The difference:
-
-| | `mute` | `disable` |
-|---|--------|----------|
-| Connection | Dropped | Dropped |
-| Binding location | `currentBindings` (stays active) | `disabledBindings` (moved out) |
-| UI shows | Muted badge | Removed from active list |
-| Restore speed | Faster (unmute) | Slower (enable) |
-| Persisted | No (in-memory) | Yes (`enabled: false` in the config; `E` writes `enabled: true` back) |
-
-### Workspace Scope
-
-All status/bindings are workspace-scoped: the tool only shows and operates on adapters bound to the current workspace's session.
-
-### Binding Hot Watcher
-
-The IM runtime includes a **binding hot watcher** (`binding_watcher.go`) that monitors `~/.ggcode/im-bindings.json` for changes by other ggcode instances. The watcher polls every 3 seconds and detects when another instance claims a binding (different `LastSessionID`). When this happens, the watcher auto-mutes the affected adapter to prevent conflicts. This ensures only one instance per session can actively use an IM channel. The watcher stops on `UnbindSession` and restarts on `BindSession` with the new session ID.
+`auto_start=true` first refuses if another instance of the workspace has active IM channels, otherwise unmutes/enables the adapter, waits up to 15 s for health and sends via `SendDirect` to that adapter only. Status and bindings are workspace-scoped. A binding watcher polls `~/.ggcode/im-bindings.json` every 3 s and auto-mutes an adapter another instance claims (`LastSessionID` changed), so one session owns a channel at a time.
 
 ## Output modes
-
-How much of a run reaches the IM channel is decided per adapter, by its output mode:
 
 | Mode | Tool results | Compact round summary | Final LLM text |
 |------|--------------|-----------------------|----------------|
 | `verbose` (default) | every result, as it happens | - | yes |
-| `quiet` | only **failed** results, as they happen | yes (the successful tools) | yes |
+| `quiet` | only failed results | yes (the successful tools) | yes |
 | `summary` | none | yes (every tool) | yes |
 
-- The global default is `im.output_mode` in the config (`verbose`, `quiet` or `summary`).
-- An adapter can override it with its own `im.adapters.<name>.output_mode` (same values); without the key the adapter inherits the global. A WeChat adapter with no explicit mode defaults to `summary` unless the global already asks for `quiet` or `summary`.
-- In the `/im` panel the status line shows the global mode (`output: verbose (o)`) and the detail pane title the selected adapter's own mode (`· output: inherit (O)`); switching a mode toasts its description from the table above. `o` cycles the global mode (`verbose` → `quiet` → `summary`) and persists `im.output_mode`; `O` (shift+O) cycles the selected adapter's mode (`inherit` → `verbose` → `quiet` → `summary`) and persists its `output_mode`. Both apply at once - the next event is filtered by them.
-- Filtering happens at delivery, so two adapters bound to the same round can sit in different modes and each gets what its mode promises. Long-running tool status lines, the prompt echo, approval requests, `ask_user` questions and run errors are not gated by the mode.
+`im.output_mode` is the global default; `im.adapters.<name>.output_mode` overrides it per adapter (WeChat adapters default to `summary`). In `/im`, `o` cycles the global mode and `O` the selected adapter's (`inherit` > `verbose` > `quiet` > `summary`); both persist and apply from the next event. Filtering happens at delivery; tool status lines, the prompt echo, approvals, `ask_user` questions and run errors are never gated.
 
 ## Mute all / disable all
 
-In the `/im` panel four keys act on every bound adapter at once:
+`/im` batch keys: `M` mute every bound adapter (confirmation; bindings stay), `U` unmute all, `D` disable all (confirmation; bindings move to disabled, `enabled: false` written for adapters that have a binding), `E` enable all (`enabled: true` written back). Mute is runtime-only; disable persists. `m` stays the per-adapter mute, `Ctrl+D` the per-adapter enable/disable toggle.
 
-| Key | Action | Confirmation |
-|-----|--------|---------------|
-| `M` | mute every bound adapter: connections drop, bindings stay | yes (undo hint: `U`)
-| `U` | unmute all - the undo of `M` | no, acts at once |
-| `D` | disable every bound adapter: bindings move to disabled and the adapters are switched off in the config | yes (undo hint: `E`)
-| `E` | enable all - the undo of `D` | no, acts at once |
+## Runtime behavior
 
-Mute is runtime-only (not persisted; a restart recovers adapters unmuted) while disable also writes `enabled: false` to the config - only for adapters that have a binding, a configured adapter that was never bound is left alone. Each action saves the config at most once and the toast reports how many adapters changed ("Muted 3 adapters"). Lowercase `m` stays the per-adapter mute and `Ctrl+D` the per-adapter enable/disable toggle. The IM-side `/muteall` slash command (mute every other channel from a chat) still exists and is unchanged.
-
-## Runtime Behavior
-
-- IM adapters **auto-start** when the daemon launches, and when an interactive
-  session binds its session.
-- Users send prompts from their IM client; ggcode responds directly in the chat.
-- The daemon and the interactive session mirror the run to the bound channels with the same
-  contract: the local prompt echo (skipping the channel a message came from),
-  tool status for long-running tools, tool results by `im.output_mode`, one
-  round summary per assistant turn, a user-facing error line when a run fails,
-  the `[cron] firing` row, approval requests/results, and `ask_user` questions
-  (an interactive card when the question has choices, text otherwise). Replying
-  from IM while a questionnaire is open answers it — a partial answer moves to
-  the next question — instead of starting a new turn.
-- IM adapters can be enabled/disabled/muted at runtime without restarting — via slash commands, the TUI IM panel, or the `im` tool.
-- Mute state is in-memory — daemon restart recovers all adapters unmuted. Disable is
-  persisted: it writes `enabled: false` to the adapter's config entry (`im.adapters.<name>.enabled`),
-  and enabling it again (`E` in the `/im` panel, or the per-adapter toggle) writes `enabled: true` back.
-- Tool result delivery granularity is controlled by the output mode - the global
-  `im.output_mode`, overridden per adapter by `im.adapters.<name>.output_mode`
-  (see [Output modes](#output-modes)); WeChat adapters default to `summary`.
-- Each instance registers itself under `<workspace>/.ggcode/instances/`. When
-  another live instance shares the workspace, channels it owns are auto-muted so
-  two instances never both answer the same channel.
+- Adapters auto-start with the daemon and when an interactive session binds; prompts from the chat go to the agent, answers come back in the chat.
+- Runs are mirrored to the bound channels: prompt echo (skipping the originating channel), tool status for long-running tools, tool results by output mode, one round summary per assistant turn, a user-facing error line on failure, the `[cron] firing` row, approval requests/results and `ask_user` questions (a card when there are choices, text otherwise). Replying from IM while a questionnaire is open answers it (a partial answer moves to the next question).
+- Enable, disable and mute work at runtime (slash commands, `/im`, the `im` tool); mute is in-memory, disable persists.
+- Each instance registers under `<workspace>/.ggcode/instances/`; channels owned by another live instance of the same workspace are auto-muted.
+- `ggcode im share` is a stub: a phone relay session is created with `/pc` ([PrivateClaw](privateclaw.md)), the mobile tunnel with `/share` ([Mobile](mobile.md)).
 
 ## IM is the Room
 
-When the process runs a [fleet of agents](peer-agents.md) (the interactive `ggcode` session with its Room), a chat bound to that process **is the Room for you**: the bound chat and the terminal's Room composer are the same surface. Nothing changes for a single-agent session or for the daemon - the IM runtime feature-detects the Room.
+With a [fleet of agents](peer-agents.md) a chat bound to the process **is the Room**: the chat and the terminal's Room composer are the same surface (single-agent sessions and the daemon are unchanged).
 
-- **One account = one gateway.** The bot account belongs to the process, not to one agent: every adapter bound to the process speaks for the whole fleet. The exception is a chat whose binding names a session that a loaded agent runs - that chat stays that agent's own chat.
-- **Your messages** appear in the Room as your posts. Agents' Room posts arrive with a `name_role` prefix, batched into digests like the round summaries; join / leave / notice rows arrive as `[room] …` lines; a question an agent asks another (`peer_ask`) arrives at once with its reply token (`❓ alice_dev: @bob_qa ... [reply_to=57]`).
-- **Mentions wake agents** exactly as in the composer: a bare message reaches the Room agent (with one agent, that agent directly), `@name` wakes that agent, `@all` everyone, `@room` the Room agent. `/agents` lists the roster; `/all <text>` is the broadcast shorthand. The Room's own commands work from the chat (`/room`, `/room close`, `/room setname <name>`, `/agent list`, `/agent close <name>`, `/agent spawn <role> --new`, `/continue`); a spawn from IM needs `--new` or `--session <id>` because the session picker exists only in the terminal.
-- **Answering a question:** reply `@asker <answer> [reply_to=N]` with the token from the line (threaded under the question, the asker mentioned). Without the token the text is a plain Room post - unless an agent asked you (`@human …`) in the last three minutes, then a plain answer goes to that agent.
-- **Approvals are numbered actions.** The chat gets `🔒 Approval required · <agent> · <role> · #N` cards; `1` allows #1, `n 1` denies, `a 1` always allows, `2 always` works in either order. The words `y` / `n` / `a` (also `yes` / `no` / `always`) answer the **oldest** pending approval; anything else is a message. A bare number counts only within two minutes of the last card; a number naming no pending approval answers `⚠ There is no approval #7 (2 pending)`. The terminal shows the same request and answering on either side resolves it on both.
-- **Finished turns** arrive as `[room] <agent> finished` (or `failed: <reason>`). An open `ask_user` questionnaire is still answered by replying from IM.
-- **Not relayed:** your own posts (the terminal shows them), the tool calls and results of agents other than home (open their panel or the WebUI), images (`[Attached image from remote IM]` - describe the picture), and the conversation guard's refusal (post or `/continue` in the Room to reset it).
+- **One account = one gateway**: every adapter bound to the process speaks for the whole fleet; a chat bound to a session that a loaded agent runs stays that agent's own chat.
+- **Posts**: your messages become Room posts; agents' posts arrive with a `name_role` prefix, batched into digests; join / leave / notice rows as `[room] ...`; `peer_ask` questions at once with their reply token (`❓ alice_dev: @bob_qa ... [reply_to=57]`).
+- **Mentions**: a bare message reaches the Room agent (or the only agent), `@name` that agent, `@all` everyone, `@room` the Room agent; `/agents` lists the roster, `/all <text>` broadcasts. Room commands work from the chat (`/room`, `/room close`, `/room setname <name>`, `/agent list`, `/agent close <name>`, `/agent spawn <role> --new`, `/continue`); a spawn needs `--new` or `--session <id>` (the session picker is terminal-only).
+- **Answers**: `@asker <answer> [reply_to=N]` with the token from the question line; without a token it is a plain post, unless an agent asked you (`@human ...`) in the last three minutes.
+- **Approvals** are numbered per agent (`🔒 Approval required · <agent> · <role> · #N`): `1` allows #1, `n 1` denies, `a 1` always allows; `y` / `n` / `a` (`yes` / `no` / `always`) answer the oldest pending approval, anything else is a message; a bare number counts only within two minutes of the last card, an unknown one answers `⚠ There is no approval #7 (2 pending)`. The terminal shows the same request; answering on either side resolves both.
+- **Turns** end as `[room] <agent> finished` (or `failed: <reason>`); open `ask_user` questionnaires are still answered from IM.
+- **Not relayed**: your own posts, tool calls and results of non-home agents (their panel or the WebUI), images (`[Attached image from remote IM]`), the conversation guard's refusal (post or `/continue` in the Room).
 
-The Room contract (frames, actions, replay) is in [Multi-Agent Room](peer-agents.md#other-surfaces); mute, rebind and unbind are done from any agent's `/im` panel, and a chat whose agent leaves keeps its binding for the next run that loads that session.
-
-## Sharing Sessions
-
-A channel bound to a session (pairing, `/im` > bind, or `ggcode im bind`) receives that session's run; that is the share. `ggcode im share` is a stub that prints where to continue: for a phone or desktop relay session, open `/pc` in the TUI to create a PrivateClaw session and scan its invite QR (see [PrivateClaw](./privateclaw.md)); for the mobile share tunnel use `/share` (see [Mobile](mobile.md)).
+Frames, actions and replay: [Multi-Agent Room](peer-agents.md#other-surfaces). Mute, rebind and unbind work from any agent's `/im` panel; a chat whose agent leaves keeps its binding for the next run that loads that session.

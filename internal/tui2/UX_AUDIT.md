@@ -215,4 +215,4 @@ inline bookmark annotations.
 - `go test -race -tags goolm ./internal/tui2`
 - `go vet -tags goolm ./internal/tui2 ./cmd/ggcode`
 - Real-terminal checks on kitty, tmux passthrough, iTerm2, and the Mac mini
-  SSH bench; see `PARITY_AUDIT.md` for the evidence log.
+  SSH bench; see `docs/archive/reviews/tui2-retirement/PARITY_AUDIT.md` (archived) for the evidence log.

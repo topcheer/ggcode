@@ -1,10 +1,10 @@
-# Desktop Notification System
+# Desktop notifications
 
-`desktop/ggcode-desktop-wails/notifications.go`, `agent_bridge.go`, `app.go`
-
-## Overview
-
-ggcode Desktop raises OS-level notifications for agent events the user should hear about while working in another application: a finished run, an error, an approval request, an agent question. Ordinary completion and error banners are suppressed while the window is focused (the in-app banner already shows them); approval and question notifications are raised regardless of focus.
+Code: `desktop/ggcode-desktop-wails/notifications.go` (`NotificationManager`), `agent_bridge.go`,
+`app.go`; focus reporting in `frontend/src/components/Layout.tsx`; persistence in
+`desktop/wailskit/desktop_config.go`. OS-level banners for a finished run, an error, an approval
+request or an agent question; completion/error banners are suppressed while the window is focused
+(the in-app banner shows them), approval and question banners are raised regardless of focus.
 
 ## How it works
 
@@ -36,12 +36,6 @@ Banners raised while unfocused increment `unread`; `GetUnread` feeds the badge a
 
 ## Configuration
 
-Enabled by default. `App.SetNotificationsEnabled(enabled)` persists `notifications_enabled` in `~/.ggcode/desktop-config.json` through `desktop/wailskit/desktop_config.go`; `NotificationManager.SetEnabled` applies it live (disabling also drops queued toasts).
-
-## Files
-
-- `desktop/ggcode-desktop-wails/notifications.go` - `NotificationManager`: OS banners, focus state, dedup, unread badge
-- `desktop/ggcode-desktop-wails/app.go` - home-agent stream triggers, `SetWindowFocused`, `SetNotificationsEnabled`
-- `desktop/ggcode-desktop-wails/agent_bridge.go` - fleet triggers (Room posts, approvals of other agents)
-- `desktop/ggcode-desktop-wails/frontend/src/components/Layout.tsx` - focus and visibility reporting
-- `desktop/wailskit/desktop_config.go` - preference persistence
+Enabled by default. `App.SetNotificationsEnabled(enabled)` persists `notifications_enabled` in
+`~/.ggcode/desktop-config.json` through `desktop/wailskit/desktop_config.go`;
+`NotificationManager.SetEnabled` applies it live (disabling also drops queued toasts).

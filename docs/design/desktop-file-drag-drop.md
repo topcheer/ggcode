@@ -5,8 +5,8 @@ Code: `desktop/ggcode-desktop-wails/main.go` (Wails options), `app.go` (`OnFileD
 
 1. `main.go` enables Wails' native drop handling:
    `DragAndDrop: &options.DragAndDrop{EnableFileDrop: true, DisableWebViewDrop: true,
-   CSSDropProperty: "--wails-drop-target", CSSDropValue: "drop"}` - the webview no longer
-   opens dropped files itself and the drop target can be styled through the CSS variable.
+   CSSDropProperty: "--wails-drop-target", CSSDropValue: "drop"}` - the webview does not
+   open dropped files itself and the drop target can be styled through the CSS variable.
 2. `App.startup` registers `wailsruntime.OnFileDrop(ctx, func(x, y int, paths []string))`,
    which ignores empty lists and otherwise calls
    `enqueueUIEvent("file:drop", {"x", "y", "paths"})`.

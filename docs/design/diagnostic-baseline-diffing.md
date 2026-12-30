@@ -35,17 +35,13 @@ diagnostic. Whatever is left in the baseline counts as resolved.
 
 ## Cross-file follow-ups
 
-Regardless of the baseline, `postEditDiagnostics` appends:
-
-- `[Cross-file Diagnostics — sibling files in same package]` - errors/warnings in other files
-  of the same directory (max 5 errors, 3 warnings, 5 infos), ending with
-  `Sibling files in this package report errors. These may pre-date your edit — check whether
-  they reference symbols you changed before fixing.`
-- `[Cross-package Diagnostics — files in other packages that import this package]` - same
-  shape for the files returned by `lsp.CrossPackageDiagnostics`, ending with the matching
-  "may pre-date your edit" note.
+Regardless of the baseline, `postEditDiagnostics` appends `[Cross-file Diagnostics — sibling files in
+same package]` (errors/warnings in other files of the same directory: max 5 errors, 3 warnings, 5 infos,
+ending with `Sibling files in this package report errors. These may pre-date your edit — check whether
+they reference symbols you changed before fixing.`) and `[Cross-package Diagnostics — files in other
+packages that import this package]` (same shape for the files returned by `lsp.CrossPackageDiagnostics`).
 
 ## Toggle
 
-`postEditDiagEnabled` is a package variable defaulting to `true`; there is no config key or
-env var bound to it (tests flip it directly). Debug categories: `diag-baseline`, `post-edit-diag`.
+`postEditDiagEnabled` is a package variable defaulting to `true` with no config key or env var
+(tests flip it directly). Debug categories: `diag-baseline`, `post-edit-diag`.

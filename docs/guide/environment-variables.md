@@ -19,7 +19,7 @@ Configuration keys live in [Configuration](configuration.md); this page lists on
 | Variable | Purpose | Value semantics |
 |----------|---------|-----------------|
 | `GGCODE_LLM_BASE_URL`, `GGCODE_LLM_MODEL` | Ad-hoc provider mode without a config file; both are required. | URL / model name (`--llm-base-url`, `--llm-model`). |
-| `GGCODE_LLM_API_KEY`, `GGCODE_LLM_PROTOCOL`, `GGCODE_LLM_CONTEXT_WINDOW`, `GGCODE_LLM_MAX_TOKENS` | Optional ad-hoc settings; the protocol defaults to one inferred from the URL. | Key / `openai`\\|`anthropic`\\|`gemini` / integers. |
+| `GGCODE_LLM_API_KEY`, `GGCODE_LLM_PROTOCOL`, `GGCODE_LLM_CONTEXT_WINDOW`, `GGCODE_LLM_MAX_TOKENS` | Optional ad-hoc settings; the protocol defaults to one inferred from the URL. | Key / `openai`\|`anthropic`\|`gemini` / integers. |
 | `GGCODE_LLM_RETRY_ALWAYS` | Retry every LLM error indefinitely (auth, 404, quota, overflow); only Ctrl-C stops. | `true` / `1`. |
 | `GGCODE_RATE_LIMIT_RETRY_MAX` | Max attempts for rate-limited LLM calls. | Integer; unset or `0` = unlimited. |
 | `GGCODE_RATE_LIMIT_RETRY_INTERVAL` | Cap of the exponential backoff between rate-limit retries. | Duration or seconds; default `5m`. |

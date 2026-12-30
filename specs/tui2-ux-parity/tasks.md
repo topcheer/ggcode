@@ -7,7 +7,7 @@ Feature: `tui2-ux-parity` · Status: DRAFT for approval · Depends on: `requirem
 - [x] T0.1 Merge PR #6070 (hidden top bar, right sidebar, role markers, spacing) and confirm CI green. [R6, R8]
 - [x] T0.2 Capture baseline screenshots at 80×24 and 120×40 for the current shell; store under `docs/archive/ux/` (baseline record `docs/archive/ux/tui2-layout-baseline.md`). [R6, R8]
 - [x] T0.3 Create `internal/tui2/UX_MATRIX.md` with one row per panel and one row per legacy user-facing command; mark current status and gaps. [R5]
-- [x] T0.4 Review `PARITY_AUDIT.md` and reconcile it with `UX_MATRIX.md`; list accepted gaps with severity. [R5, R8]
+- [x] T0.4 Review `docs/archive/reviews/tui2-retirement/PARITY_AUDIT.md` (archived) and reconcile it with `UX_MATRIX.md`; list accepted gaps with severity. [R5, R8]
 - [x] T0.5 Add the UX matrix and spec docs to a docs PR; get maintainer approval before implementation. [R8]
 
 ## Phase 1 — Shared file-mention helpers
@@ -68,7 +68,7 @@ Feature: `tui2-ux-parity` · Status: DRAFT for approval · Depends on: `requirem
 - [x] T7.2 Run the real-binary smoke checklist: `$ echo ok`, `#` unavailable path, `@` picker open/cancel, one panel keyboard flow, one mouse+keyboard equivalence, resize compact/tall. [R1–R8]
 - [x] T7.3 Compare against legacy for each matrix row; record any remaining accepted gaps with severity/owner in `UX_MATRIX.md`. [R5, R8]
 - [x] T7.4 Capture final screenshots at 80×24 and 120×40; compare with baseline and confirm no visual regression. [R6, R8]
-- [x] T7.5 Update `PARITY_AUDIT.md`, help docs, and release notes; open the implementation PR(s) with the matrix attached. [R5, R7, R8]
+- [x] T7.5 Update `docs/archive/reviews/tui2-retirement/PARITY_AUDIT.md` (archived), help docs, and release notes; open the implementation PR(s) with the matrix attached. [R5, R7, R8]
 - [x] T7.6 After merge, rebuild/install the binary and run the smoke checklist once more. [R8]
 
 ## Acceptance gate

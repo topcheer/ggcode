@@ -70,5 +70,5 @@ Old configs (`default_mode: auto` / `autopilot`) keep working: they normalize at
 
 ## Related
 
-- Per-tool `allow` / `ask` / `deny` rules (`tool_permissions` in the config, `/allow`, `permission_rules.json`) apply in every mode; `default_mode` only seeds new sessions (`/mode` and `switch_mode` change the current session). See [Configuration](configuration.md#tools-plugins-mcp).
+- Per-tool `allow` / `ask` / `deny` rules (`tool_permissions` in the config, `/allow`, `permission_rules.json`) apply in every mode; `default_mode` only seeds new sessions (`/mode` and `switch_mode` change the current session). See [Configuration](configuration.md#tools-plugins-mcp-lsp-sandbox).
 - Pipe mode (`ggcode -p`) uses the same policy as the TUI (`--bypass` to start in bypass).

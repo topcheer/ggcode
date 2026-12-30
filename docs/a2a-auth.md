@@ -87,20 +87,7 @@ Default scopes: GitHub `read:user user:email`; the others `openid profile email`
 
 ## Combining schemes
 
-Several schemes can be configured at once; the agent card lists each enabled one and the server accepts any valid credential, in the classification order above. Example: API key for scripts on a trusted network, bearer tokens for people, mTLS for machine-to-machine.
-
-```yaml
-a2a:
-  auth:
-    api_keys: ["${A2A_SCRIPT_KEY}"]
-    oauth2:
-      provider: "github"
-      issuer_url: "https://github.com/login/oauth"
-    mtls:
-      cert_file: "/etc/ggcode/a2a/server.crt"
-      key_file: "/etc/ggcode/a2a/server.key"
-      ca_file: "/etc/ggcode/a2a/ca.crt"
-```
+Several schemes can be configured at once (see the block above); the agent card lists each enabled one and the server accepts any valid credential, in the classification order above. Example: API key for scripts on a trusted network, bearer tokens for people, mTLS for machine-to-machine.
 
 ## Client side
 

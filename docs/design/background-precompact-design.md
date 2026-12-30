@@ -1,10 +1,8 @@
-# Background Pre-Compaction Design
+# Background Pre-Compaction
 
-`internal/agent/agent_precompact.go`
+`internal/agent/agent_precompact.go`; scheduling in `agent_compact.go` (`maybeAutoCompact`), tool path in `agent_compact_request.go`, per-iteration consume in `conversation_loop.go`, snapshot/apply in `internal/context/manager.go` (`CompactSnapshot`, `ApplyCompactResult`, `CompactGain`). Pipeline overview: `context-management.md`.
 
-## Problem
-
-When the token count passes `AutoCompactThreshold()`, a synchronous compaction inside the run makes a full LLM call (`Manager.Summarize`) before anything else happens - seconds of dead time the user watches. After a run completes the agent is idle until the next message; that idle time can carry the summary instead.
+A summary inside the run would block on a full LLM call; the background pass runs it while the agent is idle or while the next request is in flight.
 
 ## Design
 
@@ -45,11 +43,3 @@ consumeReadyPreCompact (top of every loop iteration, and first in the prompt-too
 ### Cancellation
 
 `CancelPreCompact` is called on `Agent.Close`, `SetContextManager`, `Clear` and when the tui2 backend runs a manual compaction (`CompactContext`): it drops the state, marks it cancelled and cancels the context; the goroutine closes `done` and a later consumer sees the cancelled flag rather than a stale result. `PreCompactStatus` reports whether a pass is running (start time and token count) for status displays.
-
-## Related files
-
-- `internal/agent/agent_compact.go` - `maybeAutoCompact` scheduling and cooldown, reactive compact on prompt-too-long
-- `internal/agent/agent_compact_request.go` - `compact_context` tool path
-- `internal/agent/conversation_loop.go` - the per-iteration consume
-- `internal/context/manager.go` - `CompactSnapshot`, `ApplyCompactResult`, `CompactGain`
-- `docs/design/context-management.md` - the compaction pipeline as a whole

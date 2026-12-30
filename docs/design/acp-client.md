@@ -6,7 +6,7 @@ ACP  = tool calls external agent    (ggcode -> ACP agent)
 A2A  = agent calls another agent    (ggcode -> another ggcode instance)
 ```
 
-ggcode acts as an ACP **host**: at startup it scans for installed ACP-compatible CLI agents, and the model reaches each of them through one built-in tool, `delegate`. The user can also ask for it directly ("let copilot analyze this").
+ggcode acts as an ACP **host**: at startup it scans for installed ACP-compatible CLI agents, and the model reaches each of them through one built-in tool, `delegate`.
 
 ## Where the code lives
 
@@ -15,9 +15,9 @@ ggcode acts as an ACP **host**: at startup it scans for installed ACP-compatible
 | Client runtime | `github.com/topcheer/ggcode-acp-go` (separate module) | discovery (`KnownAgents`, overrides), process launch, JSON-RPC transport, `initialize` / `session/new` / `session/resume` / `session/prompt`, the read loop, `fs/*` and `session/request_permission` handling, Droid/Codex/Claude session variants |
 | Adapter | `internal/acpclient/manager.go` | `ClientManager` / `Client` wrappers: logger to `debug.Log("acp-client")`, permission policy adapter, approval handler, event and result types in `internal/tool` terms |
 | Tool | `internal/tool/delegate.go` | `DelegateTool` (`agent`, `prompt`, optional `description`): sync or delegated-sub-agent execution |
-| Wiring | `internal/agentruntime/subsystems.go` | `NewACPClientManager`, `RegisterDelegateTool` (registered only when at least one agent was discovered) |
+| Wiring | `internal/agentruntime/subsystems.go` | `NewACPClientManager`, `RegisterDelegateTool` (registered only when at least one agent was discovered); frontends (`cmd/ggcode/tui2_open.go`, `peer_seat.go`, `tui2_session_continuity.go`) install the approval handler and close every agent process on shutdown |
 
-The server side of the protocol (`internal/acp`) is a separate product surface; see `docs/guide/acp.md`. For the module boundary and the runtime flow see `docs/guide/acp-go-integration.md`.
+The server side of the protocol (`internal/acp`) is a separate product surface; see `docs/guide/acp.md`. For the module boundary and the runtime flow see `docs/guide/acp-go-integration.md`. Tests: `internal/tool/delegate_order_test.go`, `delegate_reliability_test.go`.
 
 ## Design
 
@@ -47,9 +47,3 @@ The agent process is driven through the ggcode permission policy, not around it:
 ### Sessions and cost attribution
 
 `Client.Prompt` opens a `session/new` (Droid's Factory protocol has its own session path) in the current working directory; `Client.ResumeSession` restores a known session id when a caller has one. `CloseAll` on shutdown ends every process. Delegates authenticate and bill with their own credentials - nothing is configured on the ggcode side, and the usage is the external agent's, not ggcode's.
-
-## Related files
-
-- `internal/tool/delegate.go`, `delegate_order_test.go`, `delegate_reliability_test.go`
-- `internal/acpclient/manager.go`
-- `cmd/ggcode/tui2_open.go`, `peer_seat.go`, `tui2_session_continuity.go` - frontends install the approval handler on the manager and close every agent process on shutdown

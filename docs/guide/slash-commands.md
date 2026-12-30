@@ -1,6 +1,6 @@
 # Slash Commands
 
-Slash commands are typed in the composer of the TUI. The registry is `internal/tui2/slash.go`; `/help` (or `Ctrl+P` for the command palette) lists what your build ships. A project can add its own commands (see [Project commands](#project-commands)).
+Slash commands are typed in the composer of the TUI (registry: `internal/tui2/slash.go`; `/help` or `Ctrl+P` lists your build). Projects can add their own - see [Project commands](#project-commands).
 
 ## Session & conversation
 
@@ -11,39 +11,24 @@ Slash commands are typed in the composer of the TUI. The registry is `internal/t
 | `/new` (also `/clear`, `/reset`) | Start a new session: fresh context, agent state and history; the old session stays on disk and in the sidebar |
 | `/sessions` (also `/resume`) | Browse and switch sessions |
 | `/search <query>` | Search message text across all saved sessions |
-| `/rename [title]`, `/title [title]` | Show or set the session title |
-| `/delete` | Delete the current session |
-| `/pin`, `/unpin` | Pin or unpin the current session (pinned sessions list first and survive cleanup) |
+| `/rename [title]` (also `/title`), `/delete`, `/pin`, `/unpin` | Show or set the session title; delete the current session; pin or unpin it (pinned sessions list first and survive cleanup) |
 | `/tag <tag>...`, `/untag <tag>...`, `/tags` | Manage session tags |
-| `/branch [N]`, `/fork [N]` | Fork the session, optionally dropping the last N user turns |
-| `/branches`, `/branch-switch <id>` | Browse parent, sibling and child branches; switch to one |
-| `/rewind [N]` | Drop the last N user turns (default 1) and revert the file edits those runs made, then continue in a forked session with a rewind breadcrumb; the original is preserved |
+| `/branch [N]` (also `/fork [N]`), `/branches`, `/branch-switch <id>`, `/rewind [N]` | Fork the session, dropping the last N user turns; browse parent, sibling and child branches; switch to one; rewind N turns (default 1) and revert the file edits those runs made, then continue in a forked session with a rewind breadcrumb (the original is preserved) |
 | `/compact` | Summarize older messages to free context (the `pre_compact` / `compaction` hooks fire with trigger `manual`) |
 | `/context`, `/instructions`, `/memory`, `/rules` | Inspect the system prompt, the loaded memory files and keyed instructions |
-| `/find`, `/history` | Find in transcript; recall an earlier prompt |
-| `/copy`, `/export` | Copy the last assistant response; copy the transcript as Markdown |
-| `/info`, `/status` | Session model, mode, context usage and transcript stats |
-| `/stats` | Session latency, token, tool and per-turn metrics |
-| `/usage` | Fetch vendor quota / balance usage for the current endpoint |
-| `/cost` | Token cost breakdown for the current session |
+| `/find`, `/history`, `/copy`, `/export` | Find in transcript; recall an earlier prompt; copy the last assistant response; copy the transcript as Markdown |
+| `/info` (also `/status`), `/stats` | Session model, mode, context usage and transcript stats; latency, token, tool and per-turn metrics |
+| `/usage`, `/cost` | Vendor quota / balance usage for the current endpoint; token cost breakdown for the session |
 | `/inbox` (also `/pending`) | Everything waiting for you, by priority (see [Unified inbox](#unified-inbox)) |
-| `/toasts` (also `/toast-history`) | Recent toast notifications |
-| `/bookmark`, `/note <text>` | Bookmark the latest assistant response, with an optional note |
-| `/bookmarks` | Jump to a bookmarked response |
+| `/toasts` (also `/toast-history`), `/bookmark`, `/note <text>`, `/bookmarks` | Recent toast notifications; bookmark the latest response (with an optional note); jump to a bookmark |
 | `/goal [text\|clear\|off]` | Set, clear or show the strategist autopilot goal and the workspace graph (bypass mode) |
 | `/evidence`, `/why [N]`, `/refusals [clear\|forget N]`, `/traj [list\|clear [global]\|export [path]\|import [path]]` | Diagnostics: evidence for the last answer, recent decisions, the refusal ledger, trajectory learnings |
 | `/runreport [all]`, `/export-training`, `/export-trace [--otel] [id]` | Run-quality scorecard (cross-session with `all`); export a training sample; export the execution trace (`--otel` = OTLP spans) |
-| `/mem [dump\|gc]` (also `/memstat`) | Live memory reading; `dump` writes heap/goroutine/snapshot files under `~/.ggcode/debug/mem-<timestamp>/`, `gc` forces a reclaim |
-| `/debug` | In-memory debug log |
-| `/stop`, `/cancel` | Stop the running turn |
-| `/quit`, `/exit` | Exit ggcode |
-| `/restart [debug]` | Restart ggcode on the current session, optionally with debug logging |
-| `/update` | Check for a newer release |
-| `/continue-task` | Resume the task interrupted by a crash (after the `[Crash Recovery]` notice) |
-| `/sidebar`, `/expand` | Toggle the session sidebar; expand/collapse the newest tool or thinking row |
-| `/workspaces` (also `/ws`), `/group`, `/profiles` | Switch workspace (restarts the TUI); toggle sidebar grouping; switch config profile (restarts) |
-| `/themes`, `/theme [dark\|light\|high-contrast]` | Preview and apply a theme; show or persist the theme |
-| `/keys` | Show keyboard shortcuts and configure overrides |
+| `/mem [dump\|gc]` (also `/memstat`), `/debug` | Live memory reading (`dump` writes heap/goroutine/snapshot files under `~/.ggcode/debug/mem-<timestamp>/`, `gc` forces a reclaim); in-memory debug log |
+| `/stop`, `/cancel`, `/quit`, `/exit` | Stop the running turn; exit ggcode |
+| `/restart [debug]`, `/update`, `/continue-task` | Restart ggcode on the current session (optionally with debug logging); check for a newer release; resume the task interrupted by a crash (after the `[Crash Recovery]` notice) |
+| `/sidebar`, `/expand`, `/workspaces` (also `/ws`), `/group`, `/profiles` | Toggle the session sidebar; expand/collapse the newest tool or thinking row; switch workspace (restarts the TUI); toggle sidebar grouping; switch config profile (restarts) |
+| `/themes`, `/theme [dark\|light\|high-contrast]`, `/keys` | Preview and apply (or persist) a theme; show keyboard shortcuts and configure overrides |
 
 ## Model & provider
 
@@ -51,25 +36,22 @@ Slash commands are typed in the composer of the TUI. The registry is `internal/t
 |---------|-------------|
 | `/model [name]` (also `/models`, `/provider`) | Switch model; the picker also opens over a running turn and applies from the next request |
 | `/connect` (also `/providers`, `/endpoints`) | Connections page: vendors, endpoints, masked key status, base URL, limits, model discovery. See [Providers](providers.md#manage-connections-in-the-tui-connect) |
-| `/impersonate` | Impersonate a client identity (`claude-cli`, `codex-cli`, ...) for the active endpoint |
+| `/impersonate`, `/stream` | Impersonate a client identity (`claude-cli`, `codex-cli`, ...) for the active endpoint; stream settings (screen-stream targets) |
 | `/lang <code>` | Switch interface language (`en`, `zh-CN`, `zh-TW`, `ja`, `ko`, `es`, `fr`, `de`, `ru`, `pt`, `vi`); the canonical code is persisted |
 | `/effort [auto\|low\|medium\|high]` | Cycle or set reasoning effort |
 | `/style <name>` | Set output style: `default`, `concise`, `detailed`, `socratic` |
-| `/stream` | Stream settings (screen-stream targets) |
 
 ## Permission & configuration
 
 | Command | Description |
 |---------|-------------|
 | `/mode [supervised\|bypass]` | Show or set the permission mode (`auto` / `autopilot` are legacy aliases; `plan` is tool-internal). See [Permission Modes](modes.md) |
-| `/config` | Browse the safe configuration settings |
-| `/allow <tool>` | Always allow a tool (saved to `permission_rules.json`) |
+| `/config`, `/hooks` | Browse the safe configuration settings; configured hook events and actions |
 | `/notify [mode <all\|long\|errors\|off> \| bell <on\|off> \| desktop <on\|off> \| min_duration <seconds>]` | Show or change notification settings; applies live (see [Notifications](#notifications)) |
-| `/cron` | Scheduled cron jobs (pause / resume / delete); jobs belong to the active session |
+| `/allow <tool>` | Always allow a tool (saved to `permission_rules.json`) |
+| `/cron`, `/tasks`, `/todo` | Scheduled cron jobs (pause / resume / delete; jobs belong to the active session); task board and todo list |
 | `/init` | Create the project memory file (`AGENTS.md`) - see [Project Memory](project-memory.md) |
-| `/tasks`, `/todo` | Task board and todo list |
 | `/checkpoints`, `/undo`, `/undo-run`, `/redo` | Browse file checkpoints; undo the last edit or the last run's edits; redo |
-| `/hooks` | Configured hook events and actions |
 
 ## Tools and integrations
 
@@ -78,33 +60,16 @@ Slash commands are typed in the composer of the TUI. The registry is `internal/t
 | `/mcp` | MCP servers (reconnect, refresh, enable/disable, OAuth login, uninstall) - see [MCP](mcp.md) |
 | `/im`, `/qq`, `/telegram` (`/tg`), `/discord`, `/feishu` (`/lark`), `/slack`, `/dingtalk` (`/ding`), `/wechat`, `/wecom`, `/matrix`, `/mattermost` (`/mm`), `/signal`, `/irc`, `/nostr`, `/whatsapp` (`/wa`), `/twitch` | IM workbench, optionally filtered to one platform - see [IM Integration](im-integration.md) |
 | `/pc` (also `/privateclaw`) | PrivateClaw relay sessions: list, new, invite QR, renew, close, bind - see [PrivateClaw](privateclaw.md) |
-| `/skills` | Browse skills and insert an invocation prompt |
-| `/skill <name>`, `/skill suggest`, `/skill accept <n> [confirm\|draft] [name]` | Insert a skill prompt; review the recorded skill suggestions - see [Skills](skills.md) |
-| `/plugins` | Loaded plugins and their tools |
-| `/tools` | Browse registered tools (and the hidden-schema count of `tool_search`) |
-| `/files` | Workspace file browser (inserts paths) |
-| `/inspector` (also `/panels`) | Panel hub listing every available view |
-| `/diff` | Scrollable working-tree git diff |
+| `/skills`, `/skill <name>`, `/skill suggest`, `/skill accept <n> [confirm\|draft] [name]` | Browse skills and insert an invocation prompt; review the recorded skill suggestions - see [Skills](skills.md) |
+| `/plugins`, `/tools`, `/files`, `/inspector` (also `/panels`), `/diff` | Loaded plugins and their tools; registered tools (and the hidden-schema count of `tool_search`); workspace file browser; panel hub; working-tree git diff |
 | `/agents` (also `/subagents`, `/swarm`, `/teammates`) | Live subagents and teammates with their streaming output |
 | `/image <path\|paste\|list\|remove\|clear>` | Attach images: `paste` (also `Ctrl+V`) attaches clipboard images (HEIC/TIFF converted on macOS), `<path>` attaches a file |
-| `/edit` | Load the last prompt into the composer for editing |
-| `/retry` | Resend the last prompt as a new turn |
-| `/regen` (also `/regenerate`) | Drop the last answer from context, history and transcript, then regenerate it |
-| `/commit [--amend] [message]` | Prepare a commit of the current changes through the agent |
-| `/review` | Start the code-review workflow |
-| `/reflect` | Agent self-reflection on recent runs |
-| `/guidance`, `/forecast` | Guidance statistics; token forecast |
-| `/tmux` | tmux actions (inside tmux only) |
-| `/bug` | Report a bug |
+| `/edit`, `/retry`, `/regen` (also `/regenerate`) | Load the last prompt into the composer; resend it as a new turn; drop the last answer from context, history and transcript and regenerate it |
+| `/commit [--amend] [message]`, `/review` | Prepare a commit of the current changes through the agent; start the code-review workflow |
+| `/reflect`, `/guidance`, `/forecast` | Agent self-reflection on recent runs; guidance statistics; token forecast |
+| `/tmux`, `/bug` | tmux actions (inside tmux only); report a bug |
 | `/chat`, `/nick [name][@role][@team]`, `/lanchat [status\|peers\|messages\|approvals]` | LAN Chat panel and identity - see [LAN Chat](lan-chat.md) |
-
-## Sharing & tunnels
-
-| Command | Description |
-|---------|-------------|
-| `/share [start\|status\|stop]` (also `/tunnel`, `/unshare`) | Mobile share tunnel: the invite dialog shows the QR and the connect URL; running `/share` again while live re-shows the invite - see [Mobile](mobile.md) |
-| `/webui` | Print and copy the URL of the running WebUI (with its `#token=` fragment) and open the WebUI panel - see [WebUI](webui.md) |
-| `/et [on\|off\|show\|setup\|login]` | Public etunnel tunnel for the WebUI: publish, close, status, persist a paid subdomain + token, or browser login |
+| `/share [start\|status\|stop]` (also `/tunnel`, `/unshare`), `/webui`, `/et [on\|off\|show\|setup\|login]` | Mobile share tunnel (the invite dialog shows the QR and connect URL; `/share` again while live re-shows it - [Mobile](mobile.md)); print and copy the running WebUI's URL and open its panel ([WebUI](webui.md)); public etunnel tunnel: publish, close, status, persist a paid subdomain + token, browser login |
 
 ## Input modes
 
@@ -118,25 +83,18 @@ Shell and chat modes work while the agent is running. Queued shell commands chai
 
 ## Keyboard shortcuts
 
-| Key | Action |
-|-----|--------|
+| Keys | Action |
+|------|--------|
 | `Ctrl+P` | Command palette |
-| `Ctrl+B`, `Alt+F` | Toggle the session sidebar; filter it |
-| `Ctrl+N`, `Ctrl+L` | New session |
-| `Ctrl+Q` | Quit; `Ctrl+C` once closes a panel, twice quits or stops a run; `Esc` cancels the run |
-| `Shift+Tab` | Cycle permission mode (`supervised` <-> `bypass`) |
-| `Alt+M` | Model picker |
-| `Ctrl+G` | Cycle reasoning effort |
-| `Alt+Up` / `Alt+Down` | Previous / next session |
-| `Ctrl+R`, `Ctrl+F` | Prompt history; find in transcript |
-| `PgUp` / `PgDn`, `Alt+Home` / `Alt+End` | Scroll the transcript; jump to top / bottom |
-| `Alt+E` | Expand/collapse the newest tool or thinking row |
-| `Ctrl+O`, `Alt+P`, `Ctrl+X` | Running tool: full output panel; pause/resume its follow; abort the run (see [Running tool rows](#running-tool-rows)) |
-| `Alt+R`, `Alt+A`, `Alt+B` | Room / last agent panel; agents & teams; bookmark the latest response (the Board in a fleet) |
-| `Alt+T`, `Alt+I` | Notification history; preview the latest image |
-| `Ctrl+V`, `Ctrl+Shift+C`, `Alt+C` | Paste image or text; copy selection; copy the latest response |
-| `Enter`, `Ctrl+J` | Send; newline |
-| `y`, `a`, `n`/`Esc` | Approval dialog: allow, always allow, deny; questionnaires: arrows / `Space` / `Enter` |
+| `Ctrl+B`, `Alt+F`, `Ctrl+N` / `Ctrl+L` | Toggle the session sidebar; filter it; new session |
+| `Ctrl+Q`, `Ctrl+C`, `Esc` | Quit; `Ctrl+C` once closes a panel, twice quits or stops a run; `Esc` cancels the run |
+| `Shift+Tab`, `Alt+M`, `Ctrl+G` | Cycle permission mode (`supervised` <-> `bypass`); model picker; cycle reasoning effort |
+| `Alt+Up` / `Alt+Down`, `Ctrl+R`, `Ctrl+F` | Previous / next session; prompt history; find in transcript |
+| `PgUp` / `PgDn`, `Alt+Home` / `Alt+End`, `Alt+E` | Scroll the transcript; jump to top / bottom; expand/collapse the newest tool or thinking row |
+| `Ctrl+O`, `Alt+P`, `Ctrl+X` | Running tool: full output panel; pause/resume its follow; abort the run ([Running tool rows](#running-tool-rows)) |
+| `Alt+R`, `Alt+A`, `Alt+B`, `Alt+T`, `Alt+I` | Room / last agent panel; agents & teams; bookmark the latest response (the Board in a fleet); notification history; preview the latest image |
+| `Ctrl+V`, `Ctrl+Shift+C`, `Alt+C`, `Enter`, `Ctrl+J` | Paste image or text; copy selection; copy the latest response; send; newline |
+| `y`, `a`, `n` / `Esc` | Approval dialog: allow, always allow, deny; questionnaires: arrows / `Space` / `Enter` |
 
 Keybindings are configurable under `ui.keybindings` by action name (`/keys` lists them with their defaults).
 
@@ -148,36 +106,30 @@ Keybindings are configurable under `ui.keybindings` by action name (`/keys` list
 
 ### Notifications
 
-- When a run finishes, the terminal bell rings (and with `desktop: true` the OS shows a "ggcode: task complete" / "task failed" notification) according to `notifications.mode`: `off` never, `errors` only failed runs, `long` successful runs of at least `min_duration_sec` (failures always), `all` every run. A run you cancel stays silent.
+- When a run finishes, the terminal bell rings (with `desktop: true` the OS shows a "ggcode: task complete" / "task failed" notification) according to `notifications.mode`: `off` never, `errors` only failed runs, `long` successful runs of at least `min_duration_sec` (failures always), `all` every run. A run you cancel stays silent.
 - A permission prompt or `ask_user` question waiting for you rings once `input_bell_delay_sec` after the dialog opened (default 5 s; negative disables), unless you answered before.
 - `/notify` changes apply on the next run; the same keys live under `notifications:` in the config.
 
 ### Unified inbox
 
-Everything that waits for you lands in one inbox with one status-bar badge (`2 pending (approval)`; the kind drops on narrow terminals, the badge hides below 72 columns). `Enter` opens the item's surface, `m` / `r` mark it read / unread, `Esc` closes.
+Everything that waits for you lands in one inbox with one status-bar badge (`2 pending (approval)`; the kind drops on narrow terminals, the badge hides below 72 columns). `Enter` opens the item's surface, `m` / `r` mark it read / unread, `Esc` closes. The badge is per-session and does not survive a restart.
 
 | Kind | Filed when | Resolved by |
 |------|-----------|-------------|
-| `approval` | a permission prompt has the floor | your decision or the dialog closing |
-| `ask_user` | a questionnaire is open | submitting, cancelling or the dialog closing |
-| `lan_dm_approval` | a peer's `@agent` request awaits approval | deciding it, or the request lapsing |
-| `lan_dm` | an unread human LAN Chat message | replying with `#` or opening `/lanchat` |
+| `approval`, `ask_user` | a permission prompt has the floor; a questionnaire is open | your decision / submitting or cancelling, or the dialog closing |
+| `lan_dm_approval`, `lan_dm` | a peer's `@agent` request awaits approval; an unread human LAN Chat message | deciding it (or it lapses); replying with `#` or opening `/lanchat` |
 | `cron_result` | a cron job failed, or a one-shot finished while you were away | opening the item |
 | `subagent_done` / `leader_report` | a finished report or worker-to-leader report drains | opening the item |
 
-The badge is per-session and does not survive a restart.
-
 ### Running tool rows
 
-While a tool call runs, its row streams the output so far (last line in the collapsed header, newest lines in the expanded body) and offers three actions, each a key plus a clickable segment:
+While a tool call runs, its row streams the output so far and offers three actions (also `tool.toggle_follow`, `tool.output_panel`, `tool.abort` under `ui.keybindings`):
 
-| Key | Row segment | Action |
-|-----|-------------|--------|
-| `Alt+P` | pause / follow | Freeze the expanded body on the lines shown while the output keeps streaming; press again to return to the live tail |
-| `Ctrl+O` | full output | Open the running tool's whole output in a panel (`PgUp`/`PgDn`, `Esc` returns, `Ctrl+O` toggles); when the call ends the panel shows the result |
-| `Ctrl+X` | abort | Cancel the run through the same path as the double `Esc` / `Ctrl+C` interrupt |
+- `Alt+P` *pause / follow*: freeze the expanded body on the lines shown while the output keeps streaming; press again to return to the live tail.
+- `Ctrl+O` *full output*: the running tool's whole output in a panel (`PgUp`/`PgDn`, `Esc` returns, `Ctrl+O` toggles); when the call ends the panel shows the result.
+- `Ctrl+X` *abort*: cancel the run through the same path as the double `Esc` / `Ctrl+C` interrupt.
 
-Behind another dialog the three keys toast "Close the dialog first", except panels that bind the same key (the cron panel's `Ctrl+X` deletes the selected job). The actions are `tool.toggle_follow`, `tool.output_panel` and `tool.abort` under `ui.keybindings`.
+Behind another dialog the three keys toast "Close the dialog first", except panels that bind the same key (the cron panel's `Ctrl+X` deletes the selected job).
 
 ## Project commands
 

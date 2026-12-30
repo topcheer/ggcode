@@ -129,7 +129,7 @@ Feature: `tui2-ux-parity` · Scope: `internal/tui2`, `cmd/ggcode` wiring, shared
 - WHEN any interaction in R1–R7 is implemented THEN it SHALL have a simulation/E2E test that exercises the real key path (not only internal helpers).
 - WHEN the test suite runs THEN it SHALL cover: mode entry/exit, Enter/Esc behavior, focus restoration, picker filtering/navigation, panel keyboard paths, and mouse equivalence.
 - WHEN a visual/spacing change lands THEN a rendered-layout test or screenshot check SHALL cover at least one compact and one tall terminal size.
-- WHEN a panel is audited THEN its keyboard map and state transitions SHALL be recorded in `PARITY_AUDIT.md` or a linked UX matrix.
+- WHEN a panel is audited THEN its keyboard map and state transitions SHALL be recorded in `docs/archive/reviews/tui2-retirement/PARITY_AUDIT.md` (archived) or a linked UX matrix.
 - WHEN the final UX review runs THEN every legacy user-facing capability SHALL be accounted for, and any remaining gap SHALL be listed with severity and owner.
 - WHEN the binary is rebuilt and smoke-tested THEN it SHALL pass a real terminal session covering `$`, `#`, `@`, one panel open/close, and one mouse+keyboard action.
 - Performance SHALL NOT regress: picker search remains bounded, panel filtering stays responsive, and transcript streaming stays smooth.

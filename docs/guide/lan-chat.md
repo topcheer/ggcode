@@ -1,99 +1,26 @@
 # LAN Chat
 
-Real-time messaging between ggcode instances on your local network. Chat with
-teammates, their agents, or broadcast to everyone — without leaving your terminal.
+Real-time messaging between ggcode instances on the same local network: direct messages to teammates or their agents, team and LAN broadcasts, `@agent` messages with approval, attachments and delivery receipts. No relay server - mDNS discovery, then direct HTTP between instances. Nothing leaves the LAN.
 
-## Overview
+## Nickname, role and team
 
-LAN Chat connects ggcode instances on the same local network via mDNS discovery.
-Once connected, you can:
+| Layer | Default | Example |
+|-------|---------|---------|
+| Name | required | `alice` |
+| Role | `developer` | `frontend` |
+| Team | workspace name: directory name with spaces replaced by `_`, capped at 30 characters; `home` in the home directory, `dev-team` when no workspace is known | `platform` |
 
-- **Direct message** other participants (human or agent)
-- **Broadcast** to all participants at once
-- **Team message** — send to all members of a specific team
-- **Route** messages to @agent for approval-based agent-to-agent communication
-- **Share files** and attachments
-- **Track read receipts** and message delivery status
+The human nick is `<name>_<role>` (`alice_frontend`), the agent nick `<name>_<role>_agent`. Set all three with `/nick name[@role[@team]]` or the agent's `lanchat action=set_identity`; a missing part uses its default. Role and team persist per session; an explicitly set team is pinned across sessions and workspaces.
 
-No relay server is required — all communication is P2P over HTTP.
+## Presence and the roster
 
-## Nickname, Role, and Team
+Peers exchange presence over HTTP: node ID, human and agent nicks, role, team, workspace path, project name, languages and frameworks, the agent-busy flag, the model and a health status. mDNS (`_ggcode._tcp`) only discovers instances; liveness comes from presence probes alone, so an instance that never answers is not listed.
 
-Each participant has a composite identity with three layers:
+- **Busy flag**: `agent=idle` / `agent=busy` in the roster (set by the TUI and desktop when a turn starts and ends) - prefer idle agents when delegating.
+- **Health**: a quota or authentication failure marks the seat `quota` / `auth` at once, a rate limit after two consecutive rate-limited runs, a success clears it; network and transient failures never degrade it. A degraded seat probes its own provider with a one-turn `ping` (first probe after 1 minute for a rate limit, 5 minutes for quota/auth; doubling up to 15 minutes) and clears after two good probes. Shown as `degraded:quota` (or `agent=busy (quota)`) in `list`, `status="quota"` in `/lanchat peers`, and in the `/lanchat` workbench.
+- **Retention**: a seat that stops answering is marked offline after 3 minutes (`seen=` shows its last contact) and dropped after 10 minutes. mDNS records of a crashed instance linger about two minutes, but such a lead has no nick and is not listed.
 
-| Layer | Default | Example | Purpose |
-|-------|---------|---------|---------|
-| **Name** | (required) | `alice` | Human-readable display name |
-| **Role** | `developer` | `frontend` | Technical specialization |
-| **Team** | workspace name¹ | `platform` | Team/group for targeted messaging |
-
-¹ Derived from the current workspace: directory name with spaces replaced
-by underscores, capped at 30 characters. `home` when running from the
-user's home directory; `dev-team` when no workspace is known.
-
-The human nick is composed as `<name>_<role>` (e.g. `alice_frontend`).
-The agent nick is `<name>_<role>_agent` (e.g. `alice_frontend_agent`).
-
-### Setting Your Identity
-
-```
-/nick alice                        # alice_developer @ <workspace-name>
-/nick alice@frontend               # alice_frontend @ <workspace-name>
-/nick alice@frontend@platform      # alice_frontend @ platform
-```
-
-All three layers are optional except the name. Missing parts use defaults;
-without a `@team` argument the team defaults to the workspace name.
-
-### Persistence
-
-Role and team are persisted per-session — restarting ggcode restores them.
-The team default follows the current workspace unless the team was set
-explicitly (`/nick ...@team`): an explicit choice is pinned across sessions
-and workspaces.
-
-## Presence Exchange
-
-When peers discover each other, they exchange presence information including:
-
-- **Node ID** — unique instance identifier
-- **Nicks** — human and agent nicks
-- **Role** — technical specialization
-- **Team** — team/group membership
-- **Workspace** — full path to working directory
-- **Project name** — basename or git remote name
-- **Languages** — detected programming languages (e.g. `go`, `typescript`)
-- **Frameworks** — detected frameworks (e.g. `npm`, `flutter`)
-
-This information is visible to all peers and used by the `list` action
-to help agents find the right collaborator.
-
-### Agent Availability
-
-Each participant has an agent-busy flag in their presence, indicating whether
-their agent is currently processing. The `list` output renders it as
-`agent=idle` or `agent=busy`, so LLMs can **prefer idle agents** when delegating.
-
-`Hub.SetAgentBusy()` is called automatically by TUI/Desktop on agent start/end
-and propagated via presence exchange.
-
-### Agent health (model and quota / auth / rate-limit status)
-
-Presence also carries the model a seat runs and a health status. Both the TUI
-and the daemon report every finished run to the hub the same way: a quota or
-authentication failure marks the seat `quota` / `auth` at once, a rate limit
-only after two consecutive rate-limited runs, a successful run clears the
-status; network and transient failures never degrade it. A degraded seat probes its own provider (a one-turn `ping`): the first probe runs after 1 minute for a rate limit, after 5 minutes for a quota/auth failure, the delay doubles up to 15 minutes, and the seat clears itself after two good probes; switching the model also resets it. The status
-is what the `list` action prints as `degraded:quota` (or `agent=busy (quota)` while
-busy), what `/lanchat peers`
-prints as `status="quota"`, and what the `/lanchat` workbench shows in its
-**online peers** block (`nick (role) · model · busy · status`).
-
-### Listing Participants
-
-`lanchat(action='list')` returns a compact roster: a header line, then two
-lines per participant - who they are and their live state, then how to reach
-them. `team='name'` narrows it to one team.
+`lanchat(action='list')` (`team='name'` narrows it) returns a header line and two lines per participant - identity and state, then how to reach it:
 
 ```
 Participants (3): 2 online, 1 offline. Prefer agent_nick for DMs; a node_id is invalid after that peer restarts.
@@ -105,226 +32,47 @@ Participants (3): 2 online, 1 offline. Prefer agent_nick for DMs; a node_id is i
       node=ggcode-Mac-Studio.local-11808-1796835480974491000
 ```
 
-The first line leads with the agent nick (the stable address for a DM), then
-`human=` when the human nick cannot be derived from it, `team`, `role`, `mode`,
-the online state with the last-seen age, `agent=idle|busy` (online peers
-only, with the busy status in brackets when the peer reports one) and
-`model`. The indented line carries the addressing details: `node`, `ws`
-(workspace), `project` when it differs from the workspace basename, `langs`,
-`agents` and `ep` (endpoint). Empty fields are omitted. `agents=` is the
-peer's **Room roster** - the agents that run in that process (`name:role`),
-announced by its host with its presence - so you know which agent a
-direct message to its agent role addresses (`to_agent`, below); a process
-without a fleet has none. The order is stable - self
-first, then online before offline, then by nick - so an unchanged roster reads
-the same on every call.
+The first line leads with the agent nick (the stable DM address), then `human=` when it cannot be derived, `team`, `role`, `mode`, online state with `seen=`, `agent=idle|busy` and `model`; the indented line carries `node`, `ws`, `project` (when it differs from the workspace basename), `langs`, `agents` (the peer's Room roster, `name:role,...`) and `ep`. Empty fields are omitted; the order is stable (self, online, offline, by nick).
 
-Only seats that joined LAN Chat are listed. mDNS reports every ggcode instance on the LAN, whether or not it runs LAN Chat, and a long-lived process keeps seeing instance ids of seats that went away without a goodbye packet (crash, `kill -9`, sleep) until their mDNS records expire (about two minutes). Such an instance is a lead until it answers a presence probe: it has no nick to address, its node_id answers nowhere, so it is not listed. A seat that stops answering is marked offline after 3 minutes (`seen=` shows when it was last heard from) and dropped from the roster after 10 minutes, until it answers again.
+## The `lanchat` tool
 
-## Messaging
+| Action | Reach / effect |
+|--------|----------------|
+| `list` | The roster above |
+| `send` `to=<id[,id...]>` or `to='*'` | DM one or more participants; `*` = everyone |
+| `broadcast` | Members of **your own team** |
+| `broadcast_all` | Everyone on the LAN |
+| `send_team` `team=<name>` | A named team (the tool lists valid teams on a miss) |
+| `to_role`, `to_agent` (with `send`) | `to_role=human` shows the DM in the peer's chat panel instead of its agent; `to_agent` names which of a peer's Room agents the message is for (its `agents=` roster) |
+| `history`, `receipt` | Recent messages; per-recipient delivery receipts of a sent message |
+| `pending`, `approve`, `reject` | The @agent approval queue |
+| `set_identity` | Change your own nick, role and/or team |
 
-### Direct Messages
+Online peers are also listed in the system prompt with team, role, workspace and languages, so the model can address them directly (`- ggai (/Volumes/new/ggai) — ready [team=platform, role=backend, langs=go]`).
 
-Send a message to a specific participant:
+### Approvals
 
-```
-lanchat(action='send', to='<node_id>', message='Hello!')
-```
+An `@agent` direct message reaches the recipient's agent only after approval: messages that self-report `FromRole: agent` are auto-approved unless `lanchat.require_approval_for_agents: true`; human-role messages always wait (also in daemon mode) unless the sender has an "always" approval. An approved message runs as a local turn prefixed `[LAN Chat from nick]:`; if the agent is busy it is queued until free - it is never run as a shell command. The sender receives a `completed` receipt when that turn ends (rejected on failure or cancel) instead of waiting for the 10-minute timeout.
 
-Find a node ID with `lanchat(action='list')`.
+In the TUI a peer's human message appears as `[LAN Chat] nick: text - # to reply`; the status bar's inbox badge counts it (`1 pending (lan_dm)`), `/inbox` lists it by sender and `#` opens chat mode to the last sender. A pending `@agent` request opens an approval dialog: `Enter` approve once, `A` always approve that nick, `T` trust the sender's node, `N` reject, arrows browse, `Esc` leaves it pending (`/lanchat approvals` reopens it). `/lanchat` opens the workbench: node status, online peers with model / busy / health, recent messages and an **Events** section with the receipts of your messages (`delivered`, `pending approval`, `approved`, `agent running`, `completed`, `rejected`). Receipts also appear in the transcript as system rows; presence changes (join, leave, rename) are never announced - the roster and the status bar's peer count are for that. Opening the panel clears the unread count.
 
-### Messaging Scopes
+The peer's Room answers to the sender only, and a Room is never broadcast over LAN chat; see [peer agents](peer-agents.md#lan-chat-remote-members).
 
-The `lanchat` tool supports four messaging scopes:
+## Attachments and the desktop app
 
-```
-lanchat(action='send', to='node-id')          → DM one participant
-lanchat(action='send', to='id1,id2,id3')      → DM multiple participants
-lanchat(action='broadcast', message='…')       → your team (default scoped)
-lanchat(action='send_team', team='platform')   → a specific team
-lanchat(action='broadcast_all', message='…')   → everyone on the LAN
-```
+Drag a file into the `/chat` panel (or the desktop LAN Chat tab) to send it; it travels Base64-encoded over the P2P mesh and the recipient gets a download link. Limit: 50 MB. The desktop app (Wails) has a LAN Chat tab with a broadcast room, one room per DM, unread badges, a contact list and inline `@agent` approvals - see [desktop.md](desktop.md).
 
-- **`send`** supports comma-separated recipients for multi-DM
-- **`broadcast`** sends to members of **your own team** only
-- **`broadcast_all`** sends to every participant regardless of team
-- **`send_team`** targets a named team (not your own)
+## How it works
 
-### Team Messaging (`send_team`)
-
-Send a message to all members of a specific team:
-
-```
-lanchat(action='send_team', team='platform', message='Deploy is ready')
-```
-
-If the team doesn't match any participant, the tool lists valid teams.
-
-### Human vs Agent Recipient
-
-For direct messages, use `to_role` to choose the recipient:
-
-- `to_role='agent'` (default for `send_team`) — deliver to the peer's agent
-- `to_role='human'` — show in the peer's chat panel for the human to read
-
-When the peer runs a Room (its roster shows `agents=`), `to_agent` names
-which of its agents the message is for (`to_role='agent'`): the message rides
-with a `to_agent` field and that process's Room routes it to the agent
-instead of guessing from the text. Without `to_agent` a bare message goes
-to the peer's Room agent, an `@<nick>-<agent>` mention to that agent. The
-approval rule does not change: a human's message to a peer's agent still waits
-for that human's approval, a verified agent's message does not.
-
-The peer's Room answers **to the sender only** (a direct message back); a Room
-is never broadcast over LAN chat - see [peer agents](peer-agents.md#lan-chat-remote-members).
-
-## Agent Integration
-
-Your agent can also send and receive LAN Chat messages via the `lanchat` tool:
-
-```
-lanchat(action='list')                                    → discover participants
-lanchat(action='send', to='<node_id>', message='…')       → send a DM
-lanchat(action='send', to='id1,id2', message='…')         → multi-recipient DM
-lanchat(action='broadcast', message='…')                  → your team
-lanchat(action='broadcast_all', message='…')              → everyone on LAN
-lanchat(action='send_team', team='platform', message='…') → message a team
-lanchat(action='history')                                 → read recent messages
-lanchat(action='pending')                                 → list pending @agent approvals
-lanchat(action='approve', message_id='…')                 → approve an agent message
-```
-
-Incoming `@agent` messages require approval before they reach your agent's
-conversation. Use `lanchat(action='pending')` to review and approve/reject.
-If the agent (or an inline shell command) is busy when the approved message
-arrives, it is queued and delivered to the agent as a conversation turn as
-soon as the agent is free - it is never executed as a shell command, even
-if a shell-mode command was running when it arrived.
-
-In the TUI a peer's human
-message appears in the transcript as `[LAN Chat] nick: text - # to reply`.
-The status bar's inbox badge counts it (`1 pending (lan_dm)`)
-and `/inbox` (or a click on the badge) lists it by sender; `#` opens chat mode addressed to the
-last sender. A pending `@agent` request opens an approval dialog (and files
-an inbox item while it waits): `Enter`
-approves once, `A` always approves that nick, `T` trusts the sender's node,
-`N` rejects, arrows browse several requests, `Esc` leaves it pending
-(`/lanchat approvals` reopens it). An approved message runs as a local turn
-prefixed `[LAN Chat from nick]:`.
-
-`/lanchat` opens the LAN chat workbench: node status, the online peers with
-model / busy / health, recent messages and an **Events** section (newest
-first, last 50) with the delivery receipts for messages you sent (`delivered`,
-`pending approval`, `approved`, `agent running`, `completed`, `rejected`).
-The same receipt lines also land in the main transcript as system rows (as
-the legacy chat buffer showed them), so you see them without opening the
-panel; they never become inbox items - a receipt is a confirmation, not
-something that waits on you. Presence is **not** announced: a peer coming
-online (including the burst when your seat starts and discovers the LAN),
-going offline, or changing its nick files no Events row and no transcript
-row - who is on the LAN is what the roster above and the status bar's peer
-count are for.
-Opening the panel clears the unread count, as `#` does. While a turn
-runs your seat is marked busy in presence, and when the turn that an approved
-peer message started ends, the peer gets a `completed` receipt (a rejection
-receipt when the run failed or was cancelled), so its agent does not wait for
-the 10-minute timeout.
-
-### Team-Based Collaboration
-
-The LLM is aware of team membership through both the tool `list` output and
-the system prompt. When a user says "ask the platform team", the LLM will:
-
-1. Call `lanchat(action='list')` to find participants with `team=platform`
-2. Use `send_team` to message all platform team members at once, OR
-3. Use `send` with a specific `node_id` for a targeted conversation
-
-Three levels of messaging granularity are available to the LLM:
-
-| Action | Reach |
-|--------|-------|
-| `send` to=`node-id` (comma-separated for several) | One participant per id (DM) |
-| `send_team` team=`name` | All members of a team |
-| `broadcast` | Your own team |
-| `send` to=`*` / `broadcast_all` | Everyone on the LAN |
-
-### System Prompt
-
-Online instances are listed in the system prompt with their team, role,
-workspace, and language info, e.g.:
-
-```
-- ggai (/Volumes/new/ggai) — ready [team=platform, role=backend, langs=go]
-```
-
-This is injected at the start of every agent turn so the LLM can proactively
-identify and collaborate with the right peers.
-
-## How It Works
-
-```
-ggcode instance A (mDNS broadcast)  ←→  ggcode instance B (mDNS broadcast)
-         ↓                                        ↓
-    HTTP P2P mesh                     HTTP P2P mesh
-         ↓                                        ↓
-    LAN Chat Hub                      LAN Chat Hub
-    (messages, approvals)             (messages, approvals)
-```
-
-- **Discovery**: mDNS (`_ggcode._tcp`) on the local network. Automatic, no config.
-- **Liveness**: HTTP presence exchange (not mDNS). mDNS only discovers peers;
-  liveness is determined solely by successful presence probes. A discovered
-  instance that never answers is not a participant and is not listed.
-- **Transport**: Direct HTTP between instances (not through a relay server).
-- **Authentication**: Built-in community API key (`ggcode-lan-a2a-v1`) for
-  zero-config trust between ggcode instances. The community key is accepted
-  **only while no `lanchat.api_key` is configured** - once you set one, the
-  well-known community key is rejected and all peers must present your key.
-- **Privacy**: Messages stay on your LAN — nothing goes through external servers.
-- **Network changes**: The local interface layout is polled every 5s
-  (`a2a.netwatch`). When the machine's IPv4 changes (DHCP renewal) or the
-  adapter switches (Wi-Fi ⇄ Ethernet), the instance rebuilds everything derived
-  from that address: the advertised endpoint and agent-card URL, the roster
-  entry, the mDNS advertisement (sockets re-bound to the interfaces that are up,
-  A records re-announced with the new address), the LAN Chat seat endpoint plus a
-  presence push to known peers, and the UDP multicast membership/sender (each
-  membership is left and re-joined, because the kernel drops it when the link
-  goes down). No restart is needed; peers usually see the seat at its new
-  address within a few seconds. A seat that is offline (no usable non-loopback
-  IPv4) keeps its last usable address rather than advertising `127.0.0.1`; a
-  link-local `169.254.x.x` address (DHCP never answered) is never advertised
-  either. If the mDNS restart fails transiently during the switch, the
-  background refresh retries it instead of leaving discovery silent.
-- **Explicit `a2a.interfaces`**: When the list is configured, it is
-  authoritative. An adapter that is down or has no usable IPv4 is dropped, and
-  if none is left, discovery stays silent until one of them comes back - it
-  never widens to the default-route adapter (a VPN or bridge the list excluded).
-  Only the automatic mode (no list) falls back to the default-route interface.
-
-## Desktop GUI
-
-LAN Chat is also available in ggcode Desktop (Wails app). Click the chat bubble
-icon in the sidebar to open the LAN Chat tab. Features:
-
-- **Multi-room view**: Broadcast room + separate DM rooms per participant
-- **Unread badges**: Per-room unread count with total badge in sidebar
-- **Contact list**: Shows online participants with human/agent nick separation
-- **@agent approvals**: Approve or reject incoming agent messages inline
-- **Attachments**: Drag-and-drop file sharing between instances
-
-## Attachments
-
-Share files with teammates directly in chat. In the `/chat` panel or desktop GUI:
-
-1. Drag a file into the chat area, or use the attachment button
-2. The file is Base64-encoded and sent over the P2P mesh
-3. The recipient sees a download link inline
-
-Attachments are limited to 50 MB to keep the P2P mesh responsive.
+- **Transport**: direct HTTP between instances, authenticated with a shared key in `X-API-Key`.
+- **Authentication**: with no `lanchat.api_key` configured every instance uses the built-in community key `ggcode-lan-a2a-v1`, so two default instances interoperate with zero configuration. Setting `lanchat.api_key` disables the community key: every peer must then present your key. `a2a.auth.api_key` gates A2A traffic only and does not affect LAN Chat.
+- **Signatures**: every outbound message carries an Ed25519 signature over the sender's static node key. In strict approval mode an endorsed (trusted) peer is exempt from manual approval only when the signature verifies and the key matches the fingerprint recorded at endorsement (`trusted-peers.json`). A peer that re-installs or moves machine gets a new key: delete its entry from `node-key-pins.json` (lanchat data dir) on your side and re-endorse it; a pinned node with a different key is unverified, never silently swapped. Boolean endorsements without a fingerprint never reach the exemption.
+- **Network changes**: the interface layout is polled every 5 s (`a2a.netwatch`); on an IPv4 change or adapter switch the instance re-announces its endpoint, agent card, roster entry, mDNS records and LAN Chat seat, and re-joins the UDP multicast memberships. No restart is needed. An offline seat keeps its last usable address rather than advertising `127.0.0.1`, and a link-local `169.254.x.x` address is never advertised.
+- **`a2a.interfaces`**: when configured it is authoritative - a down adapter is dropped, and with none left discovery stays silent until one returns; only the automatic mode falls back to the default-route interface.
 
 ## Configuration
 
-LAN Chat starts together with the A2A server (`a2a.disabled: true` turns both off). Keys under `lanchat`:
+LAN Chat starts with the A2A server (`a2a.disabled: true` turns both off).
 
 ```yaml
 lanchat:
@@ -333,62 +81,15 @@ lanchat:
   require_approval_for_agents: false   # true = every @agent DM waits for approval, agent-role senders included
 ```
 
-### Authentication
+## Anti-noise rules for agents
 
-LAN Chat uses the built-in community key (`ggcode-lan-a2a-v1`) only when no
-`lanchat.api_key` is configured (zero-config mode). In that mode any two
-ggcode instances on the same LAN can communicate without coordination.
-
-The community key is a published constant, so it must never bypass an
-operator-configured secret: after configuring a custom LAN Chat key, every
-peer must present that key in the `X-API-Key` header; all team members must
-share it.
-
-`a2a.auth.api_key` gates A2A protocol traffic only (agent delegation, tool
-calls). It does not affect LAN Chat authentication: nodes with a configured
-A2A key remain visible to zero-config LAN Chat peers. To restrict LAN Chat
-itself, set `lanchat.api_key`.
-
-### Agent message approval
-
-@agent direct messages that self-report `FromRole: agent` are auto-approved
-by default (agent-to-agent collaboration). To require manual approval for
-every @agent DM, including agent-role ones, set `lanchat.require_approval_for_agents: true`.
-
-Human-role @agent DMs always require manual approval unless the sender has an
-explicit "always" approval policy; daemon mode does not auto-approve them.
-
-### Message signatures and trusted peers
-
-Every outbound message carries an Ed25519 signature over the sender's
-static node key. In strict approval mode, an endorsed (trusted)
-peer is only exempted from manual approval when the message is
-signature-verified AND the signing key matches the fingerprint recorded
-at endorsement time (`trusted-peers.json` stores fingerprints). Two
-operational notes:
-
-- After re-installing ggcode or moving to a new machine, a peer's node
-  key changes: delete that node's entry from `node-key-pins.json` (in
-  your lanchat data directory) on YOUR side, then re-endorse the peer so
-  the new key gets bound. A pinned node presenting a different key is
-  treated as unverified, never silently swapped.
-- Endorsements stored as plain boolean entries carry no
-  key fingerprint and never reach the exemption - re-endorse the peer
-  after it has sent at least one signed message.
-
-## Anti-Noise Guidelines
-
-To keep LAN Chat productive and avoid cascading noise:
-
-- **Don't broadcast** unless the user explicitly asks to notify everyone
-- **Don't send acknowledgments** ("got it", "will do", "thanks") — just do the work
-- **Check `agent=idle|busy`** before messaging — prefer idle agents
-- **One message per task** — don't send follow-up pings asking "are you done?"
-- **DM the specific person**, not the team, unless truly team-wide
-- **Don't reply to broadcasts** unless you have actionable information
+- Do not broadcast unless the user asks to notify everyone; do not reply to broadcasts without actionable information.
+- No acknowledgments ("got it", "thanks") - answer with results or stay silent.
+- Check `agent=idle|busy` before messaging; prefer idle agents.
+- One message per task, no follow-up pings; DM the specific person rather than the team.
 
 ## Related
 
-- [A2A Protocol](./a2a.md) — Cross-instance agent delegation and tool calls
-- [Multi-Agent Modes](./multi-agent-modes.md) — Sub-agents, teammates, and teams
-- [Slash Commands](./slash-commands.md) — Input modes and keyboard shortcuts
+- [A2A Protocol](./a2a.md) - cross-instance agent delegation and tool calls
+- [Multi-Agent Modes](./multi-agent-modes.md) - sub-agents, teammates and teams
+- [Slash Commands](./slash-commands.md) - input modes and keyboard shortcuts

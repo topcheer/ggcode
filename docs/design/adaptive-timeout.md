@@ -35,7 +35,7 @@ With at least `adaptiveMinSamples = 3` recorded samples for the tool, the timeou
 `adaptiveTimeoutCeil` 5 min], and raised back to the category default when it falls below it
 (`llm_call` always keeps its default). **This branch is currently unreachable**: the only
 recording entry point, `LatencyTracker.RecordAndCheck` (which also produced the slow-outlier
-warning for `latencyMonitoredTools`), lost its last production caller in the #5942 guidance
-trim, so `sampleCount` stays 0 and every tool runs with its category default.
+warning for `latencyMonitoredTools`), has no production caller, so `sampleCount` stays 0 and
+every tool runs with its category default.
 
 Tests: `internal/agent/adaptive_timeout_test.go`, `internal/agent/tool_latency_test.go`.

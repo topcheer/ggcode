@@ -1,6 +1,6 @@
 # 本地 OCR 落地计划与设计
 
-日期：2026-10 | 前置调研：`internal/image/OCR_PLATFORM_RESEARCH.md` | 状态：**已搁置（2026-10）**——决策：不做内置实现。现代模型可自行挖掘平台能力并用临时脚本/程序调用系统 OCR（如 PowerShell 调 WinRT、shortcuts/osascript），比固定集成更灵活。本设计保留作为未来重启时的基线，勿按此文档自动开工。
+日期：2026-10 | 前置调研：`../research/ocr-platform-research-2026-10.md`（已归档） | 状态：**已搁置（2026-10）**——决策：不做内置实现。现代模型可自行挖掘平台能力并用临时脚本/程序调用系统 OCR（如 PowerShell 调 WinRT、shortcuts/osascript），比固定集成更灵活。本设计保留作为未来重启时的基线，勿按此文档自动开工。
 
 ## 1. 目标与非目标
 
