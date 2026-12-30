@@ -309,6 +309,7 @@ func NewRootCmd() *cobra.Command {
 	cmd.AddCommand(newAuditCmd())
 	cmd.AddCommand(newA2ACmd()) // #5593: a2a introspect <peer>
 	cmd.AddCommand(newSkillCmd())
+	cmd.AddCommand(newSessionCmd()) // session slim: history archive maintenance
 	cmd.AddCommand(newPluginCmd(&cfgFile))
 	cmd.AddCommand(newIMCmd(&cfgFile))
 	cmd.AddCommand(newDaemonCmd(&cfgFile))

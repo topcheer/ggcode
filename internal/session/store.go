@@ -68,6 +68,10 @@ type Session struct {
 
 	ContextWindow int `json:"context_window,omitempty"`
 
+	// ArchivedMessages counts messages moved to history/<id>.jsonl by session
+	// slimming (see slim.go). Not persisted in the index; set by loadSession.
+	ArchivedMessages int `json:"-"`
+
 	MaxTokens int `json:"max_tokens,omitempty"`
 
 	TasksJSON []byte `json:"tasks,omitempty"`
@@ -177,6 +181,17 @@ type JSONLStore struct {
 	// from mu because repairIndex adopts orphan sessions with mu released.
 	migrationCheckedMu sync.Mutex
 	migrationChecked   map[string]migrationCheck
+
+	// slimAttempts records the file size at the last slim attempt per session
+	// (growth gate for the in-flight archive) and slimTickerRunning guards its
+	// lazy ticker (see slim.go).
+	slimAttempts      map[string]slimAttempt
+	slimTickerRunning bool
+	// In-flight archive cadence; zero means the defaults (test seams).
+	slimInterval time.Duration
+	slimIdle     time.Duration
+	// slimArmedAt is the last append that armed the ticker (activity clock).
+	slimArmedAt time.Time
 }
 
 const indexUpdateDebounce = 5 * time.Second
@@ -838,6 +853,11 @@ type jsonlRecord struct {
 	CheckpointTokens       int    `json:"checkpoint_tokens,omitempty"`
 
 	CheckpointMessages []provider.Message `json:"checkpoint_messages,omitempty"`
+
+	// ArchivedMessages is set on the "slim" record SlimSession appends: the
+	// number of messages moved to history/<id>.jsonl so far. A windowed load
+	// reads it instead of the history file; only a full load reads the file.
+	ArchivedMessages int `json:"archived_messages,omitempty"`
 }
 
 func validSessionID(id string) bool {
@@ -1155,6 +1175,7 @@ func (s *JSONLStore) loadSession(id string) (*Session, error) {
 		allMetrics         []jsonlRecord
 		instructionRecords []jsonlRecord
 		refusalRecords     []jsonlRecord
+		archivedBefore     int
 		haveCheckpoint     bool
 		replay             []replayEntry
 
@@ -1216,6 +1237,10 @@ func (s *JSONLStore) loadSession(id string) (*Session, error) {
 			replay = append(replay, replayEntry{recType: rec.Type, record: rec, lineStart: lineStart})
 		case "tunnel_event":
 
+		case slimRecordType:
+			// Written by SlimSession; the last one wins (older ones are dropped
+			// on the next slim, so there is normally exactly one).
+			archivedBefore = rec.ArchivedMessages
 		}
 		if rerr != nil {
 
@@ -1310,6 +1335,28 @@ func (s *JSONLStore) loadSession(id string) (*Session, error) {
 	if len(allMessages) > 0 && anyMissing {
 		if s.backfillTimestamps(id) {
 			trace.note("ts-backfill")
+		}
+	}
+
+	// Archived history joins only a full load (export, team journals): it is
+	// pure pre-checkpoint transcript, so it goes to Messages and never to the
+	// checkpoint replay. The timestamp check above stays over the live file on
+	// purpose - history records are never rewritten, so counting them would
+	// re-trigger the backfill scan on every load for nothing.
+	ses.ArchivedMessages = archivedBefore
+	if s.fullLoad {
+		hist, err := s.readHistoryRecords(id)
+		if err != nil {
+			debug.Log("session", "loadSession %s: reading archived history: %v", id, err)
+		} else {
+			if len(hist.messages) > 0 {
+				allMessages = append(hist.messages, allMessages...)
+				ses.ArchivedMessages = len(hist.messages)
+				trace.note("history")
+			}
+			if len(hist.metrics) > 0 {
+				allMetrics = append(hist.metrics, allMetrics...)
+			}
 		}
 	}
 
@@ -1449,6 +1496,7 @@ func (s *JSONLStore) loadSession(id string) (*Session, error) {
 	ses.ContextMessages = dedupeUserMsgs(ses.ContextMessages)
 
 	ses.ContextMessages = capContextTail(ses.ContextMessages)
+	countArchivedInTruncationNote(ses)
 
 	cpInfo := "no-checkpoint"
 	if lastCpSummaryMsgID != "" {
@@ -1619,6 +1667,24 @@ func (s *JSONLStore) scheduleMaintenanceLocked() {
 
 	s.maintenanceRunning = true
 	safego.Go("session.runMaintenance", func() { s.runMaintenance() })
+}
+
+// WaitMaintenance blocks until index maintenance started by this store has
+// finished, or until timeout elapses (a run that cannot finish by then is
+// stuck on a file lock and must not hang the caller). Call it before deleting
+// the store's directory - a maintenance run writes the index and its lock
+// file, which would otherwise race the cleanup.
+func (s *JSONLStore) WaitMaintenance(timeout time.Duration) {
+	deadline := time.Now().Add(timeout)
+	for {
+		s.mu.Lock()
+		running := s.maintenanceRunning
+		s.mu.Unlock()
+		if !running || time.Now().After(deadline) {
+			return
+		}
+		time.Sleep(2 * time.Millisecond)
+	}
 }
 
 func (s *JSONLStore) runMaintenance() {
@@ -1892,6 +1958,7 @@ func (s *JSONLStore) Delete(id string) error {
 	if err := os.Remove(path + ".flock"); err != nil && !os.IsNotExist(err) {
 		debug.Log("session", "removing flock sidecar for %s: %v", id, err)
 	}
+	s.removeHistory(id)
 	return nil
 }
 
@@ -2214,6 +2281,7 @@ func (s *JSONLStore) AppendMessageToDisk(ses *Session, msg provider.Message) err
 		return nil
 	}
 	s.lastIndexUpdate[ses.ID] = time.Now()
+	s.noteSlimCandidateLocked(ses.ID)
 	return s.updateIndex(ses)
 }
 
@@ -2284,6 +2352,7 @@ func (s *JSONLStore) AppendMessagesBatchToDisk(ses *Session, msgs []provider.Mes
 		s.lastIndexUpdate = make(map[string]time.Time)
 	}
 	s.lastIndexUpdate[ses.ID] = time.Now()
+	s.noteSlimCandidateLocked(ses.ID)
 
 	s.createdPendingMu.Lock()
 	delete(s.createdPending, ses.ID)
@@ -2315,6 +2384,7 @@ func (s *JSONLStore) appendMetaLocked(ses *Session) error {
 		s.lastIndexUpdate = make(map[string]time.Time)
 	}
 	s.lastIndexUpdate[ses.ID] = time.Now()
+	s.noteSlimCandidateLocked(ses.ID)
 	path := s.sessionPath(ses.ID)
 	rec := jsonlRecord{
 		Type:                 "meta",
@@ -2931,6 +3001,7 @@ func (s *JSONLStore) AppendCheckpointToDisk(ses *Session, summaryMsgID, lastMsgI
 		s.lastIndexUpdate = make(map[string]time.Time)
 	}
 	s.lastIndexUpdate[ses.ID] = time.Now()
+	s.noteSlimCandidateLocked(ses.ID)
 	return s.updateIndex(ses)
 }
 

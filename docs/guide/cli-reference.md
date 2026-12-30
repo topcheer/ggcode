@@ -35,6 +35,13 @@ ggcode --new-session      # Skip auto-resume, always start fresh
 
 `--resume`, `--resume-picker`, and `--new-session` are mutually exclusive.
 
+Large sessions load fast because of automatic slimming: after a resume - and
+periodically while a session stays open - messages that cannot affect context
+rebuild (everything before the last compaction checkpoint) move to
+`~/.ggcode/sessions/history/<id>.jsonl`, superseded checkpoint/meta records and
+old metrics leave the live file, so the next load reads a small file. `/export`,
+session search and `session_recall` still cover the archived history.
+
 ### Daemon Mode
 
 ```bash
@@ -332,6 +339,20 @@ Aggregates skills, memories, and trajectory insights into one
 deterministic JSON inventory with content hash, source path, and the promotion
 gate each artifact passed (`auto` / `manual`).
 Read-only.
+
+### session
+
+Session file maintenance:
+
+```bash
+ggcode session slim <id>   # Move pre-checkpoint history out of one session file
+ggcode session slim --all  # Do it for every session file >= 2 MiB
+```
+
+This is the manual form of the automatic slimming (post-resume plus a periodic
+pass for sessions that stay online). It is a no-op ("nothing to move") for files
+under 2 MiB or already slimmed sessions; the rebuilt context is identical before
+and after. Teammate journals are skipped.
 
 ### report
 
