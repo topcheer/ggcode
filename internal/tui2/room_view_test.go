@@ -417,6 +417,11 @@ func TestRoomViewAgentsListKeys(t *testing.T) {
 // shows the notice, any other key disarms, the second x on the same agent
 // within the window closes it.
 func TestRoomViewCloseArmsThenCloses(t *testing.T) {
+	// The "Closed alpha" notice outlives the disarm; shorten it so the final
+	// strip-height check sees the disarm alone.
+	old := roomCloseDoneTTL
+	roomCloseDoneTTL = 200 * time.Millisecond
+	t.Cleanup(func() { roomCloseDoneTTL = old })
 	v, app, sim, cb := newRoomView(t, roomTestSnapshot())
 	waitText(t, app, sim, "AGENTS")
 	sim.InjectKey(tcell.KeyTab, 0, 0)
@@ -446,6 +451,7 @@ func TestRoomViewCloseArmsThenCloses(t *testing.T) {
 	roomWaitText(t, app, sim, "再按 x 关闭 alpha")
 	sim.InjectKeyBytes([]byte("h"))
 	waitForUI(t, app, "typing in the composer disarms", func() bool { return v.armedName == "" && v.composer.Value() == "h" })
+	waitForUI(t, app, "the closed notice expired", func() bool { return v.closedName == "" })
 	if got := uiEval(t, app, func() int { return v.stripH }); got != 0 {
 		t.Fatalf("strip height after disarm = %d, want 0", got)
 	}

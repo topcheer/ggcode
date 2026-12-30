@@ -1227,6 +1227,7 @@ var jaUIStrings = map[string]string{
 	"Tab agent · enter open · x close · c catch up · Alt+B board · Ctrl+P commands · Shift+Enter newline": "Tab agent · enter 開く · x 閉じる · c 進捗 · Alt+B ボード · Ctrl+P コマンド · Shift+Enter 改行",
 	"Tab switch · Enter complete · Esc close":                                                             "Tab 切り替え · Enter 補完 · Esc 閉じる",
 	"Press x again to close %s":                                                                           "もう一度 x で %s を閉じる",
+	"Closed %s":                                                                                           "%s を閉じました",
 	"guard: human input needed — /continue":                                                               "guard: 人間の入力が必要 — /continue",
 	"working":                "実行中",
 	"↑↓ task · enter accept": "↑↓ タスク · enter 承認",

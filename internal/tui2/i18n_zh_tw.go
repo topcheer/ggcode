@@ -1228,6 +1228,7 @@ var zhTWUIStrings = map[string]string{
 	"Tab agent · enter open · x close · c catch up · Alt+B board · Ctrl+P commands · Shift+Enter newline": "Tab 選 agent · enter 開啟 · x 關閉 · c 進度 · Alt+B board · Ctrl+P 命令 · Shift+Enter 換行",
 	"Tab switch · Enter complete · Esc close":                                                             "Tab 切換 · Enter 補全 · Esc 關閉",
 	"Press x again to close %s":                                                                           "再按 x 關閉 %s",
+	"Closed %s":                                                                                           "已關閉 %s",
 	"guard: human input needed — /continue":                                                               "guard: 需要人類輸入 — /continue",
 	"working":                "工作中",
 	"↑↓ task · enter accept": "↑↓ 任務 · enter 接受",

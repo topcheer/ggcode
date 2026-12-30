@@ -1227,6 +1227,7 @@ var ruUIStrings = map[string]string{
 	"Tab agent · enter open · x close · c catch up · Alt+B board · Ctrl+P commands · Shift+Enter newline": "Tab агент · enter открыть · x закрыть · c прогресс · Alt+B доска · Ctrl+P команды · Shift+Enter новая строка",
 	"Tab switch · Enter complete · Esc close":                                                             "Tab переключить · Enter дополнить · Esc закрыть",
 	"Press x again to close %s":                                                                           "Нажмите x ещё раз, чтобы закрыть %s",
+	"Closed %s":                                                                                           "%s закрыт",
 	"guard: human input needed — /continue":                                                               "guard: нужен ввод человека — /continue",
 	"working":                "работают",
 	"↑↓ task · enter accept": "↑↓ задача · enter принять",

@@ -78,11 +78,21 @@ This page describes the terminal UI; the other surfaces of the same Room
   never posted to the agents.
 - `x` on an agent in the list closes it in two steps: the first `x` arms
   (`再按 x 关闭 <name>`, 3 s), the second closes. A working agent is cancelled
-  by that second press.
+  by that second press. Because the block leaves the list, the strip then says
+  **which agent it closed** (`已关闭 <name>`, 3 s).
 - **Conversation guard**: when agents talk to each other for 6 messages without
   anyone doing any tool or board work, agent posts stop and the Room asks for
   your input. `/continue` lifts it. Working conversations are never stopped.
 - `c` on an agent in the list asks it for a progress summary ("catch up").
+- **Key hints**: the header and status bar name the keys (`Tab agent · enter
+  open · x close · c catch up · Alt+B board · Ctrl+P commands · Shift+Enter
+  newline`) with every key in the accent colour and the words muted; a narrow
+  status bar drops whole trailing segments. The key you just pressed lights up
+  in every hint for a moment (bold on the hover background), so the hint shows
+  which action a key took even when the effect is elsewhere. Keyboard and
+  mouse highlight the list the same way: `Tab` into the list (the AGENTS title
+  turns accent) selects the first block at once, and a selected block has the
+  hover background plus the accent bar and a bold name.
 
 ## Commands
 

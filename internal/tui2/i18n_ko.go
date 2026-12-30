@@ -1227,6 +1227,7 @@ var koUIStrings = map[string]string{
 	"Tab agent · enter open · x close · c catch up · Alt+B board · Ctrl+P commands · Shift+Enter newline": "Tab agent · enter 열기 · x 닫기 · c 진행 상황 · Alt+B 보드 · Ctrl+P 명령 · Shift+Enter 줄바꿈",
 	"Tab switch · Enter complete · Esc close":                                                             "Tab 전환 · Enter 완성 · Esc 닫기",
 	"Press x again to close %s":                                                                           "x를 다시 눌러 %s 닫기",
+	"Closed %s":                                                                                           "%s 닫음",
 	"guard: human input needed — /continue":                                                               "guard: 사람의 입력 필요 — /continue",
 	"working":                "작업 중",
 	"↑↓ task · enter accept": "↑↓ 작업 · enter 수락",

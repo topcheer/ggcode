@@ -1227,6 +1227,7 @@ var viUIStrings = map[string]string{
 	"Tab agent · enter open · x close · c catch up · Alt+B board · Ctrl+P commands · Shift+Enter newline": "Tab agent · enter mở · x đóng · c tiến độ · Alt+B bảng · Ctrl+P lệnh · Shift+Enter xuống dòng",
 	"Tab switch · Enter complete · Esc close":                                                             "Tab chuyển · Enter hoàn thành · Esc đóng",
 	"Press x again to close %s":                                                                           "Nhấn x lần nữa để đóng %s",
+	"Closed %s":                                                                                           "Đã đóng %s",
 	"guard: human input needed — /continue":                                                               "guard: cần con người nhập — /continue",
 	"working":                "đang chạy",
 	"↑↓ task · enter accept": "↑↓ tác vụ · enter chấp nhận",

@@ -1227,6 +1227,7 @@ var ptUIStrings = map[string]string{
 	"Tab agent · enter open · x close · c catch up · Alt+B board · Ctrl+P commands · Shift+Enter newline": "Tab agent · enter abrir · x fechar · c progresso · Alt+B quadro · Ctrl+P comandos · Shift+Enter nova linha",
 	"Tab switch · Enter complete · Esc close":                                                             "Tab alternar · Enter completar · Esc fechar",
 	"Press x again to close %s":                                                                           "Pressione x de novo para fechar %s",
+	"Closed %s":                                                                                           "%s fechado",
 	"guard: human input needed — /continue":                                                               "guard: entrada humana necessária — /continue",
 	"working":                "trabalhando",
 	"↑↓ task · enter accept": "↑↓ tarefa · enter aceitar",

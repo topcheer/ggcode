@@ -77,6 +77,9 @@ const (
 	roomHeaderHint          = "Tab agent · enter open · Alt+B board"
 	roomStatusHint          = "Tab agent · enter open · x close · c catch up · Alt+B board · Ctrl+P commands · Shift+Enter newline"
 	roomMentionHint         = "Tab switch · Enter complete · Esc close"
+	// roomCloseDoneNotice names the agent the second x closed (the block is
+	// gone from the list, so the strip says which one it was).
+	roomCloseDoneNotice     = "Closed %s"
 	roomCloseArmNotice      = "Press x again to close %s"
 	roomGuardTrippedText    = "guard: human input needed — /continue"
 	roomHostLabel           = "room · host"
@@ -87,6 +90,9 @@ const (
 // closes the selected agent, any other key or the timeout disarms it. A
 // variable so tests can shorten it.
 var roomCloseArmTTL = 3 * time.Second
+
+// roomCloseDoneTTL is how long the strip keeps the "Closed <name>" notice.
+var roomCloseDoneTTL = 3 * time.Second
 
 // roomReplyTokenRE matches the raw reply marker a message may still carry
 // ("[reply_to=12]"): the stream draws the ↳ arrow from it (or from
@@ -210,6 +216,18 @@ type RoomView struct {
 	armedUntil time.Time
 	armGen     int
 	armTimer   *time.Timer
+
+	// closedName is the agent the second x closed, shown in the strip until
+	// closedUntil (noticeTimer clears it on the UI thread).
+	closedName  string
+	closedUntil time.Time
+	noticeTimer *time.Timer
+
+	// flashKey is the hint key the human just used ("tab", "x", "alt+b");
+	// every hint draws it bold on the hover background until flashUntil.
+	flashKey   string
+	flashUntil time.Time
+	flashTimer *time.Timer
 }
 
 // roomSlash is the command completion the strip shows for a composer text
@@ -409,7 +427,7 @@ func (v *RoomView) buildHeader(root *core.Node) {
 			hint, hintW = "", 0
 		}
 		if hintW > 0 {
-			ctx.Text(right-hintW, y, hint, core.Style{Fg: th.Muted, Dim: true, Bg: th.Panel}, "")
+			v.drawHint(ctx, right, y, hint)
 		}
 		if avail > 0 {
 			ctx.Text(x+titleW, y, textutil.Truncate(summary, avail, "…"),
@@ -967,6 +985,7 @@ func (v *RoomView) agentsKey(n *core.Node, ev *core.KeyEvent) bool {
 		v.moveSelection(1)
 		return true
 	case core.KeyEnter:
+		v.flashHint("enter")
 		v.openSelected()
 		return true
 	case core.KeyRune:
@@ -984,6 +1003,7 @@ func (v *RoomView) agentsKey(n *core.Node, ev *core.KeyEvent) bool {
 			v.armOrCloseSelected()
 			return true
 		case "c":
+			v.flashHint("c")
 			if fn := v.opts.OnCatchUp; fn != nil {
 				fn()
 			}
@@ -1050,14 +1070,46 @@ func (v *RoomView) armOrCloseSelected() {
 		if fn := v.opts.OnCloseAgent; fn != nil {
 			fn(name)
 		}
+		// The block leaves the list: say which agent the x closed.
+		v.showClosed(name)
+		v.flashHint("x")
 		return
 	}
 	v.armClose(name)
+	v.flashHint("x")
+}
+
+// showClosed keeps "Closed name" in the strip for roomCloseDoneTTL.
+func (v *RoomView) showClosed(name string) {
+	v.closedName, v.closedUntil = name, time.Now().Add(roomCloseDoneTTL)
+	v.refreshStrip()
+	if v.app != nil {
+		if v.noticeTimer != nil {
+			v.noticeTimer.Stop()
+		}
+		v.noticeTimer = time.AfterFunc(roomCloseDoneTTL, func() {
+			v.app.Post(v.clearClosed)
+		})
+	}
+}
+
+// clearClosed drops the "Closed name" notice (its timer, or the next x).
+func (v *RoomView) clearClosed() {
+	if v.closedName == "" {
+		return
+	}
+	if v.noticeTimer != nil {
+		v.noticeTimer.Stop()
+		v.noticeTimer = nil
+	}
+	v.closedName, v.closedUntil = "", time.Time{}
+	v.refreshStrip()
 }
 
 // armClose arms the close of name for roomCloseArmTTL and schedules the
 // disarm on the UI thread.
 func (v *RoomView) armClose(name string) {
+	v.clearClosed()
 	if v.armTimer != nil {
 		v.armTimer.Stop()
 	}
@@ -1109,6 +1161,7 @@ func (v *RoomView) key(ev *core.KeyEvent) bool {
 	// Alt+R toggles Room / last panel; Alt+B opens the Board.
 	if ev.Key == core.KeyRune && ev.Mods == core.ModAlt && (ev.Rune == 'r' || ev.Rune == 'b') {
 		if ev.Rune == 'b' {
+			v.flashHint("alt+b")
 			if fn := v.opts.OnBoard; fn != nil {
 				fn()
 				return true
@@ -1124,10 +1177,17 @@ func (v *RoomView) key(ev *core.KeyEvent) bool {
 		if v.app == nil {
 			return false
 		}
+		v.flashHint("tab")
 		if v.app.Focused() == v.agents {
 			v.Focus()
 		} else {
 			v.app.Focus(v.agents)
+			// The list shows at once what Tab picked: the first block when
+			// nothing is selected yet. The keyboard highlight is the mouse
+			// hover's (same background) plus the accent bar and the bold name.
+			if v.sel < 0 && len(v.agentsRows) > 0 {
+				v.selectAgent(0)
+			}
 		}
 		return true
 	case core.KeyPgUp, core.KeyPgDn:
@@ -1435,7 +1495,7 @@ func (v *RoomView) refreshStrip() {
 		return
 	}
 	h := 0
-	if v.mention.active || v.slash.active || v.armedName != "" {
+	if v.mention.active || v.slash.active || v.armedName != "" || v.closedName != "" {
 		h = 1
 	}
 	if h == 0 && v.stripH == 0 {
@@ -1461,9 +1521,12 @@ func (v *RoomView) drawStrip(n *core.Node, ctx *core.DrawContext) {
 		return
 	}
 	y := n.Bounds.Y
-	if v.armedName != "" {
-		ctx.Text(x, y, textutil.Truncate(v.trf(roomCloseArmNotice, v.armedName), w, "…"),
-			core.Style{Fg: th.Warning, Bold: true, Bg: th.Panel}, "")
+	if v.armedName != "" || v.closedName != "" {
+		text, style := v.trf(roomCloseDoneNotice, v.closedName), core.Style{Fg: th.Text, Bg: th.Panel}
+		if v.armedName != "" {
+			text, style = v.trf(roomCloseArmNotice, v.armedName), core.Style{Fg: th.Warning, Bold: true, Bg: th.Panel}
+		}
+		ctx.Text(x, y, textutil.Truncate(text, w, "…"), style, "")
 		return
 	}
 	if v.slash.active && len(v.slash.matches) > 0 {
@@ -1486,7 +1549,7 @@ func (v *RoomView) drawStrip(n *core.Node, ctx *core.DrawContext) {
 	hintW := textutil.Width(hint)
 	if hintW > 0 && hintW+2 <= w {
 		avail = w - hintW - 2
-		ctx.Text(right-hintW, y, hint, core.Style{Fg: th.Muted, Dim: true, Bg: th.Panel}, "")
+		v.drawHint(ctx, right, y, hint)
 	}
 	cx := x
 	for i, name := range m.matches {
@@ -1619,20 +1682,13 @@ func (v *RoomView) buildStatus(root *core.Node) {
 			return
 		}
 		y := n.Bounds.Y
-		// The guard meter wins: the hint takes what is left of the line,
-		// truncated with an ellipsis, and goes when less than a few cells
-		// remain.
+		// The guard meter wins: the hint takes what is left of the line, kept
+		// whole segments at a time, and goes when the first one does not fit.
 		left := v.guardText()
 		leftW := textutil.Width(left)
 		hint := v.tr(roomStatusHint)
-		hintW := textutil.Width(hint)
-		if room := w - leftW - 2; hintW > room {
-			if room < 8 {
-				hint, hintW = "", 0
-			} else {
-				hint = textutil.Truncate(hint, room, "…")
-				hintW = textutil.Width(hint)
-			}
+		if hintW := textutil.Width(hint); hintW > w-leftW-2 {
+			hint = roomHintFit(hint, w-leftW-2)
 		}
 		style := core.Style{Fg: th.Text, Bg: th.Panel}
 		if v.snap.GuardTripped {
@@ -1641,8 +1697,8 @@ func (v *RoomView) buildStatus(root *core.Node) {
 		if leftW > 0 {
 			ctx.Text(x, y, textutil.Truncate(left, w, "…"), style, "")
 		}
-		if hintW > 0 {
-			ctx.Text(right-hintW, y, hint, core.Style{Fg: th.Muted, Dim: true, Bg: th.Panel}, "")
+		if hint != "" {
+			v.drawHint(ctx, right, y, hint)
 		}
 	}
 	root.AddChild(bar)

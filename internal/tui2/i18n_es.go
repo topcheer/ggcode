@@ -1227,6 +1227,7 @@ var esUIStrings = map[string]string{
 	"Tab agent · enter open · x close · c catch up · Alt+B board · Ctrl+P commands · Shift+Enter newline": "Tab agent · enter abrir · x cerrar · c progreso · Alt+B tablero · Ctrl+P comandos · Shift+Enter nueva línea",
 	"Tab switch · Enter complete · Esc close":                                                             "Tab cambiar · Enter completar · Esc cerrar",
 	"Press x again to close %s":                                                                           "Pulsa x de nuevo para cerrar %s",
+	"Closed %s":                                                                                           "%s cerrado",
 	"guard: human input needed — /continue":                                                               "guard: se necesita tu intervención — /continue",
 	"working":                "trabajando",
 	"↑↓ task · enter accept": "↑↓ tarea · enter aceptar",
