@@ -118,12 +118,16 @@ func TestIMEmitter_CriticalTextSurvivesFullBuffer(t *testing.T) {
 	e := NewIMEmitter(mgr, "en", "/tmp")
 	defer e.Close()
 
-	// The dispatcher is stuck on the first gated send, the next 256 events
-	// fill the channel and everything after that is dropped.
+	// The dispatcher gets stuck on the first gated send, the next 256 events
+	// fill the channel and everything after that is dropped. Whether the
+	// dispatcher already took the first event before the buffer saturated
+	// depends on scheduling, so the "full" state is asserted by
+	// parkDispatcherAndRefill, which waits for the park and tops the buffer
+	// up; polling for it here timed out on a loaded runner when the dispatcher
+	// popped one event right after saturation (255/256 forever).
 	for i := 0; i < 300; i++ {
 		_ = e.EmitText(fmt.Sprintf("noise-%d", i))
 	}
-	waitUntil(t, "full buffer", func() bool { return emitterBuffered(e) == cap(e.state.ch) })
 	parkDispatcherAndRefill(t, e, sink)
 
 	// Ordinary events stay non-blocking and are dropped while the buffer is full.
