@@ -116,14 +116,18 @@ ggcode observe heap 21090 --profile --gc     # force a GC before the profile
 
 ```bash
 ggcode observe goroutines 21090             # summary
-ggcode observe goroutines 21090 --debug 2   # the raw dump (every goroutine, with labels)
+ggcode observe goroutines 21090 --debug 2   # the raw dump (every goroutine, with wait times; labels on a Go 1.27+ process)
 ```
 
 Every goroutine ggcode starts carries a `go=<name>` label (the `safego`
 name, shown in panic reports too), and a seat's turn goroutine and the
 goroutines it spawns carry `seat=<name>`. The summary therefore tells a
 seat's goroutine count, which named goroutines pile up, and which have been
-waiting longest.
+waiting longest. The summary always has the labels: they come from the text
+dump on a Go 1.27+ observed process (which prints them by default) and from
+the protobuf form of the same profile on an older runtime, whose text dump
+prints labels only when the process started with
+`GODEBUG=tracebacklabels=1`.
 
 One caveat the summary spells out: an HTTP keep-alive connection loop
 (`net/http` `persistConn` read/write loops - the transport's idle pool)

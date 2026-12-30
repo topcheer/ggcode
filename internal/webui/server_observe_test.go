@@ -194,8 +194,10 @@ func TestObserveActionsAndProfiles(t *testing.T) {
 	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"before"`) || !strings.Contains(w.Body.String(), `"after"`) {
 		t.Fatalf("gc = %d: %s", w.Code, w.Body.String())
 	}
-	// memlimit round trip (the runtime rounds to a page)
-	prev, _ := observe.SetMemLimit(-1)
+	// memlimit round trip (the runtime rounds to a page). MemLimit is the
+	// read-only query: CI runs under GOMEMLIMIT, and a lifting "read" would
+	// make the endpoint's previous differ from the local one.
+	prev := observe.MemLimit()
 	w, req = observeReq(s, http.MethodPost, "/api/observe/memlimit?bytes=4294967296")
 	s.mux.ServeHTTP(w, req)
 	var ml struct {

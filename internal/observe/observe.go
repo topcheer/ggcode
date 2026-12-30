@@ -41,6 +41,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/google/pprof/profile"
 	"github.com/topcheer/ggcode/internal/memreclaim"
 )
 
@@ -48,8 +49,11 @@ import (
 // first time a goroutine dump is taken: goroutine labels (seat=<name>,
 // go=<name>) print in the profile's text form only with that knob, and a
 // module pinned to Go 1.26 defaults (go.mod "go 1.26") starts with it off.
-// os.Setenv on GODEBUG is picked up by the runtime live; existing settings
-// are kept. Nothing happens in a process nobody observes.
+// A Go 1.27 runtime picks an os.Setenv on GODEBUG up live; a 1.26 runtime
+// reads the knob at process start only, and there the text dump stays
+// label-less - Goroutines then takes the labels from the protobuf profile
+// (goroutineProtoSummary), which carries them on every version. Existing
+// settings are kept. Nothing happens in a process nobody observes.
 var enableTracebackLabels sync.Once
 
 func ensureTracebackLabels() {
@@ -190,7 +194,7 @@ func gcKnobs(ms *runtime.MemStats) GC {
 	gc := GC{
 		GOGC:          pct,
 		GCOff:         pct < 0,
-		MemLimitBytes: debug.SetMemoryLimit(-1),
+		MemLimitBytes: MemLimit(),
 		NumGC:         ms.NumGC,
 		LastGC:        time.Unix(0, int64(ms.LastGC)),
 		PauseTotalNs:  ms.PauseTotalNs,
@@ -221,6 +225,13 @@ func GCNow() (before, after memreclaim.Snapshot) {
 	return before, after
 }
 
+// MemLimit is the live soft memory limit (GOMEMLIMIT) in bytes,
+// math.MaxInt64 when unlimited. It is a read-only query: the runtime treats a
+// negative input as "do not adjust" and returns the current value.
+func MemLimit() int64 {
+	return debug.SetMemoryLimit(-1)
+}
+
 // SetMemLimit changes the runtime's soft memory limit (GOMEMLIMIT) live.
 // bytes < 0 lifts the limit (back to math.MaxInt64); the return is the
 // previous and the new value as the runtime rounded it.
@@ -229,7 +240,7 @@ func SetMemLimit(bytes int64) (prev, now int64) {
 		bytes = int64(^uint64(0) >> 1)
 	}
 	prev = debug.SetMemoryLimit(bytes)
-	now = debug.SetMemoryLimit(-1)
+	now = MemLimit()
 	return prev, now
 }
 
@@ -297,7 +308,138 @@ func Goroutines() GoroutineSummary {
 	if err != nil {
 		return GoroutineSummary{At: time.Now()}
 	}
-	return ParseGoroutines(raw)
+	sum := ParseGoroutines(raw)
+	if len(sum.ByLabel) == 0 {
+		// The text dump printed no labels (a Go 1.26 runtime under the
+		// module's default): the protobuf profile has them on every version.
+		if pg, ok := goroutineProtoSummary(); ok {
+			sum.applyProto(pg)
+		}
+	}
+	return sum
+}
+
+// protoGoroutines is what the protobuf goroutine profile adds over a
+// label-less text dump.
+type protoGoroutines struct {
+	byLabel          map[string]int
+	keepAlive        int
+	keepAliveByLabel map[string]int
+	stacks           []GoroutineFamily
+}
+
+func (sum *GoroutineSummary) applyProto(pg protoGoroutines) {
+	sum.ByLabel = pg.byLabel
+	sum.KeepAlive = pg.keepAlive
+	sum.KeepAliveByLabel = pg.keepAliveByLabel
+	if len(pg.stacks) > 0 {
+		sum.Stacks = pg.stacks
+	}
+}
+
+// goroutineProtoSummary reads the goroutine profile in its protobuf form
+// (debug=0): the one form that carries pprof labels on every Go version. The
+// text form prints them only while the runtime's tracebacklabels knob is on,
+// and Go 1.27 both turned it on by default and made it live, while the 1.26
+// runtime the module is pinned to reads it at process start only - so under
+// the go.mod toolchain (CI) the text has no labels and the per-label counts,
+// the keep-alive loops and the labelled stack families come from here.
+func goroutineProtoSummary() (protoGoroutines, bool) {
+	var buf bytes.Buffer
+	if err := pprof.Lookup("goroutine").WriteTo(&buf, 0); err != nil {
+		return protoGoroutines{}, false
+	}
+	prof, err := profile.Parse(&buf)
+	if err != nil {
+		return protoGoroutines{}, false
+	}
+	pg := protoGoroutines{byLabel: map[string]int{}, keepAliveByLabel: map[string]int{}}
+	families := map[string]*GoroutineFamily{}
+	for _, s := range prof.Sample {
+		frames, keepAlive := protoFrames(s.Location)
+		labels := protoLabels(s.Label)
+		for _, l := range labels {
+			pg.byLabel[l]++
+		}
+		if keepAlive {
+			pg.keepAlive++
+			for _, l := range labels {
+				pg.keepAliveByLabel[l]++
+			}
+		}
+		key := strings.Join(frames, "|")
+		f, ok := families[key]
+		if !ok {
+			f = &GoroutineFamily{Frames: frames, Labels: labels}
+			families[key] = f
+		}
+		f.Count++
+	}
+	pg.stacks = make([]GoroutineFamily, 0, len(families))
+	for _, f := range families {
+		pg.stacks = append(pg.stacks, *f)
+	}
+	sort.Slice(pg.stacks, func(i, j int) bool {
+		if pg.stacks[i].Count != pg.stacks[j].Count {
+			return pg.stacks[i].Count > pg.stacks[j].Count
+		}
+		return pg.stacks[i].Frames[0] < pg.stacks[j].Frames[0]
+	})
+	if len(pg.stacks) > 40 {
+		pg.stacks = pg.stacks[:40]
+	}
+	return pg, true
+}
+
+// protoFrames renders a protobuf sample's locations the way the text dump
+// does: the innermost frame first (an inlined call is one location with its
+// chain expanded), runtime frames skipped after the first, file:line on each,
+// at most six - the same family key as ParseGoroutines, so the two forms
+// agree. keepAlive says whether the stack is an HTTP keep-alive loop.
+func protoFrames(locs []*profile.Location) (frames []string, keepAlive bool) {
+	for _, loc := range locs {
+		if loc == nil {
+			continue
+		}
+		for _, ln := range loc.Line {
+			if ln.Function == nil || ln.Function.Name == "" {
+				continue
+			}
+			fn := ln.Function.Name
+			if strings.HasPrefix(fn, keepAliveFrame) {
+				keepAlive = true
+			}
+			if len(frames) >= 6 || (runtimeFrame.MatchString(fn) && len(frames) > 0) {
+				continue
+			}
+			frame := fn
+			if ln.Function.Filename != "" {
+				frame += " @ " + ln.Function.Filename + ":" + strconv.FormatInt(ln.Line, 10)
+			}
+			frames = append(frames, frame)
+		}
+	}
+	return frames, keepAlive
+}
+
+// protoLabels flattens a sample's label map into the "k=v" pairs the text
+// form shows, keys in order.
+func protoLabels(lbl map[string][]string) []string {
+	if len(lbl) == 0 {
+		return nil
+	}
+	keys := make([]string, 0, len(lbl))
+	for k := range lbl {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	out := make([]string, 0, len(lbl))
+	for _, k := range keys {
+		for _, v := range lbl[k] {
+			out = append(out, k+"="+v)
+		}
+	}
+	return out
 }
 
 // ParseGoroutines turns the goroutine profile text (debug=2) into the

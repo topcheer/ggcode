@@ -186,9 +186,59 @@ func TestGoroutinesLiveCountsLabeledGoroutine(t *testing.T) {
 	if s.Total == 0 || s.ByLabel["seat=observe-test"] != 1 {
 		t.Fatalf("labelled goroutine not counted: total=%d labels=%v", s.Total, s.ByLabel)
 	}
+	// The labelled goroutine's family carries the label too (from the text
+	// dump on a Go 1.27 runtime, from the protobuf form on an older one).
+	found := false
+	for _, f := range s.Stacks {
+		for _, l := range f.Labels {
+			if l == "seat=observe-test" {
+				found = true
+			}
+		}
+	}
+	if !found {
+		t.Fatalf("label missing from the stack families: %+v", s.Stacks)
+	}
 	raw, err := GoroutineDump(2)
-	if err != nil || !strings.Contains(string(raw), "observe-test") {
-		t.Fatalf("debug=2 dump lost labels: err=%v", err)
+	if err != nil || !strings.Contains(string(raw), "goroutine ") {
+		t.Fatalf("debug=2 dump unreadable: err=%v", err)
+	}
+	// Labels print in the text form only while the runtime's tracebacklabels
+	// knob is on: Go 1.27 defaults to it, the Go 1.26 runtime the module is
+	// pinned to reads it at process start only (then Goroutines takes the
+	// labels from the protobuf profile instead, see TestGoroutineProtoSummary).
+	if (strings.Contains(string(raw), "{go:") || strings.Contains(string(raw), "{seat:")) && !strings.Contains(string(raw), "observe-test") {
+		t.Fatalf("debug=2 dump prints labels but lost ours: %s", raw)
+	}
+}
+
+// The protobuf goroutine profile carries labels on every Go version; it is
+// the fallback the summary uses when the text dump prints none.
+func TestGoroutineProtoSummary(t *testing.T) {
+	done := make(chan struct{})
+	go pprof.Do(context.Background(), pprof.Labels("seat", "proto-test", "go", "proto-worker"), func(context.Context) { <-done })
+	defer close(done)
+	time.Sleep(20 * time.Millisecond)
+	pg, ok := goroutineProtoSummary()
+	if !ok {
+		t.Fatal("protobuf goroutine profile unreadable")
+	}
+	if pg.byLabel["seat=proto-test"] != 1 || pg.byLabel["go=proto-worker"] != 1 {
+		t.Fatalf("labels not counted from the protobuf form: %v", pg.byLabel)
+	}
+	found := false
+	for _, f := range pg.stacks {
+		if len(f.Frames) == 0 {
+			t.Fatalf("a protobuf family has no frame key: %+v", f)
+		}
+		for _, l := range f.Labels {
+			if l == "seat=proto-test" {
+				found = true
+			}
+		}
+	}
+	if !found {
+		t.Fatalf("label missing from the protobuf families: %+v", pg.stacks)
 	}
 }
 

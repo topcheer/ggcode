@@ -807,7 +807,7 @@ func newObserveGoroutinesCmd() *cobra.Command {
 			return nil
 		},
 	}
-	c.Flags().IntVar(&observeDebug, "debug", 0, "raw dump: 1 = stacks, 2 = stacks with wait times and labels")
+	c.Flags().IntVar(&observeDebug, "debug", 0, "raw dump: 1 = stacks, 2 = stacks with wait times and labels (labels print only on a Go 1.27+ observed process; the summary always has them)")
 	c.Flags().IntVar(&observeTop, "top", 25, "how many stack families to show")
 	return c
 }
