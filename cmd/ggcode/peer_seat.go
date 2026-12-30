@@ -704,6 +704,13 @@ func (h *peerHost) buildPeerSeat(spec peers.AgentSpec) (*peerSeat, error) {
 		}
 		wireOpenTUIRuntime(sh, ag, policy, cfg, registry, wd, ses.ID, deps, backend, func(m *swarm.Manager) { s.swarmMgr = m })
 		s.acpMgr.SetApprovalHandler(sh.RequestApproval)
+		// The LAN chat tool for a member: it reads the LAN (list, history,
+		// receipts) but never messages it itself - registerPeersTools wraps it
+		// in the guard (fleet_lan.go). Without it here the guard had nothing
+		// to wrap and every member lacked lanchat entirely (owner report
+		// 2026-12-30: a question about the LAN members went host -> two
+		// members -> "no lanchat tool" and back, unanswered).
+		registerOpenTUILanChatTool(registry, h.deps.lanchat, cfg)
 		if h.registerPeersTools != nil && h.fleet != nil {
 			_ = h.registerPeersTools(registry, h.fleet, name)
 		}

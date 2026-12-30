@@ -1,6 +1,8 @@
 package main
 
 import (
+	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -10,6 +12,7 @@ import (
 	"github.com/topcheer/go-opentui/opentui"
 
 	"github.com/topcheer/ggcode/internal/config"
+	"github.com/topcheer/ggcode/internal/lanchat"
 	"github.com/topcheer/ggcode/internal/peers"
 	"github.com/topcheer/ggcode/internal/session"
 	toolpkg "github.com/topcheer/ggcode/internal/tool"
@@ -60,6 +63,13 @@ func TestBuildPeerSeatRealRuntime(t *testing.T) {
 	sim := newCmdSim(t, 120, 30)
 	app := opentui.New(opentui.Options{Screen: sim, Mouse: true})
 	host := &peerHost{cfgFile: cfgFile, app: app, fleet: fleet}
+	// The process's LAN chat hub: every member's registry carries the
+	// lanchat tool (guarded - reads pass, sends are refused). Without the
+	// seat registering it no member had lanchat at all, and a question about
+	// the LAN went host -> two members -> "no lanchat tool" (owner report
+	// 2026-12-30).
+	t.Setenv("GGCODE_FLEET_LANCHAT", "")
+	host.deps.lanchat = lanchat.NewHub("node-a", "tui", "http://127.0.0.1:1", "", lanchat.NewStore(t.TempDir()), lanchat.WorkspaceMeta{Workspace: hostWs})
 	store, err := session.NewJSONLStore(filepath.Join(home, ".ggcode", "sessions"))
 	if err != nil {
 		t.Fatal(err)
@@ -124,7 +134,7 @@ func TestBuildPeerSeatRealRuntime(t *testing.T) {
 	for _, tl := range seat.ag.ToolRegistry().List() {
 		names[tl.Name()] = true
 	}
-	for _, want := range []string{"room_say", "room_history", "session_search", "agent_spawn", "edit_file"} {
+	for _, want := range []string{"room_say", "room_history", "session_search", "agent_spawn", "edit_file", "lanchat"} {
 		if !names[want] {
 			t.Errorf("worker registry lacks %s", want)
 		}
@@ -147,6 +157,22 @@ func TestBuildPeerSeatRealRuntime(t *testing.T) {
 	for _, tl := range roomSeat.ag.ToolRegistry().List() {
 		if !roomToolAllowed(tl.Name()) {
 			t.Errorf("room host must not have %s", tl.Name())
+		}
+	}
+	// Both the worker and the host read the LAN through the guarded tool:
+	// list passes, send is refused.
+	for _, s := range []*peerSeat{seat, roomSeat} {
+		lc, ok := s.ag.ToolRegistry().Get("lanchat")
+		if !ok {
+			t.Fatalf("%s registry lacks lanchat", s.spec.Name)
+		}
+		res, err := lc.Execute(context.Background(), json.RawMessage(`{"action":"list"}`))
+		if err != nil || res.IsError {
+			t.Fatalf("%s lanchat list: %+v %v", s.spec.Name, res, err)
+		}
+		res, err = lc.Execute(context.Background(), json.RawMessage(`{"action":"send","to":"nick","message":"x"}`))
+		if err != nil || !res.IsError || !strings.Contains(res.Content, "refused") {
+			t.Fatalf("%s lanchat send must be refused: %+v %v", s.spec.Name, res, err)
 		}
 	}
 	if !strings.Contains(roomSeat.cfg.Model, "") && roomSeat.ag == nil {

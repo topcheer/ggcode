@@ -66,10 +66,12 @@ func procNick(nick string) string {
 // The Room is what the LAN chat talks to (above): the process relays it.
 // A fleet member driving lanchat itself duplicates that at best - at worst
 // one woken home agent DM'ed every peer on the LAN and broadcast twice, and
-// every ggcode instance in the office got the spam. Fleet members therefore
-// get a lanchat tool whose outbound actions are refused (list, history,
-// receipt, pending, approve and reject stay); GGCODE_FLEET_LANCHAT=1 lifts
-// the guard for a process whose human wants its agents on the LAN.
+// every ggcode instance in the office got the spam. Fleet members (the Room
+// host included) therefore get a lanchat tool whose outbound actions are
+// refused (list, history, receipt, pending, approve and reject stay);
+// GGCODE_FLEET_LANCHAT=1 lifts the guard for a process whose human wants its
+// agents on the LAN. The seat builder registers the tool and
+// registerPeersTools wraps it here.
 
 var fleetLANChatBlocked = map[string]bool{
 	"send": true, "broadcast": true, "broadcast_all": true, "send_team": true, "set_identity": true,

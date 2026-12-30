@@ -45,7 +45,7 @@ func TestMentionsHuman(t *testing.T) {
 }
 
 func TestRoomToolAllowlist(t *testing.T) {
-	for _, ok := range []string{"room_say", "room_history", "room_subscribe", "session_search", "fleet_summary", "agent_spawn", "agent_close", "peer_ask", "peer_context", "plan_create", "task_assign"} {
+	for _, ok := range []string{"room_say", "room_history", "room_subscribe", "session_search", "fleet_summary", "agent_spawn", "agent_close", "peer_ask", "peer_context", "plan_create", "task_assign", "lanchat"} {
 		if !roomToolAllowed(ok) {
 			t.Errorf("%s must be allowed for the room agent", ok)
 		}

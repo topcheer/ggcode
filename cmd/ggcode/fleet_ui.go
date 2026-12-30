@@ -32,9 +32,12 @@ import (
 const homeAgentName = "home"
 
 // roomTools is the allowlist of the Room agent (the Room's host): it routes,
-// answers, spawns and plans; it never edits files or runs commands.
+// answers, spawns and plans; it never edits files or runs commands. lanchat
+// is in for its read actions (list, history): a question about who is on
+// the LAN is answered by the host, not routed to members (the guard in
+// fleet_lan.go still refuses its outbound actions).
 var roomTools = []string{"room_say", "room_history", "room_subscribe", "session_search", "fleet_summary",
-	"agent_spawn", "agent_close", "peer_ask", "peer_context", "plan_", "task_"}
+	"agent_spawn", "agent_close", "peer_ask", "peer_context", "plan_", "task_", "lanchat"}
 
 // fleetUI is the TUI side of the fleet: the screen switcher between the Room
 // view and the agent panels, the fleet keys (Alt+R) and the slash commands

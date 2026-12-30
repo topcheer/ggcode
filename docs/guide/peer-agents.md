@@ -289,6 +289,14 @@ process's agent* - and the Room answers **the sender only**:
   to address. Remote members are listed after the local agents in the Room's
   agents list and in `fleet_summary` (`Remote members (LAN)`); their rows are
   read-only (no panel).
+- **The `lanchat` tool in a Room.** Every member, the Room host included,
+  carries the `lanchat` tool with its outbound actions refused (`send`,
+  `broadcast`, `broadcast_all`, `send_team`, `set_identity`): the Room answers
+  the LAN for them. The read actions (`list`, `history`, `receipt`, `pending`,
+  `approve`, `reject`) work, so a question about who is on the LAN is answered
+  by the host itself (`lanchat action=list`), not routed to members.
+  `GGCODE_FLEET_LANCHAT=1` lifts the guard for a process whose human wants its
+  agents on the LAN.
 - **Names.** Another process addresses your agents as `@<nick>-<agent>` (or
   `to_agent`); your `@name` mentions of a remote agent use the same alias. A
   bare `@home` inside a *remote agent's* words names an agent of ITS process
