@@ -116,7 +116,7 @@ func (s *JSONLStore) NeedsSlim(id string) bool {
 	if !validSessionID(id) || isTeammateJournalID(id) {
 		return false
 	}
-	st, err := os.Stat(s.sessionPath(id))
+	st, err := os.Stat(s.sessionPath(id)) // codeql[go/path-injection] validSessionID above rejects separators; sessionPath validates again
 	return err == nil && st.Size() >= SlimMinFileBytes
 }
 
@@ -277,7 +277,7 @@ func (s *JSONLStore) SlimSession(id string) (*SlimResult, error) {
 	}
 	defer unlock()
 
-	f, err := os.Open(path)
+	f, err := os.Open(path) // codeql[go/path-injection] path is sessionPath(id) behind the validSessionID check at the top of SlimSession
 	if err != nil {
 		return nil, err
 	}
@@ -599,10 +599,10 @@ func (s *JSONLStore) contextBoundary(f *os.File, msgs []slimMsgRef, lastCp int) 
 // temp file that replaces the session file and moved lines to the history
 // file, then append the fresh slim record. Returns the new file size.
 func (s *JSONLStore) rewriteSlimmed(f *os.File, path, historyPath string, lines []slimLine, id string, archived int) (int64, error) {
-	if err := os.MkdirAll(filepath.Dir(historyPath), 0o700); err != nil {
+	if err := os.MkdirAll(filepath.Dir(historyPath), 0o700); err != nil { // codeql[go/path-injection] historyPath is HistoryPath(id), validSessionID-guarded
 		return 0, fmt.Errorf("creating history dir: %w", err)
 	}
-	hist, err := os.OpenFile(historyPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+	hist, err := os.OpenFile(historyPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600) // codeql[go/path-injection] same validated history path
 	if err != nil {
 		return 0, fmt.Errorf("opening history file: %w", err)
 	}
@@ -667,7 +667,7 @@ type historyRecords struct {
 // is an empty history.
 func (s *JSONLStore) readHistoryRecords(id string) (historyRecords, error) {
 	var out historyRecords
-	f, err := os.Open(s.HistoryPath(id))
+	f, err := os.Open(s.HistoryPath(id)) // codeql[go/path-injection] HistoryPath validates the id (invalid ids name a fixed placeholder)
 	if err != nil {
 		if os.IsNotExist(err) {
 			return out, nil

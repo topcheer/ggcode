@@ -58,7 +58,7 @@ func scanSourceForTerms(sessionsDir, sessionID string, terms []string, limit int
 	// out of it (internal/session/slim.go): both belong to the same id.
 	out := scanSourceFile(filepath.Join(sessionsDir, sessionID+".jsonl"), sessionID, lower, limit)
 	if len(out) < limit {
-		out = append(out, scanSourceFile(filepath.Join(sessionsDir, "history", sessionID+".jsonl"), sessionID, lower, limit-len(out))...)
+		out = append(out, scanSourceFile(filepath.Join(sessionsDir, "history", sessionID+".jsonl"), sessionID, lower, limit-len(out))...) // codeql[go/path-injection] same ValidSessionID-guarded id as the live file above
 	}
 	return out
 }
