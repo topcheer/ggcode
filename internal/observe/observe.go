@@ -239,12 +239,18 @@ func SetMemLimit(bytes int64) (prev, now int64) {
 // the labels (seat=<name>, go=<name>), the most common stacks and the
 // longest waits. The profile render stops the world for its duration.
 type GoroutineSummary struct {
-	At      time.Time         `json:"at"`
-	Total   int               `json:"total"`
-	ByState map[string]int    `json:"byState"`
-	ByLabel map[string]int    `json:"byLabel"`
-	Stacks  []GoroutineFamily `json:"stacks"`
-	Waits   []GoroutineWait   `json:"waits"`
+	At      time.Time      `json:"at"`
+	Total   int            `json:"total"`
+	ByState map[string]int `json:"byState"`
+	ByLabel map[string]int `json:"byLabel"`
+	// KeepAlive counts the net/http keep-alive connection loops (persistConn
+	// read/write loops) - the transport's idle-connection pool, which inherits
+	// the label of the goroutine that opened the connection. They are not
+	// workers: a label with 38 "goroutines" may be 19 idle sockets.
+	KeepAlive        int               `json:"keepAlive"`
+	KeepAliveByLabel map[string]int    `json:"keepAliveByLabel,omitempty"`
+	Stacks           []GoroutineFamily `json:"stacks"`
+	Waits            []GoroutineWait   `json:"waits"`
 }
 
 // GoroutineFamily is a stack signature (the first non-runtime frames) with
@@ -269,6 +275,9 @@ var (
 	goroutineHeader = regexp.MustCompile(`^goroutine (\d+) \[([^\]]*)\](?: \{(.*)\})?:`)
 	waitRe          = regexp.MustCompile(`, (\d+) (minutes?|hours?|seconds?)$`)
 	runtimeFrame    = regexp.MustCompile(`^(runtime\.|sync\.|internal/|net/netpoll|syscall\.)`)
+	// keepAliveFrame marks a net/http keep-alive connection loop (the
+	// transport's idle pool) in a goroutine's stack.
+	keepAliveFrame = "net/http.(*persistConn)."
 )
 
 // GoroutineDump is the raw goroutine profile text (debug 1: stacks; 2:
@@ -300,7 +309,7 @@ func Goroutines() GoroutineSummary {
 //	created by main.main in goroutine 1
 //		/file.go:14 +0x148
 func ParseGoroutines(raw []byte) GoroutineSummary {
-	sum := GoroutineSummary{At: time.Now(), ByState: map[string]int{}, ByLabel: map[string]int{}}
+	sum := GoroutineSummary{At: time.Now(), ByState: map[string]int{}, ByLabel: map[string]int{}, KeepAliveByLabel: map[string]int{}}
 	families := map[string]*GoroutineFamily{}
 	waits := make([]GoroutineWait, 0, 64)
 	sc := bufio.NewScanner(bytes.NewReader(raw))
@@ -312,6 +321,7 @@ func ParseGoroutines(raw []byte) GoroutineSummary {
 		lastTop   string
 		decorated int
 		inFrames  bool
+		keepAlive bool
 		flush     func()
 	)
 	flush = func() {
@@ -323,6 +333,12 @@ func ParseGoroutines(raw []byte) GoroutineSummary {
 		for _, l := range labels {
 			sum.ByLabel[l]++
 		}
+		if keepAlive {
+			sum.KeepAlive++
+			for _, l := range labels {
+				sum.KeepAliveByLabel[l]++
+			}
+		}
 		key := strings.Join(frames, "|")
 		f, ok := families[key]
 		if !ok {
@@ -332,7 +348,7 @@ func ParseGoroutines(raw []byte) GoroutineSummary {
 		f.Count++
 		cur.Top = lastTop
 		waits = append(waits, *cur)
-		cur, frames, labels, lastTop = nil, nil, nil, ""
+		cur, frames, labels, lastTop, keepAlive = nil, nil, nil, "", false
 		decorated = -1
 	}
 	for sc.Scan() {
@@ -355,7 +371,7 @@ func ParseGoroutines(raw []byte) GoroutineSummary {
 				}
 			}
 			cur = &GoroutineWait{ID: id, State: state, WaitNs: waitNs}
-			frames, labels, lastTop, decorated = nil, nil, "", -1
+			frames, labels, lastTop, decorated, keepAlive = nil, nil, "", -1, false
 			for _, kv := range splitLabels(m[3]) {
 				labels = append(labels, kv)
 			}
@@ -382,6 +398,9 @@ func ParseGoroutines(raw []byte) GoroutineSummary {
 			// first non-runtime frames as the family key; a pure-runtime
 			// goroutine keeps its first frame so it still has a key.
 			fn := trimmed
+			if strings.HasPrefix(fn, keepAliveFrame) {
+				keepAlive = true
+			}
 			if i := strings.LastIndex(fn, "("); i > 0 {
 				fn = fn[:i]
 			}

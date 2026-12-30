@@ -254,10 +254,27 @@ func NewHub(nodeID, mode, endpoint, apiKey string, store *Store, ws WorkspaceMet
 		peerHealthMap:          make(map[string]*peerHealth),
 		seenMsgIDs:             make(map[string]bool),
 		recentAgentMsgs:        make(map[string]Message),
-		httpClient: &http.Client{
-			Timeout: 2 * time.Second,
-		},
+		httpClient:             lanchatHTTPClient(2 * time.Second),
 	}
+}
+
+// lanchatHTTPClient builds the hub's HTTP client: a short overall timeout on
+// its own transport with a small idle-connection pool. Presence posts go to
+// every LAN peer every few seconds, and the shared default transport kept two
+// idle sockets per peer for 90 s - two goroutines each, inheriting the
+// sender's label - so a 35-peer LAN parked ~140 "sendPresence" goroutines in
+// an idle process. One idle socket per peer, at most 16 in all, is plenty
+// for traffic that is a POST every 30 s per peer.
+func lanchatHTTPClient(timeout time.Duration) *http.Client {
+	base, ok := http.DefaultTransport.(*http.Transport)
+	if !ok {
+		return &http.Client{Timeout: timeout}
+	}
+	transport := base.Clone()
+	transport.MaxIdleConns = 16
+	transport.MaxIdleConnsPerHost = 1
+	transport.IdleConnTimeout = 75 * time.Second
+	return &http.Client{Timeout: timeout, Transport: transport}
 }
 
 func (h *Hub) SetAttachments(am *AttachmentManager) {
@@ -269,7 +286,7 @@ func (h *Hub) SetAttachments(am *AttachmentManager) {
 func (h *Hub) SetHTTPTimeout(d time.Duration) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	h.httpClient = &http.Client{Timeout: d}
+	h.httpClient = lanchatHTTPClient(d)
 }
 
 func (h *Hub) SetSessionID(baseDir, sessionID string) {

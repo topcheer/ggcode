@@ -579,6 +579,21 @@ func printGoroutineSummary(out io.Writer, g *observe.GoroutineSummary, top int) 
 	if len(labels) > 0 {
 		fmt.Fprintf(out, "  labels:       %s\n", strings.Join(labels, " "))
 	}
+	if g.KeepAlive > 0 {
+		// The label counts include the HTTP keep-alive connection loops, which
+		// inherit the label of the goroutine that opened the socket; say so,
+		// or a 35-peer LAN looks like a leak of 140 "sendPresence" workers.
+		ka := make([]string, 0, len(g.KeepAliveByLabel))
+		for l, n := range g.KeepAliveByLabel {
+			ka = append(ka, fmt.Sprintf("%s=%d", l, n))
+		}
+		sort.Strings(ka)
+		fmt.Fprintf(out, "  keep-alive:   %d HTTP idle-connection loops (not workers; %d workers total)", g.KeepAlive, g.Total-g.KeepAlive)
+		if len(ka) > 0 {
+			fmt.Fprintf(out, ": %s", strings.Join(ka, " "))
+		}
+		fmt.Fprintln(out)
+	}
 	fmt.Fprintf(out, "  top stacks:\n")
 	for i, f := range g.Stacks {
 		if i >= top {

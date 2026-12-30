@@ -113,16 +113,29 @@ runtime.gopark(...)
 	/opt/go/src/runtime/proc.go:424 +0xd6
 created by github.com/topcheer/ggcode/internal/x.Run in goroutine 1
 	/src/internal/x/x.go:10 +0x1a
+
+goroutine 11 [IO wait, 90 seconds] {go: "lanchat.sendPresence"}:
+internal/poll.runtime_pollWait(...)
+	/opt/go/src/internal/poll/fd_unix.go:84 +0x27
+net/http.(*persistConn).readLoop(...)
+	/opt/go/src/net/http/transport.go:2145 +0x1c5
+created by net/http.(*Transport).dialConn in goroutine 5
+	/opt/go/src/net/http/transport.go:1672 +0x1a5
 `)
 	s := ParseGoroutines(raw)
-	if s.Total != 4 {
-		t.Fatalf("total = %d, want 4", s.Total)
+	if s.Total != 5 {
+		t.Fatalf("total = %d, want 5", s.Total)
 	}
-	if s.ByState["chan receive"] != 1 || s.ByState["IO wait"] != 1 || s.ByState["select"] != 1 || s.ByState["runnable"] != 1 {
+	if s.ByState["chan receive"] != 1 || s.ByState["IO wait"] != 2 || s.ByState["select"] != 1 || s.ByState["runnable"] != 1 {
 		t.Fatalf("states = %v", s.ByState)
 	}
 	if s.ByLabel["seat=ggcode"] != 1 || s.ByLabel["seat=alpha"] != 1 || s.ByLabel["go=observe.serve"] != 1 {
 		t.Fatalf("labels = %v", s.ByLabel)
+	}
+	// The persistConn loop is an HTTP keep-alive socket, counted under its
+	// inherited label but reported apart from the workers.
+	if s.KeepAlive != 1 || s.KeepAliveByLabel["go=lanchat.sendPresence"] != 1 || s.ByLabel["go=lanchat.sendPresence"] != 1 {
+		t.Fatalf("keep-alive = %d %v, labels = %v", s.KeepAlive, s.KeepAliveByLabel, s.ByLabel)
 	}
 	// Wait times are in nanoseconds; the chan receiver waited 33 minutes.
 	if len(s.Waits) == 0 || s.Waits[0].WaitNs != uint64(33*time.Minute) || s.Waits[0].ID != 1 {

@@ -125,6 +125,14 @@ goroutines it spawns carry `seat=<name>`. The summary therefore tells a
 seat's goroutine count, which named goroutines pile up, and which have been
 waiting longest.
 
+One caveat the summary spells out: an HTTP keep-alive connection loop
+(`net/http` `persistConn` read/write loops - the transport's idle pool)
+inherits the label of the goroutine that opened the socket, and each idle
+socket is two goroutines. A `go=lanchat.sendPresence=38` on a LAN with many
+peers is 19 idle sockets, not 38 stuck workers; the `keep-alive:` line (the
+`keepAlive` / `keepAliveByLabel` fields in the JSON) counts them apart from
+the workers, so a pile-up is read from the workers total, not the label count.
+
 ### `observe seats` - each hosted agent, sized
 
 Go cannot attribute heap bytes to a goroutine, so a seat is sized by what it
