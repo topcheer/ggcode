@@ -280,15 +280,15 @@ var connectLeftWidth = core.Percent(46)
 
 func (s *Shell) connectHint(n int) string {
 	if n == 0 {
-		return s.trUI("no matching connections") + " \u00b7 " + s.trUI("n new vendor") + " \u00b7 " + s.trUI("esc close")
+		return s.trUI("no matching connections") + " \u00b7 " + s.trUI("tab list") + " \u00b7 " + s.trUI("n new vendor") + " \u00b7 " + s.trUI("esc close")
 	}
 	// The footer is one row of the 96-col dialog: keep it to the keys a user
-	// needs most; the full key list lives in the help text.
+	// needs most (the letter keys need the list focused - Tab); e endpoint,
+	// d delete and the rest stay in the panel's own help row on wide terms.
 	parts := []string{
-		fmt.Sprintf("%d %s", n, s.trUI("connections")),
-		s.trUI("enter activate"), s.trUI("k key"), s.trUI("b url"), s.trUI("l limits"),
-		s.trUI("m models"), s.trUI("r discover"), s.trUI("n new"), s.trUI("e endpoint"),
-		s.trUI("d delete"), s.trUI("esc close"),
+		fmt.Sprintf("%d %s", n, s.trUI("connections")), s.trUI("tab list"),
+		s.trUI("enter activate"), s.trUI("k key"), s.trUI("n new"),
+		s.trUI("e endpoint"), s.trUI("d delete"), s.trUI("esc close"),
 	}
 	return strings.Join(parts, " \u00b7 ")
 }

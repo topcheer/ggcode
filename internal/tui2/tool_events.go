@@ -170,6 +170,9 @@ func (s *Shell) applyToolCallDone(tc provider.ToolCallDelta) {
 // exists (for example a provider/runtime emitted only a result event), a
 // completed tool row is still rendered so tool activity never disappears.
 func (s *Shell) applyToolResult(tc provider.ToolCallDelta, result string, isErr bool) {
+	// Team tools are hidden from the transcript; learn the team name before the
+	// hidden-tool early return so panels can label the team by name.
+	s.captureTeamName(tc.Name, result)
 	if hiddenAgentTool(tc.Name) {
 		// A result for a hidden tool never gets a row of its own; a placeholder
 		// created by an earlier nameless chunk is dropped here.

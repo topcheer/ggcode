@@ -140,45 +140,66 @@ const (
 type autopilotToolEnd struct {
 	kind autopilotToolEndKind
 	text string
+	// hadGoal records whether an autopilot goal was open when the model
+	// asked to end the run: a scheduled (cron) run often starts without
+	// one, and the announcement must not claim a goal was achieved then.
+	hadGoal bool
 }
 
 // CompleteAutopilotGoalFromTool records that the model declared the goal
 // achieved with complete_goal: the goal is cleared here, deterministically,
-// and the run ends at the model's next turn without tool calls. Only an
-// autopilot session with an open goal has something to complete.
+// and the run ends at the model's next turn without tool calls. A call in
+// cruise mode without an open goal ends the run just the same - a scheduled
+// (cron) run that never called set_goal, or a second call after the first
+// one cleared the goal: nothing is cleared then, and the reply says so
+// instead of refusing, because the model asked to end its turn and the
+// run has nothing left to complete.
 func (a *Agent) CompleteAutopilotGoalFromTool(summary string) (ok bool, reply string) {
 	if !a.currentMode().IsCruiseMode() {
 		return false, "no autopilot session is running (the mode is not bypass); nothing was completed."
 	}
-	a.mu.Lock()
-	if !a.hasAutopilotGoalLocked() {
-		a.mu.Unlock()
-		return false, "no autopilot goal is open; nothing to complete."
-	}
 	summary = strings.Join(strings.Fields(summary), " ")
-	a.setAutopilotGoalLocked("")
-	a.autopilotGoalSet = false
-	a.autopilotToolEnd = &autopilotToolEnd{kind: autopilotToolEndComplete, text: summary}
+	a.mu.Lock()
+	hadGoal := a.hasAutopilotGoalLocked()
+	if hadGoal {
+		a.setAutopilotGoalLocked("")
+		a.autopilotGoalSet = false
+	}
+	a.autopilotToolEnd = &autopilotToolEnd{kind: autopilotToolEndComplete, text: summary, hadGoal: hadGoal}
 	a.mu.Unlock()
+	if !hadGoal {
+		debug.Log("agent", "run ended with the complete_goal tool, no goal was open: %s", summary)
+		return true, "No autopilot goal was open, so nothing was cleared; this run still ends when you finish this turn - " +
+			"close with a short final summary of what was done. " + scheduledRunGoalHint
+	}
 	debug.Log("agent", "autopilot goal completed with the complete_goal tool: %s", summary)
 	return true, "Goal achieved - the autopilot goal is cleared. Finish with a short final summary of what was done; this run ends with it."
 }
 
+// scheduledRunGoalHint is the one-line advice a goal-less end carries back
+// to the model: a scheduled run that declares its goal first gets the
+// strategist's progress tracking and a truthful completion next time.
+const scheduledRunGoalHint = "In a scheduled run, declare its goal with set_goal before working, so the run is tracked and its completion is recorded."
+
 // WaitForExternalFromTool parks the session on the model's own request: the
 // run ends at the model's next turn without tool calls and the goal stays
-// open, so the next user message or scheduled cron resumes it.
+// open, so the next user message or scheduled cron resumes it. Without an
+// open goal there is nothing to park, but the run still ends when the model
+// asks - the reply says that no goal is kept open.
 func (a *Agent) WaitForExternalFromTool(reason string) (ok bool, reply string) {
 	if !a.currentMode().IsCruiseMode() {
 		return false, "no autopilot session is running (the mode is not bypass); nothing to park."
 	}
-	a.mu.Lock()
-	if !a.hasAutopilotGoalLocked() {
-		a.mu.Unlock()
-		return false, "no autopilot goal is open; nothing to park."
-	}
 	reason = strings.Join(strings.Fields(reason), " ")
-	a.autopilotToolEnd = &autopilotToolEnd{kind: autopilotToolEndWait, text: reason}
+	a.mu.Lock()
+	hadGoal := a.hasAutopilotGoalLocked()
+	a.autopilotToolEnd = &autopilotToolEnd{kind: autopilotToolEndWait, text: reason, hadGoal: hadGoal}
 	a.mu.Unlock()
+	if !hadGoal {
+		debug.Log("agent", "run ended with the wait_for_external tool, no goal was open: %s", reason)
+		return true, "No autopilot goal is open, so nothing is parked; this run still ends when you finish this turn, and the next user message or scheduled cron starts a fresh run. " +
+			"If a later run should happen by itself, schedule it now with cron_create(one_shot=true, after=\"3m\", prompt=\"...\"). " + scheduledRunGoalHint
+	}
 	debug.Log("agent", "autopilot session parked with the wait_for_external tool: %s", reason)
 	return true, "Recorded - this run ends when you finish this turn, and the goal stays open for the next user message or a scheduled cron. " +
 		"If the event has a predictable time and no resume is scheduled yet, schedule it now with cron_create(one_shot=true, after=\"3m\", prompt=\"...\")."
@@ -199,22 +220,35 @@ func (a *Agent) takeAutopilotToolEnd() *autopilotToolEnd {
 func (a *Agent) finishAutopilotToolEnd(end *autopilotToolEnd, iter int, onEvent func(provider.StreamEvent), runStats *RunStats, st *loopState) {
 	switch end.kind {
 	case autopilotToolEndComplete:
-		debug.Log("agent", "Iteration %d: complete_goal tool ended the run: %s", iter+1, end.text)
+		debug.Log("agent", "Iteration %d: complete_goal tool ended the run (hadGoal=%v): %s", iter+1, end.hadGoal, end.text)
 		msg := "[Goal achieved (declared with complete_goal) - autopilot complete.]"
+		if !end.hadGoal {
+			// No goal was open (a scheduled run without set_goal, or a second
+			// call): the run ends, but nothing was achieved or cleared.
+			msg = "[Run ended (declared with complete_goal; no autopilot goal was open).]"
+		}
 		if end.text != "" {
-			msg = fmt.Sprintf("[Goal achieved (declared with complete_goal) - autopilot complete. %s]", end.text)
+			msg = fmt.Sprintf("%s %s", strings.TrimSuffix(msg, "]"), end.text+"]")
 		}
 		onEvent(provider.StreamEvent{Type: provider.StreamEventSystem, Text: msg, SystemRich: true})
 		if codeChangedInRun(runStats) {
 			st.asyncVerifyStats = runStats
 		}
 	case autopilotToolEndWait:
-		debug.Log("agent", "Iteration %d: wait_for_external tool ended the run: %s", iter+1, end.text)
+		debug.Log("agent", "Iteration %d: wait_for_external tool ended the run (hadGoal=%v): %s", iter+1, end.hadGoal, end.text)
 		onEvent(provider.StreamEvent{
 			Type:       provider.StreamEventSystem,
 			Text:       fmt.Sprintf("[Waiting for external state (declared with wait_for_external) - %s]", end.text),
 			SystemRich: true,
 		})
+		if !end.hadGoal {
+			onEvent(provider.StreamEvent{
+				Type:       provider.StreamEventSystem,
+				Text:       "[No autopilot goal is open - the next user message or scheduled cron starts a fresh run.]",
+				SystemRich: true,
+			})
+			return
+		}
 		// Say how the parked goal resumes, so a wait without a scheduled
 		// resume is not mistaken for a finished session.
 		onEvent(provider.StreamEvent{

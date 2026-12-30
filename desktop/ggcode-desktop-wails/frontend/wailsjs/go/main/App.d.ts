@@ -48,6 +48,32 @@ export function ExportSessionAsMarkdown(arg1:string):Promise<string>;
 
 export function FetchModels(arg1:string,arg2:string,arg3:string,arg4:string):Promise<Array<string>>;
 
+export function FleetAction(arg1:string,arg2:string):Promise<string>;
+
+export function FleetAgentTranscript(arg1:string,arg2:number):Promise<Array<main.FleetAgentTranscriptItem>>;
+
+export function FleetAgents():Promise<Array<main.FleetAgentInfo>>;
+
+export function FleetBack():Promise<void>;
+
+export function FleetBoard():Promise<Array<main.FleetPlan>>;
+
+export function FleetBoardAction(arg1:main.FleetBoardAction):Promise<Array<main.FleetPlan>>;
+
+export function FleetCapabilities():Promise<main.FleetCapabilities>;
+
+export function FleetCatchUp(arg1:string,arg2:string,arg3:string):Promise<void>;
+
+export function FleetClose(arg1:string,arg2:boolean):Promise<void>;
+
+export function FleetOpenAgent(arg1:string):Promise<main.FleetAgentInfo>;
+
+export function FleetPost(arg1:string,arg2:string):Promise<void>;
+
+export function FleetReplay():Promise<void>;
+
+export function FleetSpawn(arg1:main.FleetSpawnRequest):Promise<main.FleetAgentInfo>;
+
 export function ForceReauthMCPServer(arg1:string):Promise<boolean>;
 
 export function GenerateCronPrompt(arg1:string):Promise<string>;
@@ -162,7 +188,11 @@ export function PreviewAttach():Promise<void>;
 
 export function PreviewDetach():Promise<void>;
 
+export function PreviewInput(arg1:string,arg2:number,arg3:number,arg4:number):Promise<void>;
+
 export function PreviewProbeURL(arg1:string):Promise<main.PreviewProbeResult>;
+
+export function PreviewSetDevice(arg1:number,arg2:number):Promise<void>;
 
 export function PreviewState():Promise<wailskit.PreviewState>;
 
@@ -211,6 +241,8 @@ export function SelectWorkspace():Promise<string>;
 export function SendMessage(arg1:string):Promise<void>;
 
 export function SendMessageWithImages(arg1:string,arg2:Array<main.PastedImage>):Promise<void>;
+
+export function SessionSearch(arg1:string,arg2:string,arg3:number):Promise<Array<main.FleetSessionHit>>;
 
 export function SetEndpointLimits(arg1:string,arg2:string,arg3:number,arg4:number):Promise<void>;
 
@@ -261,7 +293,3 @@ export function UnbindIMAdapter(arg1:string):Promise<void>;
 export function UpdateConfig(arg1:Record<string, any>):Promise<void>;
 
 export function UpdateCronJob(arg1:string,arg2:string,arg3:string,arg4:boolean):Promise<wailskit.CronJobInfo>;
-
-export function PreviewSetDevice(arg1:number,arg2:number):Promise<void>;
-
-export function PreviewInput(arg1:string,arg2:number,arg3:number,arg4:number):Promise<void>;

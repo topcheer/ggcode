@@ -46,11 +46,11 @@ func TestSwarmEventAgentUpdateKeepsTeammatesAlive(t *testing.T) {
 // The startup snapshot keeps an idle teammate idle (last result kept) instead
 // of restoring it as done.
 func TestTeammateRestoreUpdateKeepsIdleTeammatesIdle(t *testing.T) {
-	up := teammateRestoreUpdate("t-1", swarm.TeammateStatusInfo{ID: "tm-2", Name: "coder", Status: swarm.TeammateIdle, LastResult: "done earlier"})
-	if up.Status != "idle" || up.Done || up.Result != "done earlier" || up.TeamID != "t-1" || up.Kind != "teammate" {
-		t.Fatalf("restore -> %+v, want idle with the last result kept", up)
+	up := teammateRestoreUpdate("t-1", "docs-overhaul", swarm.TeammateStatusInfo{ID: "tm-2", Name: "coder", Status: swarm.TeammateIdle, LastResult: "done earlier"})
+	if up.Status != "idle" || up.Done || up.Result != "done earlier" || up.TeamID != "t-1" || up.TeamName != "docs-overhaul" || up.Kind != "teammate" {
+		t.Fatalf("restore -> %+v, want idle with the last result kept and the team name carried", up)
 	}
-	up = teammateRestoreUpdate("t-1", swarm.TeammateStatusInfo{ID: "tm-3", Status: swarm.TeammateWorking, CurrentTask: "build"})
+	up = teammateRestoreUpdate("t-1", "docs-overhaul", swarm.TeammateStatusInfo{ID: "tm-3", Status: swarm.TeammateWorking, CurrentTask: "build"})
 	if up.Status != "working" || up.CurrentTool != "build" || up.Done {
 		t.Fatalf("restore working -> %+v", up)
 	}

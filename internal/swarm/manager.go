@@ -692,6 +692,18 @@ func (m *Manager) CreateTeam(name, leaderID string) TeamSnapshot {
 	return team.snapshot()
 }
 
+// teamDisplayName returns the human-readable team Name for teamID, or ""
+// when the team is unknown (deleted, or never created in this process).
+func (m *Manager) teamDisplayName(teamID string) string {
+	m.mu.Lock()
+	team, ok := m.teams[teamID]
+	m.mu.Unlock()
+	if !ok || team == nil {
+		return ""
+	}
+	return team.Name
+}
+
 func (m *Manager) DeleteTeam(teamID string) error {
 	m.mu.Lock()
 	team, ok := m.teams[teamID]
@@ -1421,6 +1433,13 @@ func (m *Manager) storeResultLocked(tmID, result string) {
 }
 
 func (m *Manager) emit(ev Event) {
+	// Every consumer (TUI swarm panel, desktop, WebUI) labels a team by its
+	// human-readable Name, falling back to the opaque id. Fill it centrally so
+	// no emit site has to remember; the stream batcher's re-emits go through
+	// here too.
+	if ev.TeamName == "" && ev.TeamID != "" {
+		ev.TeamName = m.teamDisplayName(ev.TeamID)
+	}
 
 	switch ev.Type {
 	case "teammate_idle":

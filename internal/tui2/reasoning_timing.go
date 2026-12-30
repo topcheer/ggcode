@@ -58,7 +58,7 @@ func (s *Shell) reasoningElapsed(e *Entry, now time.Time) time.Duration {
 	if e.ReasoningDuration != 0 {
 		return e.ReasoningDuration
 	}
-	if e.ReasoningStarted.IsZero() || !s.running {
+	if e.ReasoningStarted.IsZero() || !s.running || e != s.currentReasoning {
 		return 0
 	}
 	return toolDurationSince(e.ReasoningStarted, now)
@@ -72,8 +72,11 @@ func (s *Shell) refreshOpenReasoningRows() {
 	if s.list == nil {
 		return
 	}
+	if !s.running || s.currentReasoning == nil {
+		return
+	}
 	for i, e := range s.entries {
-		if e.Kind != EntryReasoning || e.ReasoningStarted.IsZero() || e.ReasoningDuration != 0 || !s.running {
+		if e != s.currentReasoning {
 			continue
 		}
 		s.list.Refresh(i)

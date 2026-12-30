@@ -267,6 +267,31 @@ Multiple instances in the same workspace each appear as separate entries.
 
 Stale port files (from crashed or killed processes) are automatically cleaned up on read.
 
+### observe
+
+Read a running instance's live memory and performance data from outside - the
+complete Go memory state, every `runtime/metrics` series, the heap by
+allocation site, goroutines by state / label / stack, and each hosted agent
+sized - at any polling interval. Served by the instance's WebUI port with the
+token from its run file; nothing is cached, so every reading is current.
+
+```bash
+ggcode observe                              # every instance, one quick reading each
+ggcode observe get [pid|workspace]          # one complete reading
+ggcode observe get 21090 -i 500ms           # streamed, one line per tick
+ggcode observe get 21090 -i 1s --json       # raw JSON per tick
+ggcode observe mem 21090 --top 20           # MemStats + metrics + GC + heap sites
+ggcode observe heap 21090 --profile -o h.pb # raw profile for go tool pprof
+ggcode observe goroutines 21090            # states, seat=/go= labels, stacks, waits
+ggcode observe seats 21090                 # each hosted agent, sized
+ggcode observe profile 21090 --name cpu --seconds 30 -o cpu.pb
+ggcode observe gc 21090                    # force a reclaim
+ggcode observe memlimit 21090 --bytes 4GiB # change GOMEMLIMIT live
+```
+
+See [Observability](observability.md) for the readings, their cost on the
+observed process, and the HTTP routes (`/api/observe/*`) a script can poll.
+
 ### serve
 
 Run the backend that GUI frontends use, headlessly, and announce it on stdout:

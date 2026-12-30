@@ -43,6 +43,9 @@ type tui2RemoteSlashOptions struct {
 	// RemoteDangerous overrides the im.remote_dangerous_commands config
 	// lookup (tests only; production reads the instance config).
 	RemoteDangerous *bool
+	// RoomUp reports whether a peer-agents Room is up: /help then lists the
+	// Room commands the chat runs on the host (fleet_im / tui2_approval_bridge).
+	RoomUp func() bool
 }
 
 type tui2RemoteSlash struct {
@@ -69,17 +72,27 @@ func (h *tui2RemoteSlash) handle(text, selfAdapter string) (string, bool) {
 	if h == nil || !strings.HasPrefix(strings.TrimSpace(text), "/") {
 		return "", false
 	}
+	helpExtra := []string{
+		"/restart [debug] - Restart the TUI (add 'debug' to enable GGCODE_DEBUG=1)",
+		"/provider [vendor] [endpoint] - Show or switch LLM provider",
+		"/model [name] - Show or switch model",
+		"/config - Show current provider, model and endpoint configuration",
+	}
+	if h.opts.RoomUp != nil && h.opts.RoomUp() {
+		helpExtra = append(helpExtra,
+			"/room [close | setname <name>] - Room mode on, off, or rename the Room",
+			"/agent spawn <role> --new | close <name> | list - manage the agents (a spawn from IM needs --new or --session <id>)",
+			"/agents - list the agents in the Room",
+			"/all <text> - tell every agent",
+			"/continue - lift the conversation guard",
+		)
+	}
 	result := im.ExecuteExtendedIMSlashCommand(im.ExtendedIMSlashOptions{
-		Manager:     h.opts.Manager,
-		SelfAdapter: selfAdapter,
-		Text:        text,
-		HelpExtraLines: append([]string{
-			"/restart [debug] - Restart the TUI (add 'debug' to enable GGCODE_DEBUG=1)",
-			"/provider [vendor] [endpoint] - Show or switch LLM provider",
-			"/model [name] - Show or switch model",
-			"/config - Show current provider, model and endpoint configuration",
-		}, im.IMSlashHelpLines()...),
-		OnRestart: h.opts.OnRestart,
+		Manager:        h.opts.Manager,
+		SelfAdapter:    selfAdapter,
+		Text:           text,
+		HelpExtraLines: append(helpExtra, im.IMSlashHelpLines()...),
+		OnRestart:      h.opts.OnRestart,
 		OnProvider: func(vendor, endpoint string) (string, error) {
 			return h.onUIThread(func() (string, error) {
 				return tui2SwitchModel(h.opts.Config, h.opts.ApplyModelSwitch, vendor, endpoint, "")

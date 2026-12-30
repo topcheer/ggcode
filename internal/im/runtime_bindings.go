@@ -426,6 +426,7 @@ func (m *Manager) UnmuteBinding(adapterName string) error {
 		return ErrNoChannelBound
 	}
 
+	takeover := false
 	switch m.bindingOwnershipLocked(binding) {
 	case ownershipForeignLive:
 		m.mu.Unlock()
@@ -434,13 +435,17 @@ func (m *Manager) UnmuteBinding(adapterName string) error {
 		debug.Log("im", "UnmuteBinding: dead-owner takeover of %s from dead session=%s", adapterName, binding.LastSessionID)
 
 		binding.LastSessionID = m.session.SessionID
+		takeover = true
 	}
 	binding.Muted = false
 	onRestart := m.onRestart
+	// Only a takeover moves the ownership record; a binding this process
+	// already runs (a Room agent's chat) keeps its session, so the agent's
+	// events still find it.
 	workspace := ""
 	sessionID := ""
-	if m.session != nil {
-		workspace = m.session.Workspace
+	if takeover {
+		workspace = binding.Workspace
 		sessionID = m.session.SessionID
 	}
 	store := m.bindingStore
@@ -507,16 +512,25 @@ const (
 )
 
 func (m *Manager) bindingOwnershipLocked(binding *ChannelBinding) bindingOwnership {
-	if m.session == nil || binding.LastSessionID == "" || binding.LastSessionID == m.session.SessionID {
+	if m.session == nil || binding.LastSessionID == "" || m.sessionRunHereLocked(binding.LastSessionID) {
 		return ownershipOwned
 	}
-	if m.foreignOwnerPossiblyAliveLocked() {
+	if m.foreignOwnerPossiblyAliveLocked(binding) {
 		return ownershipForeignLive
 	}
 	return ownershipForeignDead
 }
 
-func (m *Manager) foreignOwnerPossiblyAliveLocked() bool {
+// foreignOwnerPossiblyAliveLocked reports whether another live process may
+// run the session a binding names. With the owner probe (the session lock,
+// as the IM panel shows it) the answer is the owner's own: a holder is live,
+// nobody is dead. Without one it falls back to the instance count of the
+// manager's workspace - which in a Room, where the seats register as
+// instances, denied every foreign binding.
+func (m *Manager) foreignOwnerPossiblyAliveLocked(binding *ChannelBinding) bool {
+	if m.ownerProbe != nil && binding != nil {
+		return m.ownerProbe(binding.Workspace, binding.LastSessionID) > 0
+	}
 	if m.instanceDetect == nil {
 		return true
 	}
@@ -559,8 +573,14 @@ func (m *Manager) UnmuteAll() (int, error) {
 		cb(snapshot)
 	}
 	for _, name := range toClaim {
-		if store != nil && workspace != "" {
-			if err := store.UpdateSessionID(workspace, name, sessionID); err != nil {
+		// The claim lands in the binding's own workspace (a dead agent's
+		// chat is claimed where it lives).
+		ws := workspace
+		if b, ok := m.currentBindings[name]; ok && b.Workspace != "" {
+			ws = b.Workspace
+		}
+		if store != nil && ws != "" {
+			if err := store.UpdateSessionID(ws, name, sessionID); err != nil {
 				debug.Log("im", "UnmuteAll: failed to claim %s for session=%s: %v", name, sessionID, err)
 			}
 		}

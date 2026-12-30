@@ -9,10 +9,12 @@ import '../secure_storage.dart';
 export '../connection_service.dart' show ConnectionStatus, normalizeTunnelUrl;
 import 'session_context.dart';
 import '../l10n/app_localizations.dart';
+import '../models/fleet.dart';
 import '../models/protocol.dart' as proto;
 import '../theme/app_theme.dart';
 
 import 'chat_provider.dart';
+import 'fleet_provider.dart';
 import 'file_transfer_provider.dart';
 import 'connection_store.dart';
 import 'background_connection_manager.dart';
@@ -1384,6 +1386,27 @@ class ConnectionNotifier extends Notifier<TunnelConnectionState> {
         _markEventApplied(msg);
         break;
 
+      case 'room_post':
+      case 'agent_spawn':
+      case 'agent_status':
+      case 'agent_text':
+      case 'board_update':
+      case 'fleet_focus':
+      case 'agent_approval':
+      case 'notification':
+      case 'fleet_replay_done':
+      case 'session_search_result':
+      case 'fleet_ack':
+        // The Room (peer agents): applied by the fleet provider, and - like
+        // any fresh frame - advancing the applied cursor so the next chat
+        // frame is not mistaken for an ordinal gap.
+        if (_shouldApplyEvent(msg)) {
+          ref.read(fleetProvider.notifier).apply(msg);
+          _markEventApplied(msg);
+        } else {
+          _ackSkippedEvent(msg);
+        }
+        break;
       case 'error':
         if (!_shouldApplyEvent(msg)) {
           _ackSkippedEvent(msg);
@@ -1391,11 +1414,18 @@ class ConnectionNotifier extends Notifier<TunnelConnectionState> {
         }
         if (msg.data != null) {
           final errMsg = msg.data!['message'] as String? ?? 'Unknown error';
-          chatNotifier.addErrorMessage(
-            errMsg,
-            messageId:
-                msg.eventId ?? 'error-${DateTime.now().millisecondsSinceEpoch}',
-          );
+          final code = msg.data!['code'] as String? ?? '';
+          if (fleetErrorCodes.contains(code)) {
+            // The refusal of a fleet action: the Room shows it, the chat
+            // stream does not.
+            ref.read(fleetProvider.notifier).apply(msg);
+          } else {
+            chatNotifier.addErrorMessage(
+              errMsg,
+              messageId:
+                  msg.eventId ?? 'error-${DateTime.now().millisecondsSinceEpoch}',
+            );
+          }
         }
         _markEventApplied(msg);
         break;
@@ -1425,6 +1455,18 @@ class ConnectionNotifier extends Notifier<TunnelConnectionState> {
           generation: _connectionGeneration,
         ));
         break;
+
+      default:
+        // An unknown frame (a newer host's Room / fleet frame): nothing to
+        // apply, but a fresh one still advances the applied cursor - a frame
+        // dropped without it makes the next chat frame look like an ordinal
+        // gap and triggers a gap-recovery reconnect.
+        if (_shouldApplyEvent(msg)) {
+          _markEventApplied(msg);
+        } else {
+          _ackSkippedEvent(msg);
+        }
+        break;
     }
   }
 
@@ -1439,6 +1481,7 @@ class ConnectionNotifier extends Notifier<TunnelConnectionState> {
     _setAgentStatus('idle', '');
     _setAgentActivity('');
     _hasAuthoritativeProjection = false;
+    ref.read(fleetProvider.notifier).disconnected();
     _pendingActiveSessionBarrierOrdinal = null;
     _pendingActiveSessionBarrierEventId = '';
     _gapRecoveryScheduled = false;
@@ -1931,6 +1974,11 @@ class ConnectionNotifier extends Notifier<TunnelConnectionState> {
                 ? 'resume_from'
                 : 'resume_hello',
           );
+          // The Room (peer agents) is opt-in on the host: the first fleet
+          // action opens the gate, and the resume pages everything after
+          // the cursor the last replay closed with. An app without the Room
+          // would never send one and get no fleet frame.
+          ref.read(fleetProvider.notifier).resume();
         } else if (status == ConnectionStatus.disconnected) {
           _clearRelaySyncState();
         }

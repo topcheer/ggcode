@@ -55,6 +55,18 @@ func (s *Shell) clearComposerDraft() {
 //     cancels the run (and queued follow-ups)
 //   - idle: first Ctrl+C arms quit, second within the window exits the TUI
 func (s *Shell) handleInterrupt() {
+	// The keymap is application-wide and stays bound to the last shell that
+	// bound it; under the Room that is a hidden shell (ShowRoom re-binds
+	// nothing), and a hidden shell used to swallow the chord before this
+	// function ran - Ctrl+C did nothing on the real binary while the test
+	// harness, whose shells had no IsVisible, passed (owner report
+	// 2026-12-29). Hidden under the Room the chord quits (the fleet host's
+	// predicate says so); hidden under another panel it stays a no-op, as
+	// the shown panel's own binding owns the chord there.
+	hidden := s.opts.IsVisible != nil && !s.opts.IsVisible()
+	if hidden && (s.interruptMeansQuit == nil || !s.interruptMeansQuit()) {
+		return
+	}
 	if s.liveTopLayer() != nil {
 		s.confirmAction = ""
 		s.confirmUntil = time.Time{}
@@ -62,14 +74,14 @@ func (s *Shell) handleInterrupt() {
 		s.SetStatus("Ready")
 		return
 	}
-	if s.shellRun != nil && s.shellRun.running {
+	if !hidden && s.shellRun != nil && s.shellRun.running {
 		s.cancelShellRun()
 		s.SetStatus("Shell command cancelled")
 		return
 	}
 	now := time.Now()
 	want := "quit"
-	if s.running || s.compacting {
+	if (s.running || s.compacting) && !(s.interruptMeansQuit != nil && s.interruptMeansQuit()) {
 		want = "cancel"
 	}
 	if s.confirmAction == want && now.Before(s.confirmUntil) {

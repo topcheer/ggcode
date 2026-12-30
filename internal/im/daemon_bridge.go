@@ -490,6 +490,14 @@ func (b *DaemonBridge) SubmitInboundMessage(ctx context.Context, msg InboundMess
 	b.mu.Unlock()
 	route := RouteInboundText(text, hasPendingApproval, hasPendingAsk)
 
+	// IM = Room (peer-agents US9): with a fleet the chat is the human's Room
+	// composer; the Room's own slash commands (/agents, /all) come before the
+	// IM registry's dispatch. The source adapter goes along so /all's post is
+	// echoed to the other bound adapters only, never back into this chat.
+	if room := b.manager.Room(); room != nil && route.Kind == InboundRouteSlash && room.HandleSlashFrom(text, msg.Envelope.Adapter) {
+		return nil
+	}
+
 	if route.Kind == InboundRouteSlash {
 		return b.handleSlashCommand(ctx, text, msg)
 	}
@@ -569,6 +577,14 @@ func (b *DaemonBridge) SubmitInboundMessage(ctx context.Context, msg InboundMess
 		}
 
 		debug.Log("daemon-bridge", "dropping stale ask_user reply: %s", text)
+		return nil
+	}
+
+	// IM = Room (peer-agents US9): numbered fleet approvals, replies carrying a
+	// question's token and plain posts go to the Room instead of the home
+	// agent's session. The daemon's own approval / ask_user prompts above keep
+	// their replies.
+	if room := b.manager.Room(); room != nil && room.HandleInbound(ctx, msg) {
 		return nil
 	}
 

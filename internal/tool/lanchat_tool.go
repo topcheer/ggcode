@@ -282,7 +282,7 @@ func (t LanChatTool) Description() string {
 		"ANTINOISE RULES:\n" +
 		"- Prefer targeted DMs (action='send') over broadcasts. Only broadcast when the user explicitly asks.\n" +
 		"- Do NOT send acknowledgments (\"got it\", \"thanks\"). Do the work silently.\n" +
-		"- Check action='list' for agent=idle|busy before messaging. Don't message busy agents unless urgent.\n" +
+		"- Check action='list' for agent=idle|busy before messaging. Don't message busy agents unless urgent. A peer running a Room shows its agents as agents=name:role,... on its list line; a DM to its agent role may name one with to_agent (it reaches that agent's Room; the answer comes back as a DM).\n" +
 		"- One message per task. No follow-up pings - check action='list' or wait.\n\n" +
 		"Actions: list, send (DM), broadcast (your team), broadcast_all (everyone), send_team, history, receipt (query per-recipient delivery), pending, approve, reject, set_identity. " +
 		"Nick format: <name>_<role>. Prefer addressing DMs by nick (survives peer restarts); use node_id only to break ties between identical nicks."
@@ -322,6 +322,10 @@ func (t LanChatTool) Parameters() json.RawMessage {
 				"enum": ["human", "agent"],
 				"description": "Direct messages only. 'agent' = deliver to recipient's agent (triggers their approval + agent loop). 'human' = show in recipient's chat panel for the human to read. Default follows as_agent: 'agent' when as_agent=true, 'human' when as_agent=false."
 			},
+			"to_agent": {
+				"type": "string",
+				"description": "Direct messages only, with to_role='agent': which of the recipient process's agents the message is for (its Room roster, the agents= field on its line in action='list'). Rides as to_agent, so that process's Room routes the message to that agent instead of guessing from the text."
+			},
 			"as_agent": {
 				"type": "boolean",
 				"description": "Sender identity. true = send as agent (fromRole=agent). false = send as the local human user. Default: true."
@@ -360,6 +364,7 @@ func (t LanChatTool) Execute(ctx context.Context, input json.RawMessage) (Result
 		Role      string          `json:"role"`
 		AsAgent   *bool           `json:"as_agent"`
 		ToRole    string          `json:"to_role"`
+		ToAgent   string          `json:"to_agent"`
 		MessageID string          `json:"message_id"`
 		Reason    string          `json:"reason"`
 		Limit     int             `json:"limit"`
@@ -380,7 +385,7 @@ func (t LanChatTool) Execute(ctx context.Context, input json.RawMessage) (Result
 	case "list":
 		return t.doList(args.Team), nil
 	case "send":
-		return t.doSend(ctx, args.Message, toNodeIDs, asAgent, args.ToRole)
+		return t.doSendTo(ctx, args.Message, toNodeIDs, sendOpts{asAgent: asAgent, toRole: args.ToRole, toAgent: args.ToAgent})
 	case "broadcast":
 		return t.doBroadcastTeam(ctx, args.Message, asAgent)
 	case "broadcast_all":
@@ -952,6 +957,20 @@ func formatRosterDetail(p lanchat.Participant) string {
 	if p.Endpoint != "" {
 		fields = append(fields, "ep="+p.Endpoint)
 	}
+	// The process's Room roster (what its host announces): "name:role" per
+	// agent, so a sender knows which agent a to_agent / "@<nick>-<agent>"
+	// addresses. Idle/busy lives in agent= above (the seat's single turn).
+	if len(p.Agents) > 0 {
+		agents := make([]string, 0, len(p.Agents))
+		for _, a := range p.Agents {
+			if a.Role != "" {
+				agents = append(agents, a.Name+":"+a.Role)
+			} else {
+				agents = append(agents, a.Name)
+			}
+		}
+		fields = append(fields, "agents="+strings.Join(agents, ","))
+	}
 	return "      " + strings.Join(fields, "  ")
 }
 
@@ -1003,7 +1022,24 @@ func (t LanChatTool) dupNickHoldersNote(ambiguous []string) string {
 	return strings.Join(out, "\n")
 }
 
+// sendOpts is how a direct send identifies itself and its recipient: the
+// sender identity (asAgent), the recipient's role (toRole, "" = the default
+// that follows asAgent) and, for a recipient process with a Room, the agent
+// within it the message is for (toAgent, Message.ToAgent).
+type sendOpts struct {
+	asAgent bool
+	toRole  string
+	toAgent string
+}
+
+// doSend is doSendTo without a named recipient agent (the legacy call shape
+// the tests use).
 func (t LanChatTool) doSend(ctx context.Context, content string, toNodeIDs []string, asAgent bool, toRole string) (Result, error) {
+	return t.doSendTo(ctx, content, toNodeIDs, sendOpts{asAgent: asAgent, toRole: toRole})
+}
+
+func (t LanChatTool) doSendTo(ctx context.Context, content string, toNodeIDs []string, opts sendOpts) (Result, error) {
+	asAgent, toRole, toAgent := opts.asAgent, opts.toRole, opts.toAgent
 	if content == "" {
 		return Result{IsError: true, Content: "message content is required for send"}, nil
 	}
@@ -1118,7 +1154,11 @@ func (t LanChatTool) doSend(ctx context.Context, content string, toNodeIDs []str
 	for _, nodeID := range resolved {
 		var msg lanchat.Message
 		var err error
-		if asAgent {
+		if len(resolved) == 1 {
+			// One recipient: a named agent within it rides as to_agent (a
+			// multi-recipient send cannot name one agent).
+			msg, err = t.Hub.SendToMsg(ctx, lanchat.DirectTarget{NodeID: nodeID, Role: toRole, Agent: toAgent}, content, asAgent)
+		} else if asAgent {
 			msg, err = t.Hub.SendAsAgentMsg(ctx, nodeID, toRole, content)
 		} else {
 			msg, err = t.Hub.SendDirectMsg(ctx, nodeID, toRole, content, nil)

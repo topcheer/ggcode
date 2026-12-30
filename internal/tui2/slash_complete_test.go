@@ -160,3 +160,85 @@ func TestPaletteExposesEditRetryAndScrollCommands(t *testing.T) {
 		})
 	}
 }
+
+// TestSlashArgCompletion: a host's argument completer (the fleet registers
+// one for /agent) offers its words after "/agent ": subcommands, then flags
+// or names for the chosen one; Tab applies the whole line. A command
+// without a completer keeps the old rule: a space hides the bar.
+func TestSlashArgCompletion(t *testing.T) {
+	sim := newSim(t, 100, 28)
+	app := opentui.New(opentui.Options{Screen: sim, Mouse: true})
+	sh := New(Options{App: app, SessionName: "args", Backend: &fakeBackend{}})
+	startRun(t, app)
+	waitText(t, app, sim, "Ask a question")
+	sh.SetSlashArgCompleter("agent", func(args []string, partial string) []SlashSuggestion {
+		switch {
+		case len(args) == 0:
+			return []SlashSuggestion{{"spawn", "new agent"}, {"close", "close an agent"}, {"list", "the roster"}}
+		case args[0] == "close":
+			return []SlashSuggestion{{"alice", "developer"}, {"bob", "tester"}}
+		case args[0] == "spawn" && strings.HasPrefix(partial, "-"):
+			return []SlashSuggestion{{"--model", "model to use"}, {"--workspace", "working directory"}}
+		}
+		return nil
+	})
+
+	// typeIn clears the composer, injects the keys and waits until it holds
+	// exactly text (key events are queued; a SetValue right after them
+	// would race, and so would the next step).
+	typeIn := func(text string) {
+		clearComposer(t, app, sh)
+		sim.InjectKeyBytes([]byte(text))
+		waitForUI(t, app, "typed "+text, func() bool { return sh.composer.Value() == text })
+	}
+	typeIn("/agent ")
+	waitForUI(t, app, "subcommands offered after /agent", func() bool {
+		return sh.slashBar.Node.Visible && len(sh.slashList) == 3 && sh.slashList[0].name == "/agent spawn"
+	})
+	sim.InjectKey(tcell.KeyTab, 0, 0)
+	waitForUI(t, app, "Tab applies the whole line", func() bool {
+		return sh.composer.Value() == "/agent spawn "
+	})
+	typeIn("/agent spawn --")
+	waitForUI(t, app, "flags offered after --", func() bool {
+		return sh.slashBar.Node.Visible && len(sh.slashList) == 2 && sh.slashList[0].name == "/agent spawn --model"
+	})
+	typeIn("/agent spawn --wo")
+	waitForUI(t, app, "the partial word narrows the list", func() bool {
+		return sh.slashBar.Node.Visible && len(sh.slashList) == 1 && sh.slashList[0].name == "/agent spawn --workspace"
+	})
+	sim.InjectKey(tcell.KeyTab, 0, 0)
+	waitForUI(t, app, "Tab applies the flag", func() bool {
+		return sh.composer.Value() == "/agent spawn --workspace "
+	})
+	// A free word (the new agent's name) offers nothing and hides the bar.
+	waitForUI(t, app, "no suggestion for a free name", func() bool { return !sh.slashBar.Node.Visible })
+
+	// Agent names after "/agent close ".
+	typeIn("/agent close ")
+	waitForUI(t, app, "agent names offered after close", func() bool {
+		return sh.slashBar.Node.Visible && len(sh.slashList) == 2 && sh.slashList[1].name == "/agent close bob"
+	})
+	sim.InjectKey(tcell.KeyDown, 0, 0)
+	sim.InjectKey(tcell.KeyTab, 0, 0)
+	waitForUI(t, app, "Tab applies the selected name", func() bool {
+		return sh.composer.Value() == "/agent close bob "
+	})
+
+	// A command without a completer: a space hides the bar as before.
+	typeIn("/unknowncmd ")
+	waitForUI(t, app, "no argument completion without a completer", func() bool { return !sh.slashBar.Node.Visible })
+	// Case-insensitive command match.
+	typeIn("/AGENT ")
+	waitForUI(t, app, "the command matches case-insensitively", func() bool {
+		return sh.slashBar.Node.Visible && len(sh.slashList) == 3
+	})
+}
+
+// clearComposer empties the composer and waits for the app to apply it
+// (SetValue runs on the app goroutine; typing right after it would race).
+func clearComposer(t *testing.T, app *opentui.App, sh *Shell) {
+	t.Helper()
+	sh.composer.SetValue("")
+	waitForUI(t, app, "composer cleared", func() bool { return sh.composer.Value() == "" })
+}

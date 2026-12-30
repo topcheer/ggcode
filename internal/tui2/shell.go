@@ -11,6 +11,7 @@ import (
 	"github.com/topcheer/ggcode/internal/uilang"
 	"math"
 	"path/filepath"
+	"runtime/pprof"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -93,9 +94,13 @@ type ETunnelLoginResult struct {
 // Options configures the opentui shell. App is optional for tests; when nil the
 // shell creates its own opentui app.
 type Options struct {
-	App             *opentui.App
-	Title           string
-	SessionName     string
+	App         *opentui.App
+	Title       string
+	SessionName string
+	// SeatName labels the shell's turn goroutine (seat=<name>) in the
+	// goroutine profile, so an outside reader can count a seat's goroutines
+	// (observe). Empty for a shell that is not a named seat.
+	SeatName        string
 	Model           string
 	Vendor          string
 	Backend         Backend
@@ -103,6 +108,44 @@ type Options struct {
 	Sessions        []SessionSummary
 	ActiveSessionID string
 	OnSubmit        func(string)
+	// FrameHost mounts the shell's chrome under this node instead of the app
+	// root, so several shells (one per agent) and other screens can share one
+	// App and be shown one at a time (see Screens). The node must be unparented.
+	FrameHost *core.Node
+	// NoFocus skips focusing the composer at construction (shells built while
+	// another screen is shown).
+	NoFocus bool
+	// BackLabel / OnBack add a leading status-bar button ("← Room") that returns
+	// to the fleet screen the shell was opened from.
+	BackLabel string
+	OnBack    func()
+	// OnCommand lets the host handle slash commands the shell does not know
+	// (/agent, /all, /continue of the fleet). Returning true marks the command
+	// handled; the shell never sends it to the model.
+	OnCommand func(text string) bool
+	// OnRoomToggle shows the Room or the last panel (Alt+R); nil keeps Alt+R
+	// unbound (a shell that runs alone). It returns true when handled.
+	OnRoomToggle func() bool
+	// OnBoard opens the fleet Board (Alt+B); nil, or returning false, keeps
+	// Alt+B on its normal action (bookmark the latest response).
+	OnBoard func() bool
+	// OnApprovalQueue reports how many approval requests of this shell are
+	// open or queued (the fleet shows them as badges on hidden panels).
+	OnApprovalQueue func(pending int)
+	// IsForeground reports whether this shell is the screen the human looks
+	// at. A shell that is not foreground keeps approval requests queued (the
+	// fleet shows a badge) and opens them when it comes back
+	// (ResumeApprovals). nil means always foreground.
+	IsForeground func() bool
+	// IsVisible reports whether this shell is the screen on display (its
+	// frame is the current one). The keymap is application-wide and every
+	// shell binds the same chords, so a hidden panel's actions must not fire:
+	// Shift+Tab once flipped a hidden agent's permission mode. nil means
+	// always visible (a shell that runs alone). App-level chords (quit, paste,
+	// copy, the Room toggle) stay live on every shell.
+	IsVisible func() bool
+	// AgentLabel names the agent in dialog titles ("Permission required · x").
+	AgentLabel string
 	// OnSessionSelect activates a session after the shell switched its sidebar
 	// selection. A non-nil error rolls the selection back to the previous
 	// session (the caller is expected to keep serving it).
@@ -468,9 +511,19 @@ type Shell struct {
 	slashBar              *widgets.Text
 	slashList             []slashCommandSpec
 	slashIdx              int
-	statusIcon            *widgets.Spinner
-	statusText            *widgets.Text
-	sidebarToggleHint     *widgets.Text
+	// slashArgs are the hosts' argument completers per command (no slash);
+	// see SetSlashArgCompleter.
+	slashArgs  map[string]func(args []string, partial string) []SlashSuggestion
+	statusIcon *widgets.Spinner
+	backButton *widgets.Button
+	statusBar  *core.Node
+	statusText *widgets.Text
+	// fleetBadge is the status-bar segment with the fleet summary (working,
+	// unread, approvals, Alt+R hint); hidden while a shell runs alone.
+	fleetBadge *widgets.Text
+	// pathCycle is the --workspace directory completion in progress.
+	pathCycle         pathCycle
+	sidebarToggleHint *widgets.Text
 	// statusRaw is the status line's exact catalog key - a literal ("Ready")
 	// through SetStatus, or a key with one %d verb through SetStatusf, which
 	// also sets statusFmt (to the same key) and statusArg (the count): the
@@ -514,6 +567,9 @@ type Shell struct {
 	sidebarShown      bool
 	autoSidebarHidden bool
 	wasNarrow         bool
+	// mountRoot is the node the chrome was built under: the App root, or the
+	// FrameHost the Options named (a hidden panel's frame - see MountRoot).
+	mountRoot *core.Node
 
 	running    bool
 	compacting bool
@@ -592,6 +648,8 @@ type Shell struct {
 
 	currentAssistant *Entry
 	currentReasoning *Entry
+	// interruptMeansQuit: see InterruptMeansQuit (set by the fleet host).
+	interruptMeansQuit func() bool
 	// systemStatusEntry is the transcript row currently showing a transient
 	// provider/agent status notice (retry backoff, rate-limit, stream stall).
 	// Consecutive notices inside a turn rewrite that row in place instead of
@@ -601,9 +659,13 @@ type Shell struct {
 	thinkMode         bool
 	thinkPartial      string
 
-	agents         map[string]*AgentState
-	agentOrder     []string
-	agentEntries   map[string]*Entry
+	agents       map[string]*AgentState
+	agentOrder   []string
+	agentEntries map[string]*Entry
+	// teamNames maps team id -> human-readable team name, learned from swarm
+	// events and team_create/team_restore results, so team-level labels say
+	// "team docs-overhaul" rather than the opaque id.
+	teamNames      map[string]string
 	agentsOpen     bool
 	agentsPanel    *listPanelState
 	subagentsPanel *listPanelState
@@ -642,6 +704,13 @@ type Shell struct {
 	// goroutine by appendEntry.
 	systemRowMu   sync.Mutex
 	systemRowSink func(text string)
+	// systemRowMirror is the local twin of systemRowSink (same funnel, same
+	// mutex): it gets the line unredacted, for the host's own surfaces only -
+	// the fleet UI shows the home shell's process-level rows (/webui, /share,
+	// /et, "Switched model to") in the Room stream when a Room command ran
+	// them on the hidden home panel. Never wire it to anything that leaves
+	// the process: the share credentials are intact here.
+	systemRowMirror func(text string)
 	// tailCache is the newest bounded transcript tail, computed on the UI
 	// goroutine (transcript_tail.go): TranscriptTail serves it fresh instead of
 	// hopping to the UI goroutine, which stalls when that goroutine is the
@@ -712,6 +781,7 @@ type Shell struct {
 	fileDir             string
 	fileMentionMode     bool
 	sessionsPanel       *listPanelState
+	addAgentsPanel      *addAgentsPicker
 	searchPanel         *listPanelState
 	searchCache         map[string][]SessionSearchHit
 	searchInflight      map[string]bool
@@ -902,6 +972,10 @@ func New(opts Options) *Shell {
 	}
 
 	root := s.app.Root()
+	if opts.FrameHost != nil {
+		root = opts.FrameHost
+	}
+	s.mountRoot = root
 	root.Style.Direction = core.Column
 	root.Style.Width = core.Percent(100)
 	root.Style.Height = core.Percent(100)
@@ -945,7 +1019,9 @@ func New(opts Options) *Shell {
 		s.composer.SetValue(draft)
 		s.scheduleDraftSave(draft)
 	}
-	s.app.Focus(s.composer.Node)
+	if !opts.NoFocus && s.keyboardSide() {
+		s.app.Focus(s.composer.Node)
+	}
 	// Startup is the idle boundary of the OSC 7501 protocol.
 	s.osc = newOSCStatus(opts.StatusLine.OSC7501)
 	s.osc.idle()
@@ -1075,6 +1151,15 @@ func (s *Shell) sessionDetail() string {
 		return "new session"
 	}
 	return model
+}
+
+// ActiveSessionID is the session the shell has open ("" before the first
+// turn of a fresh session).
+func (s *Shell) ActiveSessionID() string {
+	if s == nil {
+		return ""
+	}
+	return s.activeSess
 }
 
 func (s *Shell) activeSession() SessionSummary {
@@ -1472,6 +1557,9 @@ func (s *Shell) buildComposer(root *core.Node) {
 		if s.handleSlashNavKey(ev) {
 			return true
 		}
+		if s.handlePathCompleteKey(ev) {
+			return true
+		}
 		if s.handleComposerHistoryKey(ev) {
 			return true
 		}
@@ -1523,9 +1611,24 @@ func (s *Shell) updateMeterWidth(w int) {
 	}
 }
 
+// MountRoot returns the node the shell's chrome is mounted under: the App
+// root for the one screen of a single-agent process, or the FrameHost the
+// Options named - a hidden panel's frame, which its owner attaches to and
+// detaches from the App root to show and hide the panel (tui2.Screens). A
+// nil FrameHost therefore mounts the shell on the App root itself, where no
+// screen switcher can hide it: owners of hidden panels must pass one.
+func (s *Shell) MountRoot() *core.Node {
+	if s == nil {
+		return nil
+	}
+	return s.mountRoot
+}
+
+// buildStatus assembles the bottom status bar.
 func (s *Shell) buildStatus(root *core.Node) {
 	th := s.theme
 	bar := core.NewNode("tui2.status.bar")
+	s.statusBar = bar
 	bar.Style.Direction = core.Row
 	bar.Style.AlignItems = core.AlignCenter
 	bar.Style.Height = core.Px(1)
@@ -1545,6 +1648,11 @@ func (s *Shell) buildStatus(root *core.Node) {
 	s.statusIcon.Node.Style.Margin = core.Insets{Right: 1}
 	bar.AddChild(s.statusIcon.Node)
 
+	// Without a label the button stays hidden (see SetBackAction).
+	if label := strings.TrimSpace(s.opts.BackLabel); label != "" {
+		s.SetBackAction(label, s.opts.OnBack)
+	}
+
 	s.statusText = widgets.NewText("tui2.status", widgets.TextOptions{
 		Text:     "Ready",
 		Style:    core.Style{Fg: th.Text, Bg: th.Panel},
@@ -1563,6 +1671,19 @@ func (s *Shell) buildStatus(root *core.Node) {
 	s.statusText.Node.Style.FlexGrow = 1
 	s.statusText.Node.Style.FlexShrink = 1
 	bar.AddChild(s.statusText.Node)
+
+	// The fleet summary sits right of the activity text (hidden by default).
+	s.fleetBadge = widgets.NewText("tui2.status.fleet", widgets.TextOptions{
+		Text:     "",
+		Style:    core.Style{Fg: th.Warning, Bg: th.Panel},
+		Wrap:     textutil.NoWrap,
+		Truncate: true,
+	})
+	s.fleetBadge.Node.Style.Height = core.Px(1)
+	s.fleetBadge.Node.Style.FlexShrink = 0
+	s.fleetBadge.Node.Style.Margin = core.Insets{Right: 1}
+	s.fleetBadge.Node.Visible = false
+	bar.AddChild(s.fleetBadge.Node)
 
 	// Inbox badge (U2): the unread count with the top kind, click opens
 	// /inbox. Hidden without unread items and on narrow terminals; its text
@@ -1636,6 +1757,31 @@ func (s *Shell) buildStatus(root *core.Node) {
 	bar.AddChild(s.meter.Node)
 }
 
+// SetComposerText replaces the composer's text (what typing would leave)
+// and runs the change hooks (slash completion, mention strip).
+func (s *Shell) SetComposerText(text string) {
+	if s == nil || s.composer == nil {
+		return
+	}
+	s.composer.SetValue(text)
+	s.onComposerChange(text)
+}
+
+// ComposerText returns the composer's current text (the fleet checks it
+// before moving the human off a panel they are typing in).
+func (s *Shell) ComposerText() string {
+	if s == nil || s.composer == nil {
+		return ""
+	}
+	return s.composer.Value()
+}
+
+// DialogOpen reports whether the shell shows a top layer (dialog, picker,
+// palette) - the fleet does not switch screens under an open dialog.
+func (s *Shell) DialogOpen() bool {
+	return s != nil && s.liveTopLayer() != nil
+}
+
 func (s *Shell) bindKeys() {
 	km := s.app.Keymap()
 	type bindingDef struct {
@@ -1664,7 +1810,26 @@ func (s *Shell) bindKeys() {
 		{"image.preview_latest", "alt+i", "Preview latest image", s.OpenLatestImagePreview},
 		{"toasts.open", "alt+t", "Notification history", s.OpenToastHistory},
 		{"agents.open", "alt+a", "Agents & teams", s.OpenAgents},
-		{"bookmark.toggle", "alt+b", "Bookmark latest response", s.toggleBookmarkLatest},
+		{"bookmark.toggle", "alt+b", "Bookmark latest response", func() {
+			// In a fleet Alt+B opens the Board first - from every frame: the
+			// Room and the Board hint Alt+B while this shell is hidden, and
+			// the keymap eats the chord before their own handlers see it, so
+			// the Board branch is app-level. The bookmark is the shell's own
+			// action and stays gated on the shell being shown (hint audit
+			// 2026-12-28).
+			if s.opts.OnBoard != nil && s.opts.OnBoard() {
+				return
+			}
+			if s.opts.IsVisible != nil && !s.opts.IsVisible() {
+				return
+			}
+			s.toggleBookmarkLatest()
+		}},
+		{"fleet.room_toggle", "alt+r", "Room / last agent panel", func() {
+			if s.opts.OnRoomToggle != nil {
+				s.opts.OnRoomToggle()
+			}
+		}},
 		{"message.copy_last", "alt+c", "Copy latest response", s.copyLastResponse},
 		{"selection.copy", "ctrl+shift+c", "Copy selection", func() { s.app.CopySelection() }},
 		{"clipboard.paste", "ctrl+v", "Paste image or text", s.pasteClipboard},
@@ -1698,6 +1863,20 @@ func (s *Shell) bindKeys() {
 	for _, b := range bindings {
 		km.Bind(b.key, b.action)
 		// Every bound key is a local keypress for the inbox's "away" rule.
+		on := b.on
+		switch b.action {
+		case "app.quit", "app.interrupt", "clipboard.paste", "selection.copy", "fleet.room_toggle", "bookmark.toggle":
+			// App-level: live on every shell, shown or hidden (bookmark.toggle
+			// gates its own bookmark branch above; handleInterrupt decides
+			// itself what a hidden shell does with the chord).
+		default:
+			b.on = func() {
+				if s.opts.IsVisible != nil && !s.opts.IsVisible() {
+					return
+				}
+				on()
+			}
+		}
 		km.On(b.action, func() { s.noteActivity(); b.on() })
 		defaults[b.action] = b.key
 		s.keyBindings[b.action] = b.key
@@ -1731,6 +1910,17 @@ func (s *Shell) liveTopLayer() *opentui.Layer {
 	return top
 }
 
+// InterruptMeansQuit, set by the fleet host, reports whether Ctrl+C should
+// arm quit directly even while the shell runs a turn: on the Room screen the
+// home shell's turn is the Room host's wake, invisible there, and the owner
+// expects two Ctrl+C to leave the TUI from the Room as from the home screen
+// (2026-12-29). Read on the UI loop; nil means the home-screen behaviour
+// (a running turn is cancelled first).
+func (s *Shell) InterruptMeansQuit() func() bool { return s.interruptMeansQuit }
+
+// SetInterruptMeansQuit installs the predicate InterruptMeansQuit reports.
+func (s *Shell) SetInterruptMeansQuit(fn func() bool) { s.interruptMeansQuit = fn }
+
 // TunnelRunState reports the shell's current busy flag and status-line text so
 // remote approval bridges can push an accurate post-decision state update.
 func (s *Shell) TunnelRunState() (busy bool, status string) {
@@ -1744,6 +1934,92 @@ func (s *Shell) TunnelRunState() (busy bool, status string) {
 }
 
 // App returns the underlying opentui application.
+// SetBackAction shows (label non-empty) or hides the status-bar back button
+// that returns to the fleet screen. The fleet host calls it when the fleet
+// grows to several agents or shrinks back to one.
+func (s *Shell) SetBackAction(label string, fn func()) {
+	label = strings.TrimSpace(label)
+	if s.backButton == nil {
+		if label == "" {
+			return
+		}
+		th := s.theme
+		back := widgets.NewButton("tui2.status.back", widgets.ButtonOptions{
+			Label: label,
+			Style: core.Style{Fg: th.Accent, Bg: th.Panel},
+			Hover: core.Style{Fg: th.Bg, Bg: th.Accent},
+		})
+		back.Node.Style.Height = core.Px(1)
+		back.Node.Style.FlexShrink = 0
+		back.Node.Style.Margin = core.Insets{Right: 1}
+		back.Node.Visible = false
+		s.statusBar.AddChild(back.Node)
+		s.backButton = back
+	}
+	s.backButton.SetLabel(label)
+	s.backButton.OnClick = fn
+	s.backButton.Node.Visible = label != "" && fn != nil
+	s.backButton.Node.MarkDirty()
+}
+
+// BindKeys re-registers this shell's shortcuts on the shared App keymap. With
+// several shells on one App only the shown shell must own the keys, so the
+// host calls this right after showing the shell's frame.
+func (s *Shell) BindKeys() { s.bindKeys() }
+
+// FocusComposer moves keyboard focus to the composer.
+func (s *Shell) FocusComposer() { s.app.Focus(s.composer.Node) }
+
+// StatusProviders exposes the process-level status sources (IM adapters, the
+// local WebUI URL, the mobile share, the etunnel) so a seat shell can mirror
+// them in its sidebar: the process runs these for every agent, and "WebUI
+// unavailable" on an agent panel read as if the WebUI had died (UX journey
+// 2026-12-29). The seat's own commands still run on the host.
+func (s *Shell) StatusProviders() (im func() []IMAdapterInfo, webuiURL func() string, share func() string, et func() ETunnelStatus) {
+	if s == nil {
+		return nil, nil, nil, nil
+	}
+	return s.opts.IMProvider, s.opts.OnWebUIURL, s.opts.OnShareStatus, s.opts.OnETunnelStatus
+}
+
+// CopyIMHooksTo copies this shell's IM panel callbacks onto another shell's
+// options: the callbacks act on the process's IM manager, so a seat's IM
+// panel does with the home's what the home's does (mute, bind, rebind,
+// unbind, output modes). Before, a seat copied only the status providers and
+// its panel answered every action with "IM actions are unavailable" while
+// the human could not unmute a loaded agent's dead chat from anywhere
+// (owner report 2026-12-29).
+func (s *Shell) CopyIMHooksTo(opts *Options) {
+	if s == nil || opts == nil {
+		return
+	}
+	o := opts
+	so := &s.opts
+	o.IMProvider = so.IMProvider
+	o.IMPairingProvider = so.IMPairingProvider
+	o.IMConfigProvider = so.IMConfigProvider
+	o.OnIMAction = so.OnIMAction
+	o.OnIMSave = so.OnIMSave
+	o.OnIMNostrKeygen = so.OnIMNostrKeygen
+	o.OnIMDelete = so.OnIMDelete
+	o.OnIMBind = so.OnIMBind
+	o.OnIMRebind = so.OnIMRebind
+	o.OnIMUnbind = so.OnIMUnbind
+	o.OnIMClearChannel = so.OnIMClearChannel
+	o.OnIMQR = so.OnIMQR
+	o.OnIMPairingReject = so.OnIMPairingReject
+	o.OnIMWechatQR = so.OnIMWechatQR
+	o.OnIMWechatPoll = so.OnIMWechatPoll
+	o.OnIMWechatConfirm = so.OnIMWechatConfirm
+	o.OnIMOutputMode = so.OnIMOutputMode
+	o.OnIMAdapterOutputMode = so.OnIMAdapterOutputMode
+}
+
+// ResumeApprovals opens the next queued approval (if any) on the UI thread -
+// the fleet host calls it when the shell becomes the foreground screen.
+func (s *Shell) ResumeApprovals() { s.ui(func() { s.openNextApproval() }) }
+
+// App returns the underlying opentui App.
 func (s *Shell) App() *opentui.App { return s.app }
 
 // Run starts the opentui event loop.
@@ -1764,6 +2040,17 @@ func (s *Shell) Run() error {
 			s.statusLine.stop()
 		})
 	}()
+	// The composer takes the keyboard as soon as the loop runs: startup
+	// layers mount before the composer is attached and restore focus to
+	// nothing when they go, so a human's first keystrokes went nowhere (UX
+	// journey 2026-12-29: two Tabs were needed before typing worked).
+	if !s.opts.NoFocus {
+		s.app.Post(func() {
+			if s.liveTopLayer() == nil && s.keyboardSide() {
+				s.app.Focus(s.composer.Node)
+			}
+		})
+	}
 	return s.app.Run()
 }
 
@@ -1879,6 +2166,10 @@ func (s *Shell) appendEntry(e *Entry, scroll bool) *Entry {
 	// are excluded because they are rewritten in place, never a real row.
 	if e.Kind == EntrySystem && !e.notice {
 		s.projectSystemRow(e.Text)
+	} else if e.Kind == EntryError && !e.notice {
+		// A failed Room command ("Invalid reasoning effort") is an error row:
+		// the Room must learn the failure too, not only the success path.
+		s.mirrorConsoleRow(e.Text)
 	}
 	if scroll {
 		s.list.ScrollToBottom()
@@ -2052,6 +2343,19 @@ const statusQueuedSuffixKey = " \u00b7 %d queued"
 // store, it made the raw value a non-key and the line stayed in the old
 // language for as long as prompts were queued). A status that carries a count
 // of its own goes through SetStatusf.
+// SetFleetBadge shows a fleet summary in the status bar ("2 working · ① 3 · ⚠ 1 · Alt+R Room");
+// empty hides it. Must run on the UI thread.
+func (s *Shell) SetFleetBadge(text string) {
+	if s.fleetBadge == nil {
+		return
+	}
+	text = strings.TrimSpace(text)
+	s.fleetBadge.SetText(text)
+	s.fleetBadge.Node.Visible = text != ""
+	s.fleetBadge.Node.MarkDirty()
+}
+
+// SetStatus shows a transient status text.
 func (s *Shell) SetStatus(text string) { s.setStatus(text, "", 0) }
 
 // SetStatusf is SetStatus for a status line that names the queue with its own
@@ -3063,6 +3367,7 @@ func (s *Shell) cycleReasoningEffort() {
 		label = "auto (adaptive)"
 	}
 	s.toast("Reasoning effort: "+label, s.theme.Cyan)
+	s.ProjectSystemLine("Reasoning effort: " + label)
 	s.SetStatus("Reasoning effort: " + label)
 }
 
@@ -4369,7 +4674,7 @@ func (s *Shell) startTurnAs(prompt string, images []attachedImage, origin string
 	s.turnDoneMu.Lock()
 	s.turnDone = done
 	s.turnDoneMu.Unlock()
-	safego.Go("tui2-backend-turn", func() {
+	s.startTurnGoroutine(func() {
 		defer close(done)
 		defer func() {
 			if r := recover(); r != nil {
@@ -4381,6 +4686,52 @@ func (s *Shell) startTurnAs(prompt string, images []attachedImage, origin string
 		}()
 		s.runBackendTurn(ctx, turn, prompt, content, images, workingDir, origin)
 	})
+}
+
+// startTurnGoroutine runs a turn with the go=tui2-backend-turn label and,
+// for a named seat, seat=<name>: the goroutines a turn spawns inherit both,
+// so the observe readings can count a seat's goroutines.
+func (s *Shell) startTurnGoroutine(turn func()) {
+	if s.opts.SeatName != "" {
+		safego.GoLabeled("tui2-backend-turn", pprof.Labels("seat", s.opts.SeatName), turn)
+		return
+	}
+	safego.Go("tui2-backend-turn", turn)
+}
+
+// TranscriptStatsSync sizes the panel's transcript (entries and the text
+// they hold) on the UI goroutine; nil-safe, 0 when the UI cannot answer in
+// time. Called from outside the UI thread by the observe readings.
+func (s *Shell) TranscriptStatsSync() (items int, bytes uint64) {
+	if s == nil {
+		return 0, 0
+	}
+	if s.closed != nil {
+		select {
+		case <-s.closed:
+			return 0, 0
+		default:
+		}
+	}
+	type stats struct {
+		items int
+		bytes uint64
+	}
+	ch := make(chan stats, 1)
+	s.ui(func() {
+		var st stats
+		for _, e := range s.entries {
+			st.items++
+			st.bytes += uint64(len(e.Text)) + uint64(len(e.Tool.Args)) + uint64(len(e.Tool.Result))
+		}
+		ch <- st
+	})
+	select {
+	case st := <-ch:
+		return st.items, st.bytes
+	case <-time.After(2 * time.Second):
+		return 0, 0
+	}
 }
 
 func (s *Shell) runBackendTurn(ctx context.Context, turn int, prompt string, content []provider.ContentBlock, images []attachedImage, workingDir, origin string) {
@@ -4504,7 +4855,11 @@ func (s *Shell) finishTurn(turn int, err error) {
 	if s.opts.OnTurnComplete != nil {
 		s.opts.OnTurnComplete()
 	}
-	if s.liveTopLayer() == nil {
+	// Only the screen the human looks at takes the keyboard back: a hidden
+	// panel's turn finishing used to pull the focus off the Room (UX journey
+	// 2026-12-29: the home agent's turn ended while the Room was shown and
+	// the next keystrokes went into the hidden panel's composer).
+	if s.liveTopLayer() == nil && s.keyboardSide() {
 		s.app.Focus(s.composer.Node)
 	}
 	// A cancelled run does not auto-start the next queued prompt: the hidden

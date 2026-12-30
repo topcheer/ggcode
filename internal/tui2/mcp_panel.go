@@ -136,8 +136,8 @@ func (s *Shell) OpenMCP() {
 			if len(s.mcpInfos) == 0 {
 				return s.trUI("no MCP servers configured") + " \u00b7 " + s.trUI("add one with `ggcode mcp install`") + " \u00b7 " + s.trUI("esc close")
 			}
-			return fmt.Sprintf("%d/%d %s \u00b7 %s \u00b7 %s \u00b7 %s \u00b7 %s \u00b7 %s \u00b7 %s \u00b7 %s \u00b7 %s \u00b7 %s", n, len(s.mcpInfos),
-				s.trUI("servers"), s.trUI("enter reconnect"), s.trUI("ctrl+d disable/enable"), s.trUI("ctrl+f refresh"),
+			return fmt.Sprintf("%d/%d %s \u00b7 %s \u00b7 %s \u00b7 %s \u00b7 %s \u00b7 %s \u00b7 %s \u00b7 %s \u00b7 %s \u00b7 %s \u00b7 %s", n, len(s.mcpInfos),
+				s.trUI("servers"), s.trUI("enter reconnect"), s.trUI("ctrl+d disable/enable"), s.trUI("ctrl+f refresh"), s.trUI("tab list"),
 				s.trUI("l log in"), s.trUI("c copy code"), s.trUI("o open browser"), s.trUI("a reset auth"), s.trUI("x uninstall"), s.trUI("esc close"))
 		},
 		OnSelect: func(pl *listPanelState, item widgets.SelectItem, _ int) {

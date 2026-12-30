@@ -1014,7 +1014,7 @@ func TestPCPanelZhStrings(t *testing.T) {
 	if got := uiEval(t, app, func() string { return sh.pcPanel.sel.Items[2].Label }); !strings.HasPrefix(got, "\u25cb （未命名）") {
 		t.Fatalf("zh unnamed row = %q", got)
 	}
-	if got := uiEval(t, app, func() string { return sh.pcPanel.hint.Value }); !strings.HasPrefix(got, "3 个会话 · enter 绑定") {
+	if got := uiEval(t, app, func() string { return sh.pcPanel.hint.Value }); !strings.HasPrefix(got, "3 个会话 · Tab 列表 · enter 绑定") {
 		t.Fatalf("zh hint = %q", got)
 	}
 	if got := uiEval(t, app, func() string { return sh.pcPanel.dlg.Title.Value }); got != "PrivateClaw 会话 · 中继 relay.privateclaw.us · 已连接" {

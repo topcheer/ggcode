@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import Chat from "@/pages/Chat";
+import { modKey } from "@/utils/keys";
 import Settings from "@/pages/Settings";
 import CommandPalette, { type PaletteAction } from "@/pages/CommandPalette";
 import NavIcon from "@/components/NavIcon";
@@ -110,7 +111,10 @@ export default function App() {
   const paletteActions: PaletteAction[] = [
     { id: "go-chat", label: "打开会话", hint: "视图", run: () => setView("chat") },
     { id: "go-settings", label: "打开设置", hint: "视图", run: () => setView("settings") },
-    { id: "toggle-sidebar", label: sidebarCollapsed ? "展开左侧栏" : "收起左侧栏", hint: "⌘B", run: toggleSidebar },
+    // ⌘/Ctrl+B 仅桌面断点生效(App 级 keydown 同一门禁):窄屏左栏是抽屉,命令面板不再列出该项
+    ...(typeof window !== "undefined" && typeof window.matchMedia === "function" && window.matchMedia("(min-width: 768px)").matches
+      ? [{ id: "toggle-sidebar", label: sidebarCollapsed ? "展开左侧栏" : "收起左侧栏", hint: modKey("B"), run: toggleSidebar }]
+      : []),
     {
       id: "toggle-pane",
       label: panePinned ? "隐藏右侧栏" : "显示右侧栏",
@@ -118,7 +122,7 @@ export default function App() {
       run: () => setPanePinned((v) => togglePersisted("ggcode-pane-pinned", v)),
     },
     { id: "theme", label: `切换主题 (当前:${THEME_LABEL[currentTheme()]})`, hint: "亦在 设置→常规", run: cycleTheme },
-    { id: "new-chat", label: "新建会话(清空当前聊天视图)", hint: "⌘N", run: resetChat },
+    { id: "new-chat", label: "新建会话(清空当前聊天视图)", hint: modKey("N"), run: resetChat },
     // 历史会话切换(P4-2):点击后回 chat 视图并重拉该 session 镜像
     ...sessions.slice(0, 8).map((s) => ({
       id: `session-${s.id}`,
@@ -317,7 +321,7 @@ export default function App() {
           <button
             className="absolute top-2 left-2 z-10 hidden rounded-lg px-2 py-1 text-foreground-subtle hover:bg-hover md:inline-block"
             onClick={toggleSidebar}
-            title={sidebarCollapsed ? "展开左侧栏 (⌘B)" : "收起左侧栏 (⌘B)"}
+            title={sidebarCollapsed ? `展开左侧栏 (${modKey("B")})` : `收起左侧栏 (${modKey("B")})`}
           >
             <NavIcon name="panelLeft" />
           </button>

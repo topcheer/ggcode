@@ -64,9 +64,12 @@ type Hub struct {
 
 	agentBusy bool
 
-	agentStatus          string
-	agentStatusSince     int64
-	model                string
+	agentStatus      string
+	agentStatusSince int64
+	model            string
+	// agents is the Room roster the host publishes in this seat's presence
+	// (SetFleetRoster): which agents run in this process. nil without a fleet.
+	agents               []AgentInfo
 	consecRateLimitFails int
 	healthProber         HealthProber
 	probeCancel          context.CancelFunc
@@ -118,6 +121,9 @@ type Hub struct {
 	onParticipantRm  func(nodeID, humanNick string)
 	onApprovalReq    func(PendingAgentMsg)
 	onNickChange     func(nodeID, oldNick, newNick string)
+	// onSelfNick is called after SetNickRoleTeam changed this seat's own
+	// nick (bare name); see SetOnSelfNick.
+	onSelfNick func(nick string)
 
 	approvalPolicies   map[string]string
 	trustedPeers       map[string]bool
@@ -248,10 +254,27 @@ func NewHub(nodeID, mode, endpoint, apiKey string, store *Store, ws WorkspaceMet
 		peerHealthMap:          make(map[string]*peerHealth),
 		seenMsgIDs:             make(map[string]bool),
 		recentAgentMsgs:        make(map[string]Message),
-		httpClient: &http.Client{
-			Timeout: 2 * time.Second,
-		},
+		httpClient:             lanchatHTTPClient(2 * time.Second),
 	}
+}
+
+// lanchatHTTPClient builds the hub's HTTP client: a short overall timeout on
+// its own transport with a small idle-connection pool. Presence posts go to
+// every LAN peer every few seconds, and the shared default transport kept two
+// idle sockets per peer for 90 s - two goroutines each, inheriting the
+// sender's label - so a 35-peer LAN parked ~140 "sendPresence" goroutines in
+// an idle process. One idle socket per peer, at most 16 in all, is plenty
+// for traffic that is a POST every 30 s per peer.
+func lanchatHTTPClient(timeout time.Duration) *http.Client {
+	base, ok := http.DefaultTransport.(*http.Transport)
+	if !ok {
+		return &http.Client{Timeout: timeout}
+	}
+	transport := base.Clone()
+	transport.MaxIdleConns = 16
+	transport.MaxIdleConnsPerHost = 1
+	transport.IdleConnTimeout = 75 * time.Second
+	return &http.Client{Timeout: timeout, Transport: transport}
 }
 
 func (h *Hub) SetAttachments(am *AttachmentManager) {
@@ -263,7 +286,7 @@ func (h *Hub) SetAttachments(am *AttachmentManager) {
 func (h *Hub) SetHTTPTimeout(d time.Duration) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	h.httpClient = &http.Client{Timeout: d}
+	h.httpClient = lanchatHTTPClient(d)
 }
 
 func (h *Hub) SetSessionID(baseDir, sessionID string) {
@@ -414,7 +437,88 @@ func (h *Hub) SelfParticipant() Participant {
 		AgentStatus:      h.agentStatus,
 		AgentStatusSince: h.agentStatusSince,
 		Model:            h.model,
+		Agents:           h.agents,
 	}
+}
+
+// MaxRosterAgents bounds the roster a presence may carry (a hostile or buggy
+// peer cannot balloon every list); AgentInfoMaxRunes bounds each of its fields.
+const (
+	MaxRosterAgents   = 64
+	AgentInfoMaxRunes = 160
+)
+
+// SetFleetRoster publishes the process's Room roster (its agents) in this
+// seat's presence and re-announces when it changed: a peer's `lanchat list`
+// then shows which agents run here and which one to address. nil or an empty
+// list clears the roster (the fleet closed). Values are reduced like every
+// other self-reported field (one printable line, bounded) so a name with a
+// line break cannot forge a roster row.
+func (h *Hub) SetFleetRoster(agents []AgentInfo) {
+	if h == nil {
+		return
+	}
+	clean := make([]AgentInfo, 0, len(agents))
+	for _, a := range agents {
+		if len(clean) == MaxRosterAgents {
+			break
+		}
+		a.Name = sanitizePeerMeta(a.Name, peerMetaMaxRunes)
+		if a.Name == "" {
+			continue
+		}
+		a.Role = sanitizePeerMeta(a.Role, peerMetaMaxRunes)
+		a.Status = sanitizePeerMeta(a.Status, peerMetaMaxRunes)
+		a.Model = sanitizePeerMeta(a.Model, peerMetaMaxRunes)
+		a.Workspace = sanitizePeerMeta(a.Workspace, peerPathMaxRunes)
+		clean = append(clean, a)
+	}
+	h.mu.Lock()
+	if rosterEqual(h.agents, clean) {
+		h.mu.Unlock()
+		return
+	}
+	h.agents = clean
+	h.mu.Unlock()
+
+	h.broadcastPresence()
+}
+
+// rosterEqual compares two rosters field by field (nil and empty are equal).
+func rosterEqual(a, b []AgentInfo) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
+}
+
+// sanitizeRoster reduces a peer's announced roster the same way the local
+// one is (so a forged name never carries a line break into a list or prompt).
+func sanitizeRoster(agents []AgentInfo) []AgentInfo {
+	if agents == nil {
+		return nil
+	}
+	out := make([]AgentInfo, 0, len(agents))
+	for _, a := range agents {
+		if len(out) == MaxRosterAgents {
+			break
+		}
+		a.Name = sanitizePeerMeta(a.Name, peerMetaMaxRunes)
+		if a.Name == "" {
+			continue
+		}
+		a.Role = sanitizePeerMeta(a.Role, peerMetaMaxRunes)
+		a.Status = sanitizePeerMeta(a.Status, peerMetaMaxRunes)
+		a.Model = sanitizePeerMeta(a.Model, peerMetaMaxRunes)
+		a.Workspace = sanitizePeerMeta(a.Workspace, peerPathMaxRunes)
+		out = append(out, a)
+	}
+	return out
 }
 
 func (h *Hub) SetAgentBusy(busy bool) {
@@ -705,8 +809,25 @@ func (h *Hub) SetNickRoleTeam(nick, role, team string) error {
 	if composite == oldComposite && role == oldRole && team == oldTeam {
 		return nil
 	}
+	h.mu.RLock()
+	selfNick := h.onSelfNick
+	h.mu.RUnlock()
+	if selfNick != nil {
+		safego.Go("lanchat.onSelfNick", func() { selfNick(nick) })
+	}
 	safego.Go("lanchat.broadcastNickChange", func() { h.broadcastNickChange(composite, role, team) })
 	return nil
+}
+
+// SetOnSelfNick installs a callback invoked (outside the lock, in a
+// goroutine) with the bare nick after SetNickRoleTeam changed this seat's
+// identity - not on a same-value re-set, so a restart's re-assert does not
+// fire it. The host uses it to keep a derived name - the Room's - in step
+// with the nick.
+func (h *Hub) SetOnSelfNick(fn func(nick string)) {
+	h.mu.Lock()
+	h.onSelfNick = fn
+	h.mu.Unlock()
 }
 
 func (h *Hub) SetNickRole(nick, role string) error {
@@ -886,6 +1007,7 @@ func (h *Hub) HandlePresence(p Participant) {
 	if !ok {
 
 		cp := p
+		cp.Agents = sanitizeRoster(p.Agents)
 		cp.Online = true
 		cp.LastSeen = time.Now().Unix()
 		if cp.HumanNick != "" && h.shouldNotifyJoin(cp.HumanNick) {
@@ -939,6 +1061,9 @@ func (h *Hub) HandlePresence(p Participant) {
 		if p.Model != "" {
 			existing.Model = p.Model
 		}
+		// The roster is a snapshot of the peer's fleet: an empty list means
+		// it has no agents any more (the fleet closed), so it replaces.
+		existing.Agents = sanitizeRoster(p.Agents)
 
 		if existing.HumanNick != "" && !existing.notifiedJoin && h.shouldNotifyJoin(existing.HumanNick) {
 			needCallback = true
@@ -1061,19 +1186,66 @@ func (h *Hub) SendBroadcast(ctx context.Context, content string, attachments []A
 	return h.deliverMessage(ctx, msg, true)
 }
 
+// DirectTarget is where a direct message goes: the recipient node, the role
+// ("human": the human's inbox; "agent": the recipient process's agent - its
+// Room when it runs a fleet, after the hub's approval rule) and, optionally,
+// the agent within that process the sender means (Message.ToAgent).
+type DirectTarget struct {
+	NodeID string
+	Role   string
+	Agent  string
+}
+
 func (h *Hub) SendDirect(ctx context.Context, toNodeID, toRole, content string, attachments []Attachment) error {
 	_, err := h.SendDirectMsg(ctx, toNodeID, toRole, content, attachments)
 	return err
 }
 
+// SendTo delivers one direct message to target as the local human (asAgent
+// false) or the local agent identity (true). With target.Agent set the
+// message names the recipient's agent (Message.ToAgent): the recipient's
+// Room routes it to that agent instead of guessing from the text.
+func (h *Hub) SendTo(ctx context.Context, target DirectTarget, content string, asAgent bool) error {
+	_, err := h.SendToMsg(ctx, target, content, asAgent)
+	return err
+}
+
+// SendToMsg is SendTo plus the sent Message (#5727 receipts).
+func (h *Hub) SendToMsg(ctx context.Context, target DirectTarget, content string, asAgent bool) (Message, error) {
+	kind := RoleHuman
+	if asAgent {
+		kind = RoleAgent
+	}
+	return h.directMsg(ctx, kind, target, content)
+}
+
 // SendDirectMsg is SendDirect plus the sent Message, so callers can name the
 // per-recipient delivery receipt record (#5727) in their send report.
 func (h *Hub) SendDirectMsg(ctx context.Context, toNodeID, toRole, content string, attachments []Attachment) (Message, error) {
-	h.mu.RLock()
-	nick := h.humanNick
-	h.mu.RUnlock()
-	msg := h.newMessage(RoleHuman, nick, toNodeID, toRole, content, attachments)
+	msg := h.newMessage(RoleHuman, h.nickOf(RoleHuman), toNodeID, toRole, content, attachments)
 	return msg, h.deliverMessage(ctx, msg, false)
+}
+
+// directMsg builds and delivers one direct message as the local identity of
+// kind (RoleHuman / RoleAgent); target.Agent rides along as Message.ToAgent
+// ("" for none).
+func (h *Hub) directMsg(ctx context.Context, kind string, target DirectTarget, content string) (Message, error) {
+	if target.Agent != "" {
+		target.Agent = sanitizePeerMeta(target.Agent, peerMetaMaxRunes)
+	}
+	msg := h.newMessage(kind, h.nickOf(kind), target.NodeID, target.Role, content, nil)
+	msg.ToAgent = target.Agent
+	return msg, h.deliverMessage(ctx, msg, false)
+}
+
+// nickOf is the local identity's nick for a role, read under the lock.
+func (h *Hub) nickOf(kind string) string {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	if kind == RoleAgent {
+		return h.agentNick
+	}
+	return h.humanNick
 }
 
 func (h *Hub) SendAsAgent(ctx context.Context, toNodeID, toRole, content string) error {
@@ -1083,11 +1255,7 @@ func (h *Hub) SendAsAgent(ctx context.Context, toNodeID, toRole, content string)
 
 // SendAsAgentMsg is SendAsAgent plus the sent Message (#5727).
 func (h *Hub) SendAsAgentMsg(ctx context.Context, toNodeID, toRole, content string) (Message, error) {
-	h.mu.RLock()
-	nick := h.agentNick
-	h.mu.RUnlock()
-	msg := h.newMessage(RoleAgent, nick, toNodeID, toRole, content, nil)
-	return msg, h.deliverMessage(ctx, msg, false)
+	return h.directMsg(ctx, RoleAgent, DirectTarget{NodeID: toNodeID, Role: toRole}, content)
 }
 
 func (h *Hub) BroadcastAsAgent(ctx context.Context, content string) error {

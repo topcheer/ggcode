@@ -1,0 +1,500 @@
+package peers
+
+import (
+	"bufio"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/topcheer/ggcode/internal/config"
+	"github.com/topcheer/ggcode/internal/session"
+)
+
+// Human is the From name of the human member of the Room.
+const Human = "human"
+
+// MessageKind tells the Room view how to render a message.
+type MessageKind string
+
+const (
+	KindPost        MessageKind = "post"
+	KindAssignment  MessageKind = "assignment"
+	KindDeclination MessageKind = "declination"
+	KindJoin        MessageKind = "join"
+	KindLeave       MessageKind = "leave"
+	KindNotice      MessageKind = "notice"
+)
+
+// Message is one line of the Room log.
+type Message struct {
+	ID        int64       `json:"id"`
+	At        time.Time   `json:"at"`
+	From      string      `json:"from"`
+	Kind      MessageKind `json:"kind"`
+	Text      string      `json:"text"`
+	Mentions  []string    `json:"mentions,omitempty"`
+	InReplyTo int64       `json:"in_reply_to,omitempty"`
+	Task      string      `json:"task,omitempty"`
+	Urgent    bool        `json:"urgent,omitempty"`
+}
+
+// Subscription is which Room messages wake an agent.
+type Subscription string
+
+const (
+	SubMentions Subscription = "mentions"
+	SubAll      Subscription = "all"
+	SubNone     Subscription = "none"
+)
+
+// A mention is an @name at a word boundary: the character before @ must not be
+// a word character, so mail@example.com is not a mention of "example".
+var mentionRE = regexp.MustCompile(`(?:^|[^A-Za-z0-9_.-])@([A-Za-z0-9_-]+)`)
+
+// AllMention is the token that addresses every agent.
+const AllMention = "all"
+
+// ParseMentions returns the @names in text (without the @), in order, deduplicated.
+func ParseMentions(text string) []string {
+	seen := map[string]bool{}
+	var out []string
+	for _, m := range mentionRE.FindAllStringSubmatch(text, -1) {
+		n := m[1]
+		if seen[n] {
+			continue
+		}
+		seen[n] = true
+		out = append(out, n)
+	}
+	return out
+}
+
+// RoomDir returns the directory holding the Room state of a host workspace:
+// ~/.ggcode/rooms/<key>/ where key is derived from the normalized path - the
+// same convention the session store uses for its workspace field.
+func RoomDir(hostWorkspace string) (string, error) {
+	return RoomDirIn(config.HomeDir(), hostWorkspace)
+}
+
+// RoomDirIn is RoomDir with an explicit ggcode home (the directory that holds
+// .ggcode).
+func RoomDirIn(ggcodeHome, hostWorkspace string) (string, error) {
+	norm := session.NormalizeWorkspacePath(hostWorkspace)
+	if norm == "" {
+		return "", errors.New("peers: empty host workspace")
+	}
+	sum := sha256.Sum256([]byte(norm))
+	key := hex.EncodeToString(sum[:])[:16]
+	dir := filepath.Join(ggcodeHome, ".ggcode", "rooms", key)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return "", fmt.Errorf("peers: creating room dir %s: %w", dir, err)
+	}
+	return dir, nil
+}
+
+// Room is the shared discussion stream of the process: an append-only log
+// every member (the human and every agent) reads, with per-agent read cursors
+// and subscriptions. It has no intelligence; wake decisions are made by Fleet.
+type Room struct {
+	mu     sync.Mutex
+	path   string // "" for an in-memory room
+	f      *os.File
+	msgs   []Message
+	nextID int64
+	// gen is the Room's generation: 0 until the first Reset, then one more
+	// per Reset (a client clears what it shows when it changes). Persisted
+	// through the reset tombstone (see Reset / replay).
+	gen      int64
+	lastRead map[string]int64
+	subs     map[string]Subscription
+	OnPost   func(Message) // called (outside the lock) after every appended message
+	// waiters are the pending Ask questions (reply.go), oldest first.
+	waiters []*replyWaiter
+	// OnLateReply is called (outside the lock) with the asker of a reply whose
+	// question nobody waits for any more (see Ask): the Fleet posts a notice
+	// to the asker. Optional; install it with SetOnLateReply.
+	OnLateReply func(asker string, reply Message)
+	// lanChained marks that the LAN relay hooked OnPost (lan.go); written
+	// under r.mu.
+	lanChained bool
+}
+
+// OpenRoom opens the Room of a host workspace (creating the log if needed)
+// and replays it.
+func OpenRoom(hostWorkspace string) (*Room, error) {
+	dir, err := RoomDir(hostWorkspace)
+	if err != nil {
+		return nil, err
+	}
+	return OpenRoomAt(filepath.Join(dir, "room.jsonl"))
+}
+
+// OpenRoomAt opens (and replays) a Room log at path; an empty path gives an
+// in-memory Room.
+func OpenRoomAt(path string) (*Room, error) {
+	r := &Room{path: path, nextID: 1, lastRead: map[string]int64{}, subs: map[string]Subscription{}}
+	if path == "" {
+		return r, nil
+	}
+	if err := r.replay(); err != nil {
+		return nil, err
+	}
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+	if err != nil {
+		return nil, fmt.Errorf("peers: opening room log %s: %w", path, err)
+	}
+	r.f = f
+	return r, nil
+}
+
+// Close releases the log file.
+func (r *Room) Close() error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.f != nil {
+		err := r.f.Close()
+		r.f = nil
+		return err
+	}
+	return nil
+}
+
+// Reset empties the Room and deletes its log (/room close): the file is
+// removed and reopened with one reset tombstone; the replayed messages,
+// read cursors, subscriptions and pending questions are dropped. An
+// in-memory Room is just cleared. The hooks (OnPost, OnLateReply) stay
+// installed.
+//
+// Message ids stay monotonic: a client's cursor ("room=37") keeps meaning
+// "everything after 37" - across the reset and across a restart, because
+// the tombstone ({"reset":37,"gen":1}) carries the id floor and the
+// generation into the fresh file.
+func (r *Room) Reset() error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.gen++
+	if r.path != "" {
+		if r.f != nil {
+			_ = r.f.Close()
+			r.f = nil
+		}
+		if err := os.Remove(r.path); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+		f, err := os.OpenFile(r.path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+		if err != nil {
+			return fmt.Errorf("peers: opening room log %s: %w", r.path, err)
+		}
+		r.f = f
+		if r.nextID > 1 {
+			if _, err := fmt.Fprintf(f, "{\"reset\":%d,\"gen\":%d}\n", r.nextID-1, r.gen); err != nil {
+				return fmt.Errorf("peers: writing the reset mark of %s: %w", r.path, err)
+			}
+		}
+	}
+	r.msgs = nil
+	r.lastRead = map[string]int64{}
+	r.subs = map[string]Subscription{}
+	r.waiters = nil
+	return nil
+}
+
+// Generation is the Room's generation (0 until the first Reset, then one
+// more per Reset).
+func (r *Room) Generation() int64 {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.gen
+}
+
+// IDFloor is the newest message id the Room ever handed out (0 before the
+// first message). After a Reset it is the id the old log stopped at: every
+// message of the new log gets a higher id.
+func (r *Room) IDFloor() int64 {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.nextID - 1
+}
+
+func (r *Room) replay() error {
+	f, err := os.Open(r.path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("peers: reading room log %s: %w", r.path, err)
+	}
+	defer f.Close()
+	sc := bufio.NewScanner(f)
+	sc.Buffer(make([]byte, 0, 64*1024), 16*1024*1024)
+	for sc.Scan() {
+		line := strings.TrimSpace(sc.Text())
+		if line == "" {
+			continue
+		}
+		var row struct {
+			Message
+			Reset *int64 `json:"reset"` // a reset tombstone (Room.Reset): the id floor
+			Gen   int64  `json:"gen"`
+		}
+		if err := json.Unmarshal([]byte(line), &row); err != nil {
+			// A corrupt line never stops the Room; it is skipped.
+			continue
+		}
+		if row.Reset != nil {
+			// Not a message: where the previous log stopped and which
+			// generation the Room is in.
+			if *row.Reset >= r.nextID {
+				r.nextID = *row.Reset + 1
+			}
+			if row.Gen > r.gen {
+				r.gen = row.Gen
+			}
+			continue
+		}
+		m := row.Message
+		if m.ID >= r.nextID {
+			r.nextID = m.ID + 1
+		}
+		r.msgs = append(r.msgs, m)
+	}
+	return sc.Err()
+}
+
+// Post appends a message from the given member, parsing @mentions, persisting
+// it and notifying OnPost watchers.
+func (r *Room) Post(from, text string, kind MessageKind) (Message, error) {
+	m := Message{At: time.Now(), From: from, Kind: kind, Text: text, Mentions: ParseMentions(text)}
+	return r.Append(m)
+}
+
+// Append appends a fully formed message (used for join / leave / assignment
+// rows that carry extra fields).
+func (r *Room) Append(m Message) (Message, error) {
+	return r.appendWith(func(int64) Message { return m })
+}
+
+// appendWith assigns the next id and lets build finalize the message with it
+// (Ask embeds the id - the reply token - in the question text and registers
+// its waiter in the same critical section, so no reply can slip between the
+// post and the registration). After the unlock the message goes to the
+// waiter it answers, then to OnPost, then - when it is a reply nobody waits
+// for - to OnLateReply (reply.go).
+func (r *Room) appendWith(build func(id int64) Message) (Message, error) {
+	r.mu.Lock()
+	m := build(r.nextID)
+	if m.At.IsZero() {
+		m.At = time.Now()
+	}
+	if m.Mentions == nil {
+		m.Mentions = ParseMentions(m.Text)
+	}
+	m.ID = r.nextID
+	r.nextID++
+	if r.f != nil {
+		b, err := json.Marshal(m)
+		if err == nil {
+			_, err = r.f.Write(append(b, '\n'))
+		}
+		if err != nil {
+			r.mu.Unlock()
+			return Message{}, fmt.Errorf("peers: writing room log: %w", err)
+		}
+	}
+	r.msgs = append(r.msgs, m)
+	w, asker := r.routeLocked(m)
+	fn, lateFn := r.OnPost, r.OnLateReply
+	r.mu.Unlock()
+	if w != nil {
+		select {
+		case w.ch <- m:
+		default:
+		}
+	}
+	if fn != nil {
+		fn(m)
+	}
+	if w == nil && asker != "" && lateFn != nil {
+		lateFn(asker, m)
+	}
+	return m, nil
+}
+
+// Messages returns a copy of the whole log (oldest first).
+func (r *Room) Messages() []Message {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	out := make([]Message, len(r.msgs))
+	copy(out, r.msgs)
+	return out
+}
+
+// Since returns the messages with ID > cursor (oldest first).
+func (r *Room) Since(cursor int64) []Message {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	var out []Message
+	for _, m := range r.msgs {
+		if m.ID > cursor {
+			out = append(out, m)
+		}
+	}
+	return out
+}
+
+// Last returns the newest message id (0 when empty).
+func (r *Room) Last() int64 {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if len(r.msgs) == 0 {
+		return 0
+	}
+	return r.msgs[len(r.msgs)-1].ID
+}
+
+// MarkRead advances the member's cursor to the newest message and returns it.
+func (r *Room) MarkRead(member string) int64 {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	id := int64(0)
+	if len(r.msgs) > 0 {
+		id = r.msgs[len(r.msgs)-1].ID
+	}
+	r.lastRead[member] = id
+	return id
+}
+
+// Unread returns the messages after the member's cursor, capped to maxMsgs
+// and maxBytes of text (newest kept, the member's mentions always kept and
+// placed first). The returned cursor is the newest id; the caller marks it
+// read when the agent has consumed the slice.
+func (r *Room) Unread(member string, maxMsgs, maxBytes int) ([]Message, int64) {
+	r.mu.Lock()
+	cursor := r.lastRead[member]
+	all := make([]Message, 0, len(r.msgs))
+	for _, m := range r.msgs {
+		if m.ID > cursor {
+			all = append(all, m)
+		}
+	}
+	newest := cursor
+	if len(r.msgs) > 0 {
+		newest = r.msgs[len(r.msgs)-1].ID
+	}
+	r.mu.Unlock()
+	if len(all) == 0 {
+		return nil, cursor
+	}
+	mentioned := func(m Message) bool { return Addressed(m, member) }
+	// Drop the oldest non-mentioned messages beyond maxMsgs.
+	drop := make([]bool, len(all))
+	for i := 0; i < len(all)-maxMsgs; i++ {
+		if !mentioned(all[i]) {
+			drop[i] = true
+		}
+	}
+	// Byte cap: keep dropping the oldest non-mentioned until the text fits.
+	total := 0
+	for i, m := range all {
+		if !drop[i] {
+			total += len(m.Text)
+		}
+	}
+	for i := 0; i < len(all) && total > maxBytes; i++ {
+		if drop[i] || mentioned(all[i]) {
+			continue
+		}
+		total -= len(all[i].Text)
+		drop[i] = true
+	}
+	out := make([]Message, 0, len(all))
+	for pass := 0; pass < 2; pass++ {
+		for i, m := range all {
+			if drop[i] || (pass == 0) != mentioned(m) {
+				continue
+			}
+			out = append(out, m)
+		}
+	}
+	if len(out) == 0 {
+		return nil, cursor
+	}
+	return out, newest
+}
+
+// SetSubscription changes the member's wake rule.
+func (r *Room) SetSubscription(member string, s Subscription) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.subs[member] = s
+}
+
+// Subscription returns the member's wake rule (mentions when never set).
+func (r *Room) Subscription(member string) Subscription {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if s, ok := r.subs[member]; ok {
+		return s
+	}
+	return SubMentions
+}
+
+// Addressed reports whether msg addresses the member: a direct @mention or
+// @all. Subscription is not considered here (see Fleet).
+// Addressed reports whether msg mentions member (or everyone). Names are
+// matched case-insensitively: a human typing @Dev means the agent "dev".
+func Addressed(msg Message, member string) bool {
+	mentions := msg.Mentions
+	if mentions == nil {
+		mentions = ParseMentions(msg.Text)
+	}
+	for _, n := range mentions {
+		if strings.EqualFold(n, member) || strings.EqualFold(n, AllMention) {
+			return true
+		}
+	}
+	return false
+}
+
+// FormatDigest renders unread messages as the text an agent receives when it
+// is woken: the messages that address it first, then the rest, each with its
+// speaker and kind.
+func FormatDigest(member string, msgs []Message) string {
+	var b strings.Builder
+	first := true
+	write := func(m Message) {
+		if !first {
+			b.WriteByte('\n')
+		}
+		first = false
+		switch m.Kind {
+		case KindJoin, KindLeave, KindNotice:
+			fmt.Fprintf(&b, "[room] %s", m.Text)
+		case KindAssignment:
+			fmt.Fprintf(&b, "> %s -> %s (task %s): %s", m.From, member, m.Task, m.Text)
+		case KindDeclination:
+			fmt.Fprintf(&b, "> %s declined task %s: %s", m.From, m.Task, m.Text)
+		default:
+			fmt.Fprintf(&b, "> %s: %s", m.From, m.Text)
+		}
+	}
+	for _, m := range msgs {
+		if Addressed(m, member) {
+			write(m)
+		}
+	}
+	for _, m := range msgs {
+		if !Addressed(m, member) {
+			write(m)
+		}
+	}
+	return b.String()
+}

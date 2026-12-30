@@ -3,20 +3,25 @@ import { useChat } from "@/store/chat";
 import type { ChatWS, InteractionAnswer } from "@/ws/client";
 
 /** 待应答的 ask-type gate 横幅 (#5865):工具审批 或 ask_user 问卷。
- *  任一前端(TUI 键盘/IM/移动端/本页)应答后,服务端 interaction_resolved 清除。 */
-export default function InteractionBanner({ ws }: { ws: ChatWS | null }) {
-  const interactions = useChat((s) => s.interactions);
+ *  任一前端(TUI 键盘/IM/移动端/本页)应答后,服务端 interaction_resolved 清除。
+ *  agent(#20 fleet 面板范围):只显示该 agent 的卡片(宿主未标注 agent 的卡片到处可见);
+ *  缺省显示全部。应答回显卡片所属的 agent。 */
+export default function InteractionBanner({ ws, agent }: { ws: ChatWS | null; agent?: string }) {
+  const all = useChat((s) => s.interactions);
+  const interactions = agent ? all.filter((i) => !i.agent || i.agent === agent) : all;
   const first = interactions[0];
   if (!first) return null;
+  const respond = (id: string, decision: "allow" | "always_allow" | "deny") =>
+    ws?.sendInteractionResponse(id, decision, undefined, first.agent);
   return (
     <div className="border-b border-[var(--color-warning-surface)] bg-[var(--color-warning-surface)] px-4 py-2 text-ui-sm text-[var(--color-warning-surface-fg)]">
       {interactions.length > 1 && (
         <div className="text-ui-xs text-foreground-subtle">还有 {interactions.length - 1} 个待处理</div>
       )}
       {first.kind === "approval" ? (
-        <ApprovalCard ws={ws} id={first.id} tool={first.tool_name ?? "tool"} input={first.input ?? ""} />
+        <ApprovalCard id={first.id} agent={first.agent} tool={first.tool_name ?? "tool"} input={first.input ?? ""} onRespond={respond} />
       ) : (
-        <AskUserCard ws={ws} id={first.id} request={first.request ?? { questions: [] }} />
+        <AskUserCard ws={ws} id={first.id} agent={first.agent} request={first.request ?? { questions: [] }} />
       )}
     </div>
   );
@@ -30,13 +35,19 @@ function pretty(input: string): string {
   }
 }
 
-function ApprovalCard({ ws, id, tool, input }: { ws: ChatWS | null; id: string; tool: string; input: string }) {
+function AgentTag({ agent }: { agent?: string }) {
+  if (!agent) return null;
+  return <span className="text-ui-xs mr-2 rounded bg-[var(--color-surface)] px-1.5 py-0.5 font-[family-name:var(--font-mono)] text-foreground-subtle">{agent}</span>;
+}
+
+function ApprovalCard({
+  id, agent, tool, input, onRespond,
+}: { id: string; agent?: string; tool: string; input: string; onRespond: (id: string, d: "allow" | "always_allow" | "deny") => void }) {
   const [open, setOpen] = useState(false);
-  const respond = (decision: "allow" | "always_allow" | "deny") => ws?.sendInteractionResponse(id, decision);
   const body = pretty(input);
   return (
     <div className="flex flex-col gap-1.5">
-      <div className="font-medium">需要审批:{tool}</div>
+      <div className="font-medium"><AgentTag agent={agent} />需要审批:{tool}</div>
       <pre className="max-h-24 overflow-auto whitespace-pre-wrap text-ui-xs opacity-80">{open ? body : body.slice(0, 200)}</pre>
       {body.length > 200 && (
         <button className="self-start text-ui-xs underline" onClick={() => setOpen((v) => !v)}>
@@ -44,13 +55,13 @@ function ApprovalCard({ ws, id, tool, input }: { ws: ChatWS | null; id: string; 
         </button>
       )}
       <div className="flex gap-2">
-        <button className="rounded bg-[var(--color-success-surface)] px-3 py-1 text-ui-sm text-[var(--color-success-surface-fg)]" onClick={() => respond("allow")}>
+        <button className="rounded bg-[var(--color-success-surface)] px-3 py-1 text-ui-sm text-[var(--color-success-surface-fg)]" onClick={() => onRespond(id, "allow")}>
           允许
         </button>
-        <button className="rounded border border-border px-3 py-1 text-ui-sm" onClick={() => respond("always_allow")}>
+        <button className="rounded border border-border px-3 py-1 text-ui-sm" onClick={() => onRespond(id, "always_allow")}>
           总是允许
         </button>
-        <button className="rounded border border-[var(--color-destructive-surface)] px-3 py-1 text-ui-sm text-[var(--color-destructive-surface-fg)]" onClick={() => respond("deny")}>
+        <button className="rounded border border-[var(--color-destructive-surface)] px-3 py-1 text-ui-sm text-[var(--color-destructive-surface-fg)]" onClick={() => onRespond(id, "deny")}>
           拒绝
         </button>
       </div>
@@ -60,7 +71,7 @@ function ApprovalCard({ ws, id, tool, input }: { ws: ChatWS | null; id: string; 
 
 type Draft = Record<string, { choices: string[]; text: string }>;
 
-function AskUserCard({ ws, id, request }: { ws: ChatWS | null; id: string; request: { title?: string; questions: import("@/ws/client").AskUserQuestion[] } }) {
+function AskUserCard({ ws, id, agent, request }: { ws: ChatWS | null; id: string; agent?: string; request: { title?: string; questions: import("@/ws/client").AskUserQuestion[] } }) {
   const [draft, setDraft] = useState<Draft>({});
   useEffect(() => setDraft({}), [id]);
   const toggle = (qid: string, cid: string, multi: boolean) =>
@@ -76,11 +87,11 @@ function AskUserCard({ ws, id, request }: { ws: ChatWS | null; id: string; reque
       choice_ids: draft[q.id]?.choices ?? [],
       freeform_text: draft[q.id]?.text ?? "",
     }));
-    ws?.sendInteractionResponse(id, "submitted", answers);
+    ws?.sendInteractionResponse(id, "submitted", answers, agent);
   };
   return (
     <div className="flex flex-col gap-2">
-      <div className="font-medium">{request.title?.trim() ? request.title : "需要你的回答"}</div>
+      <div className="font-medium"><AgentTag agent={agent} />{request.title?.trim() ? request.title : "需要你的回答"}</div>
       {(request.questions ?? []).map((q) => (
         <div key={q.id} className="flex flex-col gap-1">
           <div className="text-ui-xs">{q.prompt?.trim() ? q.prompt : q.title}</div>
@@ -110,7 +121,7 @@ function AskUserCard({ ws, id, request }: { ws: ChatWS | null; id: string; reque
         <button className="rounded bg-[var(--color-success-surface)] px-3 py-1 text-ui-sm text-[var(--color-success-surface-fg)]" onClick={submit}>
           提交
         </button>
-        <button className="rounded border border-border px-3 py-1 text-ui-sm" onClick={() => ws?.sendInteractionResponse(id, "cancelled")}>
+        <button className="rounded border border-border px-3 py-1 text-ui-sm" onClick={() => ws?.sendInteractionResponse(id, "cancelled", undefined, agent)}>
           取消
         </button>
       </div>

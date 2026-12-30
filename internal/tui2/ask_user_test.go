@@ -264,6 +264,31 @@ func TestAskUserMixedFreeformMouseToggleAndCancelPaths(t *testing.T) {
 		t.Fatalf("mouse cancel = %+v err=%v", res.resp, res.err)
 	}
 
+	// A click on the backdrop (the dialog root fills the screen; the card is
+	// 76x15 in the middle of the 80x25 test screen) is a no-op: the
+	// questionnaire stays open and the run is not answered; Esc is the
+	// explicit cancel (2026-12-28).
+	ch = askAsync(ctx, sh, req)
+	waitText(t, app, sim, "Choose a flavor or describe your own")
+	for _, pt := range [][2]int{{0, 0}, {40, 0}, {0, 24}, {79, 24}} {
+		clickCell(t, sim, pt[0], pt[1])
+	}
+	time.Sleep(150 * time.Millisecond)
+	if uiEval(t, app, func() bool { return sh.askUser == nil }) {
+		t.Fatalf("a backdrop click closed the questionnaire:\n%s", uiText(t, app, sim))
+	}
+	select {
+	case r := <-ch:
+		t.Fatalf("a backdrop click answered the questionnaire: %+v", r.resp)
+	default:
+	}
+	waitText(t, app, sim, "Choose a flavor or describe your own")
+	sim.InjectKey(tcell.KeyEsc, 0, 0)
+	res = waitAsk(t, ch)
+	if res.resp.Status != toolpkg.AskUserStatusCancelled {
+		t.Fatalf("esc after backdrop clicks = %+v err=%v", res.resp, res.err)
+	}
+
 	// Context cancellation closes the modal and returns ctx.Err().
 	cctx, ccancel := context.WithCancel(context.Background())
 	ch = askAsync(cctx, sh, req)

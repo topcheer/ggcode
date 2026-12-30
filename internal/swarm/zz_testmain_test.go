@@ -6,9 +6,17 @@ import (
 )
 
 func TestMain(m *testing.M) {
-	if home, err := os.MkdirTemp("", "swarm-test-home-"); err == nil {
-		defer os.RemoveAll(home)
+	// home is the throwaway HOME: removed after the run, not deferred - a
+	// deferred call never runs past os.Exit (leftover "swarm-test-home-*"
+	// dirs accumulated in $TMPDIR until 2026-12-29).
+	home := ""
+	if h, err := os.MkdirTemp("", "swarm-test-home-"); err == nil {
+		home = h
 		os.Setenv("HOME", home)
 	}
-	os.Exit(m.Run())
+	code := m.Run()
+	if home != "" {
+		_ = os.RemoveAll(home)
+	}
+	os.Exit(code)
 }

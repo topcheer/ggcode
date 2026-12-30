@@ -600,7 +600,7 @@ func TestConnectPanelZhStrings(t *testing.T) {
 	if got := uiEval(t, app, func() string { return sh.connectPanel.sel.Items[0].Description }); got != "openai · 密钥就绪 · 3 个模型 · （当前）" {
 		t.Fatalf("zh row description = %q", got)
 	}
-	if got := uiEval(t, app, func() string { return sh.connectPanel.hint.Value }); !strings.HasPrefix(got, "6 个连接 · 回车启用") {
+	if got := uiEval(t, app, func() string { return sh.connectPanel.hint.Value }); !strings.HasPrefix(got, "6 个连接 · Tab 列表 · 回车启用") {
 		t.Fatalf("zh hint = %q", got)
 	}
 }

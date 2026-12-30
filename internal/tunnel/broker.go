@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/topcheer/ggcode/internal/debug"
+	"github.com/topcheer/ggcode/internal/peers"
 	"github.com/topcheer/ggcode/internal/safego"
 	toolpkg "github.com/topcheer/ggcode/internal/tool"
 )
@@ -117,6 +118,33 @@ type Broker struct {
 	relayClients     atomic.Int32
 	relayClientIDsMu sync.Mutex
 	relayClientIDs   map[string]struct{}
+
+	// The Room / agents seam of the mobile share (peer-agents #19), guarded by
+	// fleetMu: the host's fleet (nil = no fleet frames, fleet actions error),
+	// the session lister behind the spawn sheet's picker, the per-agent
+	// approval resolver, the home agent's Room name (learned from its
+	// agent_spawn, names the legacy approval_request notifications and routes
+	// a decision to the host's legacy approval_response path), the pending
+	// agent approvals by id (a decision is applied to its own agent only),
+	// and the push path's view of a run: each working agent's open tool call
+	// (a run that ends is one "done" notification) and its last line.
+	fleetMu        sync.RWMutex
+	fleetSrc       FleetSource
+	fleetSessions  SessionLister
+	fleetApprovals ApprovalResolver
+	fleetHome      string
+	// fleetCommand runs a slash command typed in the phone's Room composer on
+	// the host (nil: slashes are posted as text).
+	fleetCommand  func(text string) error
+	fleetPending  map[string]string // approval id -> agent
+	fleetInflight map[string]string // agent -> its open tool call while working
+	fleetLastText map[string]string // agent -> its last post / text line (one line)
+
+	// fleetWanted is the client's opt-in to the Room: set by its first fleet
+	// action, cleared by Stop. Until then no fleet frame is pushed (the
+	// current app drops an unknown frame without advancing its applied
+	// cursor, which starts a gap-recovery reconnect loop; broker_fleet.go).
+	fleetWanted atomic.Bool
 }
 
 type subagentToolMeta struct {
@@ -171,12 +199,7 @@ func NewBroker(sess *Session) *Broker {
 
 	if sess != nil {
 		sess.OnMessage(func(msg GatewayMessage) {
-			b.callbackMu.RLock()
-			fn := b.onCommand
-			b.callbackMu.RUnlock()
-			if fn != nil {
-				fn(msg)
-			}
+			b.dispatchInbound(msg)
 		})
 		sess.OnConnected(func(info RelayConnectedState) {
 			b.handleRelayConnected(info)
@@ -468,12 +491,7 @@ func (b *Broker) HandleP2PMessage(data []byte) {
 		// keepalive answer, not a command
 		return
 	}
-	b.callbackMu.RLock()
-	fn := b.onCommand
-	b.callbackMu.RUnlock()
-	if fn != nil {
-		fn(msg)
-	}
+	b.dispatchInbound(msg)
 }
 
 func (b *Broker) SendSignal(signal SignalMessage) error {
@@ -805,6 +823,7 @@ func (b *Broker) Stop() {
 		close(b.textDone)
 		close(b.outDone)
 		b.outCond.Broadcast()
+		b.fleetWanted.Store(false)
 	})
 }
 
@@ -1104,6 +1123,12 @@ func (b *Broker) handleRelayConnected(info RelayConnectedState) {
 			debug.Log("tunnel", "broker: rejecting unsupported relay client protocol=%d session=%q", info.ProtocolVersion, currentSessionID)
 			return
 		}
+		// Nothing of the Room is sent on connect (peer-agents #19): the relay
+		// consumes resume_hello, so the fleet cursor cannot ride the connect
+		// handshake, and a client that never asked for the Room must not see
+		// its frames at all (fleetWanted, broker_fleet.go). A fleet-aware app
+		// sends fleet_resume with its own cursor right after `connected` and
+		// gets the roster, the Room stream and one fleet_replay_done from it.
 
 		if b.clientProjectionSeeded.Load() && b.trustRelayHistory(info, currentSessionID) {
 			b.bumpNextEvent(info.LastEventID)
@@ -1666,6 +1691,9 @@ func tunnelCompactSingleLine(s string) string {
 func (b *Broker) PushApprovalRequest(id, toolName, input string) {
 	b.waitProjectionSync()
 	b.enqueueWithStream(EventApprovalRequest, id, ApprovalRequestData{ID: id, ToolName: toolName, Input: input})
+	// The home agent's dialog is an approval card too: it takes the push path,
+	// named after the home agent once the broker has seen its agent_spawn.
+	b.pushNotification(NotificationData{Kind: NotifyApproval, Agent: b.fleetHomeName(), ID: id, Text: oneLine(toolName+" "+input, notificationMaxRunes)})
 }
 
 func (b *Broker) PushApprovalResult(id, decision string) {
@@ -1745,6 +1773,16 @@ func (b *Broker) PushSubagentComplete(agentID, name, summary string, success boo
 	b.enqueueWithStream(EventSubagentComplete, agentID, SubagentCompleteData{
 		AgentID: agentID, Name: name, Summary: summary, Success: success,
 	})
+}
+
+// PushFleetEvent publishes one fleet event to the share's clients the way
+// the subagent_* events travel: a recorded gateway message with an event id
+// (so a reconnecting client's last_event_id replay carries it), the agent as
+// the stream id ("room" for a Room message, "board" / "focus" for the
+// fleet-wide kinds). PushFleetFrame is the fuller form: it carries the
+// event's cursor and time and drives the notification path (broker_fleet.go).
+func (b *Broker) PushFleetEvent(kind, stream string, data interface{}) {
+	b.PushFleetFrame(peers.FleetEvent{Kind: kind, Agent: stream, Data: data})
 }
 
 func (b *Broker) PushSubagentToolCall(agentID, toolID, toolName, displayName, args, detail string) {

@@ -37,6 +37,20 @@ func (s *Shell) OpenInitPrompt(target string) {
 	dlg.Root.DrawFunc = func(n *core.Node, ctx *core.DrawContext) {
 		ctx.Fill(n.Bounds, core.Style{Bg: th.Bg})
 	}
+	// [y] / [n] are keys, not just row labels: y creates the file, n skips
+	// (hint audit 2026-12-28). Keys bubble from the list to the root.
+	origRootKey := dlg.Root.KeyFunc
+	dlg.Root.KeyFunc = func(n *core.Node, ev *core.KeyEvent) bool {
+		if ev.Key == core.KeyRune && ev.Mods == 0 && (ev.Rune == 'y' || ev.Rune == 'n') {
+			create := ev.Rune == 'y'
+			dlg.Close()
+			if create {
+				s.handleInitSlash()
+			}
+			return true
+		}
+		return origRootKey(n, ev)
+	}
 	msg := widgets.NewText("init-prompt.message", widgets.TextOptions{
 		Text:  fmt.Sprintf(s.trUI("No AGENTS.md found in this project.\n\nCreate %s with repository-specific guidance for coding agents?"), target),
 		Style: core.Style{Fg: th.Text},

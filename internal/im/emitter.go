@@ -26,6 +26,31 @@ type IMEmitter struct {
 	mu         sync.Mutex
 	lastStatus string
 	outputMode string
+	sessionID  string
+}
+
+// SetSession names the session whose events this emitter carries: with
+// several chats bound in one process (a Room and its agents), an agent's
+// events reach only the chats bound to that agent's session
+// (Manager.bindingReceivesLocked). Empty = process-level traffic.
+func (e *IMEmitter) SetSession(sessionID string) {
+	if e == nil {
+		return
+	}
+	e.mu.Lock()
+	e.sessionID = sessionID
+	e.mu.Unlock()
+}
+
+// stamp tags event with the emitter's session when it carries none.
+func (e *IMEmitter) stamp(event OutboundEvent) OutboundEvent {
+	if event.SessionID != "" {
+		return event
+	}
+	e.mu.Lock()
+	event.SessionID = e.sessionID
+	e.mu.Unlock()
+	return event
 }
 
 type imEmitterState struct {
@@ -184,6 +209,7 @@ func (e *IMEmitter) emitEvent(event OutboundEvent, critical bool) {
 	if e == nil || e.manager == nil {
 		return
 	}
+	event = e.stamp(event)
 	if event.Kind == OutboundEventText {
 		if strings.TrimSpace(event.Text) == "" {
 			return
@@ -310,10 +336,10 @@ func (e *IMEmitter) EmitAskUserInteractive(title string, q toolpkg.AskUserQuesti
 	debug.Log("emitter", "EmitAskUserInteractive: SendInteractive returned msgIDs=%v", msgIDs)
 
 	if strings.TrimSpace(fallbackRedacted) != "" {
-		e.manager.EmitToNonInteractive(context.Background(), OutboundEvent{
+		e.manager.EmitToNonInteractive(context.Background(), e.stamp(OutboundEvent{
 			Kind: OutboundEventText,
 			Text: fallbackRedacted,
-		})
+		}))
 	}
 	return msgIDs
 }
@@ -365,10 +391,10 @@ func (e *IMEmitter) EmitUserTextExcept(text, excludeAdapter string) {
 	}
 	st := e.state
 	e.mu.Unlock()
-	st.enqueue(e.manager, OutboundEvent{
+	st.enqueue(e.manager, e.stamp(OutboundEvent{
 		Kind: OutboundEventText,
 		Text: echoText,
-	}, excludeAdapter)
+	}), excludeAdapter)
 	e.TriggerTyping()
 }
 

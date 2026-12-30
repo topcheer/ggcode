@@ -196,5 +196,6 @@ func (t WriteFile) Execute(ctx context.Context, input json.RawMessage) (Result, 
 	msg += compactDiff(oldContent, string(writeData))
 	msg += syntaxCheck(args.Path, writeData)
 	msg += postEditDiagnostics(t.WorkingDir, args.Path)
+	msg += claimWarning(ctx, args.Path)
 	return Result{Content: msg}, nil
 }

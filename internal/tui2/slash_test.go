@@ -286,6 +286,49 @@ func TestOpenInitPromptCreatesProjectMemory(t *testing.T) {
 	}
 }
 
+// The [y] / [n] row labels are keys, not decoration: y creates the file, n
+// skips (hint audit 2026-12-28).
+func TestInitPromptYAndNKeys(t *testing.T) {
+	sim := newSim(t, 100, 30)
+	app := opentui.New(opentui.Options{Screen: sim, Mouse: true})
+	got := make(chan string, 1)
+	backend := &fakeBackend{}
+	backend.runFn = func(ctx context.Context, prompt string, req TurnRequest) error {
+		got <- prompt
+		req.OnEvent(provider.StreamEvent{Type: provider.StreamEventDone})
+		return nil
+	}
+	sh := New(Options{
+		App: app, SessionName: "init-keys", Backend: backend,
+		OnInitProject: func() (string, error) { return "Analyze the repo", nil },
+	})
+	sh.OpenInitPrompt("/tmp/ws/AGENTS.md")
+	stop := startRun(t, app)
+	defer stop()
+	waitText(t, app, sim, "Create AGENTS.md?")
+	// n skips: no turn starts.
+	sim.InjectKey(tcell.KeyRune, 'n', 0)
+	waitForUI(t, app, "n closes the init prompt", func() bool { return sh.initPromptDLG == nil })
+	select {
+	case prompt := <-got:
+		t.Fatalf("n must skip, but a turn started with %q", prompt)
+	case <-time.After(300 * time.Millisecond):
+	}
+	// y creates.
+	app.Post(func() { sh.OpenInitPrompt("/tmp/ws/AGENTS.md") })
+	waitText(t, app, sim, "Create AGENTS.md?")
+	sim.InjectKey(tcell.KeyRune, 'y', 0)
+	select {
+	case prompt := <-got:
+		if prompt != "Analyze the repo" {
+			t.Fatalf("agent prompt = %q", prompt)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("y did not start the init turn")
+	}
+	waitForUI(t, app, "y closes the init prompt", func() bool { return sh.initPromptDLG == nil })
+}
+
 func TestBatchTwoSlashCommandsUseRuntimeHooks(t *testing.T) {
 	sim := newSim(t, 100, 30)
 	app := opentui.New(opentui.Options{Screen: sim, Mouse: true})

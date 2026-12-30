@@ -7,6 +7,10 @@ import { ContextMenu, type ContextMenuItem } from './ContextMenu'
 
 interface Props {
   onClose: () => void
+  /** False while the wrapper's width is 0: the list keys must stay inert. */
+  open?: boolean
+  /** ⌘⇧F: bump to focus the search input. */
+  focusSearchSignal?: number
   onSessionSelect?: (id: string) => void
   onShare?: () => void
   activeSessionId?: string
@@ -53,7 +57,12 @@ function getDateGroup(dateStr: string): string {
   return 'older'
 }
 
-export function Sidebar({ onClose, onSessionSelect, onShare, activeSessionId, workspace, showToast, width }: Props) {
+export function Sidebar({ onClose, onSessionSelect, onShare, activeSessionId, workspace, showToast, width, open = true, focusSearchSignal = 0 }: Props) {
+  const rootRef = useRef<HTMLDivElement>(null)
+  const searchRef = useRef<HTMLInputElement>(null)
+  useEffect(() => {
+    if (focusSearchSignal > 0) searchRef.current?.focus()
+  }, [focusSearchSignal])
   const { t } = useTranslation()
   const [search, setSearch] = useState('')
   const [sessions, setSessions] = useState<SessionItem[]>([])
@@ -262,8 +271,16 @@ export function Sidebar({ onClose, onSessionSelect, onShare, activeSessionId, wo
 
   const handleKeyDown = useCallback((e: KeyboardEvent) => {
     if (sortedFiltered.length === 0) return
-    const target = e.target as HTMLElement
+    // Only while the sidebar is on screen, never under a modal dialog, and
+    // never with a modifier: a focused button elsewhere (Send, Allow, a
+    // radio in the ask-user dialog) keeps its own Enter.
+    if (!open || e.metaKey || e.ctrlKey || e.altKey) return
+    if (document.querySelector('[role="dialog"][aria-modal="true"]')) return
+    const target = e.target as HTMLElement | null
     if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)) return
+    const inSidebar = !!target && !!rootRef.current?.contains(target)
+    const onPage = target === document.body || target === document.documentElement
+    if (!inSidebar && !onPage) return
     if (e.key === 'ArrowDown' || e.key === 'j') {
       e.preventDefault()
       setSelectedIndex(prev => Math.min(prev + 1, sortedFiltered.length - 1))
@@ -274,7 +291,7 @@ export function Sidebar({ onClose, onSessionSelect, onShare, activeSessionId, wo
       e.preventDefault()
       handleSelect(sortedFiltered[selectedIndex])
     }
-  }, [sortedFiltered, selectedIndex])
+  }, [sortedFiltered, selectedIndex, open])
 
   useEffect(() => {
     window.addEventListener('keydown', handleKeyDown)
@@ -338,7 +355,7 @@ export function Sidebar({ onClose, onSessionSelect, onShare, activeSessionId, wo
   }, [t, showToast])
 
   return (
-    <div style={{
+    <div ref={rootRef} style={{
       width: width ? `${width}px` : 'var(--sidebar-width)',
       height: '100%',
       background: 'var(--color-bg)',
@@ -384,6 +401,7 @@ export function Sidebar({ onClose, onSessionSelect, onShare, activeSessionId, wo
       }}>
         <Search size={14} style={{ color: 'var(--text-tertiary)', flexShrink: 0 }} />
         <input
+          ref={searchRef}
           value={search}
           onChange={e => setSearch(e.target.value)}
           onKeyDown={e => { if (e.key === 'Escape') { e.preventDefault(); setSearch('') } }}

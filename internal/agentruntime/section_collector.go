@@ -78,7 +78,58 @@ var (
 	globalCollectorMu sync.Mutex
 
 	globalSectionCollector *SectionCollector
+	// sectionCollectors holds one collector per working directory: a process
+	// may host several main agents (internal/peers), each with its own
+	// workspace, and each prompt must describe its own project.
+	sectionCollectors = map[string]*SectionCollector{}
 )
+
+// EnsureSectionCollector returns the collector serving workingDir, starting
+// one when none exists yet (the home workspace's collector is started by
+// InitGlobalSectionCollector; spawned agents in other workspaces get theirs
+// here). It blocks for the first refresh like the global one does.
+func EnsureSectionCollector(workingDir string) *SectionCollector {
+	globalCollectorMu.Lock()
+	if cur := globalSectionCollector; cur != nil && cur.working == workingDir {
+		globalCollectorMu.Unlock()
+		return cur
+	}
+	if cur, ok := sectionCollectors[workingDir]; ok && cur.working == workingDir {
+		globalCollectorMu.Unlock()
+		return cur
+	}
+	globalCollectorMu.Unlock()
+	sc := newSectionCollector(workingDir)
+	refreshDone := make(chan struct{})
+	go func() {
+		defer close(refreshDone)
+		defer safego.Recover("agentruntime.sectionCollector.firstRefresh")
+		sc.refresh()
+	}()
+	select {
+	case <-refreshDone:
+	case <-time.After(firstRefreshBudget):
+		debug.Log("agentruntime", "section collector first refresh exceeded %s (slow filesystem?); starting with empty sections", firstRefreshBudget)
+	}
+	sc.Start()
+	globalCollectorMu.Lock()
+	if old, ok := sectionCollectors[workingDir]; ok && old != sc {
+		old.Stop()
+	}
+	sectionCollectors[workingDir] = sc
+	globalCollectorMu.Unlock()
+	return sc
+}
+
+// sectionCollectorFor returns the collector registered for workingDir.
+func sectionCollectorFor(workingDir string) *SectionCollector {
+	globalCollectorMu.Lock()
+	defer globalCollectorMu.Unlock()
+	if cur := globalSectionCollector; cur != nil && cur.working == workingDir {
+		return cur
+	}
+	return sectionCollectors[workingDir]
+}
 
 func newSectionCollector(workingDir string) *SectionCollector {
 	return &SectionCollector{
@@ -127,18 +178,25 @@ func InitGlobalSectionCollector(workingDir string) {
 	globalCollectorMu.Lock()
 	old := globalSectionCollector
 	globalSectionCollector = sc
+	sectionCollectors[sc.working] = sc
 	globalCollectorMu.Unlock()
-	if old != nil {
+	if old != nil && old != sc {
 		old.Stop()
 	}
 }
 
 func StopGlobalSectionCollector() {
-
 	globalCollectorMu.Lock()
 	cur := globalSectionCollector
 	globalSectionCollector = nil
+	all := sectionCollectors
+	sectionCollectors = map[string]*SectionCollector{}
 	globalCollectorMu.Unlock()
+	for _, sc := range all {
+		if sc != nil {
+			sc.Stop()
+		}
+	}
 	if cur != nil {
 		cur.Stop()
 	}
@@ -318,10 +376,8 @@ func GlobalSectionSnapshot() (sectionSnapshot, bool) {
 // other directory the answer is "none": the caller then reads the directory
 // itself (a process may serve several directories, one ACP session each).
 func globalSectionSnapshotFor(workingDir string) (sectionSnapshot, bool) {
-	globalCollectorMu.Lock()
-	sc := globalSectionCollector
-	globalCollectorMu.Unlock()
-	if sc == nil || sc.working != workingDir {
+	sc := sectionCollectorFor(workingDir)
+	if sc == nil {
 		return sectionSnapshot{}, false
 	}
 	return sc.Snapshot(), true

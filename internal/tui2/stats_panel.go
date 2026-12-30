@@ -125,9 +125,14 @@ func (s *Shell) OpenConfig() {
 			return s.settingDetailMarkdown(st)
 		},
 		Hint: func(n int) string {
-			return fmt.Sprintf("%d %s · %s · %s", n, s.trUI("settings"), s.trUI("c copy value"), s.trUI("esc close"))
+			// The letter keys need the list focused (Tab), like every panel
+			// with a filter: typing "c" in the filter must stay typing.
+			return fmt.Sprintf("%d %s · %s · %s · %s", n, s.trUI("settings"), s.trUI("tab list"), s.trUI("c copy value"), s.trUI("esc close"))
 		},
 		OnKey: func(pl *listPanelState, ev *core.KeyEvent) bool {
+			if s.app.Focused() == pl.filter.Node {
+				return false
+			}
 			if ev.Key == core.KeyRune && ev.Mods == 0 && (ev.Rune == 'e' || ev.Rune == 'E') {
 				s.OpenSettingsForm()
 				return true

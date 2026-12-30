@@ -365,13 +365,14 @@ func (s *Shell) pcRowFor(info PCInfo, pl *listPanelState) (PCSessionRow, bool) {
 
 func (s *Shell) pcHint(n int) string {
 	if n == 0 {
-		return s.trUI("no matching sessions") + " \u00b7 " + s.trUI("n new") + " \u00b7 " + s.trUI("esc close")
+		return s.trUI("no matching sessions") + " \u00b7 " + s.trUI("tab list") + " \u00b7 " + s.trUI("n new") + " \u00b7 " + s.trUI("esc close")
 	}
-	// One row of the 96-col dialog; the full key list lives in the help text.
+	// One row of the 96-col dialog; the letter keys need the list focused
+	// (Tab), and the refresh stays in the panel's key list (Ctrl+F).
 	return strings.Join([]string{
-		fmt.Sprintf(s.trUI("%d sessions"), n),
+		fmt.Sprintf(s.trUI("%d sessions"), n), s.trUI("tab list"),
 		s.trUI("enter bind"), s.trUI("n new"), s.trUI("q invite"), s.trUI("R renew"),
-		s.trUI("x close"), s.trUI("r refresh"), s.trUI("esc close"),
+		s.trUI("x close"), s.trUI("esc close"),
 	}, " \u00b7 ")
 }
 

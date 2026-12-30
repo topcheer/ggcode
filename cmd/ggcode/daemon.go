@@ -1330,6 +1330,9 @@ func runDaemon(cfg *config.Config, cfgFile string, bypass bool, followActive boo
 		statusMu.Unlock()
 		return st
 	})
+	// The observe readings (/api/observe/seats, /snapshot) size this
+	// headless agent's session; the TUI path has the per-seat source.
+	webuiSrv.SetObserveSeatsFn(daemonObserveSeats(ag, cfg, workingDir, agentBusy.Load))
 
 	// `ggcode serve`: hand the listening endpoint to the supervising frontend
 	// only once every handler above is wired, so a frontend that attaches on

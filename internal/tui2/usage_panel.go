@@ -168,9 +168,12 @@ func (s *Shell) OpenUsage() {
 			if !s.usageLoaded {
 				return s.trUI("checking usage… · esc close")
 			}
-			return fmt.Sprintf("%d %s · %s · %s", n, s.trUI("entries"), s.trUI("r refresh"), s.trUI("esc close"))
+			return fmt.Sprintf("%d %s · %s · %s · %s", n, s.trUI("entries"), s.trUI("tab list"), s.trUI("r refresh"), s.trUI("esc close"))
 		},
 		OnKey: func(pl *listPanelState, ev *core.KeyEvent) bool {
+			if s.app.Focused() == pl.filter.Node {
+				return false
+			}
 			if ev.Key == core.KeyRune && ev.Mods == 0 && (ev.Rune == 'r' || ev.Rune == 'R') {
 				startFetch()
 				pl.refresh(true)

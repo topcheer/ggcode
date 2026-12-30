@@ -366,6 +366,12 @@ func (t MultiFileWrite) Execute(ctx context.Context, input json.RawMessage) (Res
 		}
 	}
 
+	for _, r := range results {
+		if r.Status == "written" {
+			sb.WriteString(claimWarning(ctx, r.Path))
+		}
+	}
+
 	out := MultiFileEditContent{
 		Mode:         "multi_file_write(" + mode + ")",
 		PlannedFiles: len(args.Files),

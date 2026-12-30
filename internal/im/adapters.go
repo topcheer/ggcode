@@ -54,23 +54,24 @@ func StartCurrentBindingAdapter(parent context.Context, cfg config.IMConfig, mgr
 			continue
 		}
 
-		if binding.LastSessionID != "" {
-			sessionID := mgr.CurrentSessionID()
-			if sessionID == "" || binding.LastSessionID != sessionID {
-				debug.Log("im", "StartCurrentBindingAdapter: skipping adapter %q — owned by session %s, ours=%s",
-					binding.Adapter, binding.LastSessionID, sessionID)
-				continue
-			}
+		// Owned by a session this process runs - the home's or a Room
+		// agent's; unclaimed starts too; anything else is another session's,
+		// dead or live.
+		if binding.LastSessionID != "" && !mgr.SessionRunHere(binding.LastSessionID) {
+			debug.Log("im", "StartCurrentBindingAdapter: skipping adapter %q — owned by session %s, not run here",
+				binding.Adapter, binding.LastSessionID)
+			continue
 		}
+		bindingCfg := mgr.AdapterConfigFor(binding.Adapter, cfg)
 
 		if binding.Adapter == "_pc_builtin" || strings.EqualFold(binding.Adapter, string(PlatformPrivateClaw)) {
 			if binding.Adapter == "_pc_builtin" {
 				startPCAdapter(ctx, cfg, mgr)
 			} else {
 
-				adapterCfg, ok := cfg.Adapters[binding.Adapter]
+				adapterCfg, ok := bindingCfg.Adapters[binding.Adapter]
 				if ok && adapterCfg.Enabled {
-					if err := startConfiguredAdapter(ctx, cfg, binding.Adapter, adapterCfg, mgr); err != nil {
+					if err := startConfiguredAdapter(ctx, bindingCfg, binding.Adapter, adapterCfg, mgr); err != nil {
 						debug.Log("im", "binding adapter %q: %v", binding.Adapter, err)
 					}
 				}
@@ -78,11 +79,11 @@ func StartCurrentBindingAdapter(parent context.Context, cfg config.IMConfig, mgr
 			continue
 		}
 
-		adapterCfg, ok := cfg.Adapters[binding.Adapter]
+		adapterCfg, ok := bindingCfg.Adapters[binding.Adapter]
 		if !ok || !adapterCfg.Enabled {
 			continue
 		}
-		if err := startConfiguredAdapter(ctx, cfg, binding.Adapter, adapterCfg, mgr); err != nil {
+		if err := startConfiguredAdapter(ctx, bindingCfg, binding.Adapter, adapterCfg, mgr); err != nil {
 			if errors.Is(err, ErrUnsupportedPlatform) {
 				// A recipe-less platform bound in im.yaml: keep the other
 				// bindings running, as before the factory reported this.
@@ -105,6 +106,9 @@ func StartNamedAdapter(parent context.Context, cfg config.IMConfig, name string,
 		debug.Log("im", "StartNamedAdapter: refusing to start muted adapter %q", name)
 		return fmt.Errorf("adapter %q is muted — unmute it first", name)
 	}
+	// The binding's workspace config wins: a Room agent's adapter carries
+	// that workspace's tokens, not the home's.
+	cfg = mgr.AdapterConfigFor(name, cfg)
 	adapterCfg, ok := cfg.Adapters[name]
 	if !ok {
 		return fmt.Errorf("IM adapter %q is not configured", name)

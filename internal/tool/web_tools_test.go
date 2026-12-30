@@ -305,13 +305,22 @@ func TestTodoWrite_MissingID(t *testing.T) {
 	sessionID := "test-session-missing"
 	tw := NewTodoWrite(sessionID)
 
+	// A missing id is derived from the content (stable slug) instead of
+	// costing the model an error round-trip; the list is persisted normally.
 	input := json.RawMessage(`{"todos": [{"content": "No ID", "status": "pending"}]}`)
 	result, err := tw.Execute(context.Background(), input)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
-	if !result.IsError {
-		t.Error("expected error for missing id")
+	if result.IsError {
+		t.Fatalf("missing id should be derived, got error: %s", result.Content)
+	}
+	if !strings.Contains(result.Content, "1 id(s) derived from content") {
+		t.Fatalf("result should report the derived id: %s", result.Content)
+	}
+	todos, err := tw.ListTodos()
+	if err != nil || len(todos) != 1 || todos[0].ID != "no-id" {
+		t.Fatalf("persisted = %+v, %v; want the derived id no-id", todos, err)
 	}
 }
 

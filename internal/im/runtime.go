@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/topcheer/ggcode/internal/config"
 	"github.com/topcheer/ggcode/internal/debug"
 	"github.com/topcheer/ggcode/internal/permission"
 	"github.com/topcheer/ggcode/internal/safego"
@@ -64,6 +65,29 @@ type Manager struct {
 	onInteractiveCallback func(InteractiveCallback)
 
 	language string
+
+	// room is the fleet host's Room relay (IM = Room, peer-agents US9); nil is
+	// the legacy single-agent relay.
+	room *RoomRelay
+
+	// agentSessions are the sessions this process runs besides the manager's
+	// own - the Room's agent seats - keyed by session id. A chat bound to one
+	// of them is that agent's private chat: its binding loads with the
+	// manager's own, its adapter runs here, its messages go to that agent's
+	// bridge (the legacy single-agent path, never the Room relay) and its
+	// agent's events reach only it. Before this, the manager knew one
+	// session, so in a Room every loaded agent's chat was "owned by another
+	// live session": muted, dead, and impossible to unmute (owner report
+	// 2026-12-29).
+	agentSessions map[string]*agentSession
+	// adapterConfigs are the IM adapter configs per normalized workspace: an
+	// adapter bound in an agent's workspace starts with that workspace's
+	// config (its own bot tokens), the home config being the fallback.
+	adapterConfigs map[string]config.IMConfig
+	// ownerProbe reports the pid holding the session lock of (workspace,
+	// sessionID) in another process, 0 when nobody does (the session-lock
+	// liveness the IM panel shows). nil: the instance-count heuristic.
+	ownerProbe func(workspace, sessionID string) int
 
 	bindingWatcherCtx    context.Context
 	bindingWatcherCancel context.CancelFunc
@@ -157,6 +181,30 @@ func (m *Manager) SetInteractiveCallback(fn func(InteractiveCallback)) {
 	m.mu.Unlock()
 }
 
+// SetRoom installs the Room relay of a fleet host (IM = Room, peer-agents
+// US9): from then on a human message becomes a Room post, approvals arrive
+// numbered with the agent's name and agent posts relay with name_role
+// prefixes. nil removes it - the legacy single-agent relay again.
+func (m *Manager) SetRoom(r *RoomRelay) {
+	if m == nil {
+		return
+	}
+	m.mu.Lock()
+	m.room = r
+	m.mu.Unlock()
+}
+
+// Room returns the installed Room relay, nil without a fleet (every caller
+// feature-detects on it). Safe on a nil Manager.
+func (m *Manager) Room() *RoomRelay {
+	if m == nil {
+		return nil
+	}
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	return m.room
+}
+
 func (m *Manager) HandleInteractiveCallback(cb InteractiveCallback) {
 	m.mu.RLock()
 	fn := m.onInteractiveCallback
@@ -243,16 +291,12 @@ func (m *Manager) claimUnclaimedBindings(sessionID string) {
 func (m *Manager) StartUnstartedOwnedAdapters() {
 	m.mu.Lock()
 	var toStart []string
-	sessionID := ""
-	if m.session != nil {
-		sessionID = m.session.SessionID
-	}
 	for name, binding := range m.currentBindings {
 		if binding.Muted || strings.TrimSpace(name) == "" {
 			continue
 		}
 
-		if binding.LastSessionID != "" && sessionID != "" && binding.LastSessionID != sessionID {
+		if binding.LastSessionID != "" && !m.sessionRunHereLocked(binding.LastSessionID) {
 			continue
 		}
 		if _, hasSink := m.adapterCancels[name]; hasSink {
@@ -463,6 +507,7 @@ func (m *Manager) BindSession(binding SessionBinding) {
 func (m *Manager) UnbindSession() {
 	m.mu.Lock()
 	m.session = nil
+	m.agentSessions = nil
 	m.currentBindings = make(map[string]*ChannelBinding)
 	m.disabledBindings = make(map[string]*ChannelBinding)
 
@@ -672,6 +717,12 @@ func (m *Manager) HandleInbound(ctx context.Context, msg InboundMessage) error {
 		m.mu.Unlock()
 		return ErrNoChannelBound
 	}
+	// A chat bound to a session a Room agent runs here is that agent's
+	// private chat: it goes to the agent's own bridge (its prompt and
+	// approval paths), never to the Room relay as a human post.
+	if as := m.agentSessions[binding.LastSessionID]; as != nil && as.bridge != nil {
+		bridge = as.bridge
+	}
 	if bridge == nil {
 		rollbackDedup()
 		m.mu.Unlock()
@@ -682,6 +733,7 @@ func (m *Manager) HandleInbound(ctx context.Context, msg InboundMessage) error {
 	}
 
 	orig := *binding
+	boundSession := binding.LastSessionID
 	needPersist := false
 	if binding.ChannelID == "" && strings.TrimSpace(msg.Envelope.ChannelID) != "" {
 		newChannelID := strings.TrimSpace(msg.Envelope.ChannelID)
@@ -726,6 +778,7 @@ func (m *Manager) HandleInbound(ctx context.Context, msg InboundMessage) error {
 	if cb != nil {
 		cb(snapshot)
 	}
+	msg.BoundSessionID = boundSession
 	if err := bridge.SubmitInboundMessage(ctx, msg); err != nil {
 
 		m.mu.Lock()
@@ -1099,6 +1152,18 @@ func fanOutSend(ctx context.Context, targets []emitTarget, event OutboundEvent) 
 // event (tui2-retirement S4#18). It also reports how many running adapters the
 // mask filtered out, so callers can tell "nobody wanted this event" apart from
 // "nothing is bound". Callers hold mu.RLock.
+// bindingReceivesLocked reports whether the chat b receives an event of
+// eventSession: an agent's events (its session stamped) reach the chats bound
+// to that session - and a chat nobody's session owns yet; process-level
+// traffic (relay digests, pairing receipts, "" session) reaches the Room's
+// chats only, never an agent's private chat.
+func (m *Manager) bindingReceivesLocked(b *ChannelBinding, eventSession string) bool {
+	if eventSession == "" {
+		return b.LastSessionID == "" || !m.isAgentSessionLocked(b.LastSessionID)
+	}
+	return b.LastSessionID == eventSession || b.LastSessionID == ""
+}
+
 func (m *Manager) emitTargetsLocked(event OutboundEvent, include func(binding *ChannelBinding, sink Sink) bool) (targets []emitTarget, filteredByMode int) {
 	for _, b := range m.currentBindings {
 		if strings.TrimSpace(b.ChannelID) == "" {
@@ -1106,6 +1171,9 @@ func (m *Manager) emitTargetsLocked(event OutboundEvent, include func(binding *C
 		}
 		sink := m.sinks[b.Adapter]
 		if sink == nil {
+			continue
+		}
+		if !m.bindingReceivesLocked(b, event.SessionID) {
 			continue
 		}
 		if event.ModeMask != 0 && event.ModeMask&ModeBit(m.resolveOutputModeLocked(b.Adapter, m.outputMode)) == 0 {
@@ -1417,12 +1485,23 @@ func (m *Manager) reloadBindingLocked() error {
 		return nil
 	}
 	m.currentBindings = make(map[string]*ChannelBinding)
-	bindings, err := m.bindingStore.ListByWorkspace(m.session.Workspace)
-	if err != nil {
-		return err
+	// Every workspace this process runs a session in: the home's and each
+	// Room agent's (an adapter name is globally exclusive, so one map holds
+	// them all).
+	workspaces := m.loadedWorkspacesLocked()
+	if len(workspaces) == 0 {
+		// A session without a workspace (tests, bare runs) loads what the
+		// store keeps under "" as before.
+		workspaces = []string{m.session.Workspace}
 	}
-
-	sessionID := m.session.SessionID
+	var bindings []ChannelBinding
+	for _, ws := range workspaces {
+		list, err := m.bindingStore.ListByWorkspace(ws)
+		if err != nil {
+			return err
+		}
+		bindings = append(bindings, list...)
+	}
 
 	for i := range bindings {
 		copy := bindings[i]
@@ -1431,10 +1510,10 @@ func (m *Manager) reloadBindingLocked() error {
 		isOwned := false
 		isForeign := false
 		if copy.LastSessionID != "" {
-			if sessionID == "" || copy.LastSessionID != sessionID {
-				isForeign = true
-			} else {
+			if m.sessionRunHereLocked(copy.LastSessionID) {
 				isOwned = true
+			} else {
+				isForeign = true
 			}
 		}
 
@@ -1455,7 +1534,246 @@ func (m *Manager) reloadBindingLocked() error {
 
 		m.currentBindings[copy.Adapter] = &copy
 	}
+	// An adapter whose binding is no longer this process's to run (another
+	// session's now: taken over elsewhere) stops with it. A binding the
+	// reload does not list at all leaves the adapter as it was - it may
+	// predate its binding (a chat created before the bind) or the store was
+	// swapped; UnbindAgentSession stops the ones a leaving agent took.
+	for name := range m.adapterCancels {
+		if b, ok := m.currentBindings[name]; ok && b.Muted {
+			m.stopAdapter(name)
+		}
+	}
 	return nil
+}
+
+// agentSession is a session this process runs besides the manager's own.
+type agentSession struct {
+	workspace string
+	bridge    Bridge
+}
+
+// BindAgentSession registers a session this process runs besides the
+// manager's own - a Room agent seat - with the bridge its chats deliver to
+// (the seat's own prompt/approval paths). The session's workspace bindings
+// load with the home's, its adapters start, and mute/unmute/unbind on them
+// are this process's to do. Call UnbindAgentSession when the seat retires.
+func (m *Manager) BindAgentSession(workspace, sessionID string, bridge Bridge) error {
+	if m == nil {
+		return nil
+	}
+	workspace = normalizeWorkspace(workspace)
+	if strings.TrimSpace(sessionID) == "" || workspace == "" {
+		return fmt.Errorf("im: an agent session needs a workspace and a session id")
+	}
+	m.mu.Lock()
+	if m.agentSessions == nil {
+		m.agentSessions = make(map[string]*agentSession)
+	}
+	m.agentSessions[sessionID] = &agentSession{workspace: workspace, bridge: bridge}
+	err := m.reloadBindingLocked()
+	snapshot, cb := m.snapshotAndCallbackLocked()
+	m.mu.Unlock()
+	if cb != nil {
+		cb(snapshot)
+	}
+	if err != nil {
+		return err
+	}
+	debug.Log("im", "agent session %s registered (%s): %d chats loaded here", sessionID, workspace, len(m.agentSessions))
+	m.StartUnstartedOwnedAdapters()
+	return nil
+}
+
+// UnbindAgentSession forgets an agent session (its seat retired or switched
+// sessions): its bindings are no longer this process's, their adapters stop,
+// and a later run of that workspace alone owns them again.
+func (m *Manager) UnbindAgentSession(sessionID string) {
+	if m == nil {
+		return
+	}
+	m.mu.Lock()
+	if m.agentSessions == nil {
+		m.mu.Unlock()
+		return
+	}
+	// The bindings the leaving session's workspace brought: adapters that
+	// ran them stop unless another session here keeps that workspace loaded.
+	gone := make(map[string]bool)
+	if as := m.agentSessions[sessionID]; as != nil {
+		for name, b := range m.currentBindings {
+			if normalizeWorkspace(b.Workspace) == as.workspace {
+				gone[name] = true
+			}
+		}
+	}
+	delete(m.agentSessions, sessionID)
+	_ = m.reloadBindingLocked()
+	for name := range gone {
+		if b, ok := m.currentBindings[name]; !ok || b.Muted {
+			m.stopAdapter(name)
+		}
+	}
+	snapshot, cb := m.snapshotAndCallbackLocked()
+	m.mu.Unlock()
+	if cb != nil {
+		cb(snapshot)
+	}
+	m.syncInstanceActiveChannels()
+}
+
+// AgentSessions lists the agent sessions run here: session id -> workspace.
+func (m *Manager) AgentSessions() map[string]string {
+	if m == nil {
+		return nil
+	}
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	out := make(map[string]string, len(m.agentSessions))
+	for sid, as := range m.agentSessions {
+		out[sid] = as.workspace
+	}
+	return out
+}
+
+// IsAgentSession reports whether sessionID is run here by a Room agent.
+func (m *Manager) IsAgentSession(sessionID string) bool {
+	if m == nil {
+		return false
+	}
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	return m.isAgentSessionLocked(sessionID)
+}
+
+func (m *Manager) isAgentSessionLocked(sessionID string) bool {
+	if sessionID == "" {
+		return false
+	}
+	_, ok := m.agentSessions[sessionID]
+	return ok
+}
+
+// SessionHasActiveBinding reports whether sessionID (a Room agent's) has a
+// chat bound to it right now: an unmuted binding with a channel. Its
+// approvals then go to that chat the legacy way instead of the Room cards.
+func (m *Manager) SessionHasActiveBinding(sessionID string) bool {
+	if m == nil {
+		return false
+	}
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	for _, b := range m.currentBindings {
+		if b.LastSessionID == sessionID && !b.Muted && strings.TrimSpace(b.ChannelID) != "" {
+			return true
+		}
+	}
+	return false
+}
+
+// SetAdapterConfig registers the IM adapter config of a workspace: an
+// adapter bound there starts with it (its own tokens), whatever process
+// runs the adapter.
+func (m *Manager) SetAdapterConfig(workspace string, cfg config.IMConfig) {
+	if m == nil {
+		return
+	}
+	m.mu.Lock()
+	if m.adapterConfigs == nil {
+		m.adapterConfigs = make(map[string]config.IMConfig)
+	}
+	m.adapterConfigs[normalizeWorkspace(workspace)] = cfg
+	m.mu.Unlock()
+}
+
+// AdapterConfigFor returns the config an adapter must start with: that of
+// its binding's workspace when registered, else the fallback.
+func (m *Manager) AdapterConfigFor(adapterName string, fallback config.IMConfig) config.IMConfig {
+	if m == nil {
+		return fallback
+	}
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	if b, ok := m.currentBindings[adapterName]; ok {
+		if cfg, ok := m.adapterConfigs[normalizeWorkspace(b.Workspace)]; ok {
+			return cfg
+		}
+	}
+	return fallback
+}
+
+// SetOwnerProbe installs the session-lock liveness probe: the pid holding
+// (workspace, sessionID)'s lock, 0 when nobody. A binding owned by another
+// session is "another live session" only when that probe finds a holder;
+// without a probe the instance count of the manager's workspace decides.
+func (m *Manager) SetOwnerProbe(fn func(workspace, sessionID string) int) {
+	if m == nil {
+		return
+	}
+	m.mu.Lock()
+	m.ownerProbe = fn
+	m.mu.Unlock()
+}
+
+// BindingOwnerAlive reports whether a live process serves the session a
+// binding names: a Room agent's seat runs it here, or its session lock is
+// held (the same rule the ownership checks apply).
+func (m *Manager) BindingOwnerAlive(binding ChannelBinding) bool {
+	if m == nil || strings.TrimSpace(binding.LastSessionID) == "" {
+		return false
+	}
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	return m.isAgentSessionLocked(binding.LastSessionID) || m.foreignOwnerPossiblyAliveLocked(&binding)
+}
+
+// sessionRunHereLocked reports whether sessionID is run by this process:
+// the manager's own session or a Room agent's.
+func (m *Manager) sessionRunHereLocked(sessionID string) bool {
+	if sessionID == "" {
+		return false
+	}
+	if m.session != nil && m.session.SessionID == sessionID {
+		return true
+	}
+	return m.isAgentSessionLocked(sessionID)
+}
+
+// SessionRunHere reports whether sessionID is run by this process: the
+// manager's own session or a Room agent's (see BindAgentSession).
+func (m *Manager) SessionRunHere(sessionID string) bool {
+	if m == nil {
+		return false
+	}
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	return m.sessionRunHereLocked(sessionID)
+}
+
+// loadedWorkspacesLocked lists the workspaces whose bindings this process
+// loads: its own session's and every agent session's, once each (deduplicated
+// by normalized path, listed as given - the store matches its own keys).
+func (m *Manager) loadedWorkspacesLocked() []string {
+	seen := make(map[string]bool)
+	var out []string
+	add := func(ws string) {
+		if strings.TrimSpace(ws) == "" {
+			return
+		}
+		key := normalizeWorkspace(ws)
+		if seen[key] {
+			return
+		}
+		seen[key] = true
+		out = append(out, ws)
+	}
+	if m.session != nil {
+		add(m.session.Workspace)
+	}
+	for _, as := range m.agentSessions {
+		add(as.workspace)
+	}
+	return out
 }
 
 func (m *Manager) bindChannelLocked(binding ChannelBinding) (ChannelBinding, error) {

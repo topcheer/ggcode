@@ -139,6 +139,7 @@ func (t MultiEditFile) Execute(ctx context.Context, input json.RawMessage) (Resu
 	result += criticalFileWarning(args.FilePath)
 	result += syntaxCheck(args.FilePath, writeData)
 	result += postEditDiagnostics(t.WorkingDir, args.FilePath)
+	result += claimWarning(ctx, args.FilePath)
 
 	defaultFileTracker.RecordWrite(args.FilePath)
 

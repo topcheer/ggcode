@@ -28,9 +28,14 @@ func TestRegisterSetGoalToolBindsAllGoalTools(t *testing.T) {
 		goalTools[name] = tl
 	}
 
-	// Without an open goal there is nothing to complete or park.
-	if res, err := goalTools["complete_goal"].Execute(context.Background(), json.RawMessage(`{"summary":"x"}`)); err != nil || !res.IsError {
-		t.Fatalf("complete_goal without a goal = (%+v, %v), want an error result", res, err)
+	// Without an open goal complete_goal still ends the run (a scheduled run
+	// that never called set_goal): it is accepted, opens nothing and clears
+	// nothing - never an error the cron loop would show.
+	if res, err := goalTools["complete_goal"].Execute(context.Background(), json.RawMessage(`{"summary":"x"}`)); err != nil || res.IsError {
+		t.Fatalf("complete_goal without a goal = (%+v, %v), want a benign end", res, err)
+	}
+	if got := a.GetAutopilotGoal(); got != "" {
+		t.Fatalf("goal = %q, want none opened by a goal-less complete", got)
 	}
 
 	if res, err := goalTools["set_goal"].Execute(context.Background(), json.RawMessage(`{"goal":"ship the goal tools"}`)); err != nil || res.IsError {

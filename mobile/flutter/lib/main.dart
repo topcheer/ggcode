@@ -8,11 +8,13 @@ import 'core/wakelock.dart';
 
 import 'core/l10n/app_localizations.dart';
 import 'core/models/protocol.dart' as proto;
+import 'core/providers/fleet_provider.dart';
 import 'core/providers/session_provider.dart';
 import 'core/theme/app_theme.dart';
 import 'features/connect/connect_screen.dart';
 import 'features/chat/chat_screen.dart';
 import 'features/chat/ask_user_screen.dart';
+import 'features/room/room_screen.dart';
 
 const bool _demoMode = bool.fromEnvironment('DEMO', defaultValue: false);
 
@@ -247,15 +249,22 @@ class _AppShellState extends ConsumerState<AppShell>
         showModalBottomSheet(
           context: context,
           isScrollControlled: true,
+          // The questionnaire is a blocking question: a tap on the barrier
+          // and a drag on the sheet are no-ops, and the system back cannot
+          // pop it (PopScope below) - only Submit or the header's ✕ answers
+          // it (owner request 2026-12-28: outside tap must not cancel).
+          isDismissible: false,
+          enableDrag: false,
           backgroundColor: Colors.transparent,
-          builder: (_) => const AskUserScreen(),
+          builder: (_) => const PopScope(canPop: false, child: AskUserScreen()),
         ).whenComplete(() {
-          // #2816: drag-down / barrier tap pops the route without clearing
-          // askUserProvider (the submit/cancel paths clear it BEFORE the
-          // pop, so a surviving question here means gesture dismiss).
-          // Treat it as cancel — otherwise this sheet's open edge
-          // (prev==null && next!=null) never fires again and the next
-          // questionnaire is silently invisible to mobile users.
+          // #2816: a route pop that is not the submit/cancel path (those
+          // clear askUserProvider BEFORE the pop) leaves a surviving
+          // question here. Treat it as cancel — otherwise this sheet's open
+          // edge (prev==null && next!=null) never fires again and the next
+          // questionnaire is silently invisible to mobile users. Since the
+          // barrier and the drag no longer pop the route, this is the safety
+          // net for programmatic pops only.
           final pending = ref.read(askUserProvider);
           if (pending != null) {
             cancelPendingAskUser(ref, pending.id);
@@ -313,6 +322,19 @@ class _AppShellState extends ConsumerState<AppShell>
         workspaceCache.initialized &&
         !_bootstrapSelectionEvaluated) {
       _bootstrapSelectionEvaluated = true;
+      // E2E hook (test builds only, --dart-define=E2E_CONNECT_URL=<url>): the
+      // given share replaces whatever session the store would restore, so a
+      // relaunch on a used simulator connects to the new share instead of
+      // the stale one. Production builds never define it.
+      const e2eUrl = String.fromEnvironment('E2E_CONNECT_URL');
+      if (e2eUrl.isNotEmpty && !_bootstrapReconnectIssued) {
+        // Issuing it also marks the reconnect issued, so the restore of the
+        // stored session below is skipped.
+        _bootstrapReconnectIssued = true;
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          ref.read(connectionProvider.notifier).connect(e2eUrl, force: true);
+        });
+      }
       final selectedSessionId = workspaceCache.selectedSessionId;
       final selectedWorkspaceKey = workspaceCache.selectedWorkspaceKey;
       if (((selectedSessionId != null && selectedSessionId.isNotEmpty) ||
@@ -360,7 +382,157 @@ class _AppShellState extends ConsumerState<AppShell>
       ),
       child: showConnect
           ? const ConnectScreen(key: ValueKey('connect'))
-          : const ChatScreen(key: ValueKey('chat')),
+          : (_demoMode
+                ? const ChatScreen(key: ValueKey('chat'))
+                : const ConnectedShell(key: ValueKey('shell'))),
+    );
+  }
+}
+
+/// The connected app: the Chat tab and - when the host runs a Room - the
+/// Room tab (peer agents: the Room stream, the agents, approval cards, spawn).
+/// Both tabs stay alive (an IndexedStack) so a chat draft or a scroll position
+/// survives the switch. A fleet notification (a mention, an urgent post, an
+/// approval, a finished run) and the answer to a fleet action are shown as a
+/// banner here, whichever tab is shown.
+class ConnectedShell extends ConsumerStatefulWidget {
+  const ConnectedShell({super.key});
+
+  @override
+  ConsumerState<ConnectedShell> createState() => _ConnectedShellState();
+}
+
+class _ConnectedShellState extends ConsumerState<ConnectedShell> {
+  int _index = 0;
+  int _shownNotice = 0;
+  int _shownError = 0;
+  int _shownAck = 0;
+  // E2E hook (test builds only): `--dart-define=E2E_ROOM_POST=<text>` posts
+  // the text to the Room once the roster is in, so a simulator run can be
+  // scripted without taps. Production builds never define it (the define
+  // reads as an empty string there, which is "unset" here).
+  static const _e2ePostDefine = String.fromEnvironment('E2E_ROOM_POST');
+  String? _e2ePost = _e2ePostDefine.isEmpty ? null : _e2ePostDefine;
+
+  @override
+  void initState() {
+    super.initState();
+    // The Room tab's badge counts posts that arrive while the tab is not
+    // the one shown; the shell is where that is known.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _syncSeen();
+      // The replay may have landed before this shell mounted, so the
+      // listener below never sees the transition: check once here too.
+      _e2eMaybePost(ref.read(fleetProvider));
+    });
+  }
+
+  // _e2eMaybePost is the E2E_ROOM_POST hook (see _e2ePost): it fires once the
+  // roster is in, from whichever of the two places sees that first.
+  void _e2eMaybePost(FleetState next) {
+    if (!mounted) return;
+    if (_e2ePost == null ||
+        next.available != true ||
+        next.resuming ||
+        next.agents.isEmpty) {
+      return;
+    }
+    final text = _e2ePost!;
+    _e2ePost = null;
+    _select(1);
+    ref.read(fleetProvider.notifier).post(text);
+  }
+
+  void _syncSeen() {
+    if (!mounted) return;
+    ref.read(fleetProvider.notifier).setRoomSeen(_index == 1);
+  }
+
+  void _select(int i) {
+    setState(() => _index = i);
+    _syncSeen();
+  }
+
+  void _banner(String text, {Color? color}) {
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(text),
+        behavior: SnackBarBehavior.floating,
+        duration: const Duration(seconds: 4),
+        action: _index != 1
+            ? SnackBarAction(
+                label: t('room.title'),
+                onPressed: () => _select(1),
+              )
+            : null,
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final fleet = ref.watch(fleetProvider);
+    final showRoom = fleet.available != false;
+    ref.listen<FleetState>(fleetProvider, (prev, next) {
+      _e2eMaybePost(next);
+      final notice = next.notice;
+      if (notice != null && notice.seq != _shownNotice) {
+        _shownNotice = notice.seq;
+        final who = notice.notification.agent.isNotEmpty
+            ? '${notice.notification.agent}: '
+            : '';
+        _banner('$who${notice.notification.text}');
+      }
+      final err = next.error;
+      if (err != null && next.errorSeq != _shownError) {
+        _shownError = next.errorSeq;
+        _banner(err.message, color: AppColors.danger);
+      }
+      final ack = next.ack;
+      if (ack != null && next.ackSeq != _shownAck) {
+        _shownAck = next.ackSeq;
+        if (ack.pending) {
+          _banner(ack.note);
+        } else if (ack.action == 'agent_spawn' && ack.agent.isNotEmpty) {
+          _banner(t('room.spawned', args: {'agent': ack.agent}));
+        }
+      }
+    });
+
+    final badge = fleet.badge;
+    final effectiveIndex = showRoom ? _index : 0;
+    return Scaffold(
+      body: IndexedStack(
+        index: effectiveIndex,
+        children: [
+          const ChatScreen(key: ValueKey('chat')),
+          if (showRoom) const RoomScreen(key: ValueKey('room')),
+        ],
+      ),
+      bottomNavigationBar: NavigationBar(
+        selectedIndex: effectiveIndex,
+        onDestinationSelected: _select,
+        destinations: [
+          NavigationDestination(
+            icon: const Icon(Icons.chat_bubble_outline),
+            selectedIcon: const Icon(Icons.chat_bubble),
+            label: t('shell.chat'),
+          ),
+          NavigationDestination(
+            icon: Badge(
+              isLabelVisible: badge > 0,
+              label: Text(badge > 99 ? '99+' : '$badge'),
+              child: const Icon(Icons.groups_outlined),
+            ),
+            selectedIcon: Badge(
+              isLabelVisible: badge > 0,
+              label: Text(badge > 99 ? '99+' : '$badge'),
+              child: const Icon(Icons.groups),
+            ),
+            label: t('room.title'),
+          ),
+        ],
+      ),
     );
   }
 }

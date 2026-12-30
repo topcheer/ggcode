@@ -3,11 +3,14 @@ package im
 import (
 	"context"
 	"os"
+	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
 	"github.com/topcheer/ggcode/internal/config"
 	"github.com/topcheer/ggcode/internal/debug"
+	"github.com/topcheer/ggcode/internal/safego"
 )
 
 type dummyAdapter struct {
@@ -61,14 +64,20 @@ func (a *dummyAdapter) Start(ctx context.Context) {
 	}
 
 	listenAddr := dummyStringValue(a.cfg.Extra, "listen_addr", "127.0.0.1:0")
-	portFile := dummyStringValue(a.cfg.Extra, "port_file", "")
+	portFile := dummyPortFile(a.cfg.Extra)
 
 	a.server.start(ctx, listenAddr, portFile)
 
-	<-ctx.Done()
-	if portFile != "" {
-		os.Remove(portFile)
-	}
+	// Start returns at once like every other adapter (the run is the
+	// server's own goroutines): it used to block on ctx until the adapter
+	// stopped, and a TUI that started it from its own thread (a bound dummy
+	// chat at boot, or a Room agent's) never rendered.
+	safego.Go("im.dummy.wait", func() {
+		<-ctx.Done()
+		if portFile != "" {
+			os.Remove(portFile)
+		}
+	})
 }
 
 func (a *dummyAdapter) Close() error { return nil }
@@ -88,6 +97,31 @@ func (a *dummyAdapter) autoBind() error {
 	}
 	_, err := a.manager.BindChannel(binding)
 	return err
+}
+
+// dummyPortFile is the configured port file, resolved and restricted to the
+// process's working directory or its temp dir: the adapter writes the file
+// and removes it on stop, so a config (a cloned repository's) must not aim
+// that at an arbitrary file. "" = no port file.
+func dummyPortFile(extra map[string]interface{}) string {
+	raw := strings.TrimSpace(dummyStringValue(extra, "port_file", ""))
+	if raw == "" {
+		return ""
+	}
+	abs, err := filepath.Abs(raw)
+	if err != nil {
+		return ""
+	}
+	abs = filepath.Clean(abs)
+	sep := string(os.PathSeparator)
+	if wd, err := os.Getwd(); err == nil && wd != "" && strings.HasPrefix(abs, filepath.Clean(wd)+sep) {
+		return abs
+	}
+	if strings.HasPrefix(abs, filepath.Clean(os.TempDir())+sep) {
+		return abs
+	}
+	debug.Log("dummy", "port_file %q ignored: keep it under the working directory or %s", raw, os.TempDir())
+	return ""
 }
 
 func dummyStringValue(m map[string]interface{}, key, defaultVal string) string {
