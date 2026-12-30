@@ -730,7 +730,7 @@ func (f *Fleet) Fail(name, reason string) {
 }
 
 // NoteActivity marks the current conversation streak as productive.
-func (f *Fleet) NoteActivity() { f.guard.Activity() }
+func (f *Fleet) NoteActivity(tool string) { f.guard.Activity(tool) }
 
 // SetUnread / SetApprovals are called by the host to drive the badges.
 func (f *Fleet) SetUnread(name string, n int) {
@@ -863,7 +863,13 @@ func (f *Fleet) onPost(msg Message) {
 		if f.guard.Tripped() {
 			return // a post that slipped past the guard must not wake anyone
 		}
-		f.guard.AgentPost()
+		// The Room host is the relay: its hand-offs and presentations are
+		// the protocol, not chatter. Counted, they spent the budget before
+		// any work could show (owner report 2026-12-30: one human message,
+		// two round trips, then "/continue").
+		if msg.From != NameRoom {
+			f.guard.AgentPost()
+		}
 	} else {
 		f.guard.HumanPost()
 	}

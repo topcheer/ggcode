@@ -1493,7 +1493,7 @@ Heuristically detected hints (VERIFY each against the repository; discard anythi
 				// announces the transcript item to the fleet's clients (#11).
 				deps.fleet.RecordStream(homeAgentName, ev)
 				if ev.Type == provider.StreamEventToolCallDone || ev.Type == provider.StreamEventToolResult {
-					deps.fleet.NoteActivity()
+					deps.fleet.NoteActivity(ev.Tool.Name)
 				}
 			}
 			shareMu.Lock()

@@ -207,7 +207,7 @@ func TestGuardOnlyTripsOnIdlePingPong(t *testing.T) {
 	if g.AgentPost() {
 		t.Fatal("posts must be refused while tripped")
 	}
-	g.Activity() // late activity never un-trips
+	g.Activity("edit_file") // late activity never un-trips
 	if !g.Tripped() {
 		t.Fatal("activity must not un-trip a tripped guard")
 	}
@@ -220,7 +220,7 @@ func TestGuardOnlyTripsOnIdlePingPong(t *testing.T) {
 		if !g.AgentPost() {
 			t.Fatalf("productive post %d refused", i)
 		}
-		g.Activity()
+		g.Activity("edit_file")
 	}
 	if g.Tripped() {
 		t.Fatal("working conversations must not trip the guard")

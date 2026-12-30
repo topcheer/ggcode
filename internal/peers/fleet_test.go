@@ -292,7 +292,7 @@ func TestFleetGuardRefusesIdleChatterAndResetsOnHuman(t *testing.T) {
 	}
 	// Activity keeps the conversation going.
 	for i := 0; i < 10; i++ {
-		f.NoteActivity()
+		f.NoteActivity("edit_file")
 		if _, err := f.Say("dev", "@reviewer working"); err != nil {
 			t.Fatalf("productive post %d refused: %v", i, err)
 		}
