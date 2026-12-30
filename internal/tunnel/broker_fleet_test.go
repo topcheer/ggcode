@@ -1148,6 +1148,16 @@ func TestFleetFrameDataAndPayloadJSON(t *testing.T) {
 	if got := fleetFrameData(peers.FleetEvent{Kind: "x", Data: make(chan int)}); got != nil {
 		t.Errorf("unserializable payload = %s, want nil", got)
 	}
+	// A payload past the frame bound is not framed (the allocation is bounded
+	// by the constant, never by the sum of two unbounded lengths).
+	if got := fleetFrameData(peers.FleetEvent{Kind: peers.EventRoomPost, Cursor: 3,
+		Data: RoomPostData{From: "alice", Kind: peers.KindPost, Text: strings.Repeat("x", maxFleetFrameBytes+1)}}); got != nil {
+		t.Errorf("oversized payload = %d bytes, want nil", len(got))
+	}
+	if got := fleetFrameData(peers.FleetEvent{Kind: peers.EventRoomPost, Cursor: 3,
+		Data: RoomPostData{From: "alice", Kind: peers.KindPost, Text: strings.Repeat("x", 1024)}}); !strings.HasPrefix(string(got), `{"cursor":3,"from":"alice"`) {
+		t.Errorf("a payload under the bound is framed: %.40s", got)
+	}
 
 	raw, _ := json.Marshal(AgentApprovalData{Agent: "alice", ID: "ap-1", ToolName: "bash", Input: "ls"})
 	if string(raw) != `{"agent":"alice","id":"ap-1","tool_name":"bash","input":"ls"}` {

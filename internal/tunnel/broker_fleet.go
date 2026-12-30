@@ -266,12 +266,22 @@ func fleetFrameData(ev peers.FleetEvent) json.RawMessage {
 	if head == "" || len(payload) < 2 || payload[0] != '{' {
 		return payload
 	}
+	// Both lengths are bounded before they are summed for the allocation
+	// (CodeQL go/allocation-size-overflow); an event past the bound is not
+	// framed at all - no client reads a frame that size.
+	if len(head) > maxFleetFrameBytes || len(payload) > maxFleetFrameBytes {
+		debug.Log("tunnel", "broker: fleet event %s %s: payload too large to frame (%d bytes)", ev.Kind, ev.Agent, len(payload))
+		return nil
+	}
 	out := make([]byte, 0, len(head)+len(payload))
 	out = append(out, '{')
 	out = append(out, head...)
 	out = append(out, payload[1:]...)
 	return out
 }
+
+// maxFleetFrameBytes bounds each half of a framed fleet event.
+const maxFleetFrameBytes = 16 << 20
 
 // PushAgentApproval is the per-agent approval card: the host mirrors a seat's
 // approval dialog with it (the home agent's legacy approval_request keeps its
