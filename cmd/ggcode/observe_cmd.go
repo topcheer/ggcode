@@ -47,6 +47,7 @@ import (
 	"github.com/topcheer/ggcode/internal/memreclaim"
 	"github.com/topcheer/ggcode/internal/observe"
 	"github.com/topcheer/ggcode/internal/runfile"
+	"github.com/topcheer/ggcode/internal/safego"
 )
 
 func newObserveCmd() *cobra.Command {
@@ -433,7 +434,8 @@ func (in *instance) stream(o streamOpts) (<-chan streamEvent, func(), error) {
 	}
 	events := make(chan streamEvent, 1)
 	done := make(chan struct{})
-	go func() {
+	safego.Go("observe.stream", func() {
+		defer safego.Recover("observe.stream")
 		defer close(events)
 		br := bufio.NewReader(resp.Body)
 		for {
@@ -464,7 +466,7 @@ func (in *instance) stream(o streamOpts) (<-chan streamEvent, func(), error) {
 				return
 			}
 		}
-	}()
+	})
 	return events, func() { close(done); resp.Body.Close() }, nil
 }
 
