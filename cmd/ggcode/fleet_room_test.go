@@ -131,6 +131,38 @@ func roomTexts(f *peers.Fleet) []string {
 	return out
 }
 
+// TestFleetUIRoomCloseWithoutHostOrSwitch: a restored roster holds agents
+// but no Room host and no switch (owner report 2026-12-30: 15 agents after a
+// dissolve, "Room mode is not on" on every /room close, the Room never
+// went away). The Room is still the screen, so /room close must dissolve it:
+// home only, the marker on disk, the home panel back.
+func TestFleetUIRoomCloseWithoutHostOrSwitch(t *testing.T) {
+	fleet, ui, _, sim := roomUI(t)
+	for _, name := range []string{"a1", "a2", "a3"} {
+		if err := fleet.Add(&peers.Agent{Name: name, Role: "developer", Workspace: fleet.HostWorkspace(), Status: peers.StatusIdle, Ring: peers.NewRing(10)}, &fakeRunner{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ui.refresh()
+	if fleet.RoomActive() || fleet.RoomOn() || !ui.landing {
+		t.Fatalf("fixture: a restored fleet with no host lands on the Room: active=%v on=%v landing=%v", fleet.RoomActive(), fleet.RoomOn(), ui.landing)
+	}
+	uiCommand(ui, "/room close")
+	if len(fleet.Agents()) != 1 || ui.landing || fleet.Count() != 1 {
+		t.Fatalf("/room close must leave home only, got %+v (landing=%v)", fleet.Agents(), ui.landing)
+	}
+	if cur := ui.screens.Current(); cur == ui.roomFrame {
+		t.Fatal("the home panel must be the screen after /room close")
+	}
+	dir := filepath.Join(fleet.HostWorkspace(), "room")
+	if raw, err := os.ReadFile(filepath.Join(dir, peers.MetaFile)); err != nil || !strings.Contains(string(raw), `"dissolved_at"`) {
+		t.Fatalf("meta.json must record the dissolve: %s %v", raw, err)
+	}
+	if text := waitScreen(t, ui.app, sim, "输入消息或 /命令"); strings.Contains(text, "Alt+B board") {
+		t.Fatalf("the home panel must be back on screen, not the Room:\n%s", text)
+	}
+}
+
 // TestFleetUIRoomNameFollowsTheLANNick: /room setname renames the Room and
 // the seat's LAN nick; a /nick change renames the Room back; the header
 // shows the LAN nick by default.

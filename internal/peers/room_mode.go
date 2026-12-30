@@ -199,10 +199,16 @@ func (f *Fleet) CloseRoom() error {
 	f.dissolvedAt = time.Now()
 	var runners []Runner
 	var left []string
+	// A snapshot: removeLocked shifts f.agents in place, so ranging over the
+	// live slice skipped every second agent (owner report 2026-12-30: a
+	// 30-agent Room kept 14 after the dissolve).
+	leaving := make([]*Agent, 0, len(f.agents))
 	for _, a := range f.agents {
-		if a.Home {
-			continue
+		if !a.Home {
+			leaving = append(leaving, a)
 		}
+	}
+	for _, a := range leaving {
 		if a.runner != nil {
 			_ = a.runner.Cancel()
 			runners = append(runners, a.runner)

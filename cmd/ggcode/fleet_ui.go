@@ -876,7 +876,11 @@ func (ui *fleetUI) startRoom() {
 // Room (log, roster rows, board, claims, name) is deleted. The home panel
 // is the screen again.
 func (ui *fleetUI) closeRoom() {
-	if !ui.fleet.RoomActive() && !ui.fleet.RoomOn() {
+	// Something to close: the host, the switch, or a fleet beyond home. A
+	// restored roster with no host and no switch (owner report 2026-12-30:
+	// 15 agents after a dissolve, "Room mode is not on" on every /room
+	// close) is exactly the state the human wants undone.
+	if !ui.fleet.RoomActive() && !ui.fleet.RoomOn() && ui.fleet.Count() <= 1 {
 		ui.notice(ui.tr("Room mode is not on"))
 		return
 	}
