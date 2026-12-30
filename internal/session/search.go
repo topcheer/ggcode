@@ -46,6 +46,11 @@ func (s *JSONLStore) SearchSessions(query string, maxResults int) ([]SearchResul
 		if err != nil {
 			continue
 		}
+		// Archived history (slim.go) is searched under the owning session's
+		// title and id: the basename of history/<id>.jsonl is still <id>.
+		if archived, aerr := searchInSessionFile(s.HistoryPath(e.ID), e.Title, needle); aerr == nil {
+			hits = append(hits, archived...)
+		}
 		results = append(results, hits...)
 	}
 

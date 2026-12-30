@@ -1172,6 +1172,9 @@ func (s *Server) handleSessionDetail(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "session not found")
 		return
 	}
+	// Opening a big session in the browser is a resume too: move its dead
+	// prefix out so the next detail load reads a small file (session slimming).
+	session.SlimInBackground(s.sessionStore, id)
 
 	type contentBlock struct {
 		Type     string          `json:"type"`
