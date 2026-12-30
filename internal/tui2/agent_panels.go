@@ -56,7 +56,7 @@ func agentItemDescription(st *AgentState) string {
 		parts = append(parts, "tool "+st.CurrentTool)
 	}
 	if st.TeamID != "" {
-		parts = append(parts, "team "+st.TeamID)
+		parts = append(parts, "team "+agentTeamLabel(st))
 	}
 	return strings.Join(parts, " \u00b7 ")
 }
@@ -88,7 +88,7 @@ func (s *Shell) agentLiveMarkdown(st *AgentState) string {
 	name := agentDisplayName(st)
 	meta := []string{kind, statusWord(st)}
 	if st.TeamID != "" {
-		meta = append(meta, "team "+st.TeamID)
+		meta = append(meta, "team "+agentTeamLabel(st))
 	}
 	if st.CurrentTool != "" && !st.Done {
 		meta = append(meta, "tool "+st.CurrentTool)
@@ -134,7 +134,7 @@ func (s *Shell) OpenAgentLive(agentID string) {
 					continue
 				}
 				name := agentDisplayName(st)
-				hay := strings.ToLower(strings.Join([]string{name, st.ID, st.Kind, st.Status, st.CurrentTool, st.TeamID}, " "))
+				hay := strings.ToLower(strings.Join([]string{name, st.ID, st.Kind, st.Status, st.CurrentTool, st.TeamID, st.TeamName}, " "))
 				if q != "" && !strings.Contains(hay, q) {
 					continue
 				}
@@ -215,7 +215,7 @@ func (s *Shell) OpenSubagents() {
 					continue
 				}
 				name := agentDisplayName(st)
-				hay := strings.ToLower(strings.Join([]string{name, st.ID, st.Status, st.CurrentTool, st.TeamID}, " "))
+				hay := strings.ToLower(strings.Join([]string{name, st.ID, st.Status, st.CurrentTool, st.TeamID, st.TeamName}, " "))
 				if q != "" && !strings.Contains(hay, q) {
 					continue
 				}
@@ -307,7 +307,7 @@ func (s *Shell) swarmTeamSummaryMarkdown(teamID string) string {
 		}
 	}
 	var b strings.Builder
-	fmt.Fprintf(&b, "# Team %s\n\n", teamID)
+	fmt.Fprintf(&b, "# Team %s\n\n", s.teamLabel(teamID))
 	fmt.Fprintf(&b, "%d %s \u00b7 %d working \u00b7 %d idle", len(members), s.trUI("teammates"), working, idle)
 	if failed > 0 {
 		fmt.Fprintf(&b, " \u00b7 %d failed", failed)
@@ -356,8 +356,8 @@ func (s *Shell) OpenSwarm() {
 						working++
 					}
 				}
-				teamLabel := "\u25c6 team " + teamID
-				teamHay := strings.ToLower(teamID + " team")
+				teamLabel := "\u25c6 team " + s.teamLabel(teamID)
+				teamHay := strings.ToLower(teamID + " " + s.teamLabel(teamID) + " team")
 				if q == "" || strings.Contains(teamHay, q) {
 					items = append(items, widgets.SelectItem{
 						ID:          "team:" + teamID,

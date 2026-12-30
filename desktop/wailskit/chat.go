@@ -1691,14 +1691,14 @@ func (b *ChatBridge) InitAgent(_ ...context.Context) error {
 			case "teammate_text":
 				raw, _ := json.Marshal(map[string]string{
 					"teammateID": ev.TeammateID, "teammateName": ev.TeammateName,
-					"teamID": ev.TeamID, "content": ev.Result,
+					"teamID": ev.TeamID, "teamName": ev.TeamName, "content": ev.Result,
 				})
 				b.OnStreamEvent("swarm_text", raw)
 			case "teammate_tool_call":
 				pres := tool.DescribeTool(ev.CurrentTool, ev.ToolArgs)
 				raw, _ := json.Marshal(map[string]string{
 					"teammateID": ev.TeammateID, "teammateName": ev.TeammateName,
-					"teamID": ev.TeamID, "id": ev.ToolID, "name": ev.CurrentTool,
+					"teamID": ev.TeamID, "teamName": ev.TeamName, "id": ev.ToolID, "name": ev.CurrentTool,
 					"arguments": ev.ToolArgs, "displayName": pres.DisplayName, "detail": pres.Detail,
 				})
 				b.OnStreamEvent("swarm_tool_call", raw)
@@ -1706,19 +1706,19 @@ func (b *ChatBridge) InitAgent(_ ...context.Context) error {
 				pres := tool.DescribeTool(ev.CurrentTool, "")
 				raw, _ := json.Marshal(map[string]interface{}{
 					"teammateID": ev.TeammateID, "teammateName": ev.TeammateName,
-					"teamID": ev.TeamID, "id": ev.ToolID, "name": ev.CurrentTool,
+					"teamID": ev.TeamID, "teamName": ev.TeamName, "id": ev.ToolID, "name": ev.CurrentTool,
 					"displayName": pres.DisplayName, "detail": pres.Detail,
 					"result": ev.Result, "isError": ev.IsError,
 				})
 				b.OnStreamEvent("swarm_tool_result", raw)
 			case "teammate_spawned":
 				raw, _ := json.Marshal(map[string]string{
-					"teammateID": ev.TeammateID, "teammateName": ev.TeammateName, "teamID": ev.TeamID,
+					"teammateID": ev.TeammateID, "teammateName": ev.TeammateName, "teamID": ev.TeamID, "teamName": ev.TeamName,
 				})
 				b.OnStreamEvent("swarm_spawned", raw)
 			case "teammate_idle":
 				raw, _ := json.Marshal(map[string]string{
-					"teammateID": ev.TeammateID, "teammateName": ev.TeammateName, "teamID": ev.TeamID,
+					"teammateID": ev.TeammateID, "teammateName": ev.TeammateName, "teamID": ev.TeamID, "teamName": ev.TeamName,
 					"content": ev.Result,
 				})
 				b.OnStreamEvent("swarm_idle", raw)

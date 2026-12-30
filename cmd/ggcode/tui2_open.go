@@ -3635,6 +3635,7 @@ func tui2AgentSnapshotsToWebUI(states []tui2.AgentState) []webui.AgentSnapshot {
 			Name:      st.Name,
 			Kind:      st.Kind,
 			TeamID:    st.TeamID,
+			TeamName:  st.TeamName,
 			Status:    st.Status,
 			Result:    st.Result,
 			IsError:   st.IsError,
@@ -3969,7 +3970,7 @@ func emitSwarmAgentEvent(sh *tui2.Shell, ev swarm.Event) {
 func swarmEventAgentUpdate(ev swarm.Event) (tui2.AgentUpdate, bool) {
 	base := tui2.AgentUpdate{
 		ID: ev.TeammateID, Name: ev.TeammateName, Kind: "teammate",
-		TeamID: ev.TeamID,
+		TeamID: ev.TeamID, TeamName: ev.TeamName,
 	}
 	switch ev.Type {
 	case "teammate_text":
@@ -4012,9 +4013,9 @@ func swarmEventAgentUpdate(ev swarm.Event) (tui2.AgentUpdate, bool) {
 // persistent teammate that already finished a task is idle (result kept),
 // never done; the swarm status vocabulary (idle/working/shutting_down) is
 // what the panels display.
-func teammateRestoreUpdate(teamID string, tm swarm.TeammateStatusInfo) tui2.AgentUpdate {
+func teammateRestoreUpdate(teamID, teamName string, tm swarm.TeammateStatusInfo) tui2.AgentUpdate {
 	return tui2.AgentUpdate{
-		ID: tm.ID, Name: tm.Name, Kind: "teammate", TeamID: teamID,
+		ID: tm.ID, Name: tm.Name, Kind: "teammate", TeamID: teamID, TeamName: teamName,
 		Status: string(tm.Status), CurrentTool: tm.CurrentTask, Result: tm.LastResult,
 	}
 }
@@ -4363,7 +4364,7 @@ func wireOpenTUIRuntime(sh *tui2.Shell, ag *agent.Agent, policy permission.Permi
 	swarmMgr.StartStreamBatcher()
 	for _, ts := range swarmMgr.ListTeamStatuses() {
 		for _, tm := range ts.Teammates {
-			sh.HandleAgentUpdate(teammateRestoreUpdate(ts.ID, tm))
+			sh.HandleAgentUpdate(teammateRestoreUpdate(ts.ID, ts.Name, tm))
 		}
 	}
 	if registry != nil {

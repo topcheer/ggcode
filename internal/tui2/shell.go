@@ -659,9 +659,13 @@ type Shell struct {
 	thinkMode         bool
 	thinkPartial      string
 
-	agents         map[string]*AgentState
-	agentOrder     []string
-	agentEntries   map[string]*Entry
+	agents       map[string]*AgentState
+	agentOrder   []string
+	agentEntries map[string]*Entry
+	// teamNames maps team id -> human-readable team name, learned from swarm
+	// events and team_create/team_restore results, so team-level labels say
+	// "team docs-overhaul" rather than the opaque id.
+	teamNames      map[string]string
 	agentsOpen     bool
 	agentsPanel    *listPanelState
 	subagentsPanel *listPanelState

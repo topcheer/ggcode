@@ -113,6 +113,7 @@ type AgentSnapshot struct {
 	Name      string
 	Kind      string
 	TeamID    string
+	TeamName  string
 	Status    string
 	Result    string
 	IsError   bool
