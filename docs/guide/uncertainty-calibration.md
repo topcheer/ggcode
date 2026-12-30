@@ -35,4 +35,4 @@ ggcode 的不确定性检测面已有 7 个检测器（trajectory confidence、a
 
 ## 测试
 
-`zz_confidence_logprob_test.go`（双证据触发+reset 清零）、`zz_foresight_scoreboard_test.go`（每 10 次记分+分档建议+session 计数穿越 turn reset）。全量 `-tags goolm`。
+`regressions_misc_test.go` (section `regressions_misc_test.go` (section `regressions_misc_test.go` (section `from zz_confidence_logprob_test.go`)))（双证据触发+reset 清零）、`zz_foresight_scoreboard_test.go`（每 10 次记分+分档建议+session 计数穿越 turn reset）。全量 `-tags goolm`。

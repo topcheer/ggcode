@@ -63,7 +63,7 @@ Traps that cost real time here:
 - Pre-commit (`.githooks/pre-commit`, install with `make install-git-hooks`) runs pinned gofmt on staged files,
   `go vet -tags goolm ./...`, and a build. `GGCODE_SKIP_CI_HOOK=1` bypasses it; don't ship that.
 - Hook scripts must stay **bash 3.2** compatible (stock macOS bash): no `mapfile`/`readarray`/`declare -A`/`${v,,}`/
-  `&>>`/`coproc` — use `while IFS= read -r`. Pinned by `internal/agent/zz_issue5767_test.go` (#5767).
+  `&>>`/`coproc` — use `while IFS= read -r`. Pinned by `internal/agent/regressions_system_test.go` (section `regressions_system_test.go` (section `regressions_system_test.go` (section `from zz_issue5767_test.go`))) (#5767).
 - **Deadcode sweeps** (#5204): `deadcode ./...` rooted at the repo root cannot see callers that live in
   `desktop/ggcode-desktop-wails` (a separate module), so symbols only it uses report as unreachable — run the sweep
   from both roots before deleting anything.
@@ -145,7 +145,11 @@ merge in through `internal/mcp` + `internal/plugin`.
   `~/.ggcode/run/<session>.json`.
 - **Tests**: table-driven `t.Run`-free style with `{name, want}` structs and `got != want` messages is the house
   style (see `internal/permission/mode_test.go`). New behavior gets a test next to the package, plus a real
-  end-to-end check on the user-visible path.
+  end-to-end check on the user-visible path. Regression pins that once lived in per-issue files
+  (`zz_issueNNNN_test.go`) are folded into the package's themed `regressions_<theme>_test.go` files, each section
+  under a `// ---- from <original file> ----` banner; add a new pin to the matching themed file and cite the
+  issue number in its comment. A test that mutates package-global state (env, caches, registries) restores it
+  with `t.Setenv`/`t.Cleanup` so test order never matters.
 - **Comments**: explain *why*, cite the issue number (`#5733`, `#5416`) when a rule exists because of a
   regression. Issue numbers in comments are load-bearing — read them before "cleaning up".
 

@@ -22,4 +22,4 @@ ggcode 的"自知"此前是**反应式、会话级、不可查询**：capability
 
 ## 测试
 
-`zz_self_model_test.go`（4 段，-race 通过）：PersistReloadMerge（记录→存→新会话载→merge 累积）/LimitCap（20 环形淘汰）/DelegationContext（空卡/强度排序/limits 携带/弱项浮现）/FileContract（.ggcode/self_model.json 落盘）。agent 全套件 `-tags goolm` 绿。
+`regressions_file_test.go` (section `regressions_file_test.go` (section `regressions_file_test.go` (section `from zz_self_model_test.go`)))（4 段，-race 通过）：PersistReloadMerge（记录→存→新会话载→merge 累积）/LimitCap（20 环形淘汰）/DelegationContext（空卡/强度排序/limits 携带/弱项浮现）/FileContract（.ggcode/self_model.json 落盘）。agent 全套件 `-tags goolm` 绿。
