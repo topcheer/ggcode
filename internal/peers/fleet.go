@@ -146,6 +146,10 @@ type Fleet struct {
 	// name (meta.json, see room_mode.go).
 	roomOn   bool
 	roomName string
+	// dissolvedAt is when the human last ran /room close (meta.json's
+	// dissolved_at): the roster restore drops the entries created before it,
+	// so a stale roster file never brings a dissolved Room back.
+	dissolvedAt time.Time
 	// lan is the Room's LAN relay (design §3.7), created by LAN() under
 	// f.mu; read without the lock from the routing path (humanLike runs
 	// under f.mu through plainForLocked / recipientsLocked).
@@ -434,16 +438,19 @@ func modelLabel(model string) string {
 // before the restart is marked read: the first wake after a restart answers
 // the new message, not a digest of the old session.
 func (f *Fleet) Restore() error {
+	// The removal epoch is read before the roster: a CloseRoom between the
+	// two is caught by the home-only file it wrote, one after it by the count.
+	epoch := f.liveRemovals()
 	specs, err := f.loadRoster()
 	if err != nil {
 		return err
 	}
+	specs, dropped := f.dropDissolved(specs)
 	var errs []error
 	restored := 0
 	// A live removal (Close, CloseRoom) while a runtime was building means
 	// the human already reshaped the Room and the roster was rewritten
 	// without what is left: the rest is not brought back.
-	epoch := f.liveRemovals()
 	for _, a := range specs {
 		if a.Home {
 			continue
@@ -489,11 +496,38 @@ func (f *Fleet) Restore() error {
 	}
 	f.mu.Lock()
 	f.restored = true
+	if dropped > 0 {
+		// Heal the file: the stale entries never come back from it either.
+		errs = append(errs, f.persistLocked())
+	}
 	f.mu.Unlock()
 	if restored > 0 {
 		f.notice(f.trf("%d agents restored", restored))
 	}
 	return errors.Join(errs...)
+}
+
+// dropDissolved removes the roster entries a /room close already removed:
+// they were created before the dissolve, and only a stale roster file put
+// them back - a restore that ran on past the close in an older build, or
+// another process writing the same file. Entries newer than the dissolve
+// belong to the Room the human built since. It reports how many went.
+func (f *Fleet) dropDissolved(specs []*Agent) (kept []*Agent, dropped int) {
+	f.mu.Lock()
+	at := f.dissolvedAt
+	f.mu.Unlock()
+	if at.IsZero() {
+		return specs, 0
+	}
+	kept = make([]*Agent, 0, len(specs))
+	for _, a := range specs {
+		if a.Home || a.CreatedAt.After(at) {
+			kept = append(kept, a)
+		} else {
+			dropped++
+		}
+	}
+	return kept, dropped
 }
 
 // Close removes an agent. A working agent may only be closed by its spawner,

@@ -110,8 +110,11 @@ func TestFleetUIRoomCloseDeletesTheRoom(t *testing.T) {
 	if len(fleet.Agents()) != 1 {
 		t.Fatalf("only home stays: %+v", fleet.Agents())
 	}
-	if _, err := os.Stat(filepath.Join(dir, peers.MetaFile)); !os.IsNotExist(err) {
-		t.Fatalf("meta.json must be deleted: %v", err)
+	// meta.json stays as the dissolve marker (off + dissolved_at): the next
+	// start drops roster entries created before it.
+	if raw, err := os.ReadFile(filepath.Join(dir, peers.MetaFile)); err != nil ||
+		!strings.Contains(string(raw), `"dissolved_at"`) || strings.Contains(string(raw), `"on":true`) {
+		t.Fatalf("meta.json must record the dissolve: %s %v", raw, err)
 	}
 	// Closing again is refused politely (nothing to close).
 	uiCommand(ui, "/room close")

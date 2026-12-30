@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 	"unicode"
 )
 
@@ -30,6 +31,9 @@ const DefaultRoomName = "Room"
 type roomMeta struct {
 	On   bool   `json:"on,omitempty"`
 	Name string `json:"name,omitempty"`
+	// DissolvedAt is when the human last ran /room close (RFC3339): the
+	// restore drops the roster entries created before it.
+	DissolvedAt string `json:"dissolved_at,omitempty"`
 }
 
 // ValidateRoomName reduces and checks a Room name: surrounding space is
@@ -177,9 +181,10 @@ func (f *Fleet) clearRoomOn() {
 
 // CloseRoom switches Room mode off and deletes the Room's persisted state:
 // every agent but home leaves (a working one is cancelled - the human
-// asked), the log, the board's plans, the claims and meta.json go, the
-// roster keeps the home agent only. The next start is a plain single-agent
-// session.
+// asked), the log, the board's plans and the claims go, the roster keeps the
+// home agent only, and meta.json records when the Room was dissolved (the
+// restore drops roster entries older than that). The next start is a plain
+// single-agent session.
 func (f *Fleet) CloseRoom() error {
 	// Ends the pre-restore window (roster.go) and aborts a restore that is
 	// still building runtimes: nothing the human just deleted comes back.
@@ -187,6 +192,11 @@ func (f *Fleet) CloseRoom() error {
 	f.restored = true
 	f.removals++
 	f.roomOn, f.roomName = false, ""
+	// The dissolve is recorded (meta.json dissolved_at): a roster file that
+	// still carries the removed agents - an older build's restore running on
+	// past the close, another process writing the same file - brings none of
+	// them back at the next start.
+	f.dissolvedAt = time.Now()
 	var runners []Runner
 	var left []string
 	for _, a := range f.agents {
@@ -200,7 +210,7 @@ func (f *Fleet) CloseRoom() error {
 		f.removeLocked(a)
 		left = append(left, a.Name)
 	}
-	err := f.persistLocked()
+	err := errors.Join(f.persistLocked(), f.persistMetaLocked())
 	if r := f.lan.Load(); r != nil {
 		r.reset()
 	}
@@ -215,7 +225,7 @@ func (f *Fleet) CloseRoom() error {
 		err = errors.Join(err, f.board.Reset())
 	}
 	if dir != "" {
-		err = errors.Join(err, removeQuietly(filepath.Join(dir, ClaimsFile)), removeQuietly(filepath.Join(dir, MetaFile)))
+		err = errors.Join(err, removeQuietly(filepath.Join(dir, ClaimsFile)))
 	}
 	for _, r := range runners {
 		_ = r.Close()
@@ -243,7 +253,7 @@ func removeQuietly(path string) error {
 
 // loadMetaLocked reads meta.json; anything wrong with it is "off, default".
 func (f *Fleet) loadMetaLocked() {
-	f.roomOn, f.roomName = false, ""
+	f.roomOn, f.roomName, f.dissolvedAt = false, "", time.Time{}
 	if f.roomDir == "" {
 		return
 	}
@@ -259,19 +269,26 @@ func (f *Fleet) loadMetaLocked() {
 	if name, verr := ValidateRoomName(m.Name); verr == nil {
 		f.roomName = name
 	}
+	if at, perr := time.Parse(time.RFC3339Nano, m.DissolvedAt); perr == nil {
+		f.dissolvedAt = at
+	}
 }
 
 // persistMetaLocked writes meta.json atomically; nothing is written when the
-// Room is off and unnamed (the file is removed instead).
+// Room is off, unnamed and never dissolved (the file is removed instead).
 func (f *Fleet) persistMetaLocked() error {
 	if f.roomDir == "" {
 		return nil
 	}
 	path := filepath.Join(f.roomDir, MetaFile)
-	if !f.roomOn && f.roomName == "" {
+	if !f.roomOn && f.roomName == "" && f.dissolvedAt.IsZero() {
 		return removeQuietly(path)
 	}
-	raw, err := json.Marshal(roomMeta{On: f.roomOn, Name: f.roomName})
+	m := roomMeta{On: f.roomOn, Name: f.roomName}
+	if !f.dissolvedAt.IsZero() {
+		m.DissolvedAt = f.dissolvedAt.Format(time.RFC3339Nano)
+	}
+	raw, err := json.Marshal(m)
 	if err != nil {
 		return err
 	}

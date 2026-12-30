@@ -1,6 +1,7 @@
 package peers
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -148,8 +149,12 @@ func TestCloseRoomDeletesThePersistedState(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(dir, ClaimsFile)); !os.IsNotExist(err) {
 		t.Fatalf("claims.json must be deleted: %v", err)
 	}
-	if _, err := os.Stat(filepath.Join(dir, MetaFile)); !os.IsNotExist(err) {
-		t.Fatalf("meta.json must be deleted: %v", err)
+	// meta.json stays as the dissolve marker: Room mode off, and the time
+	// the restore drops roster entries created before.
+	raw, err = os.ReadFile(filepath.Join(dir, MetaFile))
+	var meta roomMeta
+	if err != nil || json.Unmarshal(raw, &meta) != nil || meta.On || meta.DissolvedAt == "" {
+		t.Fatalf("meta.json must record the dissolve (off, dissolved_at): %s %v", raw, err)
 	}
 	if remote := f.RemoteMembers(); len(remote) != 0 {
 		t.Fatalf("remote members must be forgotten: %v", remote)
