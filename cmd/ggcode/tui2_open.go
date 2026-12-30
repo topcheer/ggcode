@@ -33,6 +33,7 @@ import (
 	"github.com/topcheer/ggcode/internal/memory"
 	"github.com/topcheer/ggcode/internal/memreclaim"
 	"github.com/topcheer/ggcode/internal/metrics"
+	"github.com/topcheer/ggcode/internal/observe"
 	"github.com/topcheer/ggcode/internal/peers"
 	"github.com/topcheer/ggcode/internal/permission"
 	"github.com/topcheer/ggcode/internal/plugin"
@@ -171,6 +172,9 @@ type tui2RuntimeDeps struct {
 	// exists); fleetUI is its TUI side.
 	fleet   *peers.Fleet
 	fleetUI *fleetUI
+	// observeSeats sizes every hosted agent for the WebUI's /api/observe
+	// readings (set by startFleet once the peer host exists).
+	observeSeats func() []observe.Seat
 	// fleetLAN relays the Room to LAN chat when the fleet has a Room host
 	// (fleet_lan.go); nil keeps the legacy LAN chat path.
 	fleetLAN *fleetLAN
@@ -833,6 +837,7 @@ func runOpenTUI(
 		Title:               tui2.TerminalTitle(workingDir, cfg.Model),
 		StatusLine:          cfg.StatusLine,
 		SessionName:         ses.Title,
+		SeatName:            homeAgentName,
 		Model:               cfg.Model,
 		Vendor:              cfg.Vendor,
 		Backend:             backend,
@@ -3685,6 +3690,11 @@ func wireOpenTUIWebUI(srv *webui.Server, sh tui2WebUIShell, ag webui.TUIAgent, d
 	})
 	srv.SetSessionSwitchFn(sh.RequestSessionSwitch)
 	srv.SetRestartFn(sh.Restart)
+	// The observe readings (/api/observe/seats, /snapshot) size the agents
+	// this process hosts; the home shell alone when there is no fleet.
+	if deps.observeSeats != nil {
+		srv.SetObserveSeatsFn(deps.observeSeats)
+	}
 	if cronScheduler != nil {
 		srv.SetCronListFn(func() []webui.CronJobView {
 			jobs := cronScheduler.List()

@@ -15,17 +15,17 @@ func TestApplyGCDefaultsRespectsEnvAndOptOut(t *testing.T) {
 	t.Setenv("GGCODE_MEM_DEFAULTS", "")
 	t.Setenv("GOMEMLIMIT", "")
 	t.Setenv("GOGC", "")
-	savedLimit, savedPct := stddebug.SetMemoryLimit(-1), stddebug.SetGCPercent(-1)
+	savedLimit, savedPct := stddebug.SetMemoryLimit(-1), GCPercent()
 	t.Cleanup(func() {
 		stddebug.SetMemoryLimit(savedLimit)
-		stddebug.SetGCPercent(savedPct)
+		restoreGCPercent(savedPct)
 	})
 
 	ApplyGCDefaults()
 	if got := stddebug.SetMemoryLimit(-1); got != int64(DefaultMemoryLimit) {
 		t.Fatalf("soft limit = %d, want %d", got, int64(DefaultMemoryLimit))
 	}
-	if got := stddebug.SetGCPercent(-1); got != DefaultGCPercent {
+	if got := GCPercent(); got != DefaultGCPercent {
 		t.Fatalf("GOGC = %d, want %d", got, int64(DefaultGCPercent))
 	}
 
@@ -33,7 +33,7 @@ func TestApplyGCDefaultsRespectsEnvAndOptOut(t *testing.T) {
 	stddebug.SetGCPercent(80)
 	t.Setenv("GOGC", "80")
 	ApplyGCDefaults()
-	if got := stddebug.SetGCPercent(-1); got != 80 {
+	if got := GCPercent(); got != 80 {
 		t.Fatalf("GOGC overridden despite GOGC env: %d", got)
 	}
 
@@ -48,7 +48,7 @@ func TestApplyGCDefaultsRespectsEnvAndOptOut(t *testing.T) {
 	if got := stddebug.SetMemoryLimit(-1); got != explicitLimit {
 		t.Fatalf("soft limit changed despite GOMEMLIMIT env: %d, want %d", got, int64(explicitLimit))
 	}
-	if got := stddebug.SetGCPercent(-1); got != DefaultGCPercent {
+	if got := GCPercent(); got != DefaultGCPercent {
 		t.Fatalf("GOGC = %d despite unset GOGC next to an explicit GOMEMLIMIT, want %d", got, int64(DefaultGCPercent))
 	}
 
@@ -57,7 +57,7 @@ func TestApplyGCDefaultsRespectsEnvAndOptOut(t *testing.T) {
 	t.Setenv("GOGC", "")
 	t.Setenv("GGCODE_MEM_DEFAULTS", "0")
 	ApplyGCDefaults()
-	if got := stddebug.SetGCPercent(-1); got != 90 {
+	if got := GCPercent(); got != 90 {
 		t.Fatalf("GOGC changed despite GGCODE_MEM_DEFAULTS=0: %d", got)
 	}
 }
@@ -134,10 +134,10 @@ func TestHostSeatsSizesTheLimitForHostedAgents(t *testing.T) {
 	t.Setenv("GGCODE_MEM_DEFAULTS", "")
 	t.Setenv("GOMEMLIMIT", "")
 	t.Setenv("GOGC", "")
-	savedLimit, savedPct := stddebug.SetMemoryLimit(-1), stddebug.SetGCPercent(-1)
+	savedLimit, savedPct := stddebug.SetMemoryLimit(-1), GCPercent()
 	t.Cleanup(func() {
 		stddebug.SetMemoryLimit(savedLimit)
-		stddebug.SetGCPercent(savedPct)
+		restoreGCPercent(savedPct)
 	})
 
 	ApplyGCDefaults()
@@ -146,7 +146,7 @@ func TestHostSeatsSizesTheLimitForHostedAgents(t *testing.T) {
 	if got := stddebug.SetMemoryLimit(-1); got != want {
 		t.Fatalf("soft limit for 30 agents = %d, want %d", got, want)
 	}
-	if got := stddebug.SetGCPercent(-1); got != FleetGCPercent {
+	if got := GCPercent(); got != FleetGCPercent {
 		t.Fatalf("GOGC for a multi-agent host = %d, want %d", got, int64(FleetGCPercent))
 	}
 	// Agents leaving never shrink the ceiling, and one agent keeps the
@@ -165,7 +165,49 @@ func TestHostSeatsSizesTheLimitForHostedAgents(t *testing.T) {
 	if got := stddebug.SetMemoryLimit(-1); got != 4<<30 {
 		t.Fatalf("GOMEMLIMIT env overridden: %d", got)
 	}
-	if got := stddebug.SetGCPercent(-1); got != 70 {
+	if got := GCPercent(); got != 70 {
 		t.Fatalf("GOGC env overridden: %d", got)
+	}
+}
+
+// restoreGCPercent puts a saved GOGC back; -1 is GOGC=off and 0 is never a
+// valid state (left alone).
+func restoreGCPercent(pct int) {
+	if pct != 0 {
+		stddebug.SetGCPercent(pct)
+	}
+}
+
+// Regression: HostSeats used SetGCPercent(-1) as a getter, which turns the
+// collector off. The restore branch was skipped whenever the setting was
+// already at FleetGCPercent - i.e. from the second roster change on - so a
+// Room host ran with GOGC=off and only collected at the soft limit.
+func TestHostSeatsNeverTurnsTheCollectorOff(t *testing.T) {
+	t.Setenv("GGCODE_MEM_DEFAULTS", "")
+	t.Setenv("GOMEMLIMIT", "")
+	t.Setenv("GOGC", "")
+	savedLimit, savedPct := stddebug.SetMemoryLimit(-1), GCPercent()
+	t.Cleanup(func() {
+		stddebug.SetMemoryLimit(savedLimit)
+		restoreGCPercent(savedPct)
+	})
+	ApplyGCDefaults()
+	for i := 0; i < 4; i++ {
+		HostSeats(3 + i)
+		if !GCEnabled() {
+			t.Fatalf("collector off after roster change %d", i+1)
+		}
+		if got := GCPercent(); got != FleetGCPercent {
+			t.Fatalf("GOGC after roster change %d = %d, want %d", i+1, got, int64(FleetGCPercent))
+		}
+	}
+	// A host an older binary left with GOGC=off is switched back on.
+	stddebug.SetGCPercent(-1)
+	if GCEnabled() {
+		t.Fatalf("SetGCPercent(-1) should read back as off")
+	}
+	HostSeats(3)
+	if got := GCPercent(); got != FleetGCPercent {
+		t.Fatalf("off collector not restored: %d", got)
 	}
 }

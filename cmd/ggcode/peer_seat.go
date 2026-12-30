@@ -414,8 +414,11 @@ func (h *peerHost) buildPeerSeat(spec peers.AgentSpec) (*peerSeat, error) {
 			}
 			return false
 		},
-		Theme:                &theme,
-		ThemeName:            themeName,
+		Theme:     &theme,
+		ThemeName: themeName,
+		// seat=<name> on the panel's turn goroutine: the observe readings
+		// (/api/observe) count a member's goroutines by it.
+		SeatName:             spec.Name,
 		Language:             cfg.Language,
 		ImageProtocol:        imagePlan.Protocol,
 		ImageTmuxPassthrough: imagePlan.TmuxPassthrough,

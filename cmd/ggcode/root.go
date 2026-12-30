@@ -28,6 +28,7 @@ import (
 	"github.com/topcheer/ggcode/internal/im"
 	"github.com/topcheer/ggcode/internal/lanchat"
 	"github.com/topcheer/ggcode/internal/mcp"
+	"github.com/topcheer/ggcode/internal/observe"
 	"github.com/topcheer/ggcode/internal/provider"
 	"github.com/topcheer/ggcode/internal/restart"
 	"github.com/topcheer/ggcode/internal/util"
@@ -47,6 +48,8 @@ var resumePickerFlag bool
 var tuiFrontendFlag = "opentui"
 
 func NewRootCmd() *cobra.Command {
+	// The observe readings (/api/observe, ggcode observe) report the build.
+	observe.Build = version.Display()
 	var cfgFile string
 	var profileFlag string
 	var resumeID string
@@ -313,6 +316,7 @@ func NewRootCmd() *cobra.Command {
 	cmd.AddCommand(newLLMProbeCmd(&cfgFile))
 	cmd.AddCommand(newACPCommand(&cfgFile))
 	cmd.AddCommand(newStatusCmd())
+	cmd.AddCommand(newObserveCmd())
 	cmd.AddCommand(newMemoryCmd())
 	cmd.AddCommand(newBOMCmd())
 	cmd.AddCommand(newReportCmd())

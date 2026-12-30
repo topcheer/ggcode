@@ -213,7 +213,10 @@ func HostSeats(n int) {
 		}
 	}
 	if n > 1 && os.Getenv("GOGC") == "" {
-		if cur := stddebug.SetGCPercent(-1); cur != FleetGCPercent {
+		// GCPercent is a read; SetGCPercent(-1) would turn the collector OFF
+		// and, when the restore branch was skipped (the setting already at
+		// FleetGCPercent), leave it off until a later roster change.
+		if cur := GCPercent(); cur != FleetGCPercent {
 			stddebug.SetGCPercent(FleetGCPercent)
 			debug.Log("memreclaim", "gc: GOGC %d for %d hosted agents (was %d)", FleetGCPercent, n, cur)
 		}

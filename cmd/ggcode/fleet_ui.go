@@ -231,6 +231,7 @@ func startFleet(sh *tui2.Shell, ag *agent.Agent, cfg *config.Config, store sessi
 	}
 	deps.fleet = fleet
 	deps.fleetUI = ui
+	deps.observeSeats = host.observeSeats
 
 	home := &peers.Agent{Name: homeAgentName, Role: "main", Workspace: workingDir, Model: cfg.Model, Home: true,
 		SessionID: ag.SessionID(), Status: peers.StatusIdle, Ring: peers.NewRing(peers.DefaultRingSize)}

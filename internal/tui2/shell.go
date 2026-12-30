@@ -11,6 +11,7 @@ import (
 	"github.com/topcheer/ggcode/internal/uilang"
 	"math"
 	"path/filepath"
+	"runtime/pprof"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -93,9 +94,13 @@ type ETunnelLoginResult struct {
 // Options configures the opentui shell. App is optional for tests; when nil the
 // shell creates its own opentui app.
 type Options struct {
-	App             *opentui.App
-	Title           string
-	SessionName     string
+	App         *opentui.App
+	Title       string
+	SessionName string
+	// SeatName labels the shell's turn goroutine (seat=<name>) in the
+	// goroutine profile, so an outside reader can count a seat's goroutines
+	// (observe). Empty for a shell that is not a named seat.
+	SeatName        string
 	Model           string
 	Vendor          string
 	Backend         Backend
@@ -4665,7 +4670,7 @@ func (s *Shell) startTurnAs(prompt string, images []attachedImage, origin string
 	s.turnDoneMu.Lock()
 	s.turnDone = done
 	s.turnDoneMu.Unlock()
-	safego.Go("tui2-backend-turn", func() {
+	s.startTurnGoroutine(func() {
 		defer close(done)
 		defer func() {
 			if r := recover(); r != nil {
@@ -4677,6 +4682,52 @@ func (s *Shell) startTurnAs(prompt string, images []attachedImage, origin string
 		}()
 		s.runBackendTurn(ctx, turn, prompt, content, images, workingDir, origin)
 	})
+}
+
+// startTurnGoroutine runs a turn with the go=tui2-backend-turn label and,
+// for a named seat, seat=<name>: the goroutines a turn spawns inherit both,
+// so the observe readings can count a seat's goroutines.
+func (s *Shell) startTurnGoroutine(turn func()) {
+	if s.opts.SeatName != "" {
+		safego.GoLabeled("tui2-backend-turn", pprof.Labels("seat", s.opts.SeatName), turn)
+		return
+	}
+	safego.Go("tui2-backend-turn", turn)
+}
+
+// TranscriptStatsSync sizes the panel's transcript (entries and the text
+// they hold) on the UI goroutine; nil-safe, 0 when the UI cannot answer in
+// time. Called from outside the UI thread by the observe readings.
+func (s *Shell) TranscriptStatsSync() (items int, bytes uint64) {
+	if s == nil {
+		return 0, 0
+	}
+	if s.closed != nil {
+		select {
+		case <-s.closed:
+			return 0, 0
+		default:
+		}
+	}
+	type stats struct {
+		items int
+		bytes uint64
+	}
+	ch := make(chan stats, 1)
+	s.ui(func() {
+		var st stats
+		for _, e := range s.entries {
+			st.items++
+			st.bytes += uint64(len(e.Text)) + uint64(len(e.Tool.Args)) + uint64(len(e.Tool.Result))
+		}
+		ch <- st
+	})
+	select {
+	case st := <-ch:
+		return st.items, st.bytes
+	case <-time.After(2 * time.Second):
+		return 0, 0
+	}
 }
 
 func (s *Shell) runBackendTurn(ctx context.Context, turn int, prompt string, content []provider.ContentBlock, images []attachedImage, workingDir, origin string) {

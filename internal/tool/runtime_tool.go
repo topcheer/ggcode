@@ -5,8 +5,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"runtime/debug"
 	"time"
 
+	"github.com/topcheer/ggcode/internal/memreclaim"
 	"github.com/topcheer/ggcode/internal/shareurl"
 )
 
@@ -55,7 +57,7 @@ type RuntimeTool struct {
 func (t RuntimeTool) Name() string { return "runtime" }
 
 func (t RuntimeTool) Description() string {
-	return "Query runtime status: session ID, process PID, permission mode, provider/model, language, IM adapter status, and mobile tunnel connection. Read-only, always allowed."
+	return "Query runtime status: session ID, process PID, permission mode, provider/model, language, process memory and GC state, IM adapter status, and mobile tunnel connection. Read-only, always allowed."
 }
 
 func (t RuntimeTool) Parameters() json.RawMessage {
@@ -99,6 +101,22 @@ func (f runtimeStatusFormatter) String() string {
 	if mt := p.RuntimeMaxTokens(); mt > 0 {
 		b = append(b, fmt.Sprintf("  Max output tokens: %d\n", mt)...)
 	}
+
+	// The process's memory right now (a ~100 µs ReadMemStats). The full
+	// reading - runtime/metrics, heap by allocation site, goroutines by
+	// seat - is served live at /api/observe of this process (ggcode observe).
+	snap := memreclaim.Take()
+	gogc := fmt.Sprint(memreclaim.GCPercent())
+	if memreclaim.GCPercent() < 0 {
+		gogc = "off"
+	}
+	b = append(b, "Memory:\n"...)
+	b = append(b, fmt.Sprintf("  Heap in use: %s   heap allocated: %s   reserved from OS: %s\n", memreclaim.MiB(snap.HeapInuse), memreclaim.MiB(snap.HeapAlloc), memreclaim.MiB(snap.Sys))...)
+	if snap.Native.FootprintBytes > 0 {
+		b = append(b, fmt.Sprintf("  Process footprint (OS): %s\n", memreclaim.MiB(snap.Native.FootprintBytes))...)
+	}
+	b = append(b, fmt.Sprintf("  GC: GOGC %s, soft limit %s, %d cycles, %d goroutines\n", gogc, memreclaim.MiB(uint64(max(debug.SetMemoryLimit(-1), 0))), snap.NumGC, snap.Goroutines)...)
+	b = append(b, fmt.Sprintf("  Live fine-grained data: GET /api/observe/snapshot on this process (ggcode observe get %d)\n", os.Getpid())...)
 
 	adapters := p.RuntimeIMAdapters()
 	if len(adapters) == 0 {

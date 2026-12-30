@@ -420,6 +420,34 @@ func (m *CommandJobManager) startExisting(ctx context.Context, command string, t
 	return job, &snapshot, nil
 }
 
+// JobMetrics is the manager's footprint without copying any output: how
+// many jobs exist and run, and how much buffered output they hold.
+type JobMetrics struct {
+	Jobs          int
+	Running       int
+	BufferedLines int
+	BufferedBytes uint64
+}
+
+// Metrics sizes the job table under the lock (List copies every buffered
+// line; the observe readings poll this).
+func (m *CommandJobManager) Metrics() JobMetrics {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var out JobMetrics
+	out.Jobs = len(m.jobs)
+	for _, job := range m.jobs {
+		if job.Status == CommandJobRunning {
+			out.Running++
+		}
+		out.BufferedLines += len(job.Lines)
+		for _, l := range job.Lines {
+			out.BufferedBytes += uint64(len(l))
+		}
+	}
+	return out
+}
+
 func (m *CommandJobManager) List() []CommandJobSnapshot {
 	m.mu.Lock()
 	jobs := make([]*CommandJob, 0, len(m.jobs))

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/topcheer/ggcode/internal/config"
+	"github.com/topcheer/ggcode/internal/observe"
 	"github.com/topcheer/ggcode/internal/provider"
 	"github.com/topcheer/ggcode/internal/safego"
 	"github.com/topcheer/ggcode/internal/session"
@@ -137,6 +138,7 @@ type Server struct {
 	queueSinks      map[*wsOutbound]struct{}
 	a2aDiscoverFn   A2ADiscoverFunc
 	statusFn        RuntimeStatusFunc
+	observeSeatsFn  func() []observe.Seat // the /api/observe seat reading (server_observe.go)
 	panelDataFns    map[string]func() any // webui 面板注入式数据面(SetPanelDataFn)
 	sessionStore    session.Store
 	workspace       string
@@ -334,6 +336,7 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("/api/fleet/board", a(s.handleFleetBoard))
 	s.mux.HandleFunc("/api/restart", a(s.handleRestart))
 	s.registerPanelRoutes()
+	s.registerObserveRoutes(a)
 	s.mux.HandleFunc("/api/status", a(s.handleStatus))
 }
 

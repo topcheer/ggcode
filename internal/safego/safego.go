@@ -1,10 +1,12 @@
 package safego
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"os"
 	"runtime/debug"
+	"runtime/pprof"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -50,8 +52,23 @@ func GetPanicHook() func(name string, recovered any, stack []byte) {
 	return panicHook
 }
 
+// Go runs fn on a goroutine named for panic reports, and the name is also
+// the goroutine's profile label (go=<name>): the goroutine profile and the
+// observe readings (/api/observe/goroutines) group goroutines by it, and
+// goroutines fn spawns inherit it. The label costs one small allocation at
+// spawn time, nothing while the goroutine runs.
 func Go(name string, fn func()) {
-	go Run(name, fn)
+	go pprof.Do(context.Background(), pprof.Labels("go", name), func(context.Context) { Run(name, fn) })
+}
+
+// GoLabeled is Go with extra profile labels on the goroutine (merged with
+// go=<name>): a seat's turn goroutine carries seat=<name>, so the goroutines
+// it spawns are counted as that seat's in the observe readings.
+func GoLabeled(name string, labels pprof.LabelSet, fn func()) {
+	go pprof.Do(context.Background(), pprof.Labels("go", name), func(ctx context.Context) {
+		defer Recover(name)
+		pprof.Do(ctx, labels, func(context.Context) { fn() })
+	})
 }
 
 func Run(name string, fn func()) {
