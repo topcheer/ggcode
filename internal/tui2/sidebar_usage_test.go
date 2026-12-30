@@ -345,6 +345,14 @@ func TestUsagePanelRetriesOnOpenAndRefresh(t *testing.T) {
 		t.Fatalf("retries = %d, want the hook before the fetch on open", retries.Load())
 	}
 
+	focusList(t, app, sh.usagePanel)
 	sim.InjectKey(tcell.KeyRune, 'r', 0)
 	waitForUI(t, app, "refresh re-fetched", func() bool { return calls.Load() == 2 && retries.Load() == 2 })
+}
+
+// focusList moves the focus to the list: only there the letter keys of a
+// panel hint act (Tab in the UI).
+func focusList(t *testing.T, app *opentui.App, pl *listPanelState) {
+	t.Helper()
+	uiEval(t, app, func() bool { app.Focus(pl.sel.Node); return true })
 }

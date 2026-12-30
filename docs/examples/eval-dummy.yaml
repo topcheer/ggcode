@@ -15,4 +15,8 @@ im:
         listen_addr: "127.0.0.1:0"
         metrics_path: ".tmp/agent-eval/metrics.json"
         sse_buffer_size: "1024"
+        # The file the adapter writes its "addr shutdown-token" lines to (a
+        # harness reads the port from it). It is kept only when it resolves
+        # under the process's working directory or the system temp dir - the
+        # adapter writes and removes it, so it never aims at an arbitrary file.
         port_file: ".tmp/dummy-adapter-port"

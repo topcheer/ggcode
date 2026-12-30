@@ -44,11 +44,21 @@ func (s *Shell) trUI(text string) string {
 	return trUILang(lang, text)
 }
 
+// trf localizes a format string and fills it in.
+func (s *Shell) trf(format string, args ...any) string {
+	return fmt.Sprintf(s.trUI(format), args...)
+}
+
 // TrUI is trUI for the host that drives a Shell from outside the package
 // (cmd/ggcode sets the status line of a session switch the way the shell's
 // own panels do, L2b N5): the catalog sentence for the active language, the
 // key verbatim without a translation.
 func (s *Shell) TrUI(text string) string { return s.trUI(text) }
+
+// TrUILang is the language-explicit translation for hosts outside the
+// package that have no Shell yet (cmd/ggcode's fleet notices before the home
+// shell exists): the catalog sentence for lang, the key verbatim otherwise.
+func TrUILang(lang, text string) string { return trUILang(lang, text) }
 
 // trUILang is the language-explicit form of trUI for code that runs before a
 // Shell exists (the HOME warning dialog only receives the configured code).

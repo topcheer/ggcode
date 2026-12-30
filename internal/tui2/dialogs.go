@@ -21,6 +21,23 @@ type paletteCommand struct {
 	run   func()
 }
 
+// swallowBackdropClicks replaces widgets.Dialog's default backdrop handler,
+// which closes the dialog on any click outside the card, with one that only
+// consumes the click (the panel underneath never sees it either). Dialogs that
+// answer a blocking question - a tool approval, an ask_user questionnaire -
+// install it so a stray click is not an answer; only an explicit button or
+// key resolves them.
+func swallowBackdropClicks(_ *core.Node, ev *core.Event) bool {
+	if ev.Type != core.EventMouse {
+		return false
+	}
+	switch ev.Mouse.Action {
+	case core.MouseDown, core.MouseUp, core.MouseClick:
+		return true
+	}
+	return false
+}
+
 // OpenPalette opens the command palette modal unless another modal is active.
 func (s *Shell) OpenPalette() {
 	if s.paletteOpen || s.approval != nil || s.liveTopLayer() != nil {
@@ -563,21 +580,55 @@ type pendingApproval struct {
 // buttons resolved an id that was no longer current), so the tool call behind
 // it waited until the run was cancelled.
 func (s *Shell) showOrQueueApproval(req *pendingApproval) {
-	if s.approval == nil {
+	// A hidden panel (fleet) keeps the request queued until it is shown.
+	if s.approval == nil && (s.opts.IsForeground == nil || s.opts.IsForeground()) {
 		s.openApprovalDialog(req.id, req.toolName, req.input, req.resp)
+		s.noteApprovalQueue()
 		return
 	}
 	s.approvalQueue = append(s.approvalQueue, req)
+	s.noteApprovalQueue()
+}
+
+// foreground reports whether this shell is the screen the human looks at.
+func (s *Shell) foreground() bool {
+	return s.opts.IsForeground == nil || s.opts.IsForeground()
+}
+
+// keyboardSide reports whether this shell may take the keyboard by itself
+// (construction, Run's first tick, a finished turn): only the screen on
+// display (IsVisible). IsForeground is wider - a hidden panel with a remote
+// human bound to it opens its approvals right away - and a remote-bound
+// panel's finished turn used to pull the keys off the Room (UX journey
+// 2026-12-29). A shell without IsVisible falls back to foreground().
+func (s *Shell) keyboardSide() bool {
+	if s.opts.IsVisible != nil {
+		return s.opts.IsVisible()
+	}
+	return s.foreground()
+}
+
+// noteApprovalQueue reports the number of open + queued approvals.
+func (s *Shell) noteApprovalQueue() {
+	if s.opts.OnApprovalQueue == nil {
+		return
+	}
+	n := len(s.approvalQueue)
+	if s.approval != nil {
+		n++
+	}
+	s.opts.OnApprovalQueue(n)
 }
 
 // openNextApproval gives the freed modal slot to the next queued request.
 func (s *Shell) openNextApproval() {
-	if s.approval != nil || len(s.approvalQueue) == 0 {
+	if s.approval != nil || len(s.approvalQueue) == 0 || !s.foreground() {
 		return
 	}
 	req := s.approvalQueue[0]
 	s.approvalQueue = s.approvalQueue[1:]
 	s.openApprovalDialog(req.id, req.toolName, req.input, req.resp)
+	s.noteApprovalQueue()
 }
 
 // cancelApproval drops req from the queue (nobody will ever see its modal) or
@@ -592,9 +643,11 @@ func (s *Shell) cancelApproval(id string, d permission.Decision) {
 		case req.resp <- d:
 		default:
 		}
+		s.noteApprovalQueue()
 		return
 	}
 	s.resolveApproval(id, d, approvalOnce)
+	s.noteApprovalQueue()
 }
 
 func (s *Shell) openApprovalDialog(id, toolName, input string, resp chan permission.Decision) {
@@ -624,15 +677,20 @@ func (s *Shell) openApprovalDialog(id, toolName, input string, resp chan permiss
 		if s.approval != nil && s.approval.id == id {
 			s.approval = nil
 			s.approvalResolvedAt = time.Now()
+			s.noteApprovalQueue()
 			s.inboxResolveNow("approval:" + id)
 			// The modal went away without a user decision (session switch,
 			// nav clear): hand the slot to the next queued request.
 			s.ui(func() { s.openNextApproval() })
 		}
 	}
+	title := s.trUI("Permission required")
+	if label := strings.TrimSpace(s.opts.AgentLabel); label != "" {
+		title = fmt.Sprintf("%s · %s", title, label)
+	}
 	dlg := widgets.NewDialog(widgets.DialogOptions{
 		ID:          "approval",
-		Title:       s.trUI("Permission required"),
+		Title:       title,
 		Width:       78,
 		Style:       core.Style{Bg: th.Surface, Fg: th.Text},
 		BorderStyle: core.Style{Fg: th.Warning},
@@ -644,6 +702,9 @@ func (s *Shell) openApprovalDialog(id, toolName, input string, resp chan permiss
 	dlg.Root.DrawFunc = func(n *core.Node, ctx *core.DrawContext) {
 		ctx.Fill(n.Bounds, core.Style{Bg: th.Bg})
 	}
+	// A click on the backdrop is not a Deny (same rule as the ask_user
+	// questionnaire): Enter / y / a / n / Esc or a button decides.
+	dlg.Root.EventFunc = swallowBackdropClicks
 	dlg.Body.Style.Gap = 0
 	dlg.Body.Style.FlexShrink = 0
 	name := toolName
@@ -845,6 +906,7 @@ func (s *Shell) resolveApproval(id string, decision permission.Decision, scope a
 	}
 	st.resolved = true
 	s.approvalResolvedAt = time.Now()
+	s.noteApprovalQueue()
 	if decision == permission.Allow {
 		switch scope {
 		case approvalToolAlways:

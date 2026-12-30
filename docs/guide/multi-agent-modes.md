@@ -361,12 +361,34 @@ run.go ExecuteTask():
 
 ---
 
+---
+
+## Peer agents (Room)
+
+Peer agents are **main agents, not children**: `/agent spawn <role>` builds a complete
+runtime per agent - its own workspace (a fresh worktree by default, or `--workspace`),
+its own model, its own persisted session - and mounts it as a panel on the shared TUI.
+The human and the agents talk in a **Room** (a chat with `@name` mentions); a small
+**Room host** agent routes bare messages, spawns agents when no charter fits and keeps
+plans. Unlike a subagent or a teammate, a peer agent has the full toolset, survives as
+a session you can `/resume`, and is closed only by you or its spawner (`agent_close`).
+
+```text
+/agent spawn reviewer --workspace ../api --model glm-5.3 --charter "review every PR"
+@reviewer please look at the failing test in user_test.go
+```
+
+Full guide: [peer-agents.md](peer-agents.md).
+
+---
+
 ## Decision Guide
 
 | When to use | Mechanism |
 |---|---|
 | Quick parallel task, shared context | **Subagent** |
 | Long-lived team with multiple tasks, role-based | **Swarm Teammate** |
+| Several full agents, each in its **own workspace / model / session**, coordinated by you in a chat Room | **Peer agents (Room)** - see below |
 | Real-time question/coordination with other ggcode instances on LAN | **LAN Chat** (`lanchat` tool) |
 | Fire-and-forget code editing in another workspace | **A2A Remote** (`a2a_remote` tool) |
 | Delegate to external CLI agent (Claude, Codex, Copilot, etc.) | **Delegate** (`delegate` tool) |

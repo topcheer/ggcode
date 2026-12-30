@@ -36,27 +36,42 @@ func goalToolsChatCalls(m *mockProvider) int {
 
 func TestCompleteAutopilotGoalFromToolClearsTheGoal(t *testing.T) {
 	a := newAutopilotTestAgent()
-	if ok, _ := a.CompleteAutopilotGoalFromTool("shipped"); ok {
-		t.Fatal("completing without an open goal must be refused")
+	// A scheduled (cron) run often calls complete_goal without ever calling
+	// set_goal: the run still ends, nothing is cleared, and the announcement
+	// must not claim a goal was achieved.
+	ok, reply := a.CompleteAutopilotGoalFromTool("nothing to do")
+	if !ok {
+		t.Fatalf("complete without an open goal refused: %q", reply)
+	}
+	if !strings.Contains(reply, "No autopilot goal was open") {
+		t.Fatalf("reply should say no goal was open: %q", reply)
+	}
+	end := a.takeAutopilotToolEnd()
+	if end == nil || end.kind != autopilotToolEndComplete || end.hadGoal || end.text != "nothing to do" {
+		t.Fatalf("tool end = %+v, want a goal-less complete end carrying the summary", end)
+	}
+	if a.takeAutopilotToolEnd() != nil {
+		t.Fatal("the tool end must be consumed once")
 	}
 	a.SetAutopilotGoal("ship the goal tools")
-	ok, reply := a.CompleteAutopilotGoalFromTool("  Tests pass;   PR merged. ")
+	ok, reply = a.CompleteAutopilotGoalFromTool("  Tests pass;   PR merged. ")
 	if !ok {
 		t.Fatalf("complete refused: %q", reply)
 	}
 	if a.hasAutopilotGoal() {
 		t.Fatal("the goal must be cleared by complete_goal")
 	}
-	end := a.takeAutopilotToolEnd()
-	if end == nil || end.kind != autopilotToolEndComplete || end.text != "Tests pass; PR merged." {
+	end = a.takeAutopilotToolEnd()
+	if end == nil || end.kind != autopilotToolEndComplete || !end.hadGoal || end.text != "Tests pass; PR merged." {
 		t.Fatalf("tool end = %+v, want a complete end carrying the summary", end)
 	}
-	if a.takeAutopilotToolEnd() != nil {
-		t.Fatal("the tool end must be consumed once")
+	// A second call (the model kept working and completed again) ends the run
+	// too, without a goal to clear.
+	if ok, reply := a.CompleteAutopilotGoalFromTool("again"); !ok || a.hasAutopilotGoal() {
+		t.Fatalf("a second complete must end the run benignly (ok=%v reply=%q)", ok, reply)
 	}
-	// A second call has nothing to complete.
-	if ok, _ := a.CompleteAutopilotGoalFromTool("again"); ok {
-		t.Fatal("completing twice must be refused")
+	if end := a.takeAutopilotToolEnd(); end == nil || end.hadGoal {
+		t.Fatalf("second tool end = %+v, want a goal-less complete end", end)
 	}
 }
 
@@ -73,11 +88,17 @@ func TestCompleteAutopilotGoalFromToolOutsideAutopilotIsRefused(t *testing.T) {
 
 func TestWaitForExternalFromToolKeepsTheGoal(t *testing.T) {
 	a := newAutopilotTestAgent()
-	if ok, _ := a.WaitForExternalFromTool("CI"); ok {
-		t.Fatal("parking without an open goal must be refused")
+	// Without an open goal the run still ends on the model's request; nothing
+	// is parked and the reply says so.
+	ok, reply := a.WaitForExternalFromTool("CI")
+	if !ok || !strings.Contains(reply, "nothing is parked") {
+		t.Fatalf("wait without an open goal = (%v, %q), want a benign end", ok, reply)
+	}
+	if end := a.takeAutopilotToolEnd(); end == nil || end.kind != autopilotToolEndWait || end.hadGoal {
+		t.Fatalf("tool end = %+v, want a goal-less wait end", end)
 	}
 	a.SetAutopilotGoal("ship the goal tools")
-	ok, reply := a.WaitForExternalFromTool("Waiting for CI.")
+	ok, reply = a.WaitForExternalFromTool("Waiting for CI.")
 	if !ok {
 		t.Fatalf("wait refused: %q", reply)
 	}
@@ -85,7 +106,7 @@ func TestWaitForExternalFromToolKeepsTheGoal(t *testing.T) {
 		t.Fatal("the goal must stay open across a wait")
 	}
 	end := a.takeAutopilotToolEnd()
-	if end == nil || end.kind != autopilotToolEndWait || end.text != "Waiting for CI." {
+	if end == nil || end.kind != autopilotToolEndWait || !end.hadGoal || end.text != "Waiting for CI." {
 		t.Fatalf("tool end = %+v, want a wait end carrying the reason", end)
 	}
 	if !strings.Contains(reply, "cron_create(one_shot=true") {
@@ -210,6 +231,98 @@ func TestWaitForExternalToolEndsTheRunAndKeepsTheGoal(t *testing.T) {
 	}
 	if strings.Contains(joined, "goal achieved") {
 		t.Fatalf("a wait must not render as completion; events:\n%s", joined)
+	}
+}
+
+// A scheduled (cron) run in cruise mode often never calls set_goal and ends
+// with complete_goal anyway (the harvest loop pattern): the run must end
+// cleanly, the strategist must not be consulted, and the announcement must
+// not claim a goal was achieved.
+func TestCompleteGoalToolWithoutAnOpenGoalEndsTheRun(t *testing.T) {
+	mp := &mockProvider{
+		chatErr: errors.New("the strategist must not be consulted"),
+		streamEvents: [][]provider.StreamEvent{
+			streamEventsFromResponse(&provider.ChatResponse{Message: provider.Message{
+				Role: "assistant",
+				Content: []provider.ContentBlock{
+					provider.ToolUseBlock("call_1", "complete_goal", []byte(`{"summary":"Harvest done read-only: inbox empty."}`)),
+				},
+			}}),
+			streamEventsFromResponse(&provider.ChatResponse{Message: provider.Message{
+				Role:    "assistant",
+				Content: []provider.ContentBlock{provider.TextBlock("Harvest done.")},
+			}}),
+		},
+	}
+	a := newCruiseAgentForGoal(mp)
+	registerGoalTools(t, a)
+
+	var events []string
+	if err := a.RunStream(context.Background(), "harvest", func(ev provider.StreamEvent) {
+		if ev.Type == provider.StreamEventSystem {
+			events = append(events, ev.Text)
+		}
+	}); err != nil {
+		t.Fatalf("RunStream: %v", err)
+	}
+	if got := goalToolsChatCalls(mp); got != 0 {
+		t.Fatalf("strategist consultations = %d, want 0", got)
+	}
+	if a.hasAutopilotGoal() {
+		t.Fatal("no goal may be open after the run")
+	}
+	joined := strings.Join(events, "\n")
+	if !strings.Contains(joined, "[Run ended (declared with complete_goal; no autopilot goal was open). Harvest done read-only: inbox empty.]") {
+		t.Fatalf("the goal-less end must be announced truthfully; events:\n%s", joined)
+	}
+	if strings.Contains(joined, "Goal achieved") {
+		t.Fatalf("no goal was open, so nothing was achieved; events:\n%s", joined)
+	}
+}
+
+// The same for wait_for_external: a goal-less wait ends the run and says
+// that no goal is kept open, never that one resumes.
+func TestWaitForExternalToolWithoutAnOpenGoalEndsTheRun(t *testing.T) {
+	mp := &mockProvider{
+		chatErr: errors.New("the strategist must not be consulted"),
+		streamEvents: [][]provider.StreamEvent{
+			streamEventsFromResponse(&provider.ChatResponse{Message: provider.Message{
+				Role: "assistant",
+				Content: []provider.ContentBlock{
+					provider.ToolUseBlock("call_1", "wait_for_external", []byte(`{"reason":"Waiting for CI."}`)),
+				},
+			}}),
+			streamEventsFromResponse(&provider.ChatResponse{Message: provider.Message{
+				Role:    "assistant",
+				Content: []provider.ContentBlock{provider.TextBlock("Waiting.")},
+			}}),
+		},
+	}
+	a := newCruiseAgentForGoal(mp)
+	registerGoalTools(t, a)
+
+	var events []string
+	if err := a.RunStream(context.Background(), "check CI", func(ev provider.StreamEvent) {
+		if ev.Type == provider.StreamEventSystem {
+			events = append(events, ev.Text)
+		}
+	}); err != nil {
+		t.Fatalf("RunStream: %v", err)
+	}
+	if got := goalToolsChatCalls(mp); got != 0 {
+		t.Fatalf("strategist consultations = %d, want 0", got)
+	}
+	joined := strings.Join(events, "\n")
+	for _, want := range []string{
+		"[Waiting for external state (declared with wait_for_external) - Waiting for CI.]",
+		"No autopilot goal is open - the next user message or scheduled cron starts a fresh run.",
+	} {
+		if !strings.Contains(joined, want) {
+			t.Fatalf("missing %q; events:\n%s", want, joined)
+		}
+	}
+	if strings.Contains(joined, "goal kept open") {
+		t.Fatalf("no goal is kept open; events:\n%s", joined)
 	}
 }
 

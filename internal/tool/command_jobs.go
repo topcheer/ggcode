@@ -101,6 +101,8 @@ type CommandJobManager struct {
 	sandbox *SandboxPolicy
 
 	maxRunningJobs int
+	// maxJobMemBytes is the operator's GGCODE_JOB_MEM_LIMIT override; 0 means
+	// the ceiling follows the runtime's soft memory limit live (resolveJobMemLimit).
 	maxJobMemBytes uint64
 }
 
@@ -109,7 +111,7 @@ func NewCommandJobManager(workingDir string) *CommandJobManager {
 		workingDir:     workingDir,
 		jobs:           make(map[string]*CommandJob),
 		maxRunningJobs: jobEnvPositiveInt("GGCODE_MAX_RUNNING_JOBS", maxRunningJobsDefault),
-		maxJobMemBytes: resolveJobMemLimit(),
+		maxJobMemBytes: jobMemLimitOverride(),
 	}
 }
 
@@ -129,8 +131,24 @@ func jobEnvPositiveInt(name string, def int) int {
 	return def
 }
 
+// jobMemLimitOverride is GGCODE_JOB_MEM_LIMIT in bytes; 0 when unset or malformed.
+func jobMemLimitOverride() uint64 {
+	if n, err := strconv.ParseUint(strings.TrimSpace(os.Getenv("GGCODE_JOB_MEM_LIMIT")), 10, 64); err == nil {
+		return n
+	}
+	return 0
+}
+
+// resolveJobMemLimit is the background-job memory ceiling right now: the
+// operator's override, else 1.5x the runtime's soft memory limit (the one
+// GOMEMLIMIT or memreclaim.HostSeats sets - it grows with the roster), else
+// the default. It is resolved on every admission, never cached: a manager
+// built while the Room was small kept that small ceiling after the fleet grew
+// (owner report 2026-12-30: a 15-agent Room at 2 GB refused every shell job,
+// "pwd" included, with no job running; memreclaim had raised the soft limit
+// to 4.6 GB long before).
 func resolveJobMemLimit() uint64 {
-	if n, err := strconv.ParseUint(strings.TrimSpace(os.Getenv("GGCODE_JOB_MEM_LIMIT")), 10, 64); err == nil && n > 0 {
+	if n := jobMemLimitOverride(); n > 0 {
 		return n
 	}
 	if lim := debug.SetMemoryLimit(-1); lim > 0 && lim < 1<<62 {
@@ -139,10 +157,15 @@ func resolveJobMemLimit() uint64 {
 	return jobMemLimitDefault
 }
 
+// jobMemSampleFn is the memory the jobs are admitted against: the heap the
+// runtime has in use. MemStats.Sys (bytes obtained from the OS) came first,
+// but on darwin a freed span stays obtained (MADV_FREE keeps it counted), so
+// Sys is a high-water mark: a process that had peaked once refused every job
+// until it restarted, long after the heap was reclaimed.
 var jobMemSampleFn = func() uint64 {
 	var ms runtime.MemStats
 	runtime.ReadMemStats(&ms)
-	return ms.Sys
+	return ms.HeapInuse
 }
 
 func (m *CommandJobManager) admissionBlockReason() string {
@@ -156,6 +179,9 @@ func (m *CommandJobManager) admissionBlockReason() string {
 	maxRunning := m.maxRunningJobs
 	memLimit := m.maxJobMemBytes
 	m.mu.Unlock()
+	if memLimit == 0 {
+		memLimit = resolveJobMemLimit()
+	}
 
 	var reasons []string
 	if maxRunning > 0 && running >= maxRunning {
@@ -164,10 +190,18 @@ func (m *CommandJobManager) admissionBlockReason() string {
 			running, maxRunning))
 	}
 	if memLimit > 0 {
-		if sys := jobMemSampleFn(); sys > memLimit {
+		if used := jobMemSampleFn(); used > memLimit {
+			// The advice names the only lever that helps: with a job running,
+			// its buffered output is what can be freed; with none, the heap is
+			// the agents' own (contexts, transcripts) and only a higher ceiling
+			// or fewer agents changes the verdict.
+			advice := "finish or stop_command running jobs before starting new ones"
+			if running == 0 {
+				advice = "no background job is running - the heap is the agents' own; close idle agents or raise the ceiling"
+			}
 			reasons = append(reasons, fmt.Sprintf(
-				"process memory pressure: %d MiB obtained from OS exceeds the %d MiB ceiling — finish or stop_command running jobs before starting new ones (tune GGCODE_JOB_MEM_LIMIT to override)",
-				sys>>20, memLimit>>20))
+				"process memory pressure: %d MiB heap in use exceeds the %d MiB ceiling — %s (the ceiling follows GOMEMLIMIT; GGCODE_JOB_MEM_LIMIT overrides it)",
+				used>>20, memLimit>>20, advice))
 		}
 	}
 	return strings.Join(reasons, "; ")
@@ -384,6 +418,34 @@ func (m *CommandJobManager) startExisting(ctx context.Context, command string, t
 	safego.Go("tool.commandJob.wait", func() { m.waitForJob(ctx, cmd, job) })
 	snapshot := m.snapshot(job)
 	return job, &snapshot, nil
+}
+
+// JobMetrics is the manager's footprint without copying any output: how
+// many jobs exist and run, and how much buffered output they hold.
+type JobMetrics struct {
+	Jobs          int
+	Running       int
+	BufferedLines int
+	BufferedBytes uint64
+}
+
+// Metrics sizes the job table under the lock (List copies every buffered
+// line; the observe readings poll this).
+func (m *CommandJobManager) Metrics() JobMetrics {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var out JobMetrics
+	out.Jobs = len(m.jobs)
+	for _, job := range m.jobs {
+		if job.Status == CommandJobRunning {
+			out.Running++
+		}
+		out.BufferedLines += len(job.Lines)
+		for _, l := range job.Lines {
+			out.BufferedBytes += uint64(len(l))
+		}
+	}
+	return out
 }
 
 func (m *CommandJobManager) List() []CommandJobSnapshot {

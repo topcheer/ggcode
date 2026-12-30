@@ -12,6 +12,8 @@ import (
 	"runtime"
 	"sort"
 	"strconv"
+
+	"github.com/topcheer/go-opentui/core"
 	"strings"
 	"sync"
 	"time"
@@ -31,6 +33,8 @@ import (
 	"github.com/topcheer/ggcode/internal/memory"
 	"github.com/topcheer/ggcode/internal/memreclaim"
 	"github.com/topcheer/ggcode/internal/metrics"
+	"github.com/topcheer/ggcode/internal/observe"
+	"github.com/topcheer/ggcode/internal/peers"
 	"github.com/topcheer/ggcode/internal/permission"
 	"github.com/topcheer/ggcode/internal/plugin"
 	"github.com/topcheer/ggcode/internal/provider"
@@ -164,6 +168,27 @@ type tui2RuntimeDeps struct {
 	// the phone without owning the share host (D4, S4#43 S4#54). Filled by
 	// runOpenTUI once the host exists.
 	shareBroker func() *tunnel.Broker
+	// fleet is the main-agent fleet of the process (nil until the home shell
+	// exists); fleetUI is its TUI side.
+	fleet   *peers.Fleet
+	fleetUI *fleetUI
+	// observeSeats sizes every hosted agent for the WebUI's /api/observe
+	// readings (set by startFleet once the peer host exists).
+	observeSeats func() []observe.Seat
+	// fleetLAN relays the Room to LAN chat when the fleet has a Room host
+	// (fleet_lan.go); nil keeps the legacy LAN chat path.
+	fleetLAN *fleetLAN
+	// webuiSrv is the hosted WebUI server (nil without a config); the fleet
+	// is injected into it as a client-events source when it starts (#11).
+	webuiSrv *webui.Server
+	// webuiBridge resolves the home chat bridge (its interaction hub carries
+	// the agents' approval cards to the browser tabs, named per agent).
+	webuiBridge func() *webui.TUIChatBridge
+	// onShareBroker runs when a mobile share broker exists (set by startFleet
+	// when there is a fleet: the broker gets the fleet faces, tasks.md #19).
+	onShareBroker func(*tunnel.Broker)
+	// bypass is the process permission mode (spawned agents inherit it).
+	bypass bool
 }
 
 // newOpenTUITunnelHost returns the runtime-owned tunnel host. The host is
@@ -498,7 +523,18 @@ func runOpenTUI(
 		// through this callback. Without it the runtime only flips binding
 		// state and every adapter stays offline.
 		deps.imMgr.SetOnRestart(func(adapterName string) error {
-			return im.StartNamedAdapter(context.Background(), cfg.IMSnapshot(), adapterName, deps.imMgr)
+			// A Room agent's adapter starts with its own workspace's config
+			// (Manager.AdapterConfigFor), the home's for the home's chats.
+			return im.StartNamedAdapter(context.Background(), deps.imMgr.AdapterConfigFor(adapterName, cfg.IMSnapshot()), adapterName, deps.imMgr)
+		})
+		// "Another live session" is the owner's own liveness - the session
+		// lock, as the IM panel shows it - not "any other ggcode in the
+		// home workspace": in a Room the seats register as instances, and
+		// every loaded agent's chat then read as owned by a live session
+		// nobody could unmute from (owner report 2026-12-29). Sessions of
+		// every workspace lock in the default store dir.
+		deps.imMgr.SetOwnerProbe(func(_ string, sessionID string) int {
+			return session.ProbeLockHolderPID(storeDir, sessionID)
 		})
 	}
 	continuity := activateTUISession(ag, backend, store, ses, deps.imMgr, deps.lanchat, cfg, deps.subMgr, cronScheduler)
@@ -538,6 +574,7 @@ func runOpenTUI(
 		webuiSrv = webui.NewServer(cfg)
 		webuiSrv.SetSessionStore(store, workingDir)
 	}
+	deps.webuiSrv = webuiSrv
 	etCtl := &webui.TunnelCtl{}
 	defer etCtl.StopTunnel()
 	// The `runtime` tool answers from live values under tui2 (S6#64): the
@@ -550,6 +587,7 @@ func runOpenTUI(
 	})
 	var sh *tui2.Shell
 	var webuiBridge *webui.TUIChatBridge
+	deps.webuiBridge = func() *webui.TUIChatBridge { return webuiBridge }
 	// swarmMgr is created by wireOpenTUIRuntime (after the shell exists) and is
 	// rebound whenever the active session changes, like the legacy TUI.
 	var swarmMgr *swarm.Manager
@@ -570,6 +608,10 @@ func runOpenTUI(
 		afterActivateSession(tui2AfterActivateDeps{SwarmMgr: swarmMgr, Shell: sh, ShareHost: shareHost, Store: store, Backend: backend, Cfg: cfg, WorkingDir: workingDir, TaskMgr: taskMgr, ResumeNotes: resumeNotes}, ses)
 	}
 	imEmitter := im.NewIMEmitter(deps.imMgr, cfg.Language, workingDir)
+	// The home agent's events are its session's: with Room agents' chats
+	// bound in the same process they reach the home's chats, not an agent's
+	// private chat (Manager.bindingReceivesLocked).
+	imEmitter.SetSession(currentSessionID())
 	// Mirror the legacy TUI/daemon output-mode contract so remote channels get
 	// the verbosity the operator configured (wechat defaults to summaries).
 	if mode := strings.TrimSpace(cfg.IM.OutputMode); mode != "" {
@@ -692,7 +734,48 @@ func runOpenTUI(
 		}
 	}
 	lanSink := newTUI2LanChatSink(deps.lanchat)
+	// The home shell is the first frame of the main-agent fleet: the Room view
+	// and the other agent panels mount on the same App (cmd/ggcode/fleet_ui.go).
+	homeFrame := core.NewNode("tui2.frame.home")
 	sh = tui2.New(tui2.Options{
+		FrameHost: homeFrame,
+		OnCommand: func(text string) bool {
+			if deps.fleetUI == nil || !deps.fleetUI.Command(text) {
+				return false
+			}
+			// The fleet's answers are Room rows: show the Room (Alt+R
+			// returns to this panel), as every agent panel does.
+			deps.fleetUI.showRoomAfterCommand(text)
+			return true
+		},
+		IsForeground: func() bool {
+			// fleet_im (US9) / mobile (US8) / WebUI (US10): while a remote
+			// human can answer, the approval dialog opens even when the home
+			// panel is hidden (the Room or another agent is the screen), so
+			// the request reaches that surface - the same rule the seats use
+			// (peerHost.remoteBound).
+			return deps.fleetUI == nil || deps.fleetUI.screens.Current() == homeFrame ||
+				deps.imMgr.Room() != nil || (deps.shareBroker != nil && deps.shareBroker() != nil) || webuiBridge != nil
+		},
+		IsVisible: func() bool {
+			// Hidden under the Room or another panel, the home shell's
+			// shortcuts must not act (the keymap is application-wide).
+			return deps.fleetUI == nil || deps.fleetUI.screens.Current() == homeFrame
+		},
+		OnRoomToggle: func() bool {
+			if deps.fleetUI == nil {
+				return false
+			}
+			deps.fleetUI.toggle()
+			return true
+		},
+		OnBoard: func() bool {
+			if deps.fleetUI == nil || !deps.fleetUI.IsLanding() {
+				return false
+			}
+			deps.fleetUI.ToggleBoard()
+			return true
+		},
 		Theme:                &theme,
 		ThemeName:            themeName,
 		Language:             cfg.Language,
@@ -754,6 +837,7 @@ func runOpenTUI(
 		Title:               tui2.TerminalTitle(workingDir, cfg.Model),
 		StatusLine:          cfg.StatusLine,
 		SessionName:         ses.Title,
+		SeatName:            homeAgentName,
 		Model:               cfg.Model,
 		Vendor:              cfg.Vendor,
 		Backend:             backend,
@@ -806,6 +890,7 @@ func runOpenTUI(
 				}
 			}
 			activateTUISession(ag, backend, store, ns, deps.imMgr, deps.lanchat, cfg, deps.subMgr, cronScheduler)
+			imEmitter.SetSession(ns.ID)
 			// Transcript first, then the activation hooks (see OnSessionSelect).
 			sh.SetMessages(nil)
 			afterActivate(ns)
@@ -1319,6 +1404,9 @@ Heuristically detected hints (VERIFY each against the repository; discard anythi
 			if err != nil {
 				return tui2.ShareInvite{}, err
 			}
+			if deps.onShareBroker != nil {
+				deps.onShareBroker(host.ShareBroker())
+			}
 			return tui2.ShareInvite{URL: res.ConnectURL, QRCode: res.QRCode, QRCodePNG: res.QRCodePNG}, nil
 		},
 		OnShareStop: func() error {
@@ -1405,6 +1493,14 @@ Heuristically detected hints (VERIFY each against the repository; discard anythi
 			return ch, nil
 		},
 		OnStreamEvent: func(ev provider.StreamEvent) {
+			if deps.fleet != nil {
+				// The ring is the agent's transcript memory; the same call
+				// announces the transcript item to the fleet's clients (#11).
+				deps.fleet.RecordStream(homeAgentName, ev)
+				if ev.Type == provider.StreamEventToolCallDone || ev.Type == provider.StreamEventToolResult {
+					deps.fleet.NoteActivity(ev.Tool.Name)
+				}
+			}
 			shareMu.Lock()
 			host := shareHost
 			shareMu.Unlock()
@@ -1423,6 +1519,9 @@ Heuristically detected hints (VERIFY each against the repository; discard anythi
 			imMirror.UserPrompt(text, sourceAdapter)
 		},
 		OnTurnStart: func() {
+			if deps.fleet != nil {
+				deps.fleet.SetStatus(homeAgentName, true)
+			}
 			shareMu.Lock()
 			host := shareHost
 			shareMu.Unlock()
@@ -1433,12 +1532,23 @@ Heuristically detected hints (VERIFY each against the repository; discard anythi
 			notifier.TurnStarted()
 		},
 		OnTurnFinished: func(failed, canceled bool) {
+			if deps.fleet != nil {
+				deps.fleet.TurnDone(homeAgentName, failed, canceled)
+			}
 			if lanSink != nil {
 				lanSink.RunFinished(failed, canceled)
 			}
 			notifier.TurnFinished(failed, canceled)
 		},
+		OnApprovalQueue: func(pending int) {
+			if deps.fleet != nil {
+				deps.fleet.SetApprovals(homeAgentName, pending)
+			}
+		},
 		OnTurnError: func(err error) {
+			if deps.fleet != nil && err != nil {
+				deps.fleet.Fail(homeAgentName, err.Error())
+			}
 			tunnelRun.idle(shareHost, "error")
 			imMirror.TurnError(err)
 		},
@@ -1973,15 +2083,27 @@ Heuristically detected hints (VERIFY each against the repository; discard anythi
 			return fmt.Errorf("unknown cron action %q", action)
 		},
 	})
+	if fleet, err := startFleet(sh, ag, cfg, store, workingDir, registry, &deps, deps.bypass); err != nil {
+		debug.Log("tui2", "fleet not started: %v", err)
+	} else if fleet != nil {
+		deps.fleetUI.screens.Show(homeFrame)
+		// The home panel is the focused screen: its output is read, not a badge.
+		deps.fleetUI.setFocus(homeAgentName)
+	}
 	if startupResumeNote != "" {
 		sh.AppendSystemNote(startupResumeNote)
 	}
 	sh.OpenInitPrompt(initPromptTarget)
 	if deps.lanchat != nil {
-		wireOpenTUILanChatTracked(deps.lanchat, sh.SubmitExternal, lanSink.noteApproved)
+		room := deps.fleetLAN.remoteHook()
+		wireOpenTUILanChatTracked(deps.lanchat, sh.SubmitExternal, lanSink.noteApproved, room)
+		// Only the hub's approval paths deliver into the Room (a message
+		// addressed to our agent); broadcasts and human-to-human DMs stay in
+		// the human's inbox, as before the fleet.
 		wireOpenTUILanChatInbox(deps.lanchat, sh)
 		if lanSink != nil {
 			lanSink.submit = sh.SubmitExternal
+			lanSink.room = room
 		}
 	}
 	if deps.imMgr != nil {
@@ -2082,6 +2204,18 @@ Heuristically detected hints (VERIFY each against the repository; discard anythi
 			shell:   func() *tui2.Shell { return sh },
 			emitter: imEmitter,
 			lang:    cfg.Language,
+			// IM = Room (room view audit 2026-12-28): the Room's commands and the
+			// process commands the registry does not know run on the host; the
+			// answer rows are relayed, a refusal is the receipt.
+			fleetCommand: func(adapter, text string) string {
+				if deps.fleetUI == nil {
+					return ""
+				}
+				if err := deps.fleetUI.CommandFromRemote(adapter, text); err != nil {
+					return "❌ " + err.Error()
+				}
+				return ""
+			},
 			// IM slash commands go through the shared registry: gated /mode,
 			// receipts on the channel, TUI-only commands refused (#2185).
 			remote: newTUI2RemoteSlash(tui2RemoteSlashOptions{
@@ -2089,6 +2223,7 @@ Heuristically detected hints (VERIFY each against the repository; discard anythi
 				Agent:            func() *agent.Agent { return ag },
 				WorkingDir:       workingDir,
 				Config:           cfg,
+				RoomUp:           func() bool { return deps.imMgr.Room() != nil },
 				SwitchMode:       func(mode string) error { return sh.SetPermissionModeExternal(mode) },
 				ApplyModelSwitch: applyModelSwitch,
 				// The IM adapter goroutine must not mutate the shell / config / session
@@ -3070,7 +3205,7 @@ func openTUIIMInfos(cfg *config.Config, mgr *im.Manager, workingDir, sessionStor
 				info.Status = "bound"
 			}
 			info.OwnerSession = strings.TrimSpace(b.LastSessionID)
-			info.OwnerActive = imBindingOwnerActive(sessionStoreDir, b)
+			info.OwnerActive = imOwnerActive(mgr, sessionStoreDir, b)
 		}
 		if others := foreign[name]; len(others) > 0 {
 			sort.Slice(others, func(i, j int) bool { return others[i].Workspace < others[j].Workspace })
@@ -3080,7 +3215,7 @@ func openTUIIMInfos(cfg *config.Config, mgr *im.Manager, workingDir, sessionStor
 				if info.OwnerSession == "" {
 					info.OwnerSession = sid
 				}
-				if !imBindingOwnerActive(sessionStoreDir, b) {
+				if !imOwnerActive(mgr, sessionStoreDir, b) {
 					continue
 				}
 				info.OwnerActive = true
@@ -3125,6 +3260,16 @@ func resolveIMWorkspace(path string) string {
 		return resolved
 	}
 	return filepath.Clean(path)
+}
+
+// imOwnerActive is imBindingOwnerActive plus the Room's agents: a session a
+// seat of this process runs is served live here whatever its lock file says
+// in a test; every other owner is the lock probe's answer.
+func imOwnerActive(mgr *im.Manager, sessionStoreDir string, b im.ChannelBinding) bool {
+	if sid := strings.TrimSpace(b.LastSessionID); sid != "" && mgr != nil && mgr.IsAgentSession(sid) {
+		return true
+	}
+	return imBindingOwnerActive(sessionStoreDir, b)
 }
 
 // imBindingOwnerActive reports whether a live ggcode process still serves the
@@ -3490,6 +3635,7 @@ func tui2AgentSnapshotsToWebUI(states []tui2.AgentState) []webui.AgentSnapshot {
 			Name:      st.Name,
 			Kind:      st.Kind,
 			TeamID:    st.TeamID,
+			TeamName:  st.TeamName,
 			Status:    st.Status,
 			Result:    st.Result,
 			IsError:   st.IsError,
@@ -3545,6 +3691,11 @@ func wireOpenTUIWebUI(srv *webui.Server, sh tui2WebUIShell, ag webui.TUIAgent, d
 	})
 	srv.SetSessionSwitchFn(sh.RequestSessionSwitch)
 	srv.SetRestartFn(sh.Restart)
+	// The observe readings (/api/observe/seats, /snapshot) size the agents
+	// this process hosts; the home shell alone when there is no fleet.
+	if deps.observeSeats != nil {
+		srv.SetObserveSeatsFn(deps.observeSeats)
+	}
 	if cronScheduler != nil {
 		srv.SetCronListFn(func() []webui.CronJobView {
 			jobs := cronScheduler.List()
@@ -3819,7 +3970,7 @@ func emitSwarmAgentEvent(sh *tui2.Shell, ev swarm.Event) {
 func swarmEventAgentUpdate(ev swarm.Event) (tui2.AgentUpdate, bool) {
 	base := tui2.AgentUpdate{
 		ID: ev.TeammateID, Name: ev.TeammateName, Kind: "teammate",
-		TeamID: ev.TeamID,
+		TeamID: ev.TeamID, TeamName: ev.TeamName,
 	}
 	switch ev.Type {
 	case "teammate_text":
@@ -3862,9 +4013,9 @@ func swarmEventAgentUpdate(ev swarm.Event) (tui2.AgentUpdate, bool) {
 // persistent teammate that already finished a task is idle (result kept),
 // never done; the swarm status vocabulary (idle/working/shutting_down) is
 // what the panels display.
-func teammateRestoreUpdate(teamID string, tm swarm.TeammateStatusInfo) tui2.AgentUpdate {
+func teammateRestoreUpdate(teamID, teamName string, tm swarm.TeammateStatusInfo) tui2.AgentUpdate {
 	return tui2.AgentUpdate{
-		ID: tm.ID, Name: tm.Name, Kind: "teammate", TeamID: teamID,
+		ID: tm.ID, Name: tm.Name, Kind: "teammate", TeamID: teamID, TeamName: teamName,
 		Status: string(tm.Status), CurrentTool: tm.CurrentTask, Result: tm.LastResult,
 	}
 }
@@ -4213,7 +4364,7 @@ func wireOpenTUIRuntime(sh *tui2.Shell, ag *agent.Agent, policy permission.Permi
 	swarmMgr.StartStreamBatcher()
 	for _, ts := range swarmMgr.ListTeamStatuses() {
 		for _, tm := range ts.Teammates {
-			sh.HandleAgentUpdate(teammateRestoreUpdate(ts.ID, tm))
+			sh.HandleAgentUpdate(teammateRestoreUpdate(ts.ID, ts.Name, tm))
 		}
 	}
 	if registry != nil {
@@ -4313,13 +4464,24 @@ func wireOpenTUILanChat(hub *lanchat.Hub, submit func(string)) {
 // wireOpenTUILanChatTracked is wireOpenTUILanChat with a hook for the message
 // that started the turn, so the host can send the completion receipt when
 // the run ends (legacy update_done.go did the same for both approval paths).
-func wireOpenTUILanChatTracked(hub *lanchat.Hub, submit func(string), approved func(lanchat.Message)) {
+//
+// room (optional) is the fleet's LAN relay: a message it takes enters the
+// Room (routed to the Room agent or the mentioned agent) instead of starting
+// a home-agent turn.
+func wireOpenTUILanChatTracked(hub *lanchat.Hub, submit func(string), approved func(lanchat.Message), room ...func(lanchat.Message) bool) {
 	if hub == nil || submit == nil {
 		return
+	}
+	var toRoom func(lanchat.Message) bool
+	if len(room) > 0 {
+		toRoom = room[0]
 	}
 	hub.SetOnAutoApprove(func(msg lanchat.Message) {
 		if approved != nil {
 			approved(msg)
+		}
+		if toRoom != nil && toRoom(msg) {
+			return
 		}
 		submit(fmt.Sprintf("[LAN Chat from %s]: %s", msg.FromNick, msg.Content))
 	})
@@ -4328,7 +4490,9 @@ func wireOpenTUILanChatTracked(hub *lanchat.Hub, submit func(string), approved f
 // wireOpenTUILanChatInbox registers the hub callbacks the legacy TUI had:
 // inbound human messages reach the transcript with the unread counter, and a
 // peer agent's approval request opens the approval dialog instead of expiring
-// unseen (tui2-retirement audit S4#33, S4#35, F7).
+// unseen (tui2-retirement audit S4#33, S4#35, F7). Nothing here enters the
+// Room: the Room takes only what the hub addressed to this process's agent,
+// through the approval paths (wireOpenTUILanChatTracked, the sink's approve).
 func wireOpenTUILanChatInbox(hub *lanchat.Hub, sh *tui2.Shell) {
 	if hub == nil || sh == nil {
 		return
@@ -4394,6 +4558,9 @@ type tui2LanChatSink struct {
 	// submit runs an approved peer message as a local turn (set once the
 	// shell exists; the legacy TUI did the same after ApproveMessage).
 	submit func(string)
+	// room, when set, is the fleet's LAN relay: an approved message enters
+	// the Room instead of starting a home-agent turn.
+	room func(lanchat.Message) bool
 	// receiptMu guards pendingReceipt: the approved peer message whose turn
 	// is running; it gets a Completed/NotCompleted receipt when the run ends.
 	receiptMu      sync.Mutex
@@ -4500,9 +4667,13 @@ func (s *tui2LanChatSink) ApproveAgentMessage(id string) error {
 		return err
 	}
 	// The hub only dequeues on approval; the approved message still has to
-	// start the local turn, as the legacy TUI did after its popup.
+	// reach the agent - the Room when the fleet relays LAN chat, otherwise a
+	// local turn, as the legacy TUI did after its popup.
 	if msg != nil {
 		s.noteApproved(*msg)
+		if s.room != nil && s.room(*msg) {
+			return nil
+		}
 		if s.submit != nil {
 			s.submit(fmt.Sprintf("[LAN Chat from %s]: %s", msg.FromNick, msg.Content))
 		}

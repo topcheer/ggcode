@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { render, cleanup, act } from '@testing-library/react'
+import { render, cleanup, act, fireEvent } from '@testing-library/react'
 
 if (typeof globalThis.localStorage === 'undefined' || !globalThis.localStorage) {
   const store: Record<string, string> = {}
@@ -57,7 +57,18 @@ vi.mock('./ChatView', () => ({
   },
 }))
 
+const { previewSignalRef } = vi.hoisted(() => ({ previewSignalRef: { current: 0 as number } }))
+vi.mock('./PreviewPanel', () => ({
+  PreviewPanel: (props: any) => {
+    previewSignalRef.current = props.openSignal
+    return null
+  },
+}))
+vi.mock('./SettingsPage', () => ({ SettingsPage: () => <div data-testid="settings-view" /> }))
+vi.mock('./CommandPalette', () => ({ CommandPalette: () => <div data-testid="cmd-palette" /> }))
+
 import { Layout } from './Layout'
+import * as App from '../../wailsjs/go/main/App'
 
 const fireSessionChanged = (sessionId: string) => {
   for (const cb of [...sessionChangedHandlers]) cb({ sessionId })
@@ -86,5 +97,38 @@ describe('#646 session:changed stale closure', () => {
     render(<Layout />)
     act(() => fireSessionChanged(''))
     expect(chatViewSessionIdRef.current).toBeUndefined()
+  })
+})
+
+describe('advertised global shortcuts (hint audit 2026-12-28)', () => {
+  it('⌘, opens Settings, ⌘B from there lands in chat with the sidebar', () => {
+    render(<Layout />)
+    fireEvent.keyDown(window, { metaKey: true, key: ',', code: 'Comma' })
+    expect(document.querySelector('[data-testid="settings-view"]')).toBeTruthy()
+    // The sidebar only renders in chat: ⌘B from another view opens chat.
+    fireEvent.keyDown(window, { metaKey: true, key: 'b' })
+    expect(document.querySelector('[data-testid="settings-view"]')).toBeNull()
+  })
+
+  it('⌘⇧P is wired (toggle Preview Panel) and Caps Lock "K" still opens ⌘K', () => {
+    render(<Layout />)
+    expect(previewSignalRef.current).toBe(0)
+    fireEvent.keyDown(window, { metaKey: true, shiftKey: true, key: 'P' })
+    expect(previewSignalRef.current).toBe(1)
+    // e.key is "K" with Caps Lock on: the lowered compare keeps ⌘K alive.
+    fireEvent.keyDown(window, { metaKey: true, key: 'K' })
+    expect(document.querySelector('[data-testid="cmd-palette"]')).toBeTruthy()
+    fireEvent.keyDown(window, { metaKey: true, key: 'k' })
+    expect(document.querySelector('[data-testid="cmd-palette"]')).toBeNull()
+  })
+
+  it('⌘⇧[ switches sessions with the "{" a US keyboard reports under Shift', () => {
+    render(<Layout />)
+    vi.mocked(App.ListSessions).mockClear()
+    fireEvent.keyDown(window, { metaKey: true, shiftKey: true, key: '{', code: 'BracketLeft' })
+    expect(vi.mocked(App.ListSessions)).toHaveBeenCalledTimes(1)
+    vi.mocked(App.ListSessions).mockClear()
+    fireEvent.keyDown(window, { metaKey: true, shiftKey: true, key: '}', code: 'BracketRight' })
+    expect(vi.mocked(App.ListSessions)).toHaveBeenCalledTimes(1)
   })
 })

@@ -1498,9 +1498,9 @@ func (s *Shell) imagePreviewTitle(ref ImageRef, index, total int) string {
 
 func (s *Shell) imagePreviewHint(index, total int) string {
 	if total > 1 {
-		return fmt.Sprintf("\u2190/\u2192 %d/%d \u00b7 %s", index, total, s.trUI("esc close \u00b7 click outside to close"))
+		return fmt.Sprintf("\u2190/\u2192 %d/%d \u00b7 %s", index, total, s.trUI("esc close"))
 	}
-	return s.trUI("esc close \u00b7 click outside to close")
+	return s.trUI("esc close")
 }
 
 // OpenImagePreview opens a fullscreen preview for ref. Esc or a click

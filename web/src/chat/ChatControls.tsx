@@ -1,4 +1,7 @@
 import { useEffect, useState } from "react";
+import SpawnDialog from "@/fleet/SpawnDialog";
+import { btn } from "@/fleet/styles";
+import { useFleet } from "@/store/fleet";
 
 type Controls = { model?: string; mode?: string; reasoning_effort?: string };
 
@@ -88,12 +91,17 @@ function useChatControls() {
   return { ctrl: snapState, busy: snapBusy, submitCommand };
 }
 
-/** ChatControls(头部):模型下拉 + effort 分段胶囊条 */
+/** ChatControls(头部):模型下拉 + effort 分段胶囊条 + 「+ 新建 agent」。
+ *  新建 agent 在没有 fleet 控制台时也在(单 agent 模式,P1-6):spawn 不再只能从控制台进入 */
 export default function ChatControls() {
   const { ctrl, busy, submitCommand } = useChatControls();
   const [groups, setGroups] = useState<{ vendor: string; endpoint: string; models: string[] }[]>([]);
   const [active, setActive] = useState<{ vendor?: string; endpoint?: string }>({});
   const [err, setErr] = useState("");
+  const [spawnOpen, setSpawnOpen] = useState(false);
+  // Room mode on from the single-agent chat (the TUI's /room): the host comes
+  // up beside home and the console replaces this page once its frames arrive.
+  const roomMode = useFleet((s) => s.roomMode);
 
   useEffect(() => {
     fetch("/api/config")
@@ -159,6 +167,13 @@ export default function ChatControls() {
           );
         })}
       </div>
+      <button type="button" className={btn} onClick={() => roomMode(true)} title="开启 Room 模式(/room):room + home 两个在房间里,页面切成 fleet 控制台">
+        Room 模式
+      </button>
+      <button type="button" className={btn} onClick={() => setSpawnOpen(true)} title="新建 agent(工作区 + 会话选择)">
+        + 新建 agent
+      </button>
+      {spawnOpen && <SpawnDialog onClose={() => setSpawnOpen(false)} />}
     </div>
   );
 }

@@ -31,6 +31,7 @@ export namespace hooks {
 	    }
 	}
 	export class HookConfig {
+	    pass_env: string[];
 	    on_user_message: Hook[];
 	    pre_tool_use: Hook[];
 	    post_tool_use: Hook[];
@@ -47,6 +48,7 @@ export namespace hooks {
 	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.pass_env = source["pass_env"];
 	        this.on_user_message = this.convertValues(source["on_user_message"], Hook);
 	        this.pre_tool_use = this.convertValues(source["pre_tool_use"], Hook);
 	        this.post_tool_use = this.convertValues(source["post_tool_use"], Hook);
@@ -295,6 +297,254 @@ export namespace main {
 	        this.data = source["data"];
 	    }
 	}
+	export class FleetAgentInfo {
+	    name: string;
+	    role: string;
+	    status: string;
+	    reason?: string;
+	    inflight?: string;
+	    model?: string;
+	    workspace?: string;
+	    session_id?: string;
+	    charter?: string;
+	    home?: boolean;
+	    isRoom: boolean;
+	    unread: number;
+	    approvals: number;
+	    canClose: boolean;
+	
+	    static createFrom(source: any = {}) {
+	        return new FleetAgentInfo(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.name = source["name"];
+	        this.role = source["role"];
+	        this.status = source["status"];
+	        this.reason = source["reason"];
+	        this.inflight = source["inflight"];
+	        this.model = source["model"];
+	        this.workspace = source["workspace"];
+	        this.session_id = source["session_id"];
+	        this.charter = source["charter"];
+	        this.home = source["home"];
+	        this.isRoom = source["isRoom"];
+	        this.unread = source["unread"];
+	        this.approvals = source["approvals"];
+	        this.canClose = source["canClose"];
+	    }
+	}
+	export class FleetAgentTranscriptItem {
+	    seq: number;
+	    at: string;
+	    kind: string;
+	    text: string;
+	    tool?: string;
+	    tool_id?: string;
+	    is_error?: boolean;
+	
+	    static createFrom(source: any = {}) {
+	        return new FleetAgentTranscriptItem(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.seq = source["seq"];
+	        this.at = source["at"];
+	        this.kind = source["kind"];
+	        this.text = source["text"];
+	        this.tool = source["tool"];
+	        this.tool_id = source["tool_id"];
+	        this.is_error = source["is_error"];
+	    }
+	}
+	export class FleetBoardAction {
+	    action: string;
+	    plan: string;
+	    task?: string;
+	    note?: string;
+	    owner?: string;
+	    mode?: string;
+	    rev?: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new FleetBoardAction(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.action = source["action"];
+	        this.plan = source["plan"];
+	        this.task = source["task"];
+	        this.note = source["note"];
+	        this.owner = source["owner"];
+	        this.mode = source["mode"];
+	        this.rev = source["rev"];
+	    }
+	}
+	export class FleetCapabilities {
+	    canSpawn: boolean;
+	
+	    static createFrom(source: any = {}) {
+	        return new FleetCapabilities(source);
+	    }
+
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.canSpawn = source["canSpawn"];
+	    }
+	}
+	export class FleetTask {
+	    id: string;
+	    title: string;
+	    owner?: string;
+	    workspace?: string;
+	    state: string;
+	    progress?: string;
+	    depends_on?: string[];
+	    blockedBy: string[];
+	    summary?: string;
+	    evidence?: string;
+	    note?: string;
+	    decline_reason?: string;
+	    reassigned_from?: string;
+	    // Go type: time
+	    updated_at: any;
+	
+	    static createFrom(source: any = {}) {
+	        return new FleetTask(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
+	        this.title = source["title"];
+	        this.owner = source["owner"];
+	        this.workspace = source["workspace"];
+	        this.state = source["state"];
+	        this.progress = source["progress"];
+	        this.depends_on = source["depends_on"];
+	        this.blockedBy = source["blockedBy"];
+	        this.summary = source["summary"];
+	        this.evidence = source["evidence"];
+	        this.note = source["note"];
+	        this.decline_reason = source["decline_reason"];
+	        this.reassigned_from = source["reassigned_from"];
+	        this.updated_at = this.convertValues(source["updated_at"], null);
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+	export class FleetPlan {
+	    id: string;
+	    rev: number;
+	    subject: string;
+	    goal?: string;
+	    coordinator: string;
+	    acceptance: string;
+	    state: string;
+	    tasks: FleetTask[];
+	    // Go type: time
+	    created_at: any;
+	    // Go type: time
+	    updated_at: any;
+	
+	    static createFrom(source: any = {}) {
+	        return new FleetPlan(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
+	        this.rev = source["rev"];
+	        this.subject = source["subject"];
+	        this.goal = source["goal"];
+	        this.coordinator = source["coordinator"];
+	        this.acceptance = source["acceptance"];
+	        this.state = source["state"];
+	        this.tasks = this.convertValues(source["tasks"], FleetTask);
+	        this.created_at = this.convertValues(source["created_at"], null);
+	        this.updated_at = this.convertValues(source["updated_at"], null);
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+	export class FleetSessionHit {
+	    id: string;
+	    title: string;
+	    workspace: string;
+	    snippet?: string;
+	    timestamp?: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new FleetSessionHit(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
+	        this.title = source["title"];
+	        this.workspace = source["workspace"];
+	        this.snippet = source["snippet"];
+	        this.timestamp = source["timestamp"];
+	    }
+	}
+	export class FleetSpawnRequest {
+	    name: string;
+	    role: string;
+	    charter: string;
+	    workspace: string;
+	    model: string;
+	    session_id: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new FleetSpawnRequest(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.name = source["name"];
+	        this.role = source["role"];
+	        this.charter = source["charter"];
+	        this.workspace = source["workspace"];
+	        this.model = source["model"];
+	        this.session_id = source["session_id"];
+	    }
+	}
+	
 	export class PastedImage {
 	    mimeType: string;
 	    data: string;
@@ -912,6 +1162,8 @@ export namespace wailskit {
 	    active: boolean;
 	    url: string;
 	    closed?: string;
+	    vw?: number;
+	    vh?: number;
 	
 	    static createFrom(source: any = {}) {
 	        return new PreviewState(source);
@@ -923,6 +1175,8 @@ export namespace wailskit {
 	        this.active = source["active"];
 	        this.url = source["url"];
 	        this.closed = source["closed"];
+	        this.vw = source["vw"];
+	        this.vh = source["vh"];
 	    }
 	}
 	export class ResolvedEndpointInfo {

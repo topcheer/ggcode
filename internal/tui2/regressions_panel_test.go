@@ -607,7 +607,7 @@ func TestConnectPanelZhStrings(t *testing.T) {
 	if got := uiEval(t, app, func() string { return sh.connectPanel.sel.Items[0].Description }); got != "openai · 密钥就绪 · 3 个模型 · （当前）" {
 		t.Fatalf("zh row description = %q", got)
 	}
-	if got := uiEval(t, app, func() string { return sh.connectPanel.hint.Value }); !strings.HasPrefix(got, "6 个连接 · 回车启用") {
+	if got := uiEval(t, app, func() string { return sh.connectPanel.hint.Value }); !strings.HasPrefix(got, "6 个连接 · Tab 列表 · 回车启用") {
 		t.Fatalf("zh hint = %q", got)
 	}
 }
@@ -850,7 +850,7 @@ func TestInboxPanelListsByPriorityAndOpensSurfaces(t *testing.T) {
 	}
 	// The footer counts pending items, not rows: two items in two kinds are
 	// "2 pending", not four (two items + two kind headers).
-	if got := inboxFooter(t, app, sh); got != "2 pending · enter open · m mark read · esc close" {
+	if got := inboxFooter(t, app, sh); got != "2 pending · enter open · tab list · m mark read · esc close" {
 		t.Fatalf("footer after open = %q, want the item count without the kind headers", got)
 	}
 
@@ -965,7 +965,7 @@ func TestInboxPanelFiltersAndRefreshesLive(t *testing.T) {
 	// The footer follows the filtered items: one row under its header is
 	// "1 pending", and a filter that matches nothing reads like an empty
 	// inbox (placeholder semantics) while the store keeps all three items.
-	if got := inboxFooter(t, app, sh); got != "1 pending · enter open · m mark read · esc close" {
+	if got := inboxFooter(t, app, sh); got != "1 pending · enter open · tab list · m mark read · esc close" {
 		t.Fatalf("footer with one matching row = %q", got)
 	}
 	sim.InjectKeyBytes([]byte("zzz"))

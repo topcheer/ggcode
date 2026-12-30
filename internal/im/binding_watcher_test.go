@@ -190,3 +190,74 @@ func TestBindingWatcher_RestartOnBindSession(t *testing.T) {
 	mgr.SetOnUpdate(nil)
 	_ = context.Background()
 }
+
+// The store moves a chat to a session a Room agent runs here (another run
+// rewrote its owner; the agent's own adapter re-bound it under the home
+// session at start): the watcher adopts the owner, lifts a foreign mute and
+// starts the adapter. A human's mute (same owner) is never lifted.
+func TestBindingWatcher_AdoptsAChatMovedToAnAgentSession(t *testing.T) {
+	dir := t.TempDir()
+	store, err := NewJSONFileBindingStore(filepath.Join(dir, "bindings.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	mgr := NewManager()
+	mgr.SetBindingStore(store)
+	mgr.BindSession(SessionBinding{Workspace: "/ws-home", SessionID: "home"})
+	if _, err := mgr.BindChannel(ChannelBinding{Workspace: "/ws-home", Adapter: "tg", Platform: "test", ChannelID: "ch1", BoundAt: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	started := make(chan string, 4)
+	mgr.SetOnRestart(func(name string) error {
+		started <- name
+		return nil
+	})
+	if err := mgr.BindAgentSession("/ws-agent", "agent-s", nil); err != nil {
+		t.Fatal(err)
+	}
+	origInterval := bindingWatcherInterval
+	bindingWatcherInterval = 50 * time.Millisecond
+	t.Cleanup(func() { bindingWatcherInterval = origInterval })
+	mgr.StartBindingWatcher()
+	defer mgr.StopBindingWatcher()
+
+	// The store says the chat is the agent's now; the manager still holds
+	// the home as its owner.
+	if err := store.UpdateSessionID("/ws-home", "tg", "agent-s"); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		owned := false
+		for _, b := range mgr.CurrentBindings() {
+			if b.Adapter == "tg" && b.LastSessionID == "agent-s" && !b.Muted {
+				owned = true
+			}
+		}
+		if owned {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	for _, b := range mgr.CurrentBindings() {
+		if b.Adapter == "tg" && (b.LastSessionID != "agent-s" || b.Muted) {
+			t.Fatalf("the chat must follow the store to the agent's session unmuted, got owner %q muted %v", b.LastSessionID, b.Muted)
+		}
+	}
+	select {
+	case name := <-started:
+		if name != "tg" {
+			t.Fatalf("the adopted chat's adapter must start, got %q", name)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("the adopted chat's adapter must start")
+	}
+	// A human's mute on the same owner is the human's: the watcher lifts nothing.
+	if err := mgr.MuteBinding("tg"); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(300 * time.Millisecond)
+	if !mgr.IsMuted("tg") {
+		t.Fatal("a mute on an unchanged owner must stay")
+	}
+}

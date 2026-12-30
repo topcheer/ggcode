@@ -114,6 +114,13 @@ type ChatBridge struct {
 
 	EmitEvent func(name string, payload ...interface{})
 
+	// OnRegistryBuilt is called at the end of every InitAgent with the tool
+	// registry the runtime core just built. Each (re)init rebuilds the registry
+	// (a /clear, a session switch), so a host that adds its own tools to the
+	// home agent - the desktop's Room/fleet tools - must re-add them here, not
+	// once at startup (the first registry only exists after the first init).
+	OnRegistryBuilt func(*tool.Registry)
+
 	spawnedSet map[string]bool
 
 	Emitter *im.IMEmitter
@@ -217,6 +224,16 @@ func shouldEmitSwarmBoardUpdate(eventType string) bool {
 
 func (b *ChatBridge) WorkingDir() string {
 	return b.workingDir
+}
+
+// Registry returns the live tool registry of the runtime, nil before the first
+// InitAgent (and for a nil bridge). The host adds its own tools to it through
+// OnRegistryBuilt - a registry that exists already can be extended right away.
+func (b *ChatBridge) Registry() *tool.Registry {
+	if b == nil {
+		return nil
+	}
+	return b.registry
 }
 
 // cronSchedulerLive resolves the live cron scheduler for run-completion
@@ -1674,14 +1691,14 @@ func (b *ChatBridge) InitAgent(_ ...context.Context) error {
 			case "teammate_text":
 				raw, _ := json.Marshal(map[string]string{
 					"teammateID": ev.TeammateID, "teammateName": ev.TeammateName,
-					"teamID": ev.TeamID, "content": ev.Result,
+					"teamID": ev.TeamID, "teamName": ev.TeamName, "content": ev.Result,
 				})
 				b.OnStreamEvent("swarm_text", raw)
 			case "teammate_tool_call":
 				pres := tool.DescribeTool(ev.CurrentTool, ev.ToolArgs)
 				raw, _ := json.Marshal(map[string]string{
 					"teammateID": ev.TeammateID, "teammateName": ev.TeammateName,
-					"teamID": ev.TeamID, "id": ev.ToolID, "name": ev.CurrentTool,
+					"teamID": ev.TeamID, "teamName": ev.TeamName, "id": ev.ToolID, "name": ev.CurrentTool,
 					"arguments": ev.ToolArgs, "displayName": pres.DisplayName, "detail": pres.Detail,
 				})
 				b.OnStreamEvent("swarm_tool_call", raw)
@@ -1689,19 +1706,19 @@ func (b *ChatBridge) InitAgent(_ ...context.Context) error {
 				pres := tool.DescribeTool(ev.CurrentTool, "")
 				raw, _ := json.Marshal(map[string]interface{}{
 					"teammateID": ev.TeammateID, "teammateName": ev.TeammateName,
-					"teamID": ev.TeamID, "id": ev.ToolID, "name": ev.CurrentTool,
+					"teamID": ev.TeamID, "teamName": ev.TeamName, "id": ev.ToolID, "name": ev.CurrentTool,
 					"displayName": pres.DisplayName, "detail": pres.Detail,
 					"result": ev.Result, "isError": ev.IsError,
 				})
 				b.OnStreamEvent("swarm_tool_result", raw)
 			case "teammate_spawned":
 				raw, _ := json.Marshal(map[string]string{
-					"teammateID": ev.TeammateID, "teammateName": ev.TeammateName, "teamID": ev.TeamID,
+					"teammateID": ev.TeammateID, "teammateName": ev.TeammateName, "teamID": ev.TeamID, "teamName": ev.TeamName,
 				})
 				b.OnStreamEvent("swarm_spawned", raw)
 			case "teammate_idle":
 				raw, _ := json.Marshal(map[string]string{
-					"teammateID": ev.TeammateID, "teammateName": ev.TeammateName, "teamID": ev.TeamID,
+					"teammateID": ev.TeammateID, "teammateName": ev.TeammateName, "teamID": ev.TeamID, "teamName": ev.TeamName,
 					"content": ev.Result,
 				})
 				b.OnStreamEvent("swarm_idle", raw)
@@ -1849,6 +1866,11 @@ func (b *ChatBridge) InitAgent(_ ...context.Context) error {
 	}
 
 	b.bindTunnelProjectionSession()
+	// The host's tools (the desktop's Room/fleet tools of the home agent) join
+	// the registry the core built - every time, since each init is a new one.
+	if b.OnRegistryBuilt != nil {
+		b.OnRegistryBuilt(b.registry)
+	}
 	return nil
 }
 

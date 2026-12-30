@@ -16,6 +16,9 @@ func (s *Shell) handleSlashCommand(text string) bool {
 	if len(fields) == 0 || !strings.HasPrefix(fields[0], "/") {
 		return false
 	}
+	if s.opts.OnCommand != nil && s.opts.OnCommand(text) {
+		return true
+	}
 	cmd := strings.ToLower(fields[0])
 	arg := strings.TrimSpace(text[len(fields[0]):])
 	switch cmd {
@@ -358,6 +361,7 @@ func (s *Shell) handleEffortSlash(arg string) {
 		label = "auto (adaptive)"
 	}
 	s.toast("Reasoning effort: "+label, s.theme.Cyan)
+	s.ProjectSystemLine("Reasoning effort: " + label)
 	s.SetStatus("Reasoning effort: " + label)
 }
 

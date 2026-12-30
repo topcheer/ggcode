@@ -5,7 +5,7 @@ package tui2
 const helpTextZH = `# 键盘快捷键
 
 - **Ctrl+P** 命令面板 · **Ctrl+B** 侧栏 · **Alt+F** 过滤侧栏
-- **Alt+T** 通知历史 · **Alt+B** 书签 · **Alt+I** 最新图片
+- **Alt+R** Room · **Alt+A** agents · **Alt+T** 通知历史 · **Alt+B** 书签（fleet 里是 Board）· **Alt+I** 最新图片
 - **Enter** 发送 · **Ctrl+J** 换行 · **Esc** 取消运行
 - **$** 或 **!** 执行 Shell 命令 · **#** 局域网聊天 · **@** 文件引用
 - **Ctrl+R** 提示历史 · **Ctrl+F** 在对话中查找
@@ -16,7 +16,7 @@ const helpTextZH = `# 键盘快捷键
 - **Alt+M** 切换模型 · **Ctrl+G** 切换推理强度
 - **Alt+↑/↓** 上一个/下一个会话
 - **Ctrl+N / Ctrl+L** 新建会话
-- **Ctrl+V** 粘贴图片或文本 · **Ctrl+Shift+C** 复制 · **Alt+I** 图片 · **Alt+C** 复制回复 · **Ctrl+Q** 退出
+- **Ctrl+V** 粘贴图片或文本 · **Ctrl+Shift+C** 复制 · **Alt+C** 复制回复 · **Ctrl+Q** 退出
 - 审批：**y** 允许 · **a** 总是允许 · **n/Esc** 拒绝 · 提问：**↑↓/Space/Enter**
 - **Ctrl+C** 按一次关闭面板 · 按两次退出/停止运行
 

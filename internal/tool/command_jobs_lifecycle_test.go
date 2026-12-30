@@ -88,6 +88,43 @@ func TestMemoryPressureRefusesNewJob(t *testing.T) {
 	if !strings.Contains(err.Error(), "memory pressure") || !strings.Contains(err.Error(), "GGCODE_JOB_MEM_LIMIT") {
 		t.Fatalf("pressure message not actionable: %v", err)
 	}
+	// Nothing runs: the message must not send the agent to stop_command a
+	// job that does not exist (owner report 2026-12-30: three turns lost
+	// hunting for a running job before giving up on the shell).
+	if !strings.Contains(err.Error(), "no background job is running") {
+		t.Fatalf("pressure message must say no job is running: %v", err)
+	}
+}
+
+// TestJobCeilingFollowsTheRuntimeLimit: a manager built while the soft
+// memory limit was small must not keep that ceiling once the runtime limit
+// grows (memreclaim.HostSeats raises it as the roster does). The ceiling is
+// resolved on every admission, not cached at construction.
+func TestJobCeilingFollowsTheRuntimeLimit(t *testing.T) {
+	t.Setenv("GGCODE_JOB_MEM_LIMIT", "")
+	prev := debug.SetMemoryLimit(-1)
+	defer debug.SetMemoryLimit(prev)
+	debug.SetMemoryLimit(256 << 20) // a two-agent Room: 384 MiB ceiling
+
+	orig := jobMemSampleFn
+	defer func() { jobMemSampleFn = orig }()
+	jobMemSampleFn = func() uint64 { return 500 << 20 } // over 384, under 1536
+
+	mgr := NewCommandJobManager(t.TempDir()) // built under the small limit
+	if _, err := mgr.Start(context.Background(), "true", false, 5*time.Second); err == nil ||
+		!strings.Contains(err.Error(), "500 MiB heap in use exceeds the 384 MiB ceiling") {
+		t.Fatalf("under the small limit the job is refused with the live numbers: %v", err)
+	}
+
+	debug.SetMemoryLimit(1 << 30) // the fleet grew: HostSeats raised the limit
+	snap, err := mgr.Start(context.Background(), "true", false, 5*time.Second)
+	if err != nil {
+		t.Fatalf("the ceiling must follow the runtime limit: %v", err)
+	}
+	if snap == nil || snap.ID == "" {
+		t.Fatalf("the admitted job must have an id: %+v", snap)
+	}
+	mgr.ShutdownAll(2 * time.Second)
 }
 
 func TestResolveJobMemLimitEnvOverride(t *testing.T) {

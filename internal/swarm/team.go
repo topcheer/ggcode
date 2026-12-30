@@ -373,6 +373,7 @@ func (t *Team) listTeammates() []*Teammate {
 type Event struct {
 	Type         string
 	TeamID       string
+	TeamName     string
 	TeammateID   string
 	TeammateName string
 	Result       string

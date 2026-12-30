@@ -20,6 +20,17 @@ package tool
 //     the worktree tools (enter/exit/merge_worktree), subagent_context and
 //     task_output - a teammate owns its own seat, not the parent's session
 //     or another agent's run.
+//   - the Room / fleet / Board tools of the main agents (peer-agents design
+//     3.4, tasks #14 / #15): room_say / room_history / room_subscribe /
+//     agent_spawn / agent_close / fleet_summary / session_search / plan_create /
+//     plan_list / task_assign / task_take / task_start / task_decline /
+//     task_done / task_progress / task_accept / peer_ask / peer_context, and
+//     the file claims claim_files / release_files / file_claims - a
+//     teammate never posts, subscribes, spawns or closes in the Room, never
+//     plans, assigns, takes or accepts work on the shared Board, never asks a
+//     peer or reads its context, nor picks sessions for a spawn. They are
+//     SubAgentBlocked too; TeammateRegistry filters by this list only, so
+//     the names must be here as well.
 var TeammateDeniedTools = []string{
 	"ask_user",
 	"compact_context",
@@ -64,6 +75,28 @@ var TeammateDeniedTools = []string{
 	"lanchat",
 	"a2a_remote",
 	"a2a_send_task",
+
+	"room_say",
+	"room_history",
+	"room_subscribe",
+	"agent_spawn",
+	"agent_close",
+	"fleet_summary",
+	"session_search",
+	"claim_files",
+	"release_files",
+	"file_claims",
+	"plan_create",
+	"plan_list",
+	"task_assign",
+	"task_take",
+	"task_start",
+	"task_decline",
+	"task_done",
+	"task_progress",
+	"task_accept",
+	"peer_ask",
+	"peer_context",
 }
 
 // TeammateRegistry clones src into the tool set a teammate may use: every

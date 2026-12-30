@@ -1,6 +1,7 @@
 package tui2
 
 import (
+	"encoding/json"
 	"fmt"
 	"strings"
 	"time"
@@ -40,6 +41,7 @@ type AgentState struct {
 	Name        string
 	Kind        string
 	TeamID      string
+	TeamName    string
 	Status      string
 	CurrentTool string
 	Text        string
@@ -64,6 +66,7 @@ type AgentUpdate struct {
 	Name        string
 	Kind        string
 	TeamID      string
+	TeamName    string
 	Status      string
 	CurrentTool string
 	StreamKind  string
@@ -74,6 +77,72 @@ type AgentUpdate struct {
 }
 
 const maxAgentStreamRunes = 16000
+
+// agentTeamLabel returns how an agent's team is named in item descriptions:
+// the human-readable team name when known, else the opaque team id.
+func agentTeamLabel(st *AgentState) string {
+	if st == nil {
+		return ""
+	}
+	if name := strings.TrimSpace(st.TeamName); name != "" {
+		return name
+	}
+	return st.TeamID
+}
+
+// recordTeamName remembers teamID's human-readable name. Names learned from
+// any source (swarm event, team_create/team_restore result) serve every label
+// of that team, including teammates whose own update carried no name.
+func (s *Shell) recordTeamName(teamID, name string) {
+	teamID = strings.TrimSpace(teamID)
+	name = strings.TrimSpace(name)
+	if s == nil || teamID == "" || name == "" {
+		return
+	}
+	if s.teamNames == nil {
+		s.teamNames = map[string]string{}
+	}
+	s.teamNames[teamID] = name
+}
+
+// teamLabel is the display name of a team: its human-readable name when any
+// teammate update or team tool result revealed it, else the team id (the
+// pre-existing behaviour).
+func (s *Shell) teamLabel(teamID string) string {
+	if s == nil {
+		return teamID
+	}
+	if name := strings.TrimSpace(s.teamNames[teamID]); name != "" {
+		return name
+	}
+	for _, id := range s.agentOrder {
+		st := s.agents[id]
+		if st != nil && st.TeamID == teamID && strings.TrimSpace(st.TeamName) != "" {
+			return st.TeamName
+		}
+	}
+	return teamID
+}
+
+// captureTeamName learns a team's name from a team_create / team_restore tool
+// result (both return the TeamSnapshot JSON: {"ID":"team-1a2b3c","Name":
+// "docs-overhaul",...}). Those tools are hidden from the transcript, so this
+// is the only TUI-side moment the name is visible before the first swarm event.
+func (s *Shell) captureTeamName(toolName, result string) {
+	switch strings.ToLower(strings.TrimSpace(toolName)) {
+	case "team_create", "team_restore":
+	default:
+		return
+	}
+	var snap struct {
+		ID   string
+		Name string
+	}
+	if err := json.Unmarshal([]byte(result), &snap); err != nil {
+		return
+	}
+	s.recordTeamName(snap.ID, snap.Name)
+}
 
 // maxTrackedTerminalAgents bounds how many finished agent records the UI map
 // keeps (workstream 5a). The manager already bounds its own terminal records;
@@ -161,6 +230,15 @@ func (s *Shell) applyAgentUpdate(up AgentUpdate) {
 	}
 	if up.TeamID != "" {
 		st.TeamID = up.TeamID
+	}
+	if up.TeamName != "" {
+		st.TeamName = up.TeamName
+		s.recordTeamName(st.TeamID, up.TeamName)
+	} else if st.TeamName == "" {
+		// The update carried no name (e.g. a stream batcher re-emit) but a
+		// sibling teammate or team_create already revealed it: reuse it so
+		// every member of the team shows the same label.
+		st.TeamName = s.teamNames[st.TeamID]
 	}
 	// Teammates are persistent: a live update for one the UI had parked as
 	// finished (a task result marked it done under the old host mapping, a
@@ -417,7 +495,7 @@ func (s *Shell) agentOverviewItems(q string) []widgets.SelectItem {
 			continue
 		}
 		name := agentDisplayName(st)
-		hay := strings.ToLower(strings.Join([]string{name, st.ID, st.Kind, st.Status, st.CurrentTool, st.TeamID}, " "))
+		hay := strings.ToLower(strings.Join([]string{name, st.ID, st.Kind, st.Status, st.CurrentTool, st.TeamID, st.TeamName}, " "))
 		if q != "" && !strings.Contains(hay, q) {
 			continue
 		}
@@ -468,7 +546,7 @@ func (s *Shell) agentOverviewDetail(pl *listPanelState, _ int) string {
 		facts = append(facts, "id: "+st.ID)
 	}
 	if st.TeamID != "" {
-		facts = append(facts, "team: "+st.TeamID)
+		facts = append(facts, "team: "+agentTeamLabel(st))
 	}
 	if st.CurrentTool != "" && !st.Done {
 		facts = append(facts, "tool: "+st.CurrentTool)

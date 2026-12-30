@@ -102,7 +102,7 @@ Participants (3): 2 online, 1 offline. Prefer agent_nick for DMs; a node_id is i
   alice_frontend_agent (you)  team=platform  role=frontend  mode=tui  online  seen=0s ago  agent=idle
       node=ggcode-Mac-Studio.local-17980-1796835789250659000  ep=http://192.168.31.105:52827
   bob_backend_agent  team=platform  role=backend  mode=cli  online  seen=14s ago  agent=busy  model=glm-5.4
-      node=ggcode-Mac-mini.local-40592-1796860284981983000  ws=/Volumes/new/ggai/order-service  langs=go,typescript  ep=http://192.168.31.105:52441
+      node=ggcode-Mac-mini.local-40592-1796860284981983000  ws=/Volumes/new/ggai/order-service  langs=go,typescript  agents=room:room,home:main,reviewer:reviewer  ep=http://192.168.31.105:52441
   carol_ops_agent  team=platform  offline  seen=3h0m0s ago
       node=ggcode-Mac-Studio.local-11808-1796835480974491000
 ```
@@ -112,8 +112,12 @@ The first line leads with the agent nick (the stable address for a DM), then
 the online state with the last-seen age, `agent=idle|busy` (online peers
 only, with the busy status in brackets when the peer reports one) and
 `model`. The indented line carries the addressing details: `node`, `ws`
-(workspace), `project` when it differs from the workspace basename, `langs`
-and `ep` (endpoint). Empty fields are omitted. The order is stable - self
+(workspace), `project` when it differs from the workspace basename, `langs`,
+`agents` and `ep` (endpoint). Empty fields are omitted. `agents=` is the
+peer's **Room roster** - the agents that run in that process (`name:role`),
+announced by its host with its presence - so you know which agent a
+direct message to its agent role addresses (`to_agent`, below); a process
+without a fleet has none. The order is stable - self
 first, then online before offline, then by nick - so an unchanged roster reads
 the same on every call.
 
@@ -172,6 +176,17 @@ For direct messages, use `to_role` to choose the recipient:
 
 - `to_role='agent'` (default for `send_team`) — deliver to the peer's agent
 - `to_role='human'` — show in the peer's chat panel for the human to read
+
+When the peer runs a Room (its roster shows `agents=`), `to_agent` names
+which of its agents the message is for (`to_role='agent'`): the message rides
+with a `to_agent` field and that process's Room routes it to the agent
+instead of guessing from the text. Without `to_agent` a bare message goes
+to the peer's Room agent, an `@<nick>-<agent>` mention to that agent. The
+approval rule does not change: a human's message to a peer's agent still waits
+for that human's approval, a verified agent's message does not.
+
+The peer's Room answers **to the sender only** (a direct message back); a Room
+is never broadcast over LAN chat - see [peer agents](peer-agents.md#lan-chat-remote-members).
 
 ## Agent Integration
 

@@ -62,13 +62,13 @@ export function PreviewPanel({ workspace, openSignal }: PreviewPanelProps) {
   // Workspace switch: reload the dismissed-port memory.
   useEffect(() => { dismissedRef.current = loadDismissedPorts(workspace) }, [workspace])
 
-  // Open requests from the command palette.
+  // ⌘⇧P / command palette: "Toggle Preview Panel" - a true toggle.
   useEffect(() => {
     if (openSignal !== prevSignal.current) {
       prevSignal.current = openSignal
-      dispatch({ type: 'open' })
+      dispatch({ type: state.open ? 'close' : 'open' })
     }
-  }, [openSignal])
+  }, [openSignal, state.open])
 
   // Agent mode <-> browser-tool viewer attachment. The Go side keeps the
   // agent's Chrome alive while the viewer is attached and reaps it three

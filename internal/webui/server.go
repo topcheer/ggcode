@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/topcheer/ggcode/internal/config"
+	"github.com/topcheer/ggcode/internal/observe"
 	"github.com/topcheer/ggcode/internal/provider"
 	"github.com/topcheer/ggcode/internal/safego"
 	"github.com/topcheer/ggcode/internal/session"
@@ -112,6 +113,7 @@ type AgentSnapshot struct {
 	Name      string
 	Kind      string
 	TeamID    string
+	TeamName  string
 	Status    string
 	Result    string
 	IsError   bool
@@ -137,6 +139,7 @@ type Server struct {
 	queueSinks      map[*wsOutbound]struct{}
 	a2aDiscoverFn   A2ADiscoverFunc
 	statusFn        RuntimeStatusFunc
+	observeSeatsFn  func() []observe.Seat // the /api/observe seat reading (server_observe.go)
 	panelDataFns    map[string]func() any // webui 面板注入式数据面(SetPanelDataFn)
 	sessionStore    session.Store
 	workspace       string
@@ -145,6 +148,8 @@ type Server struct {
 	agent           AgentRunner
 	agentMu         sync.Mutex
 	agentBusy       atomic.Bool
+	fleetOnce       sync.Once
+	fleetHub        *fleetHub // the fleet face of this server (server_websocket_fleet.go); lazily built by fleet()
 	mu              sync.RWMutex
 	addr            string
 	listener        net.Listener
@@ -328,8 +333,11 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("/api/checkpoints", a(s.handleCheckpoints))
 	s.mux.HandleFunc("/api/chat/ws", a(s.handleChatWS))
 	s.mux.HandleFunc("/api/chat/history", a(s.handleChatHistory))
+	s.mux.HandleFunc("/api/fleet", a(s.handleFleetSnapshot))
+	s.mux.HandleFunc("/api/fleet/board", a(s.handleFleetBoard))
 	s.mux.HandleFunc("/api/restart", a(s.handleRestart))
 	s.registerPanelRoutes()
+	s.registerObserveRoutes(a)
 	s.mux.HandleFunc("/api/status", a(s.handleStatus))
 }
 

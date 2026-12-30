@@ -148,6 +148,18 @@ internal/
     types.go               # SessionCost / TokenUsage (local type to avoid circular deps)
     tracker.go             # In-flight token counting
 
+  peers/                  # Peer agents (multi-agent Room): Fleet roster, Room log, wake rules, guard
+    fleet.go              # Fleet spawn/restore/close, roster persistence, hooks (OnChange/OnRetired/OnWake)
+    room.go               # Append-only Room log (room.jsonl), per-agent read cursors, mentions
+    guard.go              # Conversation guard (idle ping-pong streak) and /continue
+    fleet_api.go          # FleetAPI facade used by the Room/fleet tools (internal/tool/peers_tools.go)
+    board.go              # Shared plan / task Board (board/plan-<id>.json, CAS on rev, task state machine)
+    reply.go              # peer_ask / reply routing: a question's id is the reply token (in_reply_to)
+    claims.go             # File claims of agents sharing a directory (claims.json, TTL, released on leave)
+    events.go             # Typed fleet events for the clients (roster, room, board, approvals)
+    lan.go                # LAN side of the Room (addressed only): an agent-role DM enters the Room as a remote member's post, the answer goes back to its node; "@nick-agent" aliases, cross-machine reply tokens
+    room_mode.go          # Room mode (/room on - the host beside home until /room close) and the Room's name, both in meta.json; CloseRoom deletes the saved Room
+
   permission/              # Permission and sandbox policy
     mode.go                # PermissionMode enum (supervised/plan/auto/bypass/autopilot)
     policy.go              # PermissionPolicy interface
@@ -610,6 +622,37 @@ The tunnel subsystem enables mobile and remote interaction with running ggcode s
 - **Event dedup**: Relay's `room.upsertHistoryEvent()` deduplicates by sessionID+eventID. `snapshot_reset` (empty eventID) is not persisted.
 - **E2E encryption**: Tunnel supports encrypted event delivery via key exchange (`key_exchange.go`, `crypto.go`).
 - **QR code pairing**: Mobile clients pair via QR code (`qrcode.go`) that encodes relay URL + session token.
+
+## Peer Agents (Room)
+
+Peer agents are **main agents** with their own workspace, model and session, hosted in one
+TUI process (`cmd/ggcode/peer_seat.go` builds each seat through `AgentBuilder`; `fleet_ui.go`
+mounts one `tui2.Shell` per agent on the shared App and the Room view between them).
+`internal/peers` owns the roster (`Fleet`, persisted under `~/.ggcode/rooms/<key>/agents.json`),
+the append-only Room log with per-agent read cursors (`Room`), the wake rules (mention / `@all` /
+`@room` / bare message to the Room host) and the conversation guard. A 400-event `Ring` per agent
+feeds `fleet_summary`, the Room agents list and the client events. Agents get the Room through
+main-agent-only tools (`room_say`, `room_history`, `room_subscribe`, `session_search`, `agent_spawn`,
+`agent_close`, `fleet_summary`), the Board through `plan_create` / `plan_list` / the `task_*` tools
+(`task_progress` records progress; `task_accept` is human or the delegated coordinator), each other
+through `peer_ask` (mention + reply token, waits for `in_reply_to`) and `peer_context`, and shared
+directories through the file claims (`claim_files` / `release_files` / `file_claims`, a warning
+line on the edit tools - never a refusal). The Room host is a peer whose registry is stripped to an
+allowlist. The Board panel (`Alt+B`, `internal/tui2/board_view.go`) shows plans grouped with their
+tasks and takes the human actions: accept, reopen with a note, reassign, drop, delegate acceptance.
+Every other surface talks to the same Room through one fleet event sink (`Fleet.SetEventSink`,
+`cmd/ggcode/fleet_ui.go`): the hosted WebUI (`internal/webui/server_websocket_fleet*.go`: replay by
+cursor plus the validated actions `room_post` / `fleet_focus` / `agent_spawn` / `agent_close` /
+`session_search` / `board_action` / `catch_up` / `room_mode`, served by type-asserted optional faces of the
+fleet; the React console in `web/src/fleet/`), the mobile share (`internal/tunnel/broker_fleet.go`:
+the same actions over the tunnel protocol, filtered `notification` pushes, replay after a cursor;
+host side `cmd/ggcode/fleet_tunnel_hooks.go`), IM (`internal/im/room_bridge.go`: the bound chat is
+the Room - numbered approvals, `[reply_to=N]` answers, batched `name_role` digests; adapted by
+`cmd/ggcode/fleet_im.go`) and the desktop (`desktop/ggcode-desktop-wails/agent_bridge.go`, one
+`fleet:frame` Wails event). A human's token reply resolves the pending `peer_ask` it answers
+(`Room.routeLocked`). Per-agent approval cards reach every surface through the seat's
+`agentApprovalBridge` (`cmd/ggcode/fleet_im.go`).
+Design: `specs/peer-agents/design.md`; user guide: `docs/guide/peer-agents.md`.
 
 ## A2A Authentication Architecture
 

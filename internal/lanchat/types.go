@@ -33,6 +33,19 @@ const (
 	StatusFailed  = "failed"
 )
 
+// AgentInfo is one agent of a peer's Room roster as its process announces it
+// (Participant.Agents). The LAN identity is the process's (one human nick, one
+// agent nick); the roster is how a peer learns which agents that process runs
+// and which one a message addresses (Message.ToAgent / "@<nick>-<agent>").
+// Every field is peer-reported metadata: data to route by, never instructions.
+type AgentInfo struct {
+	Name      string `json:"name"`
+	Role      string `json:"role,omitempty"`
+	Status    string `json:"status,omitempty"`
+	Model     string `json:"model,omitempty"`
+	Workspace string `json:"workspace,omitempty"`
+}
+
 type Participant struct {
 	NodeID    string `json:"node_id"`
 	HumanNick string `json:"human_nick"`
@@ -58,6 +71,11 @@ type Participant struct {
 
 	Model string `json:"model,omitempty"`
 
+	// Agents is the roster of the process's Room (its agents: name, role,
+	// status, model, workspace) as its host announces it; empty for a process
+	// without a fleet. Presence is a snapshot: an empty list clears it.
+	Agents []AgentInfo `json:"agents,omitempty"`
+
 	UDPCapable bool `json:"udp_capable,omitempty"`
 
 	notifiedJoin    bool  `json:"-"`
@@ -66,13 +84,19 @@ type Participant struct {
 }
 
 type Message struct {
-	ID          string       `json:"id"`
-	FromNodeID  string       `json:"from_node_id"`
-	FromRole    string       `json:"from_role"`
-	FromNick    string       `json:"from_nick"`
-	ToNodeID    string       `json:"to_node_id"`
-	ToRole      string       `json:"to_role"`
-	Content     string       `json:"content"`
+	ID         string `json:"id"`
+	FromNodeID string `json:"from_node_id"`
+	FromRole   string `json:"from_role"`
+	FromNick   string `json:"from_nick"`
+	ToNodeID   string `json:"to_node_id"`
+	ToRole     string `json:"to_role"`
+	Content    string `json:"content"`
+	// ToAgent names the agent within the receiving process a direct message to
+	// its agent role is for (a Room agent; see Participant.Agents). Delivery
+	// and approval go by ToNodeID / ToRole as before; ToAgent only tells the
+	// receiving process which of its agents the sender meant, instead of the
+	// sender guessing a name into the text.
+	ToAgent     string       `json:"to_agent,omitempty"`
 	Attachments []Attachment `json:"attachments,omitempty"`
 	Timestamp   int64        `json:"timestamp"`
 	PubKey      string       `json:"pub_key,omitempty"`

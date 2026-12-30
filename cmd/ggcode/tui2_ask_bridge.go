@@ -39,7 +39,8 @@ func (b *tui2AskUserBridge) Asked(id string, req toolpkg.AskUserRequest, idx int
 	if w := b.webui(); w != nil {
 		reqCopy := req
 		w.PublishInteraction(webui.InteractionEvent{
-			Kind: webui.InteractionKindAskUser, ID: id, Request: &reqCopy,
+			Agent: homeAgentName,
+			Kind:  webui.InteractionKindAskUser, ID: id, Request: &reqCopy,
 		})
 	}
 }

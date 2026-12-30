@@ -31,11 +31,20 @@ func screenText(sim tcell.SimulationScreen) string {
 	var b strings.Builder
 	for y := 0; y < h; y++ {
 		for x := 0; x < w; x++ {
-			r, _, _, _ := sim.GetContent(x, y)
+			r, _, _, width := sim.GetContent(x, y)
 			if r == 0 {
 				r = ' '
 			}
 			b.WriteRune(r)
+			if width > 1 {
+				// A wide glyph covers the next cell too; the terminal never
+				// shows what the cell buffer still holds there (it can be a
+				// stale rune from a longer text drawn before).
+				for i := 1; i < width && x+1 < w; i++ {
+					b.WriteByte(' ')
+					x++
+				}
+			}
 		}
 		b.WriteByte('\n')
 	}
