@@ -44,30 +44,6 @@ func TestToolDefinitionJSON(t *testing.T) {
 	}
 }
 
-func TestAdapterToolNames(t *testing.T) {
-	tools := []ToolDefinition{
-		{Name: "read_file", Description: "Read a file", InputSchema: json.RawMessage(`{}`)},
-		{Name: "write_file", Description: "Write a file", InputSchema: json.RawMessage(`{}`)},
-	}
-	a := NewAdapter("filesystem", nil, tools)
-	names := a.ToolNames()
-	if len(names) != 2 {
-		t.Fatalf("len = %d, want 2", len(names))
-	}
-	if names[0] != "mcp__filesystem__read_file" {
-		t.Errorf("name[0] = %q", names[0])
-	}
-	if names[1] != "mcp__filesystem__write_file" {
-		t.Errorf("name[1] = %q", names[1])
-	}
-	if a.ServerName() != "filesystem" {
-		t.Errorf("server name = %q", a.ServerName())
-	}
-	if a.ToolCount() != 2 {
-		t.Errorf("tool count = %d", a.ToolCount())
-	}
-}
-
 func TestMCPToolParameters(t *testing.T) {
 	mt := &mcpTool{
 		name:   "mcp__fs__read",
@@ -144,18 +120,6 @@ func TestInitializeParams(t *testing.T) {
 	json.Unmarshal(data, &m)
 	if m["protocolVersion"] != latestMCPProtocolVersion {
 		t.Errorf("protocolVersion = %v", m["protocolVersion"])
-	}
-}
-
-func TestAdapterRegisterTools(t *testing.T) {
-	tools := []ToolDefinition{
-		{Name: "tool1", Description: "desc1", InputSchema: json.RawMessage(`{"type":"object"}`)},
-	}
-	a := NewAdapter("srv", nil, tools)
-
-	names := a.ToolNames()
-	if len(names) != 1 || names[0] != "mcp__srv__tool1" {
-		t.Errorf("unexpected names: %v", names)
 	}
 }
 

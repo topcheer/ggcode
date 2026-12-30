@@ -82,18 +82,6 @@ func TestNextTimeEveryN(t *testing.T) {
 	}
 }
 
-func TestNextTimeEvery1(t *testing.T) {
-	base := time.Date(2025, 1, 1, 10, 0, 0, 0, time.UTC)
-	next, err := NextTime("*/1 * * * *", base)
-	if err != nil {
-		t.Fatal(err)
-	}
-	expected := time.Date(2025, 1, 1, 10, 1, 0, 0, time.UTC)
-	if !next.Equal(expected) {
-		t.Errorf("expected %v, got %v", expected, next)
-	}
-}
-
 func TestNextTimeInvalid(t *testing.T) {
 	_, err := NextTime("invalid", time.Now())
 	if err == nil {

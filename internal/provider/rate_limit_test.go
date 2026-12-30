@@ -251,4 +251,9 @@ func TestRateLimitTracker_Concurrent(t *testing.T) {
 
 	<-done
 
+	// Post-condition: the single writer finished all 100 updates, so the final
+	// snapshot must reflect them. The race detector (-race) is the other oracle.
+	if got := tracker.Snapshot().RemainingRequests; got != 100 {
+		t.Fatalf("RemainingRequests after 100 concurrent updates = %d, want 100", got)
+	}
 }

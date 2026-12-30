@@ -2,7 +2,6 @@ package a2a
 
 import (
 	"context"
-	"reflect"
 	"testing"
 	"time"
 )
@@ -53,14 +52,6 @@ func TestCleanupCancelIf_GenerationMismatch(t *testing.T) {
 	}
 	if err := newCtx.Err(); err == nil {
 		t.Fatal("own cleanup must call its cancel")
-	}
-}
-
-func TestCleanupCancelIf_ReflectPointerAlwaysEqual(t *testing.T) {
-	_, c1 := context.WithCancel(context.Background())
-	_, c2 := context.WithTimeout(context.Background(), time.Minute)
-	if reflect.ValueOf(c1).Pointer() != reflect.ValueOf(c2).Pointer() {
-		t.Log("pointer comparison unexpectedly distinguished cancels (environment-specific); generation check still applies")
 	}
 }
 

@@ -4,6 +4,7 @@ package lsp
 
 import (
 	"context"
+	"github.com/topcheer/ggcode/internal/util"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -269,7 +270,7 @@ func TestLSP_Go_RenameEdits(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 
-	edits, err := RenameEdits(ctx, ws, f, Position{Line: 12, Character: 16}, "Hello")
+	edits, _, err := RenameEdits(ctx, ws, f, Position{Line: 12, Character: 16}, "Hello")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -348,7 +349,7 @@ func TestLSP_TS_Hover(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Logf("TS Hover: %s", truncateForLog(got, 200))
+	t.Logf("TS Hover: %s", util.Truncate(got, 200))
 
 }
 
@@ -427,7 +428,7 @@ func TestLSP_TS_RenameEdits(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 
-	edits, err := RenameEdits(ctx, ws, f, Position{Line: 6, Character: 20}, "sayHello")
+	edits, _, err := RenameEdits(ctx, ws, f, Position{Line: 6, Character: 20}, "sayHello")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -540,7 +541,7 @@ func TestLSP_Lua_Hover(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Logf("Lua Hover: %s", truncateForLog(got, 200))
+	t.Logf("Lua Hover: %s", util.Truncate(got, 200))
 }
 
 func TestLSP_Lua_Definition(t *testing.T) {
@@ -611,7 +612,7 @@ func TestLSP_Lua_RenameEdits(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 
-	edits, err := RenameEdits(ctx, ws, f, Position{Line: 5, Character: 14}, "sum")
+	edits, _, err := RenameEdits(ctx, ws, f, Position{Line: 5, Character: 14}, "sum")
 	if err != nil {
 		t.Fatal(err)
 	}

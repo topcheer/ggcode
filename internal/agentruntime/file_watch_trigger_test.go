@@ -76,7 +76,6 @@ func TestFileWatchTrigger_CooldownSuppressesStorm(t *testing.T) {
 		t.Fatal(err)
 	}
 	var fires atomic.Int32
-	done := make(chan struct{})
 	trig := newTestWatch(dir, "b.txt", "check", 3600, func(p string, q bool) {
 		fires.Add(1)
 	})
@@ -97,8 +96,6 @@ func TestFileWatchTrigger_CooldownSuppressesStorm(t *testing.T) {
 	if n := fires.Load(); n != 1 {
 		t.Errorf("cooldown violated: fires=%d, want 1", n)
 	}
-	close(done)
-	<-done
 }
 
 func TestFileWatchTrigger_NoChangeNoFire(t *testing.T) {

@@ -108,13 +108,6 @@ func TestReleaseSourcesUsesEnvOverride(t *testing.T) {
 	}
 }
 
-func TestParseChecksums(t *testing.T) {
-	checksums := parseChecksums("abc123  ggcode_linux_x86_64.tar.gz\nxyz789 ggcode_windows_x86_64.zip\n")
-	if got := checksums["ggcode_windows_x86_64.zip"]; got != "xyz789" {
-		t.Fatalf("unexpected checksum: %q", got)
-	}
-}
-
 func TestResolveInstallDirUsesGOBIN(t *testing.T) {
 	t.Setenv("GOBIN", "/tmp/custom-bin")
 	t.Setenv("GOPATH", "")

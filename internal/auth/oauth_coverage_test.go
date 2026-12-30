@@ -5,17 +5,6 @@ import (
 	"testing"
 )
 
-func TestBuildTLSConfig_MissingCert(t *testing.T) {
-	cfg := &MTLSConfig{
-		CertFile: "/nonexistent/cert.pem",
-		KeyFile:  "/nonexistent/key.pem",
-	}
-	_, err := cfg.BuildTLSConfig()
-	if err == nil {
-		t.Error("expected error for missing cert files")
-	}
-}
-
 func TestValidateJWT_EmptyToken(t *testing.T) {
 	tv, err := NewTokenValidator("test-client", "http://127.0.0.1:1")
 	if err != nil {

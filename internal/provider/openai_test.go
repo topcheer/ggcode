@@ -411,6 +411,15 @@ func TestHeaderInjectingTransportConcurrentUpdate(t *testing.T) {
 	time.Sleep(100 * time.Millisecond)
 	close(stop)
 	wg.Wait()
+
+	// Post-condition: after the concurrent churn, header injection still applies
+	// the last updated value on a fresh request. The race detector (-race) is
+	// the other oracle for this test.
+	req, _ := http.NewRequestWithContext(context.Background(), "GET", "http://127.0.0.1:1", nil)
+	_, _ = tr.RoundTrip(req)
+	if got := req.Header.Get("X-Test"); got == "" || !strings.HasPrefix(got, "v") {
+		t.Fatalf("injected X-Test header = %q after concurrent updates, want a v<N> value", got)
+	}
 }
 
 func TestEstimateTokensForMessages(t *testing.T) {

@@ -10,13 +10,8 @@ import (
 	"time"
 )
 
-func newProvTestMemory(t *testing.T) *AutoMemory {
-	t.Helper()
-	return &AutoMemory{dir: t.TempDir()}
-}
-
 func TestRecordProvenanceFirstWriteWins(t *testing.T) {
-	am := newProvTestMemory(t)
+	am := newTestMemory(t)
 	am.RecordProvenance("alpha", "save_memory:project")
 	am.RecordProvenance("alpha", "run-reflection")
 	rec, ok := am.UsageOf("alpha")
@@ -32,7 +27,7 @@ func TestRecordProvenanceFirstWriteWins(t *testing.T) {
 }
 
 func TestSaveMemoryWithSourceWritesSidecar(t *testing.T) {
-	am := newProvTestMemory(t)
+	am := newTestMemory(t)
 	if err := am.SaveMemoryWithSource("build-process", "content", "save_memory:project"); err != nil {
 		t.Fatalf("SaveMemoryWithSource: %v", err)
 	}
@@ -50,7 +45,7 @@ func TestSaveMemoryWithSourceWritesSidecar(t *testing.T) {
 }
 
 func TestRecordUseAndSuffix(t *testing.T) {
-	am := newProvTestMemory(t)
+	am := newTestMemory(t)
 	am.RecordProvenance("k1", "save_memory:project")
 	am.RecordUse([]string{"k1"}, "inline")
 	am.RecordUse([]string{"k1", "k1"}, "inline")
@@ -67,7 +62,7 @@ func TestRecordUseAndSuffix(t *testing.T) {
 }
 
 func TestRecordUseDebounce(t *testing.T) {
-	am := newProvTestMemory(t)
+	am := newTestMemory(t)
 	am.RecordUse([]string{"dk"}, "index")
 	am.RecordUse([]string{"dk"}, "index")
 	rec, _ := am.UsageOf("dk")
@@ -83,7 +78,7 @@ func TestRecordUseDebounce(t *testing.T) {
 }
 
 func TestRecordUseEdgeCases(t *testing.T) {
-	am := newProvTestMemory(t)
+	am := newTestMemory(t)
 	am.RecordUse(nil, "index")
 	am.RecordUse([]string{}, "x")
 	rec, ok := am.UsageOf("ghost")
@@ -93,7 +88,7 @@ func TestRecordUseEdgeCases(t *testing.T) {
 }
 
 func TestForgetUsageViaDeleteMemory(t *testing.T) {
-	am := newProvTestMemory(t)
+	am := newTestMemory(t)
 	am.SaveMemoryWithSource("gone", "c", "save_memory:project")
 	if _, ok := am.UsageOf("gone"); !ok {
 		t.Fatal("precondition: record should exist")
@@ -107,7 +102,7 @@ func TestForgetUsageViaDeleteMemory(t *testing.T) {
 }
 
 func TestLoadUsageCorruptFile(t *testing.T) {
-	am := newProvTestMemory(t)
+	am := newTestMemory(t)
 	if err := os.WriteFile(filepath.Join(am.dir, usageFileName), []byte("{not json"), 0644); err != nil {
 		t.Fatal(err)
 	}
@@ -118,7 +113,7 @@ func TestLoadUsageCorruptFile(t *testing.T) {
 }
 
 func TestLoadIndexProvenanceLine(t *testing.T) {
-	am := newProvTestMemory(t)
+	am := newTestMemory(t)
 	am.SaveMemoryWithSource("build", "x", "save_memory:project")
 	am.SaveMemoryWithSource("fresh", "y", "save_memory:project")
 
@@ -140,7 +135,7 @@ func TestLoadIndexProvenanceLine(t *testing.T) {
 }
 
 func TestUsageSidecarSchema(t *testing.T) {
-	am := newProvTestMemory(t)
+	am := newTestMemory(t)
 	am.RecordProvenance("s1", "run-reflection")
 	am.RecordUse([]string{"s1"}, "inline")
 	data, err := os.ReadFile(filepath.Join(am.dir, usageFileName))
@@ -160,7 +155,7 @@ func TestUsageSidecarSchema(t *testing.T) {
 }
 
 func TestUsageConcurrentAccess(t *testing.T) {
-	am := newProvTestMemory(t)
+	am := newTestMemory(t)
 	var wg sync.WaitGroup
 	deadline := time.Now().Add(2 * time.Second)
 	for g := 0; g < 8; g++ {

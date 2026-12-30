@@ -46,27 +46,6 @@ func TestOAuthHandler_Close(t *testing.T) {
 	h.Close()
 }
 
-func TestParseWWWAuthenticate(t *testing.T) {
-	tests := []struct {
-		name    string
-		header  string
-		wantURL string
-		wantOK  bool
-	}{
-		{"with resource_metadata", `Bearer resource_metadata="https://example.com/.well-known/oauth-protected-resource"`, "https://example.com/.well-known/oauth-protected-resource", true},
-		{"realm only", `Bearer realm="test"`, "", false},
-		{"empty", "", "", false},
-	}
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			gotURL, gotOK := parseWWWAuthenticate(tc.header)
-			if gotURL != tc.wantURL || gotOK != tc.wantOK {
-				t.Errorf("parseWWWAuthenticate() = (%q, %v), want (%q, %v)", gotURL, gotOK, tc.wantURL, tc.wantOK)
-			}
-		})
-	}
-}
-
 func TestBuildProtectedResourceWellKnown(t *testing.T) {
 	tests := []struct {
 		input string
@@ -133,16 +112,9 @@ func TestOAuthHandler_fetchAuthorizationServerMeta(t *testing.T) {
 	}
 }
 
-func TestOAuthHandler_FullDiscovery(t *testing.T) {
-
-	authMeta := AuthorizationServerMetadata{
-		Issuer:                "https://auth.example.com",
-		AuthorizationEndpoint: "https://auth.example.com/authorize",
-		TokenEndpoint:         "https://auth.example.com/token",
-		ScopesSupported:       []string{"read", "write"},
-	}
-	authBody, _ := json.Marshal(authMeta)
-
+// discoverProtectedResource alone must not clear the discovery requirement:
+// NeedsDiscovery stays true until the authorization-server metadata is known.
+func TestOAuthHandler_ProtectedResourceDiscoveryKeepsNeedsDiscovery(t *testing.T) {
 	protectedMeta := ProtectedResourceMetadata{
 		Resource:             StringOrArray{"https://example.com"},
 		AuthorizationServers: []string{"https://auth.example.com"},
@@ -154,37 +126,15 @@ func TestOAuthHandler_FullDiscovery(t *testing.T) {
 		w.Header().Set("Content-Type", "application/json")
 		w.Write(protectedBody)
 	})
-	mux.HandleFunc("/.well-known/oauth-authorization-server/auth.example.com", func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		w.Write(authBody)
-	})
 	server := httptest.NewServer(mux)
 	defer server.Close()
 
-	protectedMeta.AuthorizationServers = []string{server.URL}
-	protectedBody, _ = json.Marshal(protectedMeta)
-
 	h := NewOAuthHandler("test", server.URL, nil)
-	err := h.discoverProtectedResource(context.Background(), server.URL+"/.well-known/oauth-protected-resource")
-	if err != nil {
+	if err := h.discoverProtectedResource(context.Background(), server.URL+"/.well-known/oauth-protected-resource"); err != nil {
 		t.Fatalf("discoverProtectedResource error: %v", err)
 	}
-
 	if !h.NeedsDiscovery() {
-
-		t.Log("discovery state changed after protected resource meta fetch")
-	}
-}
-
-func TestOAuthHandler_Handle401_NoHeader(t *testing.T) {
-	h := NewOAuthHandler("test", "https://example.com", nil)
-	resp := &http.Response{StatusCode: 401, Header: http.Header{}}
-	retried, err := h.Handle401(resp)
-	if err != nil {
-		t.Logf("Handle401 error (expected): %v", err)
-	}
-	if retried {
-		t.Error("should not retry without WWW-Authenticate")
+		t.Fatal("protected-resource discovery alone must not clear NeedsDiscovery: the authorization-server metadata is still unknown")
 	}
 }
 

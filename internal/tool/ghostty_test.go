@@ -4,7 +4,6 @@ package tool
 
 import (
 	"encoding/json"
-	"os"
 	"testing"
 )
 
@@ -41,10 +40,7 @@ func TestGhosttyTool_Clone(t *testing.T) {
 }
 
 func TestGhosttyTool_StatusNotDetected(t *testing.T) {
-
-	orig := os.Getenv("TERM_PROGRAM")
 	t.Setenv("TERM_PROGRAM", "xterm")
-	defer os.Setenv("TERM_PROGRAM", orig)
 
 	tool := NewGhosttyTool("/tmp")
 	input, _ := json.Marshal(map[string]string{
@@ -64,9 +60,7 @@ func TestGhosttyTool_StatusNotDetected(t *testing.T) {
 }
 
 func TestGhosttyTool_NotDetectedReturnsError(t *testing.T) {
-	orig := os.Getenv("TERM_PROGRAM")
 	t.Setenv("TERM_PROGRAM", "xterm")
-	defer os.Setenv("TERM_PROGRAM", orig)
 
 	tool := NewGhosttyTool("/tmp")
 

@@ -3,7 +3,6 @@ package agentruntime
 import (
 	"encoding/json"
 	"testing"
-	"time"
 
 	"github.com/topcheer/ggcode/internal/session"
 	"github.com/topcheer/ggcode/internal/tunnel"
@@ -27,19 +26,7 @@ func TestTunnelHostPushesSystemMessageDataToOnlineBroker(t *testing.T) {
 	host.PushSystemMessageData(tunnel.MessageData{Text: "Share URL: http://127.0.0.1:8090/?<redacted>", Kind: "system"})
 	host.PushSystemMessageData(tunnel.MessageData{Text: "Switched model to glm-5", Kind: "system"})
 
-	deadline := time.Now().Add(5 * time.Second)
-	for time.Now().Before(deadline) {
-		mobile.mu.Lock()
-		n := len(mobile.sent)
-		mobile.mu.Unlock()
-		if n >= 2 {
-			break
-		}
-		time.Sleep(20 * time.Millisecond)
-	}
-	mobile.mu.Lock()
-	sent := append([]tunnel.GatewayMessage(nil), mobile.sent...)
-	mobile.mu.Unlock()
+	sent := waitRecordingFrames(t, mobile, 2)
 	if len(sent) != 2 {
 		t.Fatalf("phone received %d frames, want 2 system messages: %v", len(sent), mobile.types())
 	}

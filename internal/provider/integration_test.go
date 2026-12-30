@@ -467,10 +467,9 @@ func TestAnthropicContextCancellation(t *testing.T) {
 		{Role: "user", Content: []ContentBlock{TextBlock("Hello")}},
 	}, nil)
 	if err == nil {
-		t.Log("Chat completed despite cancellation (not necessarily an error)")
-	} else {
-		t.Logf("Chat correctly failed after cancellation: %v", err)
+		t.Fatal("Chat with an already-cancelled context must surface an error, got nil")
 	}
+	t.Logf("Chat failed after cancellation as expected: %v", err)
 }
 
 func TestAnthropicSystemPrompt(t *testing.T) {
@@ -523,18 +522,6 @@ func TestZAIConnectivity(t *testing.T) {
 	if elapsed > 10*time.Second {
 		t.Errorf("Response took too long: %v", elapsed)
 	}
-}
-
-func TestAnthropicModelsEndpoint(t *testing.T) {
-	key := zaiAPIKey()
-	if key == "" {
-		t.Skip("ZAI_API_KEY not set, skipping integration test")
-	}
-
-	t.Logf("Available models can be fetched from %s/models", zaiOpenAIBaseURL)
-	t.Logf("Using Anthropic-compatible endpoint at %s", zaiAnthropicBaseURL)
-	t.Logf("Using model: %s", zaiModel())
-	_ = fmt.Sprintf("Config: key=%s...%s", key[:4], key[len(key)-4:])
 }
 
 func TestAnthropicLongResponse(t *testing.T) {

@@ -81,8 +81,9 @@ itself is deleted in Phase 3 D2.
   wiring, the Bubble Tea onboarding entry (`runOnboardAndRestart`), the
   Bubble Tea `--resume-picker` (`resume_picker.go`) and the Bubble Tea HOME
   warning are gone from `cmd/ggcode`, which no longer imports `internal/tui`
-  (`TestCmdGgcodeNoLongerImportsLegacyTUI`). The plain/dumb-terminal paths use
-  `confirmHomeDirPlain` and the plain i18n catalog in `cmd/ggcode`.
+  (the D1 import-guard test was retired once D2 deleted the package). The
+  plain/dumb-terminal paths use `confirmHomeDirPlain` and the plain i18n
+  catalog in `cmd/ggcode`.
 - `internal/tui` was deleted by Phase 3 D2 (v1.3.311); nothing compiles it any more
   and the audit lives in `docs/reviews/tui2-retirement/`.
 

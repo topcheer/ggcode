@@ -60,8 +60,12 @@ func TestEndpointNames(t *testing.T) {
 		t.Errorf("expected 2, got %d", len(names))
 	}
 }
-func TestSetEndpointAPIKey(t *testing.T) {
 
+func TestActiveEndpointConfig_Nil(t *testing.T) {
+	cfg := &Config{}
+	ep := cfg.ActiveEndpointConfig()
+
+	_ = ep
 }
 
 func TestSetEndpointModels(t *testing.T) {
@@ -133,10 +137,6 @@ func TestRemoveVendor(t *testing.T) {
 	}
 }
 
-func TestSetVendorAPIKey(t *testing.T) {
-
-}
-
 func TestExpandEnvRecursive(t *testing.T) {
 	m := map[string]interface{}{
 		"path": "$HOME/test",
@@ -176,6 +176,20 @@ func TestSetIMAdapterEnabled(t *testing.T) {
 		t.Error("expected enabled")
 	}
 }
+
+func TestSetIMAdapterExtra(t *testing.T) {
+	withTestHome(t)
+
+	cfg := &Config{
+		IM: IMConfig{
+			Adapters: map[string]IMAdapterConfig{},
+		},
+	}
+	err := cfg.SetIMAdapterExtra("nonexistent", "key", "value")
+
+	_ = err
+}
+
 func TestConfigFirstNonEmpty(t *testing.T) {
 	got := util.FirstNonEmpty("", "", "hello", "world")
 	if got != "hello" {

@@ -38,13 +38,6 @@ func TestManager_Get(t *testing.T) {
 		t.Error("expected false for nonexistent command")
 	}
 }
-func TestManager_SetEnabled(t *testing.T) {
-	dir := t.TempDir()
-	m := NewManager(dir)
-	m.SetEnabled("nonexistent", true)
-	m.SetEnabled("nonexistent", false)
-}
-
 func TestCommandSetSignature(t *testing.T) {
 	cmds := map[string]*Command{
 		"test": {Name: "test", Description: "desc"},
@@ -60,12 +53,6 @@ func TestCommandSetSignature_Empty(t *testing.T) {
 	if sig != "" {
 		t.Errorf("expected empty for nil, got %q", sig)
 	}
-}
-
-func TestManager_RecordUsage(t *testing.T) {
-	dir := t.TempDir()
-	m := NewManager(dir)
-	m.RecordUsage("test-skill")
 }
 
 func TestPowHalf(t *testing.T) {

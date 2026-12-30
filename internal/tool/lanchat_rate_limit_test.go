@@ -192,10 +192,17 @@ func TestLanChatSendPartialRateLimited(t *testing.T) {
 	}
 }
 
+// Both halves of the guard: an inbound DM must be droppable with no limiter
+// and with no Hub wired. Panic is the only failure mode - without the early
+// return resetDMForPeer would dereference a nil limiter / nil Hub.
 func TestOnInboundDM_NilGuard(t *testing.T) {
 	tool, _ := newTestLanChatTool(t)
-	tool.rateLimiter = nil
 
+	tool.rateLimiter = nil
+	tool.OnInboundDM("node-bob")
+
+	tool.rateLimiter = newAgentRateLimiter()
+	tool.Hub = nil
 	tool.OnInboundDM("node-bob")
 }
 

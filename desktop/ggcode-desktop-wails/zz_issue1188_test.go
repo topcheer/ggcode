@@ -1,81 +1,38 @@
+//go:build darwin && goolm
+
 package main
 
 import (
-	"errors"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 )
 
-type mockConfig struct {
-	enabled        bool
-	saveShouldFail bool
-	saveCalled     bool
-}
+// #1188/#1200: disabling the global hotkey persists the preference. When the
+// persist fails the previously-enabled flag is restored BEFORE the hotkey is
+// re-registered, so the user keeps a working hotkey instead of a half-applied
+// "off" that a later toggle could not bring back.
+func TestIssue1188_DisablePersistFailureRestoresAndReregistersHotkey(t *testing.T) {
+	a := newIssue615App(t, true, nil)
 
-func (m *mockConfig) IsGlobalHotkeyEnabled() bool {
-	return m.enabled
-}
-
-func (m *mockConfig) SetGlobalHotkey(enabled bool) {
-	m.enabled = enabled
-}
-
-func (m *mockConfig) Save() error {
-	m.saveCalled = true
-	if m.saveShouldFail {
-		return errors.New("mock save failed")
+	// Make dc.Save() fail without touching production code: $HOME/.ggcode is a
+	// regular file, so the MkdirAll inside Save is refused.
+	blocked := t.TempDir()
+	if err := os.WriteFile(filepath.Join(blocked, ".ggcode"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
 	}
-	return nil
-}
+	t.Setenv("HOME", blocked)
+	t.Cleanup(a.stopHotkeyPoller)
 
-type mockHotkeyRegistry struct {
-	initCalled   bool
-	removeCalled bool
-}
-
-func (m *mockHotkeyRegistry) initGlobalHotkey() error {
-	m.initCalled = true
-	return nil
-}
-
-func (m *mockHotkeyRegistry) removeGlobalHotkey() {
-	m.removeCalled = true
-}
-func TestGlobalHotkeyReRegistrationIntegration(t *testing.T) {
-
-	cfg := &mockConfig{enabled: true, saveShouldFail: true}
-	registry := &mockHotkeyRegistry{}
-
-	cfg.SetGlobalHotkey(false)
-	registry.removeGlobalHotkey()
-
-	err := cfg.Save()
-	if err == nil {
-		t.Fatal("Expected save to fail")
+	err := a.SetGlobalHotkeyEnabled(false)
+	if err == nil || !strings.Contains(err.Error(), "persist global hotkey setting") {
+		t.Fatalf("SetGlobalHotkeyEnabled(false) = %v, want persist failure", err)
 	}
-
-	oldEnabled := true
-	cfg.SetGlobalHotkey(oldEnabled)
-
-	if !cfg.IsGlobalHotkeyEnabled() {
-		t.Fatal("Flag should be true before initGlobalHotkey call")
+	if !a.dc.IsGlobalHotkeyEnabled() {
+		t.Fatal("persisted hotkey preference must roll back to enabled after a failed save (#1188)")
 	}
-
-	if oldEnabled {
-		registry.initGlobalHotkey()
+	if !hotkeyPollerRunning() {
+		t.Fatal("rollback must re-register the previously-enabled hotkey: poller not running (#1200)")
 	}
-
-	if !cfg.IsGlobalHotkeyEnabled() {
-		t.Error("Flag should be rolled back to true")
-	}
-	if !registry.initCalled {
-		t.Error("initGlobalHotkey should have been called during rollback")
-	}
-	if cfg.saveCalled {
-		t.Log("Save was called (expected to fail)")
-	}
-
-	t.Log("Rollback simulation successful:")
-	t.Log("  - Flag restored to true BEFORE initGlobalHotkey")
-	t.Log("  - initGlobalHotkey was actually called (flag was true)")
-	t.Log("  - This matches the #1200 fix requirement")
 }

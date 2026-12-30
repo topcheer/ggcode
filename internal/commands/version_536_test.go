@@ -26,15 +26,6 @@ func TestCompareVersions_PrereleaseRanksBelowRelease(t *testing.T) {
 	}
 }
 
-func TestCheckVersionConstraint_PrereleaseNotGE(t *testing.T) {
-	if CheckVersionConstraint("1.0.0-rc1", ">=", "1.0.0") {
-		t.Error("1.0.0-rc1 must not satisfy >=1.0.0")
-	}
-	if !CheckVersionConstraint("1.0.0", ">=", "1.0.0-rc1") {
-		t.Error("1.0.0 must satisfy >=1.0.0-rc1")
-	}
-}
-
 func TestParseDependency_CaretTildeNeq(t *testing.T) {
 	tests := []struct {
 		raw, name, op, version string

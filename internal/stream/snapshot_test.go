@@ -2,80 +2,8 @@ package stream
 
 import (
 	"image"
-	"strings"
-	"sync"
 	"testing"
 )
-
-func TestViewSnapshotWrittenByRender(t *testing.T) {
-
-	var snapshot string
-	var mu sync.RWMutex
-
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		for i := 0; i < 100; i++ {
-			mu.Lock()
-			snapshot = "frame content"
-			mu.Unlock()
-		}
-	}()
-
-	readCount := 0
-	emptyCount := 0
-	for i := 0; i < 100; i++ {
-		mu.RLock()
-		s := snapshot
-		mu.RUnlock()
-		if s != "" {
-			readCount++
-		} else {
-			emptyCount++
-		}
-	}
-
-	<-done
-	t.Logf("reads: %d non-empty, %d empty", readCount, emptyCount)
-
-	mu.RLock()
-	final := snapshot
-	mu.RUnlock()
-	if final != "frame content" {
-		t.Errorf("final snapshot = %q, want 'frame content'", final)
-	}
-}
-
-func TestViewSnapshotConcurrentReadWrite(t *testing.T) {
-	var snapshot string
-	var mu sync.RWMutex
-
-	var wg sync.WaitGroup
-
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
-		for i := 0; i < 1000; i++ {
-			mu.Lock()
-			snapshot = strings.Repeat("x", i%100+1)
-			mu.Unlock()
-		}
-	}()
-
-	for r := 0; r < 5; r++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			for i := 0; i < 1000; i++ {
-				mu.RLock()
-				_ = len(snapshot)
-				mu.RUnlock()
-			}
-		}()
-	}
-
-	wg.Wait()
-}
 
 func TestDirectRendererReturnsRGBAForManager(t *testing.T) {
 	r := NewDirectRenderer(320, 240, 14, "", 0, 0)
@@ -128,23 +56,5 @@ func TestCaptureAndEncodeFrameResizeMismatch(t *testing.T) {
 	}
 	if len(rgba.Pix) != 100*100*4 {
 		t.Errorf("resized Pix len = %d, want %d", len(rgba.Pix), 100*100*4)
-	}
-}
-
-func TestStreamConfigHardwareEncoderField(t *testing.T) {
-	cfg := StreamConfig{HardwareEncoder: "h264_videotoolbox"}
-	if cfg.HardwareEncoder != "h264_videotoolbox" {
-		t.Errorf("HardwareEncoder = %q, want h264_videotoolbox", cfg.HardwareEncoder)
-	}
-
-	cfg2 := StreamConfig{}
-	if cfg2.HardwareEncoder != "" {
-		t.Errorf("default HardwareEncoder = %q, want empty", cfg2.HardwareEncoder)
-	}
-
-	result := BestEncoder(cfg2.HardwareEncoder)
-	t.Logf("BestEncoder(empty) = %s", result)
-	if result == "" {
-		t.Error("BestEncoder returned empty")
 	}
 }

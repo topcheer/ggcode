@@ -153,22 +153,6 @@ func TestDefaultRelayURL(t *testing.T) {
 	}
 }
 
-func TestSessionInfoFields(t *testing.T) {
-	info := &SessionInfo{
-		ConnectURL: "wss://relay.example.com/ws?role=client&token=abc",
-		Token:      "abc",
-		QRCode:     "qr-string",
-		QRCodePNG:  []byte("png-data"),
-		QRLines:    []string{"line1", "line2"},
-	}
-	if info.ConnectURL == "" || info.Token == "" {
-		t.Error("fields should be set")
-	}
-	if len(info.QRLines) != 2 {
-		t.Errorf("QRLines len = %d, want 2", len(info.QRLines))
-	}
-}
-
 func TestSessionInfoReturnsClone(t *testing.T) {
 	sess := NewSession("wss://relay.example.com")
 	sess.mu.Lock()

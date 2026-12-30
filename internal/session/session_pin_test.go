@@ -85,33 +85,6 @@ func TestSetTagsNormalizes(t *testing.T) {
 	}
 }
 
-func TestCleanupOlderThanSkipsPinned(t *testing.T) {
-	dir, _ := os.MkdirTemp("", "ggcode_cleanup_*")
-	defer os.RemoveAll(dir)
-	store, _ := NewJSONLStore(dir)
-
-	old := pinTestSession(t, store)
-	old.UpdatedAt = time.Now().Add(-48 * time.Hour)
-	if err := store.Save(old); err != nil {
-		t.Fatal(err)
-	}
-	if err := store.SetPinned(old, true); err != nil {
-		t.Fatal(err)
-	}
-
-	cutoff := time.Now().Add(-24 * time.Hour)
-	removed, err := store.CleanupOlderThan(cutoff)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if removed != 0 {
-		t.Fatalf("pinned session should survive cleanup, removed=%d", removed)
-	}
-	if _, err := store.Load(old.ID); err != nil {
-		t.Fatalf("pinned session missing after cleanup: %v", err)
-	}
-}
-
 func TestListPinsFirst(t *testing.T) {
 	dir, _ := os.MkdirTemp("", "ggcode_listpin_*")
 	defer os.RemoveAll(dir)

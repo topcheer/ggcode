@@ -5,12 +5,16 @@ import (
 	"testing"
 )
 
-func TestSecretScanWindowNoPanic(t *testing.T) {
+// Inputs past the scan window are truncated, not rejected: secret-free content
+// must come back clean at every boundary around the limit.
+func TestSecretScanWindowOversizedInputNoWarnings(t *testing.T) {
 	for _, n := range []int{maxSecretScanLen + 1, maxSecretScanLen + 32, maxSecretScanLen + 64, maxSecretScanLen + 65} {
 		newC := strings.Repeat("a", n)
 		oldC := strings.Repeat("a", n-10)
 
-		_ = checkHardcodedSecrets("x.go", oldC, newC)
+		if got := checkHardcodedSecrets("x.go", oldC, newC); len(got) != 0 {
+			t.Errorf("len=%d: secret-free oversized content must yield no warnings, got %v", n, got)
+		}
 	}
 }
 

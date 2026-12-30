@@ -173,6 +173,15 @@ func TestUserEditObserverNilSafety(t *testing.T) {
 	o := newUserEditObserver(nil)
 	o.NoteAgentWrite("/whatever/exists.go")
 	o.CheckTurnBoundary()
+
+	// Without a rule store nothing is tracked: no agent write survives the
+	// turn boundary (and the boundary sweep itself is a no-op).
+	o.mu.Lock()
+	wrote, pending := len(o.wrote), len(o.pending)
+	o.mu.Unlock()
+	if wrote != 0 || pending != 0 {
+		t.Fatalf("observer without a store tracked writes: wrote=%d pending=%d", wrote, pending)
+	}
 }
 
 func TestUserEditFloodGuard(t *testing.T) {

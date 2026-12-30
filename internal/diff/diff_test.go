@@ -25,10 +25,8 @@ func TestUnifiedDiff(t *testing.T) {
 }
 
 func TestUnifiedDiffEmpty(t *testing.T) {
-	result := UnifiedDiff("", "", 3)
-
-	if result == "" {
-		t.Log("empty diff for empty strings - OK")
+	if got := UnifiedDiff("", "", 3); got != "" {
+		t.Fatalf("UnifiedDiff(\"\", \"\") = %q, want empty", got)
 	}
 }
 

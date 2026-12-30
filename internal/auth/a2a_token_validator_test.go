@@ -92,16 +92,6 @@ func TestTokenValidatorMissingIssRejected(t *testing.T) {
 	}
 }
 
-func TestTokenValidatorNonJWT(t *testing.T) {
-	tv, _ := NewTokenValidator("test-client", "https://example.com")
-	_, err := tv.ValidateToken(context.Background(), "opaque-token-abc123")
-	if err == nil {
-		t.Log("opaque token accepted (introspection endpoint responded)")
-	} else {
-		t.Logf("opaque token rejected (expected): %v", err)
-	}
-}
-
 func newMockOIDCServer(t *testing.T, kid string, key interface{}) *httptest.Server {
 	t.Helper()
 	mux := http.NewServeMux()

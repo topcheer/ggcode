@@ -109,12 +109,6 @@ func TestNextTime_SpecificMinute(t *testing.T) {
 	}
 }
 
-func TestNextTime_InvalidExpr(t *testing.T) {
-	_, err := NextTime("invalid", time.Now())
-	if err == nil {
-		t.Error("expected error for invalid expression")
-	}
-}
 func TestScheduler_SetEnqueue_Nil(t *testing.T) {
 	noop := func(string, bool) {}
 	s := NewScheduler(noop, "")

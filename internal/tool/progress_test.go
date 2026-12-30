@@ -19,9 +19,15 @@ func TestEmitProgressStructuredConsumer(t *testing.T) {
 	}
 }
 
+// Nil-safety of the fan-out: no consumer at all, a typed-nil emitter or
+// legacy func stored in ctx, and a nil ctx must all be silent no-ops. The
+// only failure mode is a panic, which is exactly the regression this pins
+// (dropping an `!= nil` guard dereferences a nil func).
 func TestEmitProgressNoConsumer(t *testing.T) {
-
 	EmitProgress(context.Background(), ProgressEvent{Message: "x"})
+	EmitProgress(nil, ProgressEvent{Message: "x"})
+	EmitProgress(context.WithValue(context.Background(), ProgressEmitterKey{}, ProgressEmitter(nil)), ProgressEvent{Message: "x"})
+	EmitProgress(context.WithValue(context.Background(), ToolProgressKey{}, ToolProgressFunc(nil)), ProgressEvent{Message: "x"})
 }
 
 func TestEmitProgressStructuredWinsOverLegacy(t *testing.T) {

@@ -1,6 +1,7 @@
 package tool
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 )
@@ -143,18 +144,19 @@ diff --git a/dist/app.js b/dist/app.js
 }
 
 func TestAnalyzeStagingQualityMaxWarnings(t *testing.T) {
+	const hidden = 5
 	var lines []string
-	for i := 0; i < 15; i++ {
+	for i := 0; i < maxStagingWarnings+hidden; i++ {
 		lines = append(lines, "+++ b/dist/file"+string(rune('a'+i))+".js")
 	}
 	diff := strings.Join(lines, "\n")
 
 	result := AnalyzeStagingQuality(diff)
-	if !strings.Contains(result, "and") && !strings.Contains(result, "more") {
-
-		if !strings.Contains(result, "more") {
-			t.Logf("result (no truncation needed if <= cap): %s", result[:min(len(result), 200)])
-		}
+	if got := strings.Count(result, "(build-artifact)"); got != maxStagingWarnings {
+		t.Fatalf("advisory lists %d entries, want the %d-entry cap:\n%s", got, maxStagingWarnings, result)
+	}
+	if want := fmt.Sprintf("... and %d more", hidden); !strings.Contains(result, want) {
+		t.Fatalf("advisory must count the entries hidden by the cap, want %q:\n%s", want, result)
 	}
 }
 

@@ -192,6 +192,13 @@ func TestToolIconAnimationFrames(t *testing.T) {
 		t.Errorf("running icon %q should differ from pending %q", frame0, pendingIcon)
 	}
 }
+
+func TestToolIconStyleCoverage(t *testing.T) {
+	s := Styles{}
+	style := s.ToolIconStyle(StatusRunning)
+	_ = style
+}
+
 func TestGetToolBodyBehaviorCoverage(t *testing.T) {
 	bh := GetToolBodyBehavior("run_command")
 	_ = bh
@@ -203,8 +210,4 @@ func TestGetToolBodyBehaviorCoverage(t *testing.T) {
 	if got := GetToolBodyBehavior("teammate_spawn"); got == BodySuppress {
 		t.Fatalf("teammate_spawn body should remain visible, got %v", got)
 	}
-}
-
-func TestStylesStringCoverage(t *testing.T) {
-
 }

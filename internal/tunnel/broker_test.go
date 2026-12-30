@@ -81,10 +81,23 @@ func TestBrokerNextMessageID(t *testing.T) {
 	}
 }
 
+// A non-pong upstream (P2P) message must reach the handler registered through
+// OnCommand; pong is filtered out as a keepalive (see upgrade_confirm_test.go).
 func TestBrokerOnCommand(t *testing.T) {
-	b, _ := newBrokerForTest()
+	b := NewBroker(nil)
 	defer b.Stop()
-	b.OnCommand(func(cmd GatewayMessage) {})
+	var got []GatewayMessage
+	b.OnCommand(func(cmd GatewayMessage) { got = append(got, cmd) })
+
+	payload, err := json.Marshal(GatewayMessage{Type: CmdInterrupt, MessageID: "c1"})
+	if err != nil {
+		t.Fatalf("marshal command: %v", err)
+	}
+	b.HandleP2PMessage(payload)
+
+	if len(got) != 1 || got[0].Type != CmdInterrupt || got[0].MessageID != "c1" {
+		t.Fatalf("HandleP2PMessage delivered %+v to the OnCommand handler, want exactly one %s/c1", got, CmdInterrupt)
+	}
 }
 
 func TestBrokerSwitchSessionWithoutRelaySession(t *testing.T) {

@@ -128,11 +128,6 @@ func TestManager_Complete_WithCallback(t *testing.T) {
 	}
 }
 
-func TestManager_Complete_NotFound(t *testing.T) {
-	m := newTestManager()
-	m.Complete("nonexistent", "", nil)
-}
-
 func TestManager_UpdateProgress(t *testing.T) {
 	m := newTestManager()
 	ctx := context.Background()
@@ -144,11 +139,6 @@ func TestManager_UpdateProgress(t *testing.T) {
 	if sa.ProgressSummary != "halfway done" {
 		t.Errorf("expected 'halfway done', got %q", sa.ProgressSummary)
 	}
-}
-
-func TestManager_UpdateProgress_NotFound(t *testing.T) {
-	m := newTestManager()
-	m.UpdateProgress("nonexistent", "summary")
 }
 
 func TestManager_UpdateActivity(t *testing.T) {

@@ -1024,9 +1024,14 @@ func TestStartCopilotDeviceFlow_BadResponse(t *testing.T) {
 	}
 }
 
-func TestStartCopilotDeviceFlow_NonTLSSuccess(t *testing.T) {
+// The device-flow endpoint is always built as https://<host>/login/device/code,
+// so a plain-http enterprise host is never talked to: the TLS handshake
+// against the non-TLS test server fails and the flow reports an error instead
+// of sending the client_id over cleartext.
+func TestStartCopilotDeviceFlow_NonTLSHostRejected(t *testing.T) {
 	t.Setenv("GGCODE_GITHUB_COPILOT_CLIENT_ID", "test-id")
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		t.Errorf("device flow must not reach a non-TLS host over http: %s %s", r.Method, r.URL.Path)
 		json.NewEncoder(w).Encode(map[string]any{
 			"device_code":      "dev-plain",
 			"user_code":        "PLAI-9999",
@@ -1038,7 +1043,7 @@ func TestStartCopilotDeviceFlow_NonTLSSuccess(t *testing.T) {
 
 	_, err := startCopilotDeviceFlow(context.Background(), srv.Client(), srv.URL)
 	if err == nil {
-		t.Log("startCopilotDeviceFlow plain unexpectedly succeeded")
+		t.Fatal("startCopilotDeviceFlow against a non-TLS host: expected error, got nil")
 	}
 }
 
@@ -1159,23 +1164,6 @@ func TestResolveA2AAuth_WithClientSecret(t *testing.T) {
 	}
 	if authURL == "" {
 		t.Error("expected non-empty auth URL")
-	}
-}
-
-func TestValidateToken_OpaqueTokenDispatch(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		json.NewEncoder(w).Encode(map[string]any{"active": true, "sub": "opaque-user"})
-	}))
-	defer srv.Close()
-
-	tv, _ := NewTokenValidator("test", srv.URL)
-	result, err := tv.ValidateToken(context.Background(), "plain-opaque-token")
-	if err != nil {
-		t.Logf("ValidateToken opaque (network may fail): %v", err)
-		return
-	}
-	if result["sub"] != "opaque-user" {
-		t.Errorf("expected opaque-user, got %v", result["sub"])
 	}
 }
 

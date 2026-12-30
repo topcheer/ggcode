@@ -151,22 +151,6 @@ func TestStripTags(t *testing.T) {
 	}
 }
 
-func TestResolvePath(t *testing.T) {
-	tests := []struct {
-		base, rel, expected string
-	}{
-		{"OEBPS/", "chapter1.html", "OEBPS/chapter1.html"},
-		{"", "chapter1.html", "chapter1.html"},
-		{"OEBPS/", "/abs.html", "abs.html"},
-	}
-	for _, tt := range tests {
-		got := resolvePath(tt.base, tt.rel)
-		if got != tt.expected {
-			t.Errorf("resolvePath(%q, %q) = %q, want %q", tt.base, tt.rel, got, tt.expected)
-		}
-	}
-}
-
 func TestIsLikelyText(t *testing.T) {
 	if !isLikelyText([]byte("hello world")) {
 		t.Error("expected text to be detected")

@@ -7,7 +7,7 @@ import (
 )
 
 // 旧单文件内联 JS 已由 Vite+React SPA 替代(web/ → internal/webui/dist,go:embed)。
-// 本文件守卫新产物契约:SPA 挂载点/资源引用/主题先行/旧实现确已退役。
+// 本文件守卫新产物契约:SPA 挂载点/资源引用/主题先行。
 
 func spaDistIndex(t *testing.T) string {
 	t.Helper()
@@ -38,16 +38,6 @@ func TestSPA_ViteContract(t *testing.T) {
 	}
 	if !strings.Contains(content, "ggcode-theme") {
 		t.Error("dist/index.html must contain theme bootstrap (pre-paint, avoids flash)")
-	}
-}
-
-func TestSPA_LegacyMonolithRetired(t *testing.T) {
-	content := spaDistIndex(t)
-	if strings.Contains(content, "function renderMarkdown(") {
-		t.Error("legacy inline renderMarkdown still present in dist; monolith must stay retired")
-	}
-	if strings.Contains(content, "function splitMarkdownBlocks(") {
-		t.Error("legacy inline splitMarkdownBlocks still present in dist; monolith must stay retired")
 	}
 }
 

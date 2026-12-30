@@ -42,23 +42,44 @@ func TestClassifyEffectOutcome(t *testing.T) {
 	}
 }
 
-// The retry hint ("[Effect Ledger] this exact command already ran...") was
-// removed: a repeated failing command must not produce any guidance text.
-func TestRecordEffectAttemptNeverHints(t *testing.T) {
-	a := &Agent{}
-	a.recordEffectAttempt("run_command", mkCmdArgs("git push origin main", "/repo"),
+// A timed-out command has an uncertain outcome, not a failed one: it must not
+// clear the build-idempotency cache (the retry hint this test used to check
+// for is gone - recordEffectAttempt is void - so the observable contract is
+// the idempotency state alone).
+func TestRecordEffectAttemptTimeoutKeepsBuildIdempotency(t *testing.T) {
+	a := &Agent{buildIdempot: newBuildIdempotencyState()}
+	const cmd = "go test ./..."
+	isBuild, _, key := detectBuildTestCommand(cmd)
+	if !isBuild {
+		t.Fatalf("%q must be detected as a build/test command", cmd)
+	}
+	a.buildIdempot.lastBuildCmd = key
+
+	a.recordEffectAttempt("run_command", mkCmdArgs(cmd, "/repo"),
 		tool.Result{IsError: true, Content: "command timed out after 30m0s"})
-	// Second, identical attempt: previously this returned the Effect Ledger
-	// hint. Nothing to assert on a void method beyond "does not panic and
-	// no result is appended"; the compile-time signature is the contract.
-	a.recordEffectAttempt("run_command", mkCmdArgs("git push origin main", "/repo"),
-		tool.Result{IsError: true, Content: "Command failed: exit status 1"})
+
+	if a.buildIdempot.lastBuildCmd != key {
+		t.Fatalf("an uncertain (timed-out) build must keep the idempotency cache, got %q", a.buildIdempot.lastBuildCmd)
+	}
 }
 
 func TestRecordEffectAttemptIgnoresOtherTools(t *testing.T) {
-	a := &Agent{}
-	a.recordEffectAttempt("edit_file", []byte(`{}`), tool.Result{IsError: true, Content: "timed out after 1s"})
-	a.recordEffectAttempt("run_command", []byte(`not json`), tool.Result{IsError: true, Content: "x"})
+	a := &Agent{buildIdempot: newBuildIdempotencyState()}
+	const cmd = "go test ./..."
+	isBuild, _, key := detectBuildTestCommand(cmd)
+	if !isBuild {
+		t.Fatalf("%q must be detected as a build/test command", cmd)
+	}
+	a.buildIdempot.lastBuildCmd = key
+
+	// edit_file is never an effect attempt, even when it carries the same command.
+	a.recordEffectAttempt("edit_file", mkCmdArgs(cmd, "/repo"), tool.Result{IsError: true, Content: "timed out after 1s"})
+	// Malformed run_command arguments name no command to record.
+	a.recordEffectAttempt("run_command", []byte(`not json`), tool.Result{IsError: true, Content: "Command failed: exit status 1"})
+
+	if a.buildIdempot.lastBuildCmd != key {
+		t.Fatalf("ignored attempts must not touch the idempotency cache, got %q", a.buildIdempot.lastBuildCmd)
+	}
 }
 
 func TestRecordEffectAttemptClearsBuildIdempotencyOnFailure(t *testing.T) {

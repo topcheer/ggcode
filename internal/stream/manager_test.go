@@ -171,33 +171,6 @@ func TestManagerStartDoubleStart(t *testing.T) {
 	}
 }
 
-func TestTerminalSizeStruct(t *testing.T) {
-	ts := TerminalSize{Cols: 120, Rows: 40}
-	if ts.Cols != 120 || ts.Rows != 40 {
-		t.Errorf("TerminalSize = %+v, want Cols=120 Rows=40", ts)
-	}
-}
-
-func TestViewFuncSignature(t *testing.T) {
-
-	called := false
-	vf := func() (string, TerminalSize) {
-		called = true
-		return "content", TerminalSize{Cols: 80, Rows: 24}
-	}
-
-	content, size := vf()
-	if !called {
-		t.Error("viewFunc not called")
-	}
-	if content != "content" {
-		t.Errorf("content = %q, want %q", content, "content")
-	}
-	if size.Cols != 80 || size.Rows != 24 {
-		t.Errorf("size = %+v, want Cols=80 Rows=24", size)
-	}
-}
-
 func TestFanOutBroadcasterDistributesToAllTargets(t *testing.T) {
 	mgr := NewManager(StreamConfig{Width: 100, Height: 100, FPS: 10, Quality: 20, FontSize: 12})
 

@@ -206,10 +206,23 @@ func TestMarkRunning_EmptySessionIDNoOp(t *testing.T) {
 }
 
 func TestMarkCompleted_NoJournalFile(t *testing.T) {
-	_, cleanup := journalDirForTest(t)
+	dir, cleanup := journalDirForTest(t)
 	defer cleanup()
 
 	MarkCompleted("nonexistent-session", true, 1, 0)
+
+	// An unknown session has nothing to complete: no journal may be created
+	// for it and no crash sidecar may appear either.
+	if _, err := os.Stat(journalPath("nonexistent-session")); !os.IsNotExist(err) {
+		t.Fatalf("MarkCompleted created a journal for an unknown session (stat err=%v)", err)
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 0 {
+		t.Fatalf("MarkCompleted left files behind for an unknown session: %v", entries)
+	}
 }
 
 func TestCleanupOldJournals(t *testing.T) {

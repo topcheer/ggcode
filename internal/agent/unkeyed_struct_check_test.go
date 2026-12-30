@@ -326,8 +326,8 @@ func main() {
 }`
 
 	warnings := checkUnkeyedStruct("mixed.go", "", src)
-	if len(warnings) > 0 {
-		t.Logf("got %d warnings (expected 0 for invalid Go)", len(warnings))
+	if len(warnings) != 0 {
+		t.Errorf("invalid Go (mixed keyed/unkeyed literal) must yield no warnings, got %d: %v", len(warnings), warnings)
 	}
 }
 

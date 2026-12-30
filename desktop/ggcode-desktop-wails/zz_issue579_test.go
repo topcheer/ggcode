@@ -71,27 +71,6 @@ func TestIssue579_ReadClipboardAttachment_ImageBranch10MBCap(t *testing.T) {
 	}
 }
 
-func TestIssue579_ParseClipboardPathOutput_NewlineInFilename(t *testing.T) {
-
-	output := "/tmp/a\nb.png\n/tmp/c.txt\n"
-	paths := parseClipboardPathOutput(output)
-
-	if len(paths) != 2 {
-		t.Logf("got %d paths (linefeed separator splits newlines): %v", len(paths), paths)
-	}
-}
-
-func TestIssue579_ParseClipboardPathOutput_FileURIDeadCode(t *testing.T) {
-
-	output := "file:///tmp/a%20b.txt"
-	paths := parseClipboardPathOutput(output)
-
-	if len(paths) == 1 && paths[0] == "/tmp/a%20b.txt" {
-
-		t.Logf("file:// prefix not handled (dead code removed): %v", paths)
-	}
-}
-
 func TestIssue579_NotifyApprovalNeeded_StormDedup(t *testing.T) {
 	nm := NewNotificationManager()
 	nm.SetEnabled(true)
@@ -101,14 +80,16 @@ func TestIssue579_NotifyApprovalNeeded_StormDedup(t *testing.T) {
 		nm.NotifyApprovalNeeded("GGCode", "Approval needed")
 	}
 
-}
-
-func TestIssue579_Notify_EventsEmitBeforeFocusedCheck(t *testing.T) {
-
-	nm := NewNotificationManager()
-	nm.SetEnabled(true)
-	nm.SetFocused(true)
-
-	nm.Notify("Test", "Message")
-
+	// Ten identical approvals inside the dedup window must collapse to a
+	// single dedup key (one banner enqueued) while the unread badge still
+	// counts every request (#600 N2).
+	nm.mu.Lock()
+	keys := len(nm.lastShown)
+	nm.mu.Unlock()
+	if keys != 1 {
+		t.Fatalf("approval storm left %d dedup keys, want 1", keys)
+	}
+	if got := nm.GetUnread(); got != 10 {
+		t.Fatalf("unread = %d after 10 deduped approvals, want 10", got)
+	}
 }

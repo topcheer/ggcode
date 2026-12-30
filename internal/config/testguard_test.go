@@ -48,7 +48,12 @@ func TestGuardRealHomeDirOptIn(t *testing.T) {
 	os.Setenv("GGCODE_TEST_ALLOW_REAL_HOME", "1")
 	t.Cleanup(func() { os.Unsetenv("GGCODE_TEST_ALLOW_REAL_HOME") })
 
-	_ = ConfigDir()
+	// With the opt-in set, ConfigDir() must neither panic nor fall back to an
+	// isolated dir: it resolves the REAL home snapshot.
+	dir := ConfigDir()
+	if want := filepath.Join(realHomeSnapshot, ".ggcode"); dir != want {
+		t.Fatalf("ConfigDir() under opt-in = %q, want %q", dir, want)
+	}
 }
 
 func TestGuardRealHomePathRejectsRealHomeTarget(t *testing.T) {
