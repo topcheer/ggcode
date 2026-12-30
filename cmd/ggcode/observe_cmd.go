@@ -227,6 +227,9 @@ func (in *instance) do(method, path string, stream bool) (*http.Response, error)
 	if resp.StatusCode != http.StatusOK {
 		body, _ := io.ReadAll(resp.Body)
 		resp.Body.Close()
+		if resp.StatusCode == http.StatusNotFound && strings.HasPrefix(path, "/api/observe") {
+			return nil, fmt.Errorf("the instance answered 404 for %s: it runs a ggcode that predates the observe readings - restart it with the current binary", path)
+		}
 		return nil, fmt.Errorf("HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(body)))
 	}
 	return resp, nil
@@ -264,6 +267,15 @@ func (in *instance) quickSnapshot() (*observe.Snapshot, error) {
 }
 
 // --- list ---------------------------------------------------------------------------
+
+// readingErr shortens a failed reading for the table: an instance that
+// predates /api/observe answers 404.
+func readingErr(err error) string {
+	if strings.Contains(err.Error(), "predates the observe readings") {
+		return "no live readings (older instance; restart it to upgrade)"
+	}
+	return err.Error()
+}
 
 func runObserveList(out io.Writer, jsonOut bool) error {
 	ins, err := instances()
@@ -303,7 +315,7 @@ func runObserveList(out io.Writer, jsonOut bool) error {
 		in := &ins[i]
 		snap, err := in.quickSnapshot()
 		if err != nil {
-			fmt.Fprintf(w, "%d\t%s\t%s\t-\t-\t-\t-\t-\t-\t-\t%s\n", in.PID, shortPath(in.Workspace), memreclaim.MiB(in.RSS), err.Error())
+			fmt.Fprintf(w, "%d\t%s\t%s\t-\t-\t-\t-\t-\t-\t-\t%s\n", in.PID, shortPath(in.Workspace), memreclaim.MiB(in.RSS), readingErr(err))
 			continue
 		}
 		gogc := strconv.Itoa(snap.Mem.GC.GOGC)
