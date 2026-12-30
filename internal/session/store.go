@@ -1669,6 +1669,24 @@ func (s *JSONLStore) scheduleMaintenanceLocked() {
 	safego.Go("session.runMaintenance", func() { s.runMaintenance() })
 }
 
+// WaitMaintenance blocks until index maintenance started by this store has
+// finished, or until timeout elapses (a run that cannot finish by then is
+// stuck on a file lock and must not hang the caller). Call it before deleting
+// the store's directory - a maintenance run writes the index and its lock
+// file, which would otherwise race the cleanup.
+func (s *JSONLStore) WaitMaintenance(timeout time.Duration) {
+	deadline := time.Now().Add(timeout)
+	for {
+		s.mu.Lock()
+		running := s.maintenanceRunning
+		s.mu.Unlock()
+		if !running || time.Now().After(deadline) {
+			return
+		}
+		time.Sleep(2 * time.Millisecond)
+	}
+}
+
 func (s *JSONLStore) runMaintenance() {
 
 	defer func() {

@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/spf13/cobra"
 
@@ -51,6 +52,9 @@ func runSessionSlimCmd(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return err
 	}
+	// List schedules a background index-maintenance write; let it finish before
+	// the process exits so a caller deleting the directory never races it.
+	defer store.WaitMaintenance(10 * time.Second)
 	var slimmer session.Slimer = store
 	ids := args
 	if all {

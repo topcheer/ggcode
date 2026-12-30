@@ -68,6 +68,10 @@ the windowed context counts the archived messages as well.
   itself after 10 idle minutes (activity clock = last arming append or index
   update) and is re-armed by the next index-updating append.
 - `ggcode session slim <id> | --all` for bulk cleanup of sessions nobody opens.
+  `--all` lists the store, which schedules the background index-maintenance
+  pass; the command waits for that pass (`JSONLStore.WaitMaintenance`, bounded
+  at 10 s) before exiting so an index write is never left in flight when the
+  process - or a test's temporary HOME - goes away.
 
 The rewrite takes `s.mu` and the session `.flock`, the locks appends take, so
 a concurrent append waits instead of racing it.

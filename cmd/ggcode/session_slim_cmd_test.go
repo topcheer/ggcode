@@ -20,6 +20,9 @@ func TestSessionSlimCmdRewritesAndReports(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// The append paths arm background work; join it before t.TempDir is
+	// removed (a late index write otherwise fails the cleanup on Linux CI).
+	t.Cleanup(func() { store.WaitMaintenance(10 * time.Second) })
 	ses := &session.Session{ID: "slim-cmd-test", CreatedAt: time.Now(), UpdatedAt: time.Now(), Title: "cmd"}
 	if err := store.Save(ses); err != nil {
 		t.Fatal(err)
