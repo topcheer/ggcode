@@ -409,6 +409,9 @@ func isolateRGCache(t *testing.T) {
 	prevPath := rgPath.Load()
 	prevLast := rgLastCheck.Load()
 	prevTrying := rgTrying.Load()
+	// Start from an empty cache so an earlier test's probe cannot send this
+	// one down the fast path; restored when the test ends.
+	rgPath = atomic.Value{}
 	t.Cleanup(func() {
 		if prevPath == nil {
 			// atomic.Value cannot be cleared in place: Store(nil) panics.
@@ -565,34 +568,39 @@ func TestIssue1199_AtomicStoreLoad(t *testing.T) {
 }
 
 func TestIssue1199_ReprobeAfterWindow(t *testing.T) {
+	isolateRGCache(t)
+	// With rg on PATH the first probe caches its path and every later call
+	// takes the fast path, which never re-probes. An empty PATH keeps the
+	// probe path (and its timestamp gate) under test on every machine.
+	t.Setenv("PATH", t.TempDir())
 
 	origWindow := rgRecheckWindow
 	defer func() { rgRecheckWindow = origWindow }()
+	// The gate compares Unix seconds against the window in seconds.
+	rgRecheckWindow = time.Hour
 
 	rgLastCheck.Store(0)
-
-	rgRecheckWindow = 50 * time.Millisecond
-
 	_ = rgAvailable()
-	firstCheck := rgLastCheck.Load()
-
-	if firstCheck > 0 {
-
-		_ = rgAvailable()
-		secondCheck := rgLastCheck.Load()
-		if secondCheck != firstCheck {
-			t.Error("expected timestamp to remain unchanged within recheck window")
-		}
-
-		time.Sleep(rgRecheckWindow + 10*time.Millisecond)
-
-		_ = rgAvailable()
-		thirdCheck := rgLastCheck.Load()
-		if thirdCheck <= secondCheck {
-			t.Error("expected timestamp to update after recheck window expires")
-		}
+	if armed := rgLastCheck.Load(); armed <= 0 {
+		t.Fatal("first probe must arm the timestamp")
 	}
 
+	// Inside the window: no probe, the timestamp must stay put. Arm it one
+	// second in the past so a same-second re-arm would still change it.
+	inside := time.Now().Unix() - 1
+	rgLastCheck.Store(inside)
+	_ = rgAvailable()
+	if got := rgLastCheck.Load(); got != inside {
+		t.Errorf("probe inside the recheck window must not re-arm the timestamp: got %d, want %d", got, inside)
+	}
+
+	// Window expired: the next call probes again and re-arms the timestamp.
+	expired := time.Now().Add(-2 * time.Hour).Unix()
+	rgLastCheck.Store(expired)
+	_ = rgAvailable()
+	if got := rgLastCheck.Load(); got <= expired {
+		t.Errorf("expected timestamp to update after recheck window expires: got %d, expired %d", got, expired)
+	}
 }
 
 // ---- from zz_issue2318_test.go ----

@@ -13,7 +13,20 @@ import (
 
 // ---- from zz_issue1624_c_test.go ----
 
+// isolateRunDir points the run-file directory at a temporary HOME and creates
+// it: these tests write port files directly instead of through Write, so they
+// must not depend on an earlier test having created ~/.ggcode/run (or touch
+// the real one).
+func isolateRunDir(t *testing.T) {
+	t.Helper()
+	t.Setenv("HOME", t.TempDir())
+	if err := os.MkdirAll(filepath.Dir(path("probe")), 0o755); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestIssue1624CRecycledPIDRemoved(t *testing.T) {
+	isolateRunDir(t)
 	self := procStartTime(os.Getpid())
 	if self == "" {
 		t.Skip("no /proc on this platform - identity check degrades to liveness")
@@ -38,6 +51,7 @@ func TestIssue1624CRecycledPIDRemoved(t *testing.T) {
 }
 
 func TestIssue1624CRealIdentityKept(t *testing.T) {
+	isolateRunDir(t)
 	self := procStartTime(os.Getpid())
 	if self == "" {
 		t.Skip("no /proc on this platform")
