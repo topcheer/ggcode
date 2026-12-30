@@ -28,12 +28,6 @@ func TestPackageManagerHint(t *testing.T) {
 		}
 	}
 }
-
-func TestFindOtherInstallsDoesNotPanic(t *testing.T) {
-
-	t.Skip("requires controlled environment without real ggcode installs")
-}
-
 func TestFormatOtherInstalls(t *testing.T) {
 
 	if got := FormatOtherInstalls(nil); got != "" {

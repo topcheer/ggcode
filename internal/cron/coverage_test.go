@@ -87,19 +87,6 @@ func TestParseField_InvalidValue(t *testing.T) {
 		t.Error("expected error for invalid value")
 	}
 }
-
-func TestParseField_Empty(t *testing.T) {
-	_, err := parseField("", 0, 59)
-	_ = err
-}
-
-func TestParseFieldPart_ReverseRange(t *testing.T) {
-	values := make(map[int]bool)
-	err := parseFieldPart("5-3", 0, 59, values)
-	_ = err
-	_ = values
-}
-
 func TestNextTime_AllFields(t *testing.T) {
 	now := time.Date(2024, 1, 1, 12, 0, 0, 0, time.UTC)
 	next, err := NextTime("* * * * *", now)
@@ -128,18 +115,6 @@ func TestNextTime_InvalidExpr(t *testing.T) {
 		t.Error("expected error for invalid expression")
 	}
 }
-
-func TestScheduler_SetEnqueue(t *testing.T) {
-	noop := func(string, bool) {}
-	s := NewScheduler(noop, "")
-	called := false
-	s.SetEnqueue(func(prompt string, _ bool) {
-		called = true
-	})
-	_ = called
-	s.Shutdown()
-}
-
 func TestScheduler_SetEnqueue_Nil(t *testing.T) {
 	noop := func(string, bool) {}
 	s := NewScheduler(noop, "")

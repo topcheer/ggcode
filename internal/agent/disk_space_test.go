@@ -34,15 +34,6 @@ func TestDiskSpaceCheckEmptyDir(t *testing.T) {
 		t.Errorf("check with empty dir should return empty, got: %s", msg)
 	}
 }
-
-func TestDiskSpaceCheckValidDir(t *testing.T) {
-	d := newDiskSpaceState()
-
-	msg := d.check(".")
-
-	_ = msg
-}
-
 func TestDiskSpaceCheckFiresOnce(t *testing.T) {
 	d := newDiskSpaceState()
 
@@ -98,10 +89,4 @@ func TestDiskUsageValidPath(t *testing.T) {
 	if total == 0 {
 		t.Error("total disk size should be non-zero")
 	}
-}
-
-func TestDiskUsageInvalidPath(t *testing.T) {
-	_, _, ok := diskUsage("/nonexistent/path/that/should/not/exist")
-
-	_ = ok
 }

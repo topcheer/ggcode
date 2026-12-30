@@ -152,25 +152,6 @@ func TestIssue583_ConfigMultiInstanceMerge(t *testing.T) {
 		t.Errorf("After B save: expected window_height=1080 (from B), got %d", diskMerged.WindowH)
 	}
 }
-
-func TestIssue583_LastSessionFieldRemoved(t *testing.T) {
-
-	dc := &DesktopConfig{}
-
-	_ = dc
-
-}
-
-func TestIssue583_ListSessionsLockErrorFailClosed(t *testing.T) {
-
-	list, err := ListSessions("", nil)
-	if err != nil {
-
-		t.Logf("ListSessions returned error (expected in test env): %v", err)
-	}
-	_ = list
-}
-
 func TestIssue583_RedactForDisplay(t *testing.T) {
 	tests := []struct {
 		name         string

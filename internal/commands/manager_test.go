@@ -12,14 +12,6 @@ func TestNewManager(t *testing.T) {
 		t.Fatal("expected non-nil manager")
 	}
 }
-
-func TestManager_Reload(t *testing.T) {
-	dir := t.TempDir()
-	m := NewManager(dir)
-	result := m.Reload()
-	_ = result
-}
-
 func TestManager_Commands(t *testing.T) {
 	dir := t.TempDir()
 	m := NewManager(dir)
@@ -46,27 +38,6 @@ func TestManager_Get(t *testing.T) {
 		t.Error("expected false for nonexistent command")
 	}
 }
-
-func TestManager_Get_Nil(t *testing.T) {
-	dir := t.TempDir()
-	m := NewManager(dir)
-	_, ok := m.Get("")
-	_ = ok
-}
-
-func TestManager_SetExtraProviders(t *testing.T) {
-	dir := t.TempDir()
-	m := NewManager(dir)
-	called := false
-	m.SetExtraProviders(func() []*Command {
-		called = true
-		return nil
-	})
-	cmds := m.Commands()
-	_ = cmds
-	_ = called
-}
-
 func TestManager_SetEnabled(t *testing.T) {
 	dir := t.TempDir()
 	m := NewManager(dir)

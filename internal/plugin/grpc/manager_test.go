@@ -64,12 +64,6 @@ func TestGRPCAdapter_DefaultParameters(t *testing.T) {
 		t.Errorf("expected type=object, got %v", schema["type"])
 	}
 }
-
-func TestGRPCAdapter_ExecuteWithMockClient(t *testing.T) {
-
-	t.Skip("requires full gRPC server setup — covered by integration test")
-}
-
 func TestManager_New(t *testing.T) {
 	m := NewManager("/tmp/test")
 	if m == nil {

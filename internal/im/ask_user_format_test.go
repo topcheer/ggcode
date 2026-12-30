@@ -184,10 +184,3 @@ func TestFormatAskUserPrompt_Multi(t *testing.T) {
 		t.Error("expected title in output")
 	}
 }
-
-func TestFormatAskUserPrompt_EmptyQuestions(t *testing.T) {
-	req := toolpkg.AskUserRequest{Title: "Title"}
-	got := FormatAskUserPrompt("en", req)
-
-	_ = got
-}

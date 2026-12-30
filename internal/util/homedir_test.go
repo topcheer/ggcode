@@ -13,14 +13,6 @@ func TestHomeDir_RespectsEnv(t *testing.T) {
 		t.Errorf("expected %q, got %q", tmpDir, home)
 	}
 }
-
-func TestHomeDir_EmptyEnv(t *testing.T) {
-	t.Setenv("HOME", "")
-
-	home := HomeDir()
-	_ = home
-}
-
 func TestConfigDir(t *testing.T) {
 	tmpDir := t.TempDir()
 	t.Setenv("HOME", tmpDir)

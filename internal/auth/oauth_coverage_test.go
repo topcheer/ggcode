@@ -59,11 +59,3 @@ func TestGetPublicKey_BadURL(t *testing.T) {
 		t.Error("expected error for unreachable JWKS URL")
 	}
 }
-
-func TestNewTokenValidator_EmptyIssuer(t *testing.T) {
-	tv, err := NewTokenValidator("test-client", "")
-	if err != nil {
-		t.Logf("NewTokenValidator('') error (expected): %v", err)
-	}
-	_ = tv
-}

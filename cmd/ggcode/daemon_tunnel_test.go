@@ -3,7 +3,6 @@ package main
 import (
 	"encoding/json"
 	"strconv"
-	"strings"
 	"testing"
 
 	"github.com/topcheer/ggcode/internal/provider"
@@ -80,47 +79,6 @@ func (t *fakeDaemonTunnelTarget) InterruptActiveRun() bool {
 	t.interruptCalls++
 	return t.interruptOK
 }
-
-func TestDaemonTunnelShareControllerKeepsStableMainStream(t *testing.T) {
-	t.Skip("TODO: stream forwarding now delegated to TunnelHost; this test needs rewriting")
-	broker := &fakeDaemonTunnelBroker{}
-	controller := newDaemonTunnelShareController(broker, nil, tunnel.SessionInfoData{}, nil)
-
-	controller.HandleRunState(true)
-	controller.HandleStreamEvent(provider.StreamEvent{Type: provider.StreamEventReasoning, Text: "thinking"})
-	controller.HandleStreamEvent(provider.StreamEvent{Type: provider.StreamEventText, Text: "hello"})
-	controller.HandleStreamEvent(provider.StreamEvent{Type: provider.StreamEventText, Text: " world"})
-	controller.HandleStreamEvent(provider.StreamEvent{
-		Type: provider.StreamEventToolCallDone,
-		Tool: provider.ToolCallDelta{ID: "tool-1", Name: "read_file", Arguments: json.RawMessage(`{"path":"main.go"}`)},
-	})
-	controller.HandleStreamEvent(provider.StreamEvent{Type: provider.StreamEventText, Text: "next"})
-	controller.HandleStreamEvent(provider.StreamEvent{Type: provider.StreamEventDone})
-
-	got := strings.Join(broker.calls, "\n")
-	if !strings.Contains(got, "reasoning:msg-1-reasoning:thinking") {
-		t.Fatalf("missing reasoning stream: %s", got)
-	}
-	if !strings.Contains(got, "text:msg-1:hello") || !strings.Contains(got, "text:msg-1: world") {
-		t.Fatalf("expected first round to reuse msg-1: %s", got)
-	}
-	if !strings.Contains(got, "text_done:msg-1") {
-		t.Fatalf("expected first round finalization: %s", got)
-	}
-	if !strings.Contains(got, "tool_call:tool-1:read_file") {
-		t.Fatalf("expected tool call forwarding: %s", got)
-	}
-	if !strings.Contains(got, "text:msg-2:next") {
-		t.Fatalf("expected new round to use msg-2: %s", got)
-	}
-	if !strings.Contains(got, "text_done:msg-2") {
-		t.Fatalf("expected second round finalization: %s", got)
-	}
-	if !strings.Contains(got, "status:busy:") || !strings.Contains(got, "status:idle:") {
-		t.Fatalf("expected busy/idle status transitions: %s", got)
-	}
-}
-
 func TestDaemonTunnelShareControllerHandlesInboundUserMessage(t *testing.T) {
 	broker := &fakeDaemonTunnelBroker{}
 	controller := newDaemonTunnelShareController(broker, nil, tunnel.SessionInfoData{}, nil)

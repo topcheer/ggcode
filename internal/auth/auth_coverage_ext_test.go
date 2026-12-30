@@ -1104,14 +1104,6 @@ func TestStoreDelete_Success(t *testing.T) {
 		t.Error("expected token to be deleted")
 	}
 }
-
-func TestStoreDelete_NonExistent(t *testing.T) {
-	dir := t.TempDir()
-	store := NewStore(filepath.Join(dir, "store.json"))
-	err := store.Delete("nonexistent")
-	_ = err
-}
-
 func TestStoreSave_MultipleProviders(t *testing.T) {
 	dir := t.TempDir()
 	store := NewStore(filepath.Join(dir, "multi.json"))

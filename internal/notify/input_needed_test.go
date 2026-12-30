@@ -2,7 +2,6 @@ package notify
 
 import (
 	"testing"
-	"time"
 
 	"github.com/topcheer/ggcode/internal/config"
 )
@@ -61,13 +60,4 @@ func TestOnInputNeededDoesNotPanic(t *testing.T) {
 		OnInputNeeded(cfg, "test")
 		OnInputNeeded(cfg, "")
 	}
-}
-
-func TestOnInputNeededVsOnCompletion(t *testing.T) {
-
-	cfg := config.NotificationConfig{Mode: "long", Bell: bellPtr(true)}
-	OnInputNeeded(cfg, "approval needed")
-	OnCompletion(cfg, 0, false, "test")
-
-	_ = time.Second
 }

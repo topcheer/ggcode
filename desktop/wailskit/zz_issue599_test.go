@@ -79,12 +79,3 @@ func TestIssue599_AnthropicOAuthStatusRefreshable(t *testing.T) {
 		})
 	}
 }
-
-func TestIssue599_EmptyWorkingDirRejected(t *testing.T) {
-	t.Skip("fix documented; requires editing lsp.go L106-115")
-}
-
-func TestIssue599_ExpiresInFallbackDocumentsDecision(t *testing.T) {
-
-	t.Skip("decision documented in code comments; see claude_oauth.go and config.go")
-}

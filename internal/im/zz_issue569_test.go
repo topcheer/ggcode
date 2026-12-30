@@ -73,13 +73,3 @@ func TestBugF_PendingAskRegisteredBeforeSend(t *testing.T) {
 		t.Fatal("Expected message ID for discord adapter")
 	}
 }
-
-func TestBugA_SubmitInboundMessageReverifyPending(t *testing.T) {
-
-	t.Skip("Requires full bridge setup - covered by integration tests")
-}
-
-func TestBugB_PublishAdapterStateTerminalGuard(t *testing.T) {
-
-	t.Skip("Requires adapter runtime setup - covered by integration tests")
-}

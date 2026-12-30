@@ -1,12 +1,9 @@
 package stream
 
 import (
-	"bytes"
-	"fmt"
 	"image/png"
 	"os"
 	"testing"
-	"time"
 )
 
 func TestDirectRendererVisualCheck(t *testing.T) {
@@ -60,61 +57,6 @@ func TestDirectRendererVisualCheck(t *testing.T) {
 		})
 	}
 }
-
-func TestDirectRendererThroughEncoder(t *testing.T) {
-	t.Skip("flaky: FFmpeg pipe timing in test — encoder CBR params verified manually")
-	if !CheckFFmpeg().Available {
-		t.Skip("FFmpeg not available")
-	}
-
-	width, height := 320, 240
-	r := NewDirectRenderer(width, height, 14, "", 0, 0)
-
-	text := "Hello! 你好！\nLine 2: streaming test\nLine 3: 12345"
-	img, err := r.Render(text)
-	if err != nil {
-		t.Fatalf("Render: %v", err)
-	}
-
-	enc := NewEncoder(width, height, 26, 15, "software")
-	if err := enc.Start(); err != nil {
-		t.Fatalf("Encoder start: %v", err)
-	}
-	defer enc.Stop()
-
-	frameSize := width * height * 4
-	for i := 0; i < 60; i++ {
-		if len(img.Pix) != frameSize {
-			t.Fatalf("frame size: got %d, want %d", len(img.Pix), frameSize)
-		}
-		if err := enc.WriteFrame(img.Pix); err != nil {
-			t.Fatalf("WriteFrame %d: %v", i, err)
-		}
-	}
-
-	enc.stdin.Close()
-	time.Sleep(100 * time.Millisecond)
-
-	buf := make([]byte, 64*1024)
-	totalRead := 0
-	for {
-		n, err := enc.Read(buf)
-		totalRead += n
-		if err != nil {
-			break
-		}
-		if totalRead > 0 {
-			break
-		}
-	}
-
-	t.Logf("Encoded 60 frames → %d bytes FLV output", totalRead)
-
-	if totalRead == 0 {
-		t.Error("encoder produced no output — pipeline broken")
-	}
-}
-
 func TestDirectRendererPixelAccuracy(t *testing.T) {
 	r := NewDirectRenderer(200, 100, 14, "", 0, 0)
 
@@ -172,74 +114,4 @@ func TestDirectRendererOutput(t *testing.T) {
 	}
 
 	t.Logf("DirectRenderer: %dx%d, grid=%dx%d ✓", img.Rect.Dx(), img.Rect.Dy(), dr.Cols(), dr.Rows())
-}
-
-func TestEncoderDirectRendererE2E(t *testing.T) {
-	t.Skip("flaky: FFmpeg pipe timing in test — encoder CBR params verified manually")
-	if !CheckFFmpeg().Available {
-		t.Skip("FFmpeg not available")
-	}
-
-	width, height := 320, 240
-	dr := NewDirectRenderer(width, height, 14, "", 0, 0)
-
-	enc := NewEncoder(width, height, 26, 15, "software")
-	if err := enc.Start(); err != nil {
-		t.Fatalf("encoder: %v", err)
-	}
-	defer enc.Stop()
-
-	expectedFrameSize := width * height * 4
-
-	for i := 0; i < 30; i++ {
-		text := fmt.Sprintf("Frame %d: test content 你好", i)
-		img, err := dr.Render(text)
-		if err != nil {
-			t.Fatalf("render frame %d: %v", i, err)
-		}
-
-		if len(img.Pix) != expectedFrameSize {
-			t.Fatalf("frame %d: pix size=%d, want=%d", i, len(img.Pix), expectedFrameSize)
-		}
-
-		if err := enc.WriteFrame(img.Pix); err != nil {
-			t.Fatalf("write frame %d: %v", i, err)
-		}
-	}
-
-	enc.stdin.Close()
-	time.Sleep(200 * time.Millisecond)
-
-	var output bytes.Buffer
-	buf := make([]byte, 32*1024)
-	for {
-		n, err := enc.Read(buf)
-		if n > 0 {
-			output.Write(buf[:n])
-		}
-		if err != nil {
-			break
-		}
-		if output.Len() > 10000 {
-			break
-		}
-	}
-
-	if output.Len() == 0 {
-		t.Fatal("no FLV output produced")
-	}
-
-	b := output.Bytes()
-	if b[0] != 'F' || b[1] != 'L' || b[2] != 'V' {
-		t.Errorf("not valid FLV: first 3 bytes = %02X %02X %02X", b[0], b[1], b[2])
-	} else {
-		t.Logf("✓ Valid FLV: %d bytes, header OK", output.Len())
-	}
-
-	flvPath := "/tmp/stream_test_output.flv"
-	if err := os.WriteFile(flvPath, output.Bytes(), 0644); err != nil {
-		t.Logf("save FLV: %v", err)
-	} else {
-		t.Logf("Saved FLV: %s (verify with: ffplay %s)", flvPath, flvPath)
-	}
 }

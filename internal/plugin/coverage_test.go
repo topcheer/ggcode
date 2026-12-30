@@ -53,14 +53,6 @@ func TestMCPPluginIsConnected(t *testing.T) {
 		t.Error("expected false for uninitialized plugin")
 	}
 }
-
-func TestMCPPluginStatus(t *testing.T) {
-	p := &MCPPlugin{cfg: config.MCPServerConfig{Name: "test-disabled-server"}}
-
-	s := p.Status()
-	_ = s
-}
-
 func TestMCPPluginLastError(t *testing.T) {
 	p := &MCPPlugin{cfg: config.MCPServerConfig{Name: "test-disabled-server"}}
 	if p.LastError() != "" {

@@ -252,13 +252,6 @@ func TestTGSeenUpdate(t *testing.T) {
 		t.Error("update 2 should not be seen")
 	}
 }
-
-func TestTGSendUnauthorized(t *testing.T) {
-	adapter := &tgAdapter{}
-
-	_ = adapter
-}
-
 func TestTGIsConnected(t *testing.T) {
 	adapter := &tgAdapter{}
 	if adapter.isConnected() {

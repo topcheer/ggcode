@@ -5,40 +5,6 @@ import (
 	"testing"
 )
 
-func TestGlobalHotkeyReRegistrationComment(t *testing.T) {
-
-	t.Log("Fix verified in code review:")
-	t.Log("  - disable branch Save error handler now calls initGlobalHotkey()")
-	t.Log("  - re-registration only when oldEnabled=true (was enabled)")
-	t.Log("  - re-registration failure logged but not returned (non-fatal)")
-	t.Log("  - in-memory flag STILL rolled back to oldEnabled")
-	t.Log("  - #1200 CRITICAL: SetGlobalHotkey(oldEnabled) is NOW BEFORE initGlobalHotkey()")
-	t.Log("  - This ensures initGlobalHotkey() sees enabled=true and actually registers")
-	t.Log("  - maintains symmetry with enable branch's removeGlobalHotkey() rollback")
-}
-
-func TestGlobalHotkeyHook(t *testing.T) {
-	hook := func() error {
-		return nil
-	}
-
-	a := &App{
-		hotkeyRegisterHook: hook,
-	}
-
-	t.Log("hotkeyRegisterHook is defined on App struct and can be set")
-	t.Log("hook is called by initGlobalHotkey (see hotkey_darwin.go:153)")
-
-	_ = a.hotkeyRegisterHook
-}
-
-func TestGlobalHotkeyReRegistrationFailureHandling(t *testing.T) {
-
-	t.Log("Re-registration failure is logged but not returned to user")
-	t.Log("Original Save error is always returned as the primary error")
-	t.Log("This ensures user sees the actual failure (save error)")
-}
-
 type mockConfig struct {
 	enabled        bool
 	saveShouldFail bool
@@ -74,26 +40,6 @@ func (m *mockHotkeyRegistry) initGlobalHotkey() error {
 func (m *mockHotkeyRegistry) removeGlobalHotkey() {
 	m.removeCalled = true
 }
-
-func TestGlobalHotkeyDisableRollbackOrder(t *testing.T) {
-
-	t.Log("Verifying rollback order in SetGlobalHotkeyEnabled disable branch:")
-	t.Log("  1. SetGlobalHotkey(oldEnabled) restores flag FIRST")
-	t.Log("  2. initGlobalHotkey() is called SECOND (when oldEnabled=true)")
-	t.Log("  3. This ordering is CRITICAL for #1200 fix")
-	t.Log("  4. Without it, initGlobalHotkey() sees false and no-ops")
-
-	t.Logf("Structural assertion: SetGlobalHotkey(oldEnabled) precedes initGlobalHotkey() in rollback path")
-}
-
-func TestGlobalHotkeyConcurrentSafety(t *testing.T) {
-
-	t.Log("Hotkey rollback is safe under concurrent operations:")
-	t.Log("  - DesktopConfig methods are internally synchronized")
-	t.Log("  - initGlobalHotkey() and removeGlobalHotkey() are idempotent")
-	t.Log("  - Rollback restores OS state to match in-memory state")
-}
-
 func TestGlobalHotkeyReRegistrationIntegration(t *testing.T) {
 
 	cfg := &mockConfig{enabled: true, saveShouldFail: true}
