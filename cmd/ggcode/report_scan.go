@@ -59,13 +59,29 @@ func (s *scanResult) getTurn(idx int) *turnAgg {
 }
 
 func scanSessionFile(path string) (*scanResult, error) {
+	sr := newScanResult()
+	if err := scanSessionFileInto(sr, path); err != nil {
+		return sr, err
+	}
+	// Session slimming (internal/session/slim.go) moves pre-checkpoint
+	// messages and old metric records to history/<id>.jsonl: same session,
+	// counted into the same result so the analytics keep the archived turns.
+	hist := filepath.Join(filepath.Dir(path), "history", filepath.Base(path))
+	if _, err := os.Stat(hist); err == nil {
+		if err := scanSessionFileInto(sr, hist); err != nil {
+			return sr, err
+		}
+	}
+	return sr, nil
+}
+
+func scanSessionFileInto(sr *scanResult, path string) error {
 	f, err := os.Open(path)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	defer f.Close()
 
-	sr := newScanResult()
 	scanner := bufio.NewScanner(f)
 	scanner.Buffer(make([]byte, 0, 256*1024), 4*1024*1024)
 
@@ -168,7 +184,7 @@ func scanSessionFile(path string) (*scanResult, error) {
 		}
 	}
 
-	return sr, scanner.Err()
+	return scanner.Err()
 }
 
 func scanAllSessions(sessionsDir string) ([]*scanResult, error) {

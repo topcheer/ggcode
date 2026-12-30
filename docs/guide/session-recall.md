@@ -61,6 +61,11 @@ session_recall(query, session_id?, role?, limit)
   200 MB — recall for those serves from the bounded source scan.
 - The first query against a large never-indexed history pays a one-time
   index build; queries afterwards are posting-list lookups.
+- **Archived history**: session slimming moves pre-checkpoint messages to
+  `~/.ggcode/sessions/history/<id>.jsonl` (see `docs/design/session-slimming.md`).
+  The index covers the live file only; the bounded source scan also reads the
+  history file, so sessions served from it (over the size gates, or without an
+  index) still recall archived turns under the same session id.
 
 ## What Gets Indexed
 

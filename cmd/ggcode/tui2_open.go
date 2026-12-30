@@ -416,6 +416,11 @@ func runOpenTUI(
 			debug.Log("tui2", "resume load %s: %v", resumeID, err)
 		} else if loaded != nil {
 			ses = loaded
+			if loaded.ArchivedMessages > 0 {
+				startupNotices = append(startupNotices, fmt.Sprintf(
+					"Note: %d earlier messages of this session live in its history file (slimmed so resume stays fast); /export and session search still include them.",
+					loaded.ArchivedMessages))
+			}
 		}
 		// The load of a large session leaves hundreds of MB of freed spans
 		// behind. Hand them back now rather than at the next 30-minute
@@ -425,6 +430,9 @@ func runOpenTUI(
 		if memreclaim.ReclaimIfIdle(memreclaim.PromptThreshold) {
 			debug.Log("tui2", "resume load %s: reclaimed idle spans", resumeID)
 		}
+		// Move the dead prefix out for the NEXT resume (internal/session/slim.go).
+		// Off the critical path: the rewrite takes the store lock like an append.
+		session.SlimInBackground(store, resumeID)
 	}
 	if ses == nil {
 		ses = newOpenTUISession(cfg, workingDir)
@@ -781,6 +789,7 @@ func runOpenTUI(
 				debug.Log("tui2", "switch session %s: %v", id, err)
 				return fmt.Errorf("loading session: %w", err)
 			}
+			session.SlimInBackground(store, id)
 			notices := activateTUISession(ag, backend, store, loaded, deps.imMgr, deps.lanchat, cfg, deps.subMgr, cronScheduler)
 			// Reload the transcript BEFORE the activation hooks: the share rebind
 			// they run snapshots the transcript tail as the new session's History

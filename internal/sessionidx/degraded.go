@@ -54,7 +54,17 @@ func scanSourceForTerms(sessionsDir, sessionID string, terms []string, limit int
 	if len(lower) == 0 {
 		return nil
 	}
-	f, err := os.Open(filepath.Join(sessionsDir, sessionID+".jsonl"))
+	// The live file first, then the archived history session slimming moved
+	// out of it (internal/session/slim.go): both belong to the same id.
+	out := scanSourceFile(filepath.Join(sessionsDir, sessionID+".jsonl"), sessionID, lower, limit)
+	if len(out) < limit {
+		out = append(out, scanSourceFile(filepath.Join(sessionsDir, "history", sessionID+".jsonl"), sessionID, lower, limit-len(out))...)
+	}
+	return out
+}
+
+func scanSourceFile(path, sessionID string, lower []string, limit int) []Result {
+	f, err := os.Open(path)
 	if err != nil {
 		return nil
 	}
