@@ -62,4 +62,4 @@ The extension is a host, not a second implementation. It starts the bundled runt
 
 ## Development
 
-See [`vscode/README.md`](../vscode/README.md) for the layout and the test commands: unit tests run without VS Code, and `pnpm run e2e` installs the packaged extension into a real VS Code with an empty `HOME` and checks the first-run path end to end against a local fake model server.
+See [`vscode/README.md`](../../vscode/README.md) for the layout and the test commands: unit tests run without VS Code, and `pnpm run e2e` installs the packaged extension into a real VS Code with an empty `HOME` and checks the first-run path end to end against a local fake model server.

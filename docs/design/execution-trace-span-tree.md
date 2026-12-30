@@ -1,169 +1,59 @@
-# Execution Trace: Span Tree & Waterfall Analysis
+# Execution Trace: Span Tree and Waterfall
+
+`internal/metrics/trace_export.go`, `span_tree.go`, `waterfall.go`, `otel_export.go`; command `/export-trace` (`internal/tui2/slash.go`, wired in `cmd/ggcode/tui2_open.go`)
 
 ## Overview
 
-ggcode's `/export-trace` command produces a structured JSON trace document containing the complete execution history of a session. As of this design, the trace document provides **three complementary views** of the same metric data:
+`/export-trace [session-id]` writes the session's `MetricEvent` log as a JSON trace document with three views of the same data:
 
-1. **Flat event log** (`events[]`) - append-only list of every LLM call and tool execution
-2. **Hierarchical span tree** (`span_tree`) - session → turn → llm/tool parent-child hierarchy
-3. **Latency waterfall** (`waterfall[]`) - per-turn analysis with parallel groups, critical path, and bottleneck identification
+1. **Flat event log** (`events[]`) - every LLM call and tool execution as recorded by the agent loop
+2. **Span tree** (`span_tree`) - `session -> turn -> [llm, tool, ...]` hierarchy
+3. **Waterfall** (`waterfall[]`) - per-turn latency analysis with parallel groups, critical path and bottleneck
 
-This brings ggcode's observability to parity with industry-standard tracing tools (LangSmith, Langfuse, OpenTelemetry GenAI, Phoenix/Arize) that expect span-tree formats for visualization.
+plus `error_spans[]` (the failed tool spans) for root-cause reading. Everything is derived from the events already collected - no extra instrumentation, no model calls - and the new fields leave consumers of `events[]` and `summary` untouched.
 
-## Motivation
+## Span tree (`span_tree.go`)
 
-### Industry Trend (2025-2026)
+`SpanNode`: `span_id`, `parent_id`, `name`, `kind` (`session`, `turn`, `llm`, `tool`), `start_time`, `end_time`, `attributes` (tokens, cost, success, error), `children`. `BuildSpanTree(sessionID, events)` builds it:
 
-Agent observability is the hottest infrastructure category for LLM applications:
-- **LangSmith** (LangChain) - tracing, evaluation, datasets
-- **Langfuse** ($10M+ funding) - open-source LLM observability
-- **OpenTelemetry GenAI semantic conventions** - standardized span attributes for LLM calls
-- **Phoenix/Arize** - LLM evaluation and tracing platform
-- **LangGraph Studio** - visual trace inspection
+- **Deterministic ids**: a span id is the SHA-1 of parent id + kind + turn index + sequence index, so traces are reproducible and diffable across runs (regression analysis).
+- **Start-time reconstruction**: metric events are emitted at completion with a duration, so `start = timestamp - duration`.
+- Helpers: `FlattenSpans` (OTLP-style flat array with parent references), `FindErrorSpans` (failed tool spans).
 
-The core abstraction across all these tools is the **span tree**: a hierarchical structure where each operation (LLM call, tool execution, sub-agent) becomes a span with parent-child relationships, timing, and attributes.
+## Waterfall (`waterfall.go`)
 
-### Competitor Analysis
+`AnalyzeWaterfall(events)` returns one `WaterfallAnalysis` per turn: `wall_clock_ms`, `total_tool_time_ms`, `llm_time_ms`, `overlap_ratio`, `critical_path_ms`, `bottleneck_tool` / `bottleneck_duration_ms`, `parallel_groups`, `sequential_chain`.
 
-| Tool | Trace Format | Span Tree | Waterfall | Error Chain | Token/Cost |
-|------|-------------|-----------|-----------|-------------|------------|
-| Claude Code (`--debug trace`) | Flat log | No | No | No | Per-turn |
-| Cursor (activity log) | Flat timeline | No | No | No | No |
-| OpenHands/Cline (event stream) | Event stream | No | No | Partial | No |
-| Aider (`/tokens`) | Token report | No | No | No | Yes |
-| LangGraph Studio | Span tree | Yes | Yes | Yes | Yes |
-| **ggcode** (this design) | **All three** | **Yes** | **Yes** | **Yes** | **Yes** |
+- **Overlap ratio** = `(totalToolTime - mergedToolWallClock) / totalToolTime` (0 = sequential, 1 = fully parallel), where the merged wall clock is the union of the tool intervals.
+- **Parallel groups**: interval merging - tools whose `[start, end)` intervals intersect form a group.
+- **Critical path**: the longest chain of non-overlapping intervals, i.e. the minimum wall clock with perfect parallelization.
+- **Bottleneck**: the single longest tool.
 
-### Gap Analysis
-
-Prior to this implementation, ggcode had:
-- Rich per-turn metrics (TTFT, think time, token usage, cache stats, tool latency) via `MetricEvent`
-- A `/export-trace` command producing flat JSON event log
-- `/stats` TUI panel with aggregated views
-
-**Missing**:
-- No hierarchical span tree (flat events only)
-- No latency waterfall / critical-path analysis
-- No parallel-vs-sequential tool analysis
-- No bottleneck identification
-- No error-span extraction for root-cause analysis
-
-## Design
-
-### Span Tree (`span_tree.go`)
-
-The `SpanNode` struct follows OTel/LangSmith semantics:
-
-```go
-type SpanNode struct {
-    SpanID     string                 // deterministic SHA-1 hash
-    ParentID   string                 // parent span ID (empty for root)
-    Name       string                 // human-readable name
-    Kind       string                 // "session", "turn", "llm", "tool"
-    StartTime  time.Time              // reconstructed from duration
-    EndTime    time.Time              // event timestamp
-    Attributes map[string]interface{} // tokens, cost, success, error
-    Children   []SpanNode             // nested spans
-}
-```
-
-**Hierarchy**: `session → turn → [llm, tool, tool, ...]`
-
-**Deterministic IDs**: Span IDs are SHA-1 hashes of `parentID + kind + turnIndex + seqIdx`. This makes traces reproducible and diff-able across runs - critical for regression testing.
-
-**Start-time reconstruction**: MetricEvents are emitted at completion (they carry Duration but not explicit start/end). We reconstruct: `start = timestamp - duration`. This requires zero additional instrumentation.
-
-**Helper functions**:
-- `CountSpans(node)` - total spans in tree
-- `FlattenSpans(node)` - OTLP-style flat array with parent_id refs
-- `FindErrorSpans(node)` - extract all failed tool spans for root-cause analysis
-
-### Waterfall Analysis (`waterfall.go`)
-
-The `WaterfallAnalysis` struct provides per-turn latency breakdown:
-
-```go
-type WaterfallAnalysis struct {
-    TurnIndex             int           // which turn
-    WallClock             time.Duration // earliest start to latest end
-    TotalToolTime         time.Duration // sum of all tool durations
-    LLMTime               time.Duration // sum of LLM durations
-    OverlapRatio          float64       // 0=sequential, 1=fully parallel
-    CriticalPathDuration  time.Duration // longest sequential chain
-    BottleneckTool        string        // slowest single tool
-    BottleneckDuration    time.Duration // slowest tool's duration
-    ParallelToolGroups    [][]ToolSpan  // sets of overlapping tools
-    SequentialChain       []ToolSpan    // critical path tools
-}
-```
-
-**Key algorithms**:
-- **Overlap ratio**: `(totalToolTime - mergedToolWallClock) / totalToolTime`. Detects parallel execution.
-- **Parallel groups**: interval merging - tools whose `[start, end)` intervals intersect are grouped.
-- **Critical path**: DP-based longest chain of non-overlapping intervals (minimum possible wall-clock time with perfect parallelization).
-- **Bottleneck**: simple max-duration tool scan.
-
-### Trace Document (`trace_export.go`)
-
-The `TraceDocument` now embeds all three views:
+## Trace document (`trace_export.go`)
 
 ```json
 {
-  "session_id": "abc123",
-  "vendor": "anthropic",
-  "model": "claude-sonnet-4",
-  "summary": { ... },
-  "events": [ ... ],
-  "span_tree": { "kind": "session", "children": [ ... ] },
-  "waterfall": [ { "turn_index": 1, "wall_clock_ms": ... } ],
-  "error_spans": [ ... ]
+  "session_id": "...", "vendor": "...", "endpoint": "...", "model": "...",
+  "created_at": "...", "exported_at": "...",
+  "summary": { "...": "..." },
+  "events": [ "... per LLM call / tool execution ..." ],
+  "span_tree": { "kind": "session", "children": [ "... turns ..." ] },
+  "waterfall": [ { "turn_index": 1, "wall_clock_ms": 0, "overlap_ratio": 0 } ],
+  "error_spans": [ "..." ]
 }
 ```
 
-## Implementation Notes
+Output file `trace-<session-id>.json` in the working directory. The JSON can be read with `jq`, loaded into Langfuse / LangSmith-style viewers, or diffed across sessions to spot latency regressions.
 
-- **Zero LLM cost**: All analysis is deterministic interval arithmetic - no model calls.
-- **Non-invasive**: Uses existing `MetricEvent` data already collected by the agent loop. No new instrumentation points.
-- **Backward compatible**: New fields are added to `TraceDocument`; existing consumers of `events[]` and `summary` are unaffected.
-- **Reproducible**: Deterministic span IDs enable trace diffing for regression analysis.
+## OTLP / GenAI export (`otel_export.go`)
 
-## Usage
-
-```bash
-# Export current session's trace (includes span tree + waterfall)
-/export-trace
-
-# Export a specific session by ID
-/export-trace <session-id>
-```
-
-The output JSON can be:
-- Parsed with `jq` for quick analysis
-- Imported into Langfuse/LangSmith-compatible tools
-- Diffed across sessions to detect latency regressions
-
-## OTLP/GenAI Export (`otel_export.go`)
-
-**Added sa-153**: `/export-trace --otel [id]` renders the same metric events as an
-OTLP/HTTP (protobuf-JSON) trace document following the OpenTelemetry GenAI
-semantic conventions, so the output can be POSTed directly to an OTLP endpoint
-(OpenTelemetry Collector `:4318`, Jaeger, Grafana Tempo/Cloud, Langfuse) with no
-conversion step. Output file: `trace-<session-id>.otel.json`.
-
-Mapping (from the existing span tree):
+`/export-trace --otel <id>` (alias `--otlp`) renders the same events as an OTLP/HTTP protobuf-JSON trace following the OpenTelemetry GenAI semantic conventions, ready to POST to a collector (`:4318`), Jaeger, Tempo or Langfuse without conversion. Output file `trace-<session-id>.otel.json`; the default export format is unchanged.
 
 | Span kind | Span name | GenAI attributes |
-|-----------|-----------|------------------|
-| session root | `agent.run` | `gen_ai.agent.name=ggcode`, `session.id` |
+|---|---|---|
+| session root | `agent.run` | `gen_ai.agent.name=ggcode` (`ggcode:subagent:<id>` for a sub-agent run), `session.id` |
 | turn | `turn N` | `session.id` |
-| llm | `chat <model>` | `gen_ai.operation.name=chat`, `gen_ai.system`, `gen_ai.request.model`/`gen_ai.response.model`, `gen_ai.usage.input_tokens`/`output_tokens`, `gen_ai.conversation.id`; ggcode extras (`ggcode.ttft_ms`, `ggcode.think_time_ms`, `ggcode.cache.*`) keep a `ggcode.` namespace prefix |
-| tool | `execute_tool <tool>` | `gen_ai.operation.name=execute_tool`, `gen_ai.tool.name`; failures carry `error.type=tool_failure` and a `STATUS_CODE_ERROR` span status |
+| llm | `chat <model>` | `gen_ai.operation.name=chat`, `gen_ai.system`, `gen_ai.request.model` / `gen_ai.response.model`, `gen_ai.usage.input_tokens` / `output_tokens`, `gen_ai.conversation.id`; ggcode extras (`ttft_ms`, `think_time_ms`, `cache.*`) under a `ggcode.` prefix |
+| tool | `execute_tool <tool>` | `gen_ai.operation.name=execute_tool`, `gen_ai.tool.name`; failures carry `error.type=tool_failure` and an error span status |
 
-Notes:
-- The trace ID is deterministic (SHA-1 of the session ID, 16 bytes) so
-  re-exports stay diff-able; span IDs reuse the existing deterministic span IDs.
-- Vendor mapping: `google` -> `gemini`; unknown vendors pass through lowercased
-  per the semconv guidance for custom systems.
-- Integer attributes are encoded as decimal strings per the protobuf-JSON
-  mapping for 64-bit integers.
-- The default export format is unchanged; `--otel` / `--otlp` is opt-in.
+The trace id is the SHA-1 of the session id (16 bytes) so re-exports stay diffable; span ids reuse the deterministic span ids. Vendor `google` maps to `gemini`; unknown vendors pass through lowercased. Integer attributes are encoded as decimal strings (protobuf-JSON 64-bit mapping).

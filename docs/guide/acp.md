@@ -75,8 +75,6 @@ Install an ACP client extension such as [ACP Client](https://marketplace.visuals
 
 Open the ACP panel, pick **GGCode** and start a conversation.
 
-> **Known in v1.3.304 and earlier, fixed by [#6012](https://github.com/topcheer/ggcode/pull/6012)** - on those versions `ggcode acp` answers `session/prompt` before the turn ends, so a client that follows the ACP spec strictly (this extension bundles the official SDK) shows the turn as finished immediately. The reply still streams into the panel, but it is not rendered as Markdown or kept in the panel history (it is gone after the window is reloaded), and a running turn cannot be stopped from the UI. Opening a saved session from the **Agents** view never finishes: `session/load` gets a response with neither `result` nor `error`, so the panel stays on "Loading session...". Both were observed in VS Code with ACP Client 0.2.0 against v1.3.304. #6012 makes `session/prompt` answer only once the turn has ended and gives `session/load` a proper result. See [#6009](https://github.com/topcheer/ggcode/issues/6009).
-
 ## How It Works
 
 When you open a chat panel in your IDE, the IDE starts a `ggcode acp` process and communicates via JSON-RPC 2.0 over stdin/stdout:
@@ -209,26 +207,26 @@ ggcode implements ACP protocol version 1 with the following capabilities:
 
 | Feature | Status |
 |---------|--------|
-| `initialize` | ✅ Supported |
-| `authenticate` | ✅ Supported (env_var + agent) |
-| `session/new` | ✅ Supported (with CWD validation); answers the mode state and config options |
-| `session/prompt` | ✅ Supported (streaming) |
-| `session/cancel` | ✅ Supported |
-| `session/load` | ✅ Supported (replays history first; follows the client's `cwd`) |
-| `session/resume` | ✅ Supported |
-| `session/close` | ✅ Supported (idempotent) |
-| `session/list` | ✅ Supported (with titles) |
-| `session/set_mode` | ✅ Supported (`modeId`) |
-| `session/set_config_option` | ✅ Supported: `mode`, `model` and `thought_level` selectors |
-| `session/set_title` | ✅ Supported (`sessionCapabilities.title`); also renames a session that is not active |
-| `session/update` notifications | ✅ `agent_message_chunk`, `agent_thought_chunk`, `user_message_chunk`, `tool_call`, `tool_call_update`, `current_mode_update`, `config_option_update`, `session_info_update`, `available_commands_update`, `usage_update` |
-| `session/request_permission` | ✅ Names the tool call (`toolCallId`, arguments, locations); allow / always allow / reject |
-| MCP servers | ✅ The configuration's servers and the servers a session is given |
-| Tool calls | ✅ Full tool system with formatted display |
-| ask_user | ✅ Routed through IDE permission dialog |
-| Image support | ✅ Advertised when the configured model takes images |
-| Usage and cost | ✅ `usage_update` with the context in use, its window and the cumulative cost |
-| Slash commands | ✅ `available_commands_update`; a command sent as `/name args` runs as its template |
+| `initialize` | Supported |
+| `session/authenticate` | Supported: method `agent` (GitHub Device Flow) or `api-key` (`GGCODE_API_KEY` env var) |
+| `session/new` | Supported (with CWD validation); answers the mode state and config options |
+| `session/prompt` | Supported (streaming) |
+| `session/cancel` | Supported |
+| `session/load` | Supported (replays history first; follows the client's `cwd`) |
+| `session/resume` | Supported |
+| `session/close` | Supported (idempotent) |
+| `session/list` | Supported (with titles) |
+| `session/set_mode` | Supported (`modeId`) |
+| `session/set_config_option` | Supported: `mode`, `model` and `thought_level` selectors |
+| `session/set_title` | Supported (`sessionCapabilities.title`); also renames a session that is not active |
+| `session/update` notifications | `agent_message_chunk`, `agent_thought_chunk`, `user_message_chunk`, `tool_call`, `tool_call_update`, `current_mode_update`, `config_option_update`, `session_info_update`, `available_commands_update`, `usage_update` |
+| `session/request_permission` | Names the tool call (`toolCallId`, arguments, locations); allow / always allow / reject |
+| MCP servers | The configuration's servers and the servers a session is given |
+| Tool calls | Full tool system with formatted display |
+| ask_user | Routed through the IDE permission dialog |
+| Image support | Advertised when the configured model takes images |
+| Usage and cost | `usage_update` with the context in use, its window and the cumulative cost |
+| Slash commands | `available_commands_update`; a command sent as `/name args` runs as its template |
 
 The wire follows the ACP v1 schema: `modes.currentModeId` / `modes.availableModes`, select options as `{value, name}`, images as `{type, mimeType, data}`. The pre-conformance keys (`modes` / `current`, option `id`, `imageMime` / `imageData`, `authMethodId`, set_mode's `mode`) are no longer sent and are still accepted on input.
 
@@ -261,20 +259,6 @@ export GGCODE_API_KEY=your-api-key
 When using ACP with an IDE, you can authenticate through ggcode's built-in GitHub Device Flow. The IDE will display a code and URL for you to complete authentication.
 
 ## Advanced Configuration
-
-### ACP-specific settings in `ggcode.yaml`:
-
-```yaml
-acp:
-  enabled: true
-  log_level: info
-```
-
-### Custom System Prompt
-
-```yaml
-system_prompt: "You are a helpful coding assistant."
-```
 
 ### Tool Permissions
 
@@ -328,6 +312,8 @@ ggcode --config /path/to/project-config.yaml acp
 ggcode acp --vendor anthropic --model claude-sonnet-4-20250514
 ```
 
+`--endpoint` overrides the endpoint name the same way. There are no ACP-specific config keys: the command reads the regular `ggcode.yaml`.
+
 ### Per-Workspace MCP Servers
 
 Each `session/new` request can specify its own MCP servers, next to the ones `ggcode.yaml` names:
@@ -363,16 +349,16 @@ ACP mode is a focused IDE integration. The following features from daemon/TUI mo
 
 | Feature | Available in ACP? | Why |
 |---------|-------------------|-----|
-| TUI (terminal UI) | ❌ | IDE provides the chat UI |
-| IM (instant messaging) | ❌ | IDE is the communication channel |
-| WebUI | ❌ | IDE provides the interface |
-| A2A (agent-to-agent) | ❌ | Single-agent per IDE window |
-| Daemon bridge | ❌ | Stateless process per IDE window |
-| Swarms and persistent teams (`team_*`, `teammate_*`, `swarm_task_*`) | ❌ | Their surfaces are TUI panels; the prompt does not advertise them here |
-| Plan mode (`enter_plan_mode` / `exit_plan_mode`) | ❌ | Plan mode is a TUI workflow; the modes above are the ones offered |
-| Cron jobs, file-watch triggers, intentions, the task board | ❌ | They need a session that outlives the IDE window |
-| The resident memory curator | ❌ | Only the TUI starts one; a memory an ACP session saves through `save_memory` is curated by the next TUI start |
-| `lanchat`, `delegate` to external CLI agents | ❌ | LAN and multi-agent setups of the TUI |
+| TUI (terminal UI) | No | IDE provides the chat UI |
+| IM (instant messaging) | No | IDE is the communication channel |
+| WebUI | No | IDE provides the interface |
+| A2A (agent-to-agent) | No | Single-agent per IDE window |
+| Daemon bridge | No | Stateless process per IDE window |
+| Swarms and persistent teams (`team_*`, `teammate_*`, `swarm_task_*`) | No | Their surfaces are TUI panels; the prompt does not advertise them here |
+| Plan mode (`enter_plan_mode` / `exit_plan_mode`) | No | Plan mode is a TUI workflow; the modes above are the ones offered |
+| Cron jobs, file-watch triggers, intentions, the task board | No | They need a session that outlives the IDE window |
+| The resident memory curator | No | Only the TUI and `--plain` runs start one; a memory an ACP session saves through `save_memory` is curated by the next such start |
+| `lanchat`, `delegate` to external CLI agents | No | LAN and multi-agent setups of the TUI |
 
 If you need IM, WebUI, or A2A features, use `ggcode` (TUI) or `ggcode daemon` mode instead.
 

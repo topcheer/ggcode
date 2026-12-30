@@ -1,55 +1,45 @@
-# Code Index (BM25 background index for `code_search`)
+# Code index (BM25 background index for `code_search`)
 
-> Status: implemented; loop-closure fixes in #5945 (2026-11-24). User-facing guide:
-> [`docs/guide/code-index.md`](../guide/code-index.md). Code:
-> `internal/tool/code_index_manager.go`, consumer `internal/tool/code_search.go`.
+Code: `internal/tool/code_index_manager.go`; consumer `internal/tool/code_search.go`.
+User-facing guide: [`docs/guide/code-index.md`](../guide/code-index.md).
 
 ## The loop
 
 ```
-            ┌──────────────────────────────────────────────────────────────┐
-            │                                                              │
- agent edit ──MarkDirty──▶ dirtyFiles ──debounce 3s──▶ rebuildDirty ──▶ persistIndex (JSON, atomic rename)
- (tool loop)                   ▲                                   │
-                               │                                   ▼
- TUI @-mention ◀──FilePathFuzzy┤                             loadDiskCache / doBuild (mtime hit -> reuse TF)
-                               │                                   │
- periodic tick (5 min) ──scanForExternalChanges (walk, compare   │
-                               against in-memory mtimes) ─────────┘   Search / WaitReady
-                               │
-                               └── deletions -> dirty (-1) -> removeDocFromIndex
+agent edit --MarkDirty--> dirtyFiles --debounce 3s--> rebuildDirty --> persistIndex (JSON, atomic rename)
+       ^                                                                    |
+       |                                                                    v
+TUI @-mention <--FilePathFuzzy-+                                     loadDiskCache / doBuild (mtime hit -> reuse TF)
+                               |                                            |
+periodic tick (5 min) --scanForExternalChanges (walk, compare mtimes)--+
+                               |
+                               +-- deletions -> dirty (-1) -> removeDocFromIndex
 
- idle 60 min ──▶ release in-memory index (ready=false) ──Search──▶ lazyLoad (doBuild from cache)
- home dir   ──▶ disabled (never builds)
- two procs  ──▶ flock on <index>.json.lock: loser = degraded reader, reloads disk cache each tick
+idle 60 min  --> release in-memory index (ready=false) --Search--> lazyLoad (doBuild from cache)
+home dir     --> disabled (never builds)
+two procs    --> flock on <index>.json.lock: loser = degraded reader, reloads disk cache each tick
 ```
 
 Invariants:
-- **Truth is the in-memory index.** The periodic scan compares file mtimes
-  against `idx.docs[*].mtime` and `budgetExcluded`, never against the disk
-  cache. (Before #5945 it re-read the cache JSON every tick and, when the
-  cache had been discarded for size, marked every file dirty forever.)
-- **Every agent shares its registry's manager.** `NewAgent` wires
-  `reg.CodeIndex()` so `MarkDirty` fires in headless / daemon / ACP / A2A /
-  agentruntime too, not only in the TUI.
-- **Empty is a terminal state.** A tree with nothing indexable reports
-  `ready=true, empty=true`; `Search` answers `errIndexEmpty` with a hint to
-  use `grep`/`search_files` instead of "being built, try again" forever.
-- **Size cap is enforced incrementally.** A file that grows past 256 KB is
-  dropped by the next scan + incremental rebuild (mirrors `doBuild`'s skip).
-- **Cold start is not a round-trip.** `code_search` waits up to 2 s
-  (`WaitReady`) for an in-flight warm build before answering "being built".
-- Budgets: 50k files, 1.5M terms (`GGCODE_CODE_INDEX_MAX_TERMS`), 5 min build
-  timeout; files past the budget are remembered in `budgetExcluded` and never
-  re-added incrementally.
 
-## Costs to keep in mind
+- The in-memory index is the truth. The periodic scan compares file mtimes against
+  `idx.docs[*].mtime` and `budgetExcluded`, never against the disk cache.
+- Every agent shares its registry's manager: `NewAgent` wires `reg.CodeIndex()`
+  (`internal/agent/agent.go`), so `MarkDirty` fires in headless / daemon / ACP / A2A runs too.
+- Empty is terminal: a tree with nothing indexable reports `ready=true, empty=true`; `Search`
+  returns `errIndexEmpty` (`code index is empty: no indexable files found under the working
+  directory ... Use grep or search_files with an explicit path`) instead of "being built".
+- Size cap is enforced incrementally: a file that grows past `codeIndexMaxFileSize` (256 KB) is
+  dropped by the next scan + incremental rebuild.
+- Cold start: `code_search` waits up to `codeIndexSearchWait` (2 s, `WaitReady`) for an
+  in-flight build before answering `errIndexNotReady` (`code index is being built in the
+  background, please try again in a few seconds`). With no manager wired (`Index == nil`) the
+  tool falls back to `executeLegacy`, which reads candidate files directly.
 
-- The persisted index for a large repo is tens of MB (this repo: ~28 MB) and
-  is rewritten in full on every incremental rebuild (edit bursts are debounced
-  to one write per 3 s). Fine for now; if it shows up in profiles, persist
-  only on idle or shard by top-level directory.
-- `Stop()` is never called by any lifecycle owner: a manager lives as long as
-  its registry / process. That is correct for the per-process registry; do
-  **not** call `Stop()` from `Agent` shutdown - in A2A the registry is shared
-  by per-task agents.
+Budgets: `codeIndexMaxFiles = 50000`, `codeIndexMaxTotalTerms = 1.5M`
+(`GGCODE_CODE_INDEX_MAX_TERMS` overrides), `codeIndexBuildTimeout = 5 min`,
+`codeIndexRebuildTick = 5 min`, `codeIndexRebuildDebounce = 3 s`,
+`codeIndexIdleRelease = 60 min`. Files past the budget are remembered in `budgetExcluded`
+and never re-added incrementally. The persisted index is rewritten in full on every rebuild;
+`Stop()` is never called by a lifecycle owner because in A2A the registry is shared by
+per-task agents.

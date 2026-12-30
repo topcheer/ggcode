@@ -1,6 +1,6 @@
 # 平台系统级 OCR 能力调研（选型依据）
 
-日期：2026-10 | 状态：调研完成；**实现已搁置（2026-10，理由见 docs/plans/ocr-local-implementation.md 头部）**，本文档转为平台能力参考资料 | 范围：为 `read_file` 图片/扫描 PDF 的本地 OCR 增强提供选型依据
+日期：2026-10 | 状态：调研完成；**实现已搁置（2026-10，理由见 docs/archive/plans/ocr-local-implementation.md 头部）**，本文档转为平台能力参考资料 | 范围：为 `read_file` 图片/扫描 PDF 的本地 OCR 增强提供选型依据
 
 ## 背景
 

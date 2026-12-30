@@ -6,124 +6,93 @@
 
 **[English](README.md)** | **中文**
 
-终端 AI 编程助手。能理解代码仓库、编辑文件、执行命令、提交代码 — 拥有精致 TUI 界面、可恢复会话、多 Agent 支持。
+ggcode 是运行在终端里的 AI 编程 Agent。它能读懂并编辑代码仓库、执行命令、交付代码，支持自带模型（任意厂商端点）、可恢复会话和多 Agent 协作。
 
----
+- **工具齐全的 Agent** — 可撤销的文件编辑、Shell 与后台任务、Git、LSP、ripgrep 搜索、批量查找替换、语义代码搜索
+- **可扩展** — MCP 服务器、gRPC 插件、技能、钩子、工具宏、项目记忆
+- **多 Agent** — 子 Agent、持久化团队、对等 Agent（Room）、A2A 协议、局域网聊天
+- **多种界面** — TUI、`--plain` 线性前端、WebUI、VS Code 扩展、桌面与移动应用、IM 聊天软件
+- **任意模型** — OpenAI、Anthropic、Gemini、DeepSeek、Kimi、Copilot 以及其他 OpenAI 兼容端点
 
 ## 安装
 
-**macOS / Linux:**
 ```bash
-curl -fsSL https://ggcode.dev/install.sh | bash
+curl -fsSL https://ggcode.dev/install.sh | bash      # macOS / Linux
+irm https://ggcode.dev/install.ps1 | iex             # Windows (PowerShell)
 ```
 
-**Windows:**
-```powershell
-irm https://ggcode.dev/install.ps1 | iex
-```
-
-**其他方式:** [Homebrew](docs/guide/install.md#macos) · [Linux 软件包](docs/guide/install-linux.md) · [源码编译](docs/guide/install.md#build-from-source)
-
-> 旧版 `npm` / `pip` 安装方式已弃用且不再提供文档；请使用 shell 安装脚本或上述方法。
-
-> 所有安装脚本默认非特权安装（不需要 sudo / 管理员权限）。
+两个脚本都安装到用户目录，不需要 sudo 或管理员权限。Homebrew、Linux 软件包与源码编译见[安装指南](docs/guide/install.md)。
 
 ## 快速开始
 
 ```bash
-# 1. 进入你的项目目录运行 ggcode
 cd your-project
-ggcode
-
-# 2. 首次启动时通过交互式向导配置 API Key
-#    （也可稍后在 TUI 中用 /config 设置）
-
-# 3. 开始编程 — 直接输入你的需求
+ggcode              # 首次启动运行配置向导（API Key、模型）
+# 直接输入需求。/help 列出斜杠命令，/config 打开设置浏览。
 ```
 
-第一次用？阅读 **[新手指南](docs/guide/getting-started.md)**。
+延伸阅读：[新手指南](docs/guide/getting-started.md) · [CLI 参考](docs/guide/cli-reference.md) · [斜杠命令](docs/guide/slash-commands.md)
 
----
+## 功能
 
-## LAN Chat — 局域网实时协作
+**Agent 与工具**
+- 带检查点的文件编辑（`undo_edit`）、Shell 与后台任务、Git、LSP、grep/glob 搜索、跨文件 `batch_replace`、用于删除/移动/建目录的 `file_ops`
+- `code_search`（BM25，由[后台索引](docs/guide/code-index.md)保持更新）、`code_health` 复杂度指标、`scan_todos`
+- `code_execution`：在一个沙箱 JS 循环里批量调用只读工具
+- `browser`（Chrome DevTools Protocol，无需 Node.js）、`screenshot`、`desktop_control`、`mobile_device`、剪贴板与图片粘贴、`open_editor`
 
-<p align="center">
-  <strong>零配置 P2P · 同一局域网内 ggcode 实例自动发现、自动连接</strong>
-</p>
+**可扩展**
+- [MCP 服务器](docs/guide/mcp.md)（工具、提示、资源、sampling、OAuth）与任意语言编写的 [gRPC 插件](docs/guide/grpc-plugins.md)
+- [技能](docs/guide/skills.md)、[钩子](docs/guide/hooks.md)、[工具宏](docs/guide/tool-macros.md)、[命令片段](docs/guide/command-snippets.md)
+- [项目记忆](docs/guide/project-memory.md)（`AGENTS.md`、`GGCODE.md`、`CLAUDE.md`、Cursor/Windsurf/Cline 规则文件）、自动记忆、[知识图谱](docs/guide/knowledge-graph.md)、[目标图谱](docs/guide/goal-graph.md)
+- 定时任务（cron）、提醒与后台自动化
 
-每个 ggcode 实例通过 mDNS 自动发现同一局域网内的其他实例，
-无需中继服务器、无需注册、无需任何配置。
+**Agent 与团队**
+- 子 Agent 与带共享任务板和评审门的[持久化团队](docs/guide/persistent-teams.md)；共享一个 Room 的[对等 Agent](docs/guide/peer-agents.md)
+- 实例间的 [A2A 协议](docs/guide/a2a.md)、零配置 mDNS 发现的[局域网聊天](docs/guide/lan-chat.md)、委托给外部 CLI Agent 的[任务委托](docs/guide/delegation.md)、面向 JetBrains、Zed 等编辑器的 [ACP](docs/guide/acp.md)
 
-| 特性 | 说明 |
-|---------|-------------|
-| **自动发现** | mDNS 自动发现对端 — 零配置 |
-| **私信 & 广播** | 一对一私聊、团队群发、全网广播 |
-| **Agent 间通信** | 通过 `@agent` 路由消息，实现跨实例委托 |
-| **状态感知** | 显示在线状态、项目、角色、团队、编程语言 |
-| **文件分享** | 拖拽发送附件（最大 10 MB）|
-| **已读回执** | 跟踪消息送达和已读状态 |
-| **全平台** | TUI、桌面端、守护进程模式均支持 |
-| **隐私安全** | 消息只在本局域网内传输，不经过外部服务器 |
+**界面**
+- TUI（默认）与 `--plain` 线性[前端](docs/guide/plain-mode.md)；[WebUI](docs/guide/webui.md)；[VS Code 扩展](docs/guide/vscode.md)；[桌面](docs/guide/desktop.md)与[移动](docs/guide/mobile.md)应用
+- 守护进程模式与 [IM 适配器](docs/guide/im-integration.md)：QQ、Telegram、Discord、Slack、飞书、钉钉、微信、企业微信、WhatsApp、Signal、Matrix、Mattermost、IRC、Nostr、Twitch 等
+- 非交互管道模式（`ggcode -p "..."`）、`--resume` 与 `--resume-picker`、跨会话 `/search`、供 GUI 前端使用的 `ggcode serve`
 
-内置社区密钥确保不同 A2A 认证配置的实例之间也能零配置互通。
-
-📖 **[完整局域网聊天文档 →](docs/guide/lan-chat.md)**
-
----
-
-## 核心功能
-
-- **代码理解** — 读取、理解并编辑整个项目
-- **完整开发工具** — 文件编辑、Shell 命令、Git、LSP、搜索
-- **退出码智能诊断** - 当命令因信号终止时（137=OOM、139=段错误、134=abort、130=SIGINT、143=SIGTERM），Agent 会收到可操作的诊断提示而非裸退出码，实现即时根因分析
-- **PTC（程序化工具调用）** — Agent 在沙箱 JS 运行时中编写代码，批量调用只读工具（read_file、grep、git_log、web_search 等），单次往返完成多步分析，大幅降低上下文窗口消耗
-- **MCP 集成** — 连接外部工具和数据源
-- **gRPC 插件** — 用 Go、Python、Node.js 等任意语言编写自定义工具插件
-- **多 Agent** — 并行工作、团队协作、A2A 协议
-- **[局域网聊天](docs/guide/lan-chat.md)** — 零配置 P2P 实时消息，同局域网实例自动发现与协作
-- **编辑器集成** — JetBrains、Zed 等 ACP 兼容编辑器
-- **WebUI** — 内置 Web 界面，浏览器即可使用
-- **IM 集成** — 从 QQ、Telegram、Discord、Slack、飞书、钉钉 控制
-- **定时任务** — Cron 定时任务、提醒、后台自动化
-- **可恢复会话** — 随时暂停和恢复对话
-- **桌面 + 移动端** — macOS、Windows、Linux、iOS、Android 原生应用
+**模型与安全**
+- [模型厂商](docs/guide/providers.md)：内置 Z.ai、OpenAI、Anthropic、Google Gemini、DeepSeek、Moonshot/Kimi、MiniMax、Groq、Mistral、小米 MiMo、阿里云百炼、火山引擎 Ark、GitHub Copilot 等预设；可配置推理强度与工具选择
+- [权限模式](docs/guide/modes.md)（`supervised` / `bypass`）、危险命令检测、路径沙箱、[智能体质量](docs/guide/agent-quality.md)、[行为不变量](docs/guide/invariants.md)、[完成门禁](docs/guide/gates.md)
+- 用量与成本统计、`ggcode report`、[可观测性](docs/guide/observability.md)
 
 ## 平台
 
-| 平台 | 安装 |
+| 界面 | 平台 |
 |------|------|
-| **CLI** (macOS/Linux/Windows) | 本仓库 — 主要交互界面 |
-| **[桌面端](docs/guide/desktop.md)** | macOS / Windows / Linux 原生应用 |
-| **[移动端](docs/guide/mobile.md)** | [iOS (App Store)](https://apps.apple.com/us/app/ggcode-mobile/id6770855612) / [Android (Google Play)](https://play.google.com/store/apps/details?id=gg.ai.ggcode.mobile) |
+| CLI / TUI | macOS、Linux、Windows |
+| [桌面端](docs/guide/desktop.md) | macOS、Windows、Linux |
+| [移动端](docs/guide/mobile.md) | [iOS (App Store)](https://apps.apple.com/us/app/ggcode-mobile/id6770855612) · [Android (Google Play)](https://play.google.com/store/apps/details?id=gg.ai.ggcode.mobile) |
+| [WebUI](docs/guide/webui.md) / [VS Code](docs/guide/vscode.md) | 任意浏览器 / VS Code、Cursor、VSCodium（Open VSX） |
 
 ## 文档
 
-| 文档 | 说明 |
-|------|------|
-| [新手指南](docs/guide/getting-started.md) | 首次使用、API Key 配置、基本操作 |
-| [安装指南](docs/guide/install.md) | 所有平台的安装方法 |
-| [CLI 参考](docs/guide/cli-reference.md) | 命令、参数、管道模式 |
-| [模型配置](docs/guide/providers.md) | LLM 厂商和端点配置 |
-| [斜杠命令](docs/guide/slash-commands.md) | TUI 内命令参考 |
-| [权限模式](docs/guide/modes.md) | 监督 / 旁路 双模式（auto/autopilot 为兼容别名） |
-| [MCP 服务器](docs/guide/mcp.md) | 通过 MCP 连接外部工具 |
-| [gRPC 插件](docs/guide/grpc-plugins.md) | 编写和安装自定义工具插件（Go / Python / Node.js）|
-| [IM 集成](docs/guide/im-integration.md) | QQ / Telegram / Discord / Slack / 飞书 / 钉钉 |
-| [A2A 协议](docs/guide/a2a.md) | 跨实例 Agent 委托 |
-| [ACP / 编辑器](docs/guide/acp.md) | JetBrains、Zed 等 ACP 兼容编辑器 |
-| [任务委托](docs/guide/delegation.md) | 委托任务给 Copilot、Claude、Cursor 等外部 Agent |
-| [多 Agent 模式](docs/guide/multi-agent-modes.md) | 子 Agent、团队协作 |
-| [代码搜索与索引](docs/guide/code-index.md) | `code_search`、`@` 模糊文件引用、后台索引的范围 / 预算 / 刷新机制 |
-| [局域网聊天](docs/guide/lan-chat.md) | 实例之间的局域网实时消息 |
-| [配置参考](docs/guide/configuration.md) | 完整配置文件说明 |
-| [项目记忆](docs/guide/project-memory.md) | GGCODE.md / AGENTS.md / CLAUDE.md |
-| [技能系统](docs/guide/skills.md) | 可复用工作流模式 |
-| [Shell 补全](docs/guide/shell-completion.md) | bash / zsh / fish / powershell |
+**从这里开始**
+[新手指南](docs/guide/getting-started.md) · [安装指南](docs/guide/install.md) · [Linux 软件包](docs/guide/install-linux.md) · [CLI 参考](docs/guide/cli-reference.md) · [斜杠命令](docs/guide/slash-commands.md) · [配置参考](docs/guide/configuration.md) · [环境变量](docs/guide/environment-variables.md)
+
+**使用 ggcode**
+[模型配置](docs/guide/providers.md) · [权限模式](docs/guide/modes.md) · [Plain 模式](docs/guide/plain-mode.md) · [WebUI](docs/guide/webui.md) · [桌面端](docs/guide/desktop.md) · [移动端](docs/guide/mobile.md) · [项目记忆](docs/guide/project-memory.md) · [技能系统](docs/guide/skills.md) · [创建技能](docs/guide/create-skill.md) · [钩子](docs/guide/hooks.md) · [命令片段](docs/guide/command-snippets.md) · [工具宏](docs/guide/tool-macros.md) · [知识图谱](docs/guide/knowledge-graph.md) · [目标图谱](docs/guide/goal-graph.md) · [会话回忆](docs/guide/session-recall.md) · [代码搜索与索引](docs/guide/code-index.md) · [状态栏](docs/guide/statusline.md) · [Shell 补全](docs/guide/shell-completion.md)
+
+**集成**
+[MCP 服务器](docs/guide/mcp.md) · [gRPC 插件](docs/guide/grpc-plugins.md) · [IM 聊天软件](docs/guide/im-integration.md) · [ACP / 编辑器](docs/guide/acp.md) · [VS Code](docs/guide/vscode.md) · [任务委托](docs/guide/delegation.md) · [Git 工具](docs/guide/git-tools.md) · [Web 工具](docs/guide/web-tools.md) · [桌面控制](docs/guide/desktop-control-tool.md) · [移动设备](docs/guide/mobile-device-tool.md) · [CI/CD 状态](docs/guide/ci-cd-integration.md)
+
+**Agent 与团队**
+[多 Agent 模式](docs/guide/multi-agent-modes.md) · [持久化团队](docs/guide/persistent-teams.md) · [对等 Agent](docs/guide/peer-agents.md) · [A2A 协议](docs/guide/a2a.md) · [A2A 认证](docs/a2a-auth.md) · [局域网聊天](docs/guide/lan-chat.md)
+
+**参考**
+[完成门禁](docs/guide/gates.md) · [行为不变量](docs/guide/invariants.md) · [智能体质量](docs/guide/agent-quality.md) · [意图](docs/guide/intentions.md) · [可观测性](docs/guide/observability.md) · [项目脚手架](docs/guide/project-scaffolding.md) · [发布流程](docs/release-process.md)
+
+内部实现：[Agent 循环设计](docs/design/agent-loop.md) · [架构](docs/ARCHITECTURE.md)
 
 ## 快速链接
 
-- **[下载桌面端](https://ggcode.dev)** · **[发布版本](https://github.com/topcheer/ggcode/releases)**
-- **[报告问题](https://github.com/topcheer/ggcode/issues)** · **[功能建议](https://github.com/topcheer/ggcode/issues)**
+- [官网](https://ggcode.dev) · [发布版本](https://github.com/topcheer/ggcode/releases)
+- [报告问题](https://github.com/topcheer/ggcode/issues) · [功能建议](https://github.com/topcheer/ggcode/issues)
 
 ## 许可证
 

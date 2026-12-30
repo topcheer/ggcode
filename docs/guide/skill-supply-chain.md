@@ -1,35 +1,58 @@
-# Skill 供应链安全（provenance lock）
+# Skill supply-chain lock
 
-## 威胁面
+Cloning a repository that ships `.ggcode/skills/`, `.agents/skills/` or
+`.ggcode/commands/` content is a prompt-injection surface: those files become
+commands and skill instructions. `ggcode skill lock` pins their hashes so the
+loader can refuse a changed file. `internal/commands/skilllock.go`,
+`cmd/ggcode/skill_cmd.go`.
 
-克隆含恶意 `.ggcode/skills/` 的仓库 = 静默注入系统提示级指令。2026 研究实证该攻击面已成体系：SkillPoison（arXiv:2610.07645，95.71% ASR 且过词法审查）、CoordPoison（arXiv:2609.39352，孤立单 skill 审计是盲区）、SkillBloat（arXiv:2608.21929，token 放大 5.4-10.1x）、BadSkill（arXiv:2604.09378，明确呼吁来源验证）。**内容扫描不可充分防御——来源/完整性锁定是正交必要层**。
-
-## 机制
-
-### 锁定（pin）
+## Pin
 
 ```sh
-ggcode skill lock          # 遍历 project 面 skill/command，sha256 写入 .ggcode/skills-lock.json
+ggcode skill lock [--project DIR]   # DIR defaults to the current directory
 ```
 
-- 锁只管 **project 面**（`<project>/.ggcode/skills`、`.agents/skills`、`commands/`）——克隆注入防御面；user 面（`~/.ggcode`、`~/.agents`）是操作者自有资产，永不锁定
-- 锁文件含 name/path/source/sha256/lockedAt，0600 权限
+Hashes every skill (`SKILL.md`) and command markdown file the loader would
+read from the project scope - `<DIR>/.agents/skills`,
+`<DIR>/.ggcode/skills`, `<DIR>/.ggcode/commands` - and writes
+`<DIR>/.ggcode/skills-lock.json` (mode 0600):
 
-### 加载门控
+```json
+{
+  "version": 1,
+  "skills": [
+    {"name": "deploy", "path": "/abs/DIR/.ggcode/skills/deploy/SKILL.md",
+     "source": "project", "sha256": "…", "locked_at": "2026-10-13T10:00:00Z"}
+  ]
+}
+```
 
-- **锁定文件 hash 不匹配** → 拒载该 skill（debug 日志含期望/实际 hash 前 8 位）——改动后需重新 pin
-- **无锁文件** → 默认正常加载（warn-once 提示 `ggcode skill lock`）
-- **strict 模式**（`GGCODE_SKILL_LOCK_STRICT=1`）→ 未入锁的 project skill 一律拒载（新克隆仓库/新增 skill 须显式 pin 才生效）
+It prints `pinned N skill files -> <path>` followed by `hash8 path` per entry.
+User-scope files (`~/.ggcode`, `~/.agents`) are never pinned. Entries store
+absolute paths, so a lock file verifies only in the checkout path it was
+created in; elsewhere every entry is untracked.
 
-### 与既有防线正交
+## Load gate
 
-| 层 | 机制 | 边界 |
-|---|---|---|
-| skill 内容扫描 | `skill_safety_scan`（词法/静态） | SkillPoison 证明可绕过 |
-| 自改防护 | `self_mod_guard`（skills-lock.json 列为防自改路径） | 锁文件自身不被 agent 篡改 |
-| **来源完整性**（本节） | hash 锁定+strict 门控 | 防 repo 注入+静默替换 |
-| 二进制供应链 | `install.verifyArchive` sha256 | 只覆盖 release 包 |
+Applied by `internal/commands/loader.go` on every load:
 
-## 验证
+| Situation | Result |
+|---|---|
+| Locked file, hash matches | loads |
+| Locked file, hash differs (or unreadable) | refused; debug log `skill-lock`: `REFUSED <name>: integrity mismatch (expected <8 hex>, actual <8 hex>)`. Re-run `ggcode skill lock` after an intentional change. |
+| Untracked project-scope file, `GGCODE_SKILL_LOCK_STRICT=1` | refused; log `REFUSED untracked project skill <name> (strict mode: pin it via 'ggcode skill lock')` |
+| Untracked project-scope file, strict off | loads |
+| No `skills-lock.json` | everything loads; one log line `no skills-lock.json in project: skill integrity unverified (run 'ggcode skill lock' to pin)` |
+| Lock file unreadable or malformed | integrity checks disabled for the session (logged), everything loads |
 
-`internal/commands/zz_skilllock_test.go`：篡改拒载（改字后 hash 失配拒载+未改正常载）/strict 未入锁拒载（新 skill 拒+已 pin 照常）。全量 `-tags goolm`。
+Refusals are visible only through the `skill-lock` debug category
+(`GGCODE_DEBUG=skill-lock`); the skill simply does not appear in the
+session. Re-checking is per load, so a new session is needed after re-pinning.
+
+## Related
+
+- `skills-lock.json`, `.ggcode/skills/` and `.ggcode/commands/` are on the
+  self-modification guard's list ([gates.md](gates.md#per-call-gates)): an
+  agent editing them gets a warning, not a block.
+- Release archives are verified by sha256 on install
+  (`install.verifyArchive`), which covers the binary, not repository content.

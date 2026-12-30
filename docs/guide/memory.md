@@ -1,27 +1,42 @@
+# Memory
 
-## 用户偏好自动沉淀（r266）
+ggcode keeps a durable memory of patterns and decisions across sessions in two stores, both managed by the agent through tools:
 
-会话中用户明确表达的持久偏好（如 "from now on always run tests with -p=1"、
-"以后都不要直接改 pubspec.yaml"）会在 run 结束时被确定性蒸馏（无 LLM 调用，
-高置信双语标记词匹配）并存入项目记忆 `user-preferences` 条目：
-- 每次 run 最多捕获 2 条，句界扫描不误切文件名（pubspec.yaml）
-- 与既有条目去重合并，总量上限 30 条（最旧的先淘汰）
-- 存储为普通项目记忆，可随时用 delete_memory 删除
+| Scope | Stored in | Loads for |
+|---|---|---|
+| `project` (default) | `<workspace>/.ggcode/memory/<key>.md` | sessions in that workspace |
+| `global` | `~/.ggcode/memory/<key>.md` | every project (use sparingly) |
 
-## 按需符号表（#5446 P3）
+Project memory files such as `GGCODE.md` / `AGENTS.md` are a separate mechanism; the memory tools never touch them.
 
-系统提示词不再内联 Go/TS/Py 的包导出清单——每语言只注入包数/符号数与最大包
-Top-8。需要某个包的完整导出时用 `symbols` 工具按需查询：
+## Tools
 
-- `{"query":"agent"}`：按包路径或符号名子串匹配（大小写不敏感），跨 go/ts/py
-- `{"language":"go","query":"Server"}`：限定语言精确到符号名
-- 空查询 = 最大包概览；`limit` 控制返回包数（默认 12，上限 40）
-- Go 符号的**位置**（行/列）仍走 `lsp_workspace_symbols`/`lsp_definition`
+- `save_memory(key, content, scope)` - persist a pattern or experience. Re-saving an existing key supersedes it: the previous version is archived under `<store>/.history/` (file name = nanosecond archive stamp), never destroyed.
+- `memory_recall(query, scope, limit)` - keyword search over titles and bodies of both scopes (title hit 3 points, body hit 1 point per query token, plus a small usage bonus; `limit` defaults to 8, capped at 20). This is the only way memories reach a session: the system prompt carries a fixed pointer to this tool instead of injecting memory bodies, so call it whenever prior-session knowledge might exist.
+- `list_memory(scope, key, as_of)` - list stored keys with content preview and usage; `key` inspects one entry (current content + archived version count); `key` + `as_of` (RFC3339, nanosecond-precise) reads the version that held at that instant. A version holds from its own write until the next version's archive stamp, so the nanosecond stamp distinguishes two versions written within the same second.
+- `delete_memory(key, scope)` - remove an entry: the live file is archived to `.history/` with a tombstone and forgotten by the usage index.
 
-提取器与旧内联版完全同源（同一套跳过 test/spec/vendor/unexported 的规则），
-仅注入方式从"常驻"改为"按需"。
+Scopes: `all` (default), `project`, `global`.
 
-## 记忆历史与 `as_of` 读取
+## Automatic user-preference capture
 
-`list_memory` 的 `as_of`（RFC3339）按纳秒精度读取某一时刻生效的版本：每个版本从自身写入时刻起生效，直到下一版本归档时写入 `.history/` 文件名的纳秒时间戳为止。
-因此即便文件系统的 mtime 只有秒级精度，同一秒内被改写两次的条目也能正确区分新旧两版（仅按 `mtime <= as_of` 排序会直接返回后一版）。
+When the user states a lasting preference in a session ("from now on always run tests with -p=1"), the run-end hook distills it deterministically (marker-phrase matching, no LLM call, Chinese and English) into the project memory entry `user-preferences`: at most 2 captures per run, merged and de-duplicated with the existing entry, capped at 30 entries (oldest dropped first). The entry is an ordinary project memory - inspect or remove it with `list_memory` / `delete_memory`.
+
+## Curator
+
+The TUI and `--plain` runs start a resident memory curator (`internal/agentruntime/memory_curator.go`) that reacts to memory save/delete events with a debounced curation pass (tag, merge duplicates, archive stale temporal facts) over the global and project stores. `pipe`, `daemon`, ACP and desktop sessions do not start one; a memory saved there is curated by the next TUI start.
+
+```yaml
+memory:
+  curator:
+    enabled: true          # default; false keeps the curator from starting
+    model: ""              # curator model; empty = the current default model
+    sweep: false           # opt-in weekly LLM adjudication round over global memory
+    dry_run_rounds: 0      # first N sweep rounds only produce a verdict table
+    dry_run: false         # force observe-only for every round
+```
+
+## Related
+
+- [project-profiling.md](project-profiling.md) - the on-demand `symbols` tool for package export tables.
+- [knowledge-graph.md](knowledge-graph.md) - structured codebase facts with typed edges, a different store from memory.

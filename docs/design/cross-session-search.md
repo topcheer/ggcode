@@ -1,68 +1,34 @@
-# Cross-Session Content Search
+# Cross-session content search
 
-## Motivation
+Code: `internal/session/search.go` (`JSONLStore.SearchSessions`), TUI panel
+`internal/tui2/search_sessions.go` (`/search`), bridge `cmd/ggcode/tui2_open.go`
+(`SessionSearch` provider), LAN seat variant `cmd/ggcode/peer_seat.go`
+(`searchSessionsForWorkspace`).
 
-The `/sessions` panel lists saved sessions by title and preview snippet, but it only
-filters by metadata. Users with many sessions cannot find a past conversation by its
-**content** — they must manually open each session to check if it contains the code,
-error, or topic they remember.
+## Store side
 
-Competitors (Claude Code `--resume --query`, Cursor's chat history search, GitHub
-Copilot's conversation search) all offer full-text search across past conversations.
+`SearchSessions(query, maxResults)`:
 
-## Design
+- Trims and lowercases the query; an empty query returns nothing.
+- Loads the session index, newest first, and streams every session's JSONL file line by line
+  with a bounded reader (lines over 10 MB are skipped and counted in a `session` debug log).
+- A line is a hit when its lowercased text contains the needle; `searchJSONLLine` then extracts
+  the record's text blocks and returns a `SearchResult{SessionID, Title, Role, Snippet,
+  Timestamp}` per matching record. `makeSnippet` centres ~200 characters on the match
+  (`...` on both cut sides, newlines flattened).
+- Results are sorted by timestamp descending and cut to `maxResults` (<= 0 = unlimited).
 
-### Search Scope
+There is no index and no relevance scoring; each search re-reads the store.
 
-Search scans the JSONL message records of all sessions in the store directory.
-It matches case-insensitively on message content (both user and assistant messages).
+## TUI side (`/search [query]`)
 
-### Implementation
+`OpenSessionSearch` opens a list panel (`Search sessions`, min 2 characters). For a new query
+it calls the `SessionSearch` provider off the UI thread (`safego.Go`), caches the hits per
+query, and shows `Searching sessions…` until they arrive. Each row shows title, role badge,
+local timestamp (`2006-01-02 15:04`) and snippet; `Enter` / "Open session" switches to that
+session. Without a provider (`SessionSearch == nil`) the panel reports `Session search is
+unavailable in this session.`
 
-**`internal/session/search.go`** — `SearchSessions(query string, limit int)` on `JSONLStore`:
-
-1. Enumerate all session files via `loadIndex()`.
-2. For each session, stream-read the JSONL file line-by-line with a `bufio.Scanner`
-   (avoids loading entire sessions into memory).
-3. For each record, extract message content from `Message.Content` and check for a
-   case-insensitive substring match.
-4. On match, extract a snippet (~120 chars centered on the match) and record:
-   - `SessionID` — for resume action
-   - `Title` — from the session index
-   - `Role` — user/assistant
-   - `Snippet` — context around the match
-   - `Timestamp` — from the record
-   - `Score` — simple relevance ranking (match position, multiple matches boost)
-5. Sort results by score descending, then by timestamp descending.
-6. Cap at `limit` (default 100) to bound response size.
-
-### TUI Integration
-
-**`/search <query>`** slash command:
-- Opens the inspector panel in `inspectorPanelSearch` mode.
-- Search runs asynchronously (via `m.program.Send(inspectorItemsLoadedMsg)`) to avoid
-  blocking the UI on large session stores.
-- Results render as inspector panel items: title, role badge, timestamp, snippet.
-- `Enter` on a result resumes that session (same handler as `/sessions`).
-
-### Data Flow
-
-```
-User types /search "auth bug"
-  → commands.go routes to openSearchPanel(query)
-    → goroutine: SearchSessions(query, 100)
-      → scans JSONL files line-by-line
-      → returns []SearchResult
-    → m.program.Send(inspectorItemsLoadedMsg{items})
-      → model_update.go caches items in inspectorPanel
-        → inspector_panel.go renders results
-          → Enter → resumeSession(item.ID)
-```
-
-### Future Enhancements
-
-- **Regex search** — support `re:` prefix for regex patterns
-- **Date filtering** — `before:`/`after:` qualifiers
-- **Role filtering** — `user:`/`assistant:` prefix
-- **Full-text index** — pre-built inverted index for faster search on very large stores
-- **Search history** — remember recent searches
+`cmd/ggcode/tui2_open.go` implements the provider with `SearchSessions(query, 80)`;
+`peer_seat.go` asks for `limit*4` hits and keeps only sessions whose workspace matches the
+seat's workspace.

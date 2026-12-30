@@ -171,7 +171,7 @@ Fields populated per event:
 | stdin | Full JSON payload |
 | `GGCODE_HOOK_EVENT` env var | Event name |
 | `GGCODE_TOOL_NAME` env var | Tool name (tool events) |
-| `GGCODE_RAW_INPUT` env var | Raw JSON tool arguments |
+| `GGCODE_RAW_INPUT` env var | Raw JSON tool arguments (truncated to 64 KiB with `GGCODE_RAW_INPUT_TRUNCATED=1` when larger) |
 | `GGCODE_TOOL_SUCCESS` | `true`/`false` (post_tool_use) |
 | `GGCODE_TOOL_ERROR` | Error message (post_tool_use) |
 | `GGCODE_TOOL_RESULT` | Tool output, 4KB max (post_tool_use) |
@@ -242,9 +242,9 @@ When `match_mode: regex`, the `match` field is compiled as a Go regexp and teste
 
 | Pattern | Description |
 |---------|-------------|
-| `write_file|edit_file` | Match either tool (regex alternation) |
-| `^run_command\s+git\s+(push|force)` | Match git push/force commands |
-| `delete|remove|drop` | Match any tool with these keywords in input |
+| `write_file\|edit_file` | Match either tool (regex alternation) |
+| `^run_command\s+git\s+(push\|force)` | Match git push/force commands |
+| `delete\|remove\|drop` | Match any tool with these keywords in input |
 | `.*` | Match everything (equivalent to `*` in glob) |
 
 > **Note:** Invalid regex patterns will cause hook validation to fail at startup. The desktop UI includes a regex tester for interactive validation.
@@ -325,7 +325,7 @@ Hooks in instance config (`~/.ggcode/instances/{hash}/ggcode.yaml`) are **append
 
 ## All Modes Supported
 
-Hooks work in all agent modes: TUI, daemon, desktop (Wails), pipe, and ACP (JetBrains/Zed).
+Hooks work in every frontend: TUI, daemon, desktop (Wails), pipe, and ACP (JetBrains/Zed).
 
 ## Debugging
 

@@ -1,68 +1,54 @@
-# MCP Sampling (Server-to-Client LLM Requests)
+# MCP sampling (server asks the client's LLM)
 
-## Background
+Code: `internal/mcp/sampling.go` (types, validation), `internal/mcp/client.go`
+(`handleSampling`), `internal/agentruntime/mcp_sampling.go` (provider-backed handler), wiring
+`internal/agentruntime/interactive_core.go`; `internal/plugin/mcp_loader.go` propagates the
+handler to each plugin client.
 
-The MCP (Model Context Protocol) specification defines a `sampling/createMessage` method that allows servers to request LLM completions from the client. This is a bidirectional capability: the client calls server tools, and the server can ask the client to generate text using the user's configured LLM.
+## Protocol
 
-Common use cases:
-- Servers that need to summarize, classify, or transform data using LLM reasoning
-- Servers that generate commit messages, PR descriptions, or code summaries
-- Servers that perform multi-step reasoning over their own data
+`sampling/createMessage` carries `messages`, optional `systemPrompt`, `maxTokens`,
+`temperature`, `stopSequences`, `toolChoice` and `tools`. `ValidateSamplingParams` rejects
+`toolChoice` without tools, a mode other than `auto`/`none`/`required`, tools without a name
+or `inputSchema`, duplicate tool names, malformed `tool_use`/`tool_result` blocks and
+unresolved tool-result ids. The reply is `SamplingResult` with `role`, `content`
+(text / image / `tool_use` blocks) and `stopReason`.
 
-## Prior State
+## Client side (`handleSampling`)
 
-Before this implementation, ggcode's MCP client did not:
-1. Advertise `sampling` capability during the initialize handshake
-2. Handle `sampling/createMessage` requests from servers
-3. Have any mechanism to route server-initiated requests to the LLM provider
+- No handler -> `-32601 sampling not supported`.
+- Parse/validation failure -> `-32602 invalid sampling params: <err>`.
+- The handler runs under a 60 s timeout; an error -> `-32603 sampling failed: <err>`.
+- `sampling` (with tool support) is advertised in the client capabilities only when a handler
+  is set, so servers on a ggcode without a provider never call it.
 
-This meant any MCP server that called `sampling/createMessage` would receive a `-32601 method not found` error, silently breaking server features that depend on sampling.
+## Runtime handler
 
-## Implementation
+`newMCPSamplingHandler(providerFn, disabled)` is registered in
+`BuildInteractiveRuntimeCore`; `providerFn` closes over `core.samplingProvider`, which
+`SetConfigAgent` sets from the agent's provider once the agent exists (MCP connects first).
 
-### Architecture
+Gates, in order:
 
-```
-MCP Server → sampling/createMessage → MCP Client → SamplingHandler → Provider.Chat() → Response
-```
+- `mcp_sampling_disabled: true` (endpoint-independent config flag) ->
+  `mcp sampling disabled by config (mcp_sampling_disabled) - refusing server sampling request (#1484-D)`.
+- `samplingGateAllow`: at most `samplingRateLimit = 60` requests per minute and
+  `samplingMaxInFlight = 2` concurrent; over the limit the request is refused with
+  `mcp sampling rate limit exceeded (60/min) ...` / `mcp sampling concurrency limit reached (2) ...`.
 
-The flow:
-1. MCP server sends `sampling/createMessage` JSON-RPC request
-2. `Client.readResponse()` detects a `*Request` message, dispatches to `handleServerRequest()`
-3. `handleServerRequest()` routes `sampling/createMessage` to `handleSampling()`
-4. `handleSampling()` calls the registered `SamplingHandler` callback
-5. The handler converts MCP messages to provider messages and calls `Provider.Chat()`
-6. The result is formatted as a `SamplingResult` and written back as a JSON-RPC response
+Then `mcpSamplingHandlerWith`:
 
-### Key Components
+- `maxTokens = mcp.EffectiveMaxTokens(params.MaxTokens)` - clamped to `MaxSamplingTokens = 4096`
+  (also used when the server sends 0 or nothing).
+- The server's `temperature`, `stopSequences` and `maxTokens` are applied through
+  `provider.SamplingOverride` (set-and-restore, or on a per-call clone when the provider
+  supports cloning) so they never leak into the main conversation; `samplingMaxTokensMu`
+  serialises sampling calls on the shared provider.
+- Server `tools` are converted to `provider.ToolDefinition`s and passed to `Chat`; no tools
+  means a plain completion.
+- The response is mapped back to `SamplingResult` (`model` = provider name, `role: assistant`):
+  text blocks are concatenated into `content`, `tool_use` blocks become `blocks` with
+  `stopReason: toolUse`; otherwise `stopReason` is the provider's `max_tokens` /
+  `stop_sequence` (inferred as `max_tokens` when output tokens hit the cap) or `end_turn`.
 
-**`internal/mcp/sampling.go`** — Types and interfaces:
-- `SamplingParams` / `SamplingResult` — MCP spec-compatible request/response types
-- `SamplingHandler` — `func(ctx, params) (*result, error)` interface
-- `EffectiveMaxTokens()` — clamps requested tokens to 4096 max
-- `ParseSamplingParams()` — deserializes from JSON-RPC params
-
-**`internal/mcp/client.go`** — Client integration:
-- `ClientCaps.Sampling` field — advertised during initialize when handler is set
-- `Client.SetSamplingHandler()` — registers the handler
-- `Client.handleSampling()` — dispatches requests to the handler with 60s timeout
-
-**`internal/agentruntime/mcp_sampling.go`** — Provider-backed handler:
-- `SetSamplingProvider()` — lazily sets the LLM provider (called from `SetConfigAgent`)
-- `mcpSamplingHandler` — converts MCP messages → provider messages, calls `Chat()`, returns result
-
-**`internal/plugin/mcp_loader.go`** — Plugin wiring:
-- `MCPPlugin.SetSamplingHandler()` — stores handler, propagates to each new client
-- `MCPManager.SetSamplingHandler()` — propagates to all plugins
-
-### Design Decisions
-
-1. **Lazy provider wiring**: The LLM provider isn't available at `BuildInteractiveRuntimeCore()` time (MCP connects before the agent is created). Uses a package-level variable set via `SetSamplingProvider()` when `SetConfigAgent()` is called.
-
-2. **Token cap**: Max tokens capped at 4096 (`MaxSamplingTokens`) to prevent servers from consuming excessive token budget. Servers that request more get silently clamped.
-
-3. **Timeout**: 60-second context timeout on sampling to prevent blocking the MCP read loop indefinitely.
-
-4. **No tools in sampling**: Sampling calls `Provider.Chat()` with `nil` tools — the server gets a pure text completion, not tool-calling capability.
-
-5. **Automatic opt-in**: Sampling is advertised automatically when a handler is registered. No user configuration needed.
+Tests: `internal/mcp/sampling_test.go`, `internal/agentruntime/zz_issue1484_gate_test.go`.

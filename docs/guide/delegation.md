@@ -1,38 +1,39 @@
 # Delegation
 
-ggcode can delegate tasks to other AI coding agents running on your system. Each agent runs autonomously with its own API key and billing — no extra configuration needed.
+ggcode can delegate tasks to other AI coding agents running on your system. Each agent runs autonomously with its own API key and billing; no extra configuration is needed beyond the agent's own login.
 
 ## How It Works
 
-When ggcode detects supported AI agents installed on your system (via `$PATH`), a `delegate` tool becomes available. You can ask ggcode to delegate a task in natural language:
+When at least one supported agent is found on `$PATH`, the `delegate` tool is registered. Ask for a delegation in natural language:
 
 ```
 > let copilot analyze the authentication flow in this codebase
 ```
 
-ggcode will invoke the specified agent, which runs in the current working directory with full access to your project.
+ggcode invokes the agent over ACP (stdio); it runs in the current working directory with full access to your project.
 
 ## Supported Agents
 
-ggcode auto-detects the following agents. Only agents found on your system appear in the `delegate` tool.
+Discovery is the built-in registry of `ggcode-acp-go` (see [ggcode-acp-go integration](acp-go-integration.md)). An agent is offered only when its check binary is on `PATH`; several adapters are launched through `npx`, so having `npx` installed is enough for them to appear.
 
-| Agent | Binary | Use Case |
-|-------|--------|----------|
-| **GitHub Copilot** | `copilot` | GitHub workflows, code explanation, refactoring |
-| **Claude** (Anthropic) | `claude` | Deep reasoning, complex code generation |
-| **Cursor** | `cursor` | Code-aware editing and refactoring |
-| **Codex** (OpenAI) | `codex` | Code generation and debugging |
-| **Gemini** (Google) | `gemini` | Multimodal analysis, code review |
-| **Kimi** (Moonshot) | `kimi` | Long-context code understanding |
-| **Qwen** (Alibaba) | `qwen` | Multi-language code generation |
-| **Droid** (Factory) | `droid` | Autonomous multi-file refactoring |
-| **OpenCode** | `opencode` | Lightweight multi-provider agent |
-| **KiloCode** | `kilocode` | Code generation and transformation |
-| **Trae** (ByteDance) | `trae` | Real-time coding assistance |
-| **Kiro** (AWS) | `kiro` | IDE-integrated development |
-| **Qoder** | `qoder` | Code generation and review |
-| **Pi** (PolyMind) | `pi` | Specialized analysis |
-| **Fast Agent** | `fast-agent` | MCP-native agent framework |
+| Agent | Check binary | Launched as |
+|-------|--------------|-------------|
+| GitHub Copilot (`copilot`) | `copilot` | `copilot --acp --stdio` |
+| Claude (`claude`) | `npx` | `npx -y @agentclientprotocol/claude-agent-acp` |
+| Cursor (`cursor`) | `agent` / `cursor-agent` | `agent acp` |
+| Codex (`codex`) | `npx` | `npx -y @agentclientprotocol/codex-acp` |
+| Gemini (`gemini`) | `gemini` | `gemini --acp` |
+| Kimi (`kimi`) | `kimi` | `kimi acp` |
+| Qwen (`qwen`) | `qwen` | `qwen --acp` |
+| Droid (`droid`, aliases `factory-droid` / `factorydroid`) | `droid` | `droid exec --input-format stream-jsonrpc --output-format stream-jsonrpc` |
+| OpenCode (`opencode`) | `npx` / `opencode` | `npx -y opencode-ai acp` |
+| KiloCode (`kilocode`) | `npx` | `npx -y @kilocode/cli@rc acp` |
+| Trae (`trae`) | `traecli` | `traecli acp serve` |
+| Kiro (`kiro`) | `kiro-cli` / `kiro-cli-chat` | `kiro-cli acp` |
+| Qoder (`qoder`) | `qodercli` | `qodercli --acp` |
+| Pi (`pi`) | `npx` | `npx pi-acp` |
+| Fast Agent (`fast-agent`) | `uvx` | `uvx fast-agent-mcp acp` |
+| ggcode (`ggcode`) | `ggcode` | `ggcode acp` |
 
 ## Usage
 
@@ -49,9 +50,9 @@ Simply mention the agent by name:
 ### Direct Tool Call
 
 The `delegate` tool accepts:
-- **agent** — the agent name (e.g., `copilot`, `claude`)
-- **prompt** — the task description with all necessary context
-- **description** — optional short label for the live delegate panel
+- **agent** (required) - the agent name (e.g., `copilot`, `claude`)
+- **prompt** (required) - the task description with all necessary context; the agent may not accept follow-up instructions reliably
+- **description** - optional short label for the live delegate panel
 
 ## Async Delegation
 
@@ -78,7 +79,7 @@ When the underlying agent run uses `isolation: "worktree"` (ggcode sub-agents; t
 - When the run ends (success, failure, or cancellation) ggcode auto-commits any dirty worktree on the agent branch (`subagent <id>: <task summary>`, no empty commits, nothing pushed). A failed auto-commit never fails the run; `wait_agent`/`list_agents` show the dirty state and the delivery note.
 - Use `merge_worktree` to deliver the branch back into the parent tree. Stale, clean, already-merged agent worktrees can be cleaned with `worktree_gc` (dry run by default; `dry_run=false` removes the worktree and, unless `include_branches=false`, its merged branch).
 
-See [Multi-Agent Modes](multi-agent-modes.md#filesystem-isolation-isolation-worktree) for the full delivery and garbage-collection rules.
+See [Multi-Agent Modes](multi-agent-modes.md#workspace-and-worktree-isolation) for the full delivery and garbage-collection rules.
 
 ## Delegation vs A2A
 
@@ -86,15 +87,15 @@ See [Multi-Agent Modes](multi-agent-modes.md#filesystem-isolation-isolation-work
 |---------|-----------|-------------|
 | Protocol | ACP (Agent Client Protocol) | A2A (Agent-to-Agent) |
 | Target | Local AI agents (Copilot, Claude, etc.) | Remote ggcode instances |
-| Discovery | Auto-detect from `$PATH` | mDNS + registry |
+| Discovery | Registry of `ggcode-acp-go`, checked against `$PATH` | mDNS + roster |
 | Use case | Second opinion, agent-specific capabilities | Cross-project collaboration |
 
 See [A2A Protocol](a2a.md) for delegating to remote ggcode instances.
 
 ## Requirements
 
-- The agent must be installed and accessible via `$PATH`
-- Each agent uses its own API key — configure them per the agent's documentation
+- The agent must be installed and accessible via `$PATH` (for the `npx`-launched adapters, `npx` must be present)
+- Each agent uses its own API key - configure them per the agent's documentation
 - Agents must support ACP (Agent Client Protocol) mode
 
 ## Reading Results

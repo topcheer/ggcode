@@ -382,7 +382,7 @@ Every surface talks to the **same** Room, roster and Board of the process:
   once); with one agent the chat is
   unchanged and offers *Room 模式* (`/room` from the single-agent chat: the
   console replaces the page once the Room host's frames arrive) and
-  *+ 新建 agent*. See [webui.md](webui.md#fleet-console).
+  *+ 新建 agent*. See [webui.md](webui.md#fleet-console多-agent-room-控制台).
 - **Mobile** - the Room on both sides: the host (roster, stream, panels,
   approval cards, spawn, `done` / `left` / mention / urgent / approval pushes,
   opt-in relay, replay by cursor) and the phone app's **Room tab** (stream +
@@ -429,65 +429,11 @@ proves each language end to end.
   `session_id`, `charter`, `spawned_by`, subscription.
 - LAN identity stays with the process (one `name_role` per ggcode instance).
 
-## UX journeys: the real binary as a human drives it
+## Testing the Room end to end
 
-The Room's unit tests run against fakes. The UX journeys run the real
-`bin/ggcode` the way a person does, and file every screen the person saw, so
-a reviewer reads the experience instead of the code:
-
-- `cmd/ggcode/ux_journey_pty_test.go` starts the binary in a detached tmux
-  session (a real terminal's view; a bare pty is the fallback) with a copy of
-  the configured `~/.ggcode` in a throwaway HOME and a fresh git workspace,
-  then walks a journey rune by rune with human pauses: `/room`, `/webui`, a
-  terminal resize, `/agent spawn` (and a worktree agent spawned, listed,
-  `@`-mentioned from the Room - its answer must come back as its own row -
-  `/all` answered by every agent, dev asked to get a word from ux-worker -
-  its mention wakes ux-worker, whose answer is its own row - a question
-  (`ask_user`) from a hidden agent answered right on the Room, the agent's
-  unread badge cleared by looking at it, closed), `/agent list`, a duplicate
-  and an impossible spawn name refused in the Room's language, an agent
-  spawned with a model nobody has (its row turns `● failed`, the reason in
-  the stream), `--session` pointed at a held session (the newcomer starts a
-  fresh one, the Room names the holder), `/agent add` - the
-  two-pane dialog with two seeded old sessions checked and joined by one card
-  (`add-agents-dialog`, `add-agents-joined`), `/help`, `Ctrl+P`, the Board with a task dev planned, assigned
-  to itself and delivered - accepted by the human with Enter,
-  the Board, the AGENTS
-  list keys, a post the host answers, the spawn session picker, `/room close`,
-  Ctrl+C, and with `GGCODE_UX_RESTART=1` a relaunch in the same HOME that
-  must land on the restored Room. It probes keyboard focus before every
-  command (a human's first keystrokes must land in the composer), checks the
-  chat WebSocket the browser depends on, and writes `NN-step.txt` screens
-  plus `journey.log` to `GGCODE_UX_OUT`.
-- `scripts/dev/ux_screen_audit.py <run-dir>` reads every captured screen:
-  each `…` grouped by area (stream / header / composer / dialog / agents
-  list), raw tokens a human should never see (`[reply_to=`, `peers:`,
-  escapes), and the layout invariants - the sidebar border on one column,
-  no line wider than the pane - which must be zero for every screen. The
-  rule (owner, 2026-12-29): the **primary** areas - stream rows, the
-  header, the composer, dialog titles and text, the agents list's
-  status/name line - never cut information; **auxiliary** areas (the
-  workspace · model line, sidebar session meta, picker titles, tool
-  previews) may cut, but never deform the layout.
-- `scripts/dev/ux_cjk_audit.py <run-dir> --lang en` reads the same screens
-  for Chinese on the TUI's own lines (header, `system` rows, composer,
-  status, agents column) of a `GGCODE_UX_LANG=en` run - the agents' own
-  words and the provider's error text are data and are left alone; zero
-  hits is the i18n bar. `--expect-zh` turns it around for a zh run (an
-  English key left on a Chinese screen). Found this way and fixed: the
-  wake digest (`【Room】x 被叫醒…`) showed in Chinese on every English
-  panel - it is a prompt the human reads in the agent's panel, so it goes
-  through the catalog too. The truncation audit found and
-  fixed: a worktree agent's row read `./.ggcode/worktrees/dev · default
-  mo…` - the model was the part nobody could read (the path keeps its tail
-  now: `…worktrees/dev · default model`); a long name was cut while the
-  status word stayed (the word goes first, the glyph and the clock stay).
-- `cmd/ggcode/ux_webui_cdp_test.go` is the browser half: a real headless
-  Chrome driven over the DevTools protocol against the same process while
-  the TUI shows the Room. It opens the `/webui` link, reads the landing
-  view, types `/agent list`, a post, an unknown command and `/webui` into
-  the Room composer (⌘⏎ sends on a Mac, as the hint says) and files a PNG
-  and the page text per step.
+- `cmd/ggcode/ux_journey_pty_test.go` runs the real `bin/ggcode` in a detached tmux session (a bare pty is the fallback) with a copy of `~/.ggcode` in a throwaway HOME and a fresh git workspace, and walks the Room journey rune by rune: `/room`, `/agent spawn` (worktree agent, `@` mention, `ask_user` from a hidden agent), `/agent list`, `/agent add`, the Board, `/room close`, and with `GGCODE_UX_RESTART=1` a relaunch that must land on the restored Room. It writes `NN-step.txt` screens and `journey.log` to `GGCODE_UX_OUT`.
+- `scripts/dev/ux_screen_audit.py <run-dir>` checks the captured screens for cut text and raw tokens; `scripts/dev/ux_cjk_audit.py <run-dir> --lang en` checks that the TUI's own lines carry no Chinese in an English run (`--expect-zh` for the reverse).
+- `cmd/ggcode/ux_webui_cdp_test.go` drives a headless Chrome over the DevTools protocol against the same process and files a PNG plus the page text per step.
 
 ```sh
 make build
@@ -496,37 +442,3 @@ GGCODE_UX=1 GGCODE_UX_WEB=1 GGCODE_E2E_BIN=$PWD/bin/ggcode GGCODE_UX_OUT=/tmp/gg
 # GGCODE_UX_HOLD_SECS=600 keeps the process up (Room live, WebUI on) for a
 # manual browser or phone session against /tmp/ggcode-ux/webui.url.
 ```
-
-The loop that produced the current Room: run the journey, read the screens,
-fix what a person would trip on, run it again. Found this way and fixed:
-`/room` from a single-agent session froze the TUI (the Room host was built on
-the UI thread, which then waited for itself); the composer had no keyboard
-focus at startup and after `/room close` (first keystrokes went nowhere); a
-hidden panel's finished turn pulled the keyboard off the Room into its own
-composer (a shell focuses itself only when it is the foreground screen), and
-a remote-bound seat's finished turn did the same (foreground for approvals is
-not the right to the keyboard - only the screen on display takes it); a
-dialog closing or a terminal resize could leave nothing focused at all, and
-a closed panel's sidebar filter could keep the keys (a watchdog hands them
-back to the shown screen's composer; a focus inside the shown screen stays);
-`Ctrl+P` did nothing on the Room while every panel advertises its palette
-(it opens the Room's command strip now);
-`/agent list` and the join notices printed absolute temp paths; an agent
-panel's sidebar said "WebUI unavailable / IM unavailable" while the process
-was running them; the spawn picker offered the Room host's own locked
-session to a newcomer; a woken worker had the autopilot goal tools on its
-belt and called `complete_goal` to "finish" its reply (a seat is driven by
-the Room, not by a goal loop - the tools are not registered on seats any
-more); a hidden agent's question popped over the Room with no agent named
-and lost the keyboard to the focus watchdog within half a second (the
-dialog is titled with the agent now, the watchdog leaves any live layer
-alone, the open question counts on the badge); the unread badge of a panel
-the human was looking at kept growing - the focus lived in the WebUI/phone
-clients' sink, so without a client nobody "looked" at anything (the focus
-is the fleet's own now, and a client connecting later learns which panel is
-shown); a refused `/agent spawn` printed the fleet's English error with its
-package prefix (`创建失败：peers: agent "x" already exists` - now `x 已存在`,
-`名字 "…" 不行：1-32 个字符…`); the Board's header said "no tasks" right
-above the task the human had just accepted (it says "all closed" now); the
-browser's panel click was undone by the next snapshot (one focus for every
-surface now, `Fleet.OnFocusChange`).

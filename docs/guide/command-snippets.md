@@ -57,16 +57,8 @@ cmd_snippet(action="delete", name="old-deploy-cmd")
 | Purpose | Guide agent through task patterns | Store executable commands |
 | Invocation | `skill` tool | `cmd_snippet` tool |
 
-## Competitor Comparison
-
-- **Claude Code**: `.claude/commands/` directory for custom slash commands
-- **Cursor**: Rules and custom command snippets
-- **Aider**: `aider.conf.yml` command aliases
-- **ggcode**: Project-scoped JSON store with tags, search, and usage tracking
-
 ## Limits
 
 - Maximum 200 snippets per project (oldest evicted)
-- Maximum 120 characters for command names
-- Maximum 2000 characters for commands
-- Maximum 8 tags per snippet
+- Maximum 120 characters for command names, 2000 for commands, 500 for descriptions
+- Maximum 8 tags per snippet; search returns at most 20 matches

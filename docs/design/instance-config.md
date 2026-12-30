@@ -1,151 +1,59 @@
-# Instance-Level Configuration Design
+# Instance-Level Configuration
+
+`internal/config/instance.go`, `instance_delta.go`, `instance_reset.go`
 
 ## Problem
 
-1. **No instance-level config**: Only A2A has `.ggcode/a2a.yaml` override. All other config fields (model, IM, MCP, etc.) are global-only.
-2. **Save() leaks merged config**: `Config.Save()` does `yaml.Marshal(c)` which serializes the entire in-memory config (including A2A overrides from `.ggcode/a2a.yaml`) back to the global file.
-3. **TUI/WebUI panels all write global**: No UI to save config at instance level.
+Most config fields (model selection, IM, MCP, A2A, ...) were global-only, so two workspaces on one machine could not disagree; and `Config.Save()` marshalled the whole in-memory struct, which would have written values that came from a workspace override back into the global file.
 
-## Design
-
-### Storage Layout
+## Storage
 
 ```
-~/.ggcode/
-  ggcode.yaml                     # global config
-  instances/
-    {sha256-of-abs-workspace-path}/
-      ggcode.yaml                 # instance config (same schema as global)
-      a2a.yaml                    # optional: separate A2A config
-    ...
+~/.ggcode/ggcode.yaml                               global config
+~/.ggcode/instances/<hash>/ggcode.yaml              per-workspace overrides (same schema, a delta)
+~/.ggcode/instances/<hash>/keys.env                 per-workspace secret references
 ```
 
-The sha256 hash is of the **absolute, cleaned workspace directory path**.
+`InstanceDir(workspace)` = `~/.ggcode/instances/` + the first 16 hex chars of `sha256(normalized workspace path)`, where normalization resolves symlinks and cleans the absolute path (`normalizeInstanceWorkspacePath`). `InstanceConfigPath` is the `ggcode.yaml` inside it.
 
-Example: workspace `/home/user/projects/myapp` → `sha256("/home/user/projects/myapp")[:16]` → `~/.ggcode/instances/a1b2c3d4e5f67890/ggcode.yaml`
+## Loading (`LoadWithInstance`)
 
-We use the **first 16 hex chars** (8 bytes) for readability while avoiding collisions for typical workspace counts.
+1. `Load` the global file and keep a deep copy as `globalSnap` (the baseline every later diff is taken against).
+2. `MigrateA2AYaml`: a legacy `<workspace>/.ggcode/a2a.yaml` is moved into a fresh instance file as its `a2a:` section (only when no instance file exists yet); the legacy file is still honoured by `LoadA2AOverride` afterwards for workspaces that keep it.
+3. `LoadInstanceKeysEnv`: `keys.env` in the instance directory (`${VAR}` references in the instance config expand from it).
+4. `LoadInstanceConfig` + `MergeInstance` apply the instance file and record in `instanceFields` which top-level keys came from it.
+5. `SetInstancePaths` attaches `instanceDir` / `instancePath` / the workspace for scoped saves.
 
-### Merge Rule
+## Merge rule
 
-**"Global wins if non-zero"** — the opposite of typical overlay:
+The default is **fill the gaps**: an instance value applies only where the global value is the zero value. Two deliberate exceptions:
 
-```
-global.field set  →  use global value (instance config does NOT override)
-global.field zero →  use instance value (instance fills gaps)
-```
+- Keys written explicitly in the instance file override the global value for `language`, `system_prompt`, `default_mode`, `max_iterations` and the `a2a.*` fields (`explicitKeys` is the set of keys present in the parsed file; `a2a.disabled: true` can switch A2A off for one workspace).
+- Map entries are per key: `vendors` and `tool_permissions` take the instance entry when it differs from the global one (a workspace can point a vendor at another endpoint or model), `im.adapters` adds only adapters the global file does not define.
 
-This means:
-- If global has `model: gpt-4o`, instance CANNOT change it to `model: gpt-4o-mini`
-- If global has no `model` (empty string), instance can set `model: gpt-4o-mini`
-- If global has `im.enabled: true`, instance cannot disable it
-- If global has `im.adapters` empty, instance can define adapters
+| Group | Rule |
+|---|---|
+| `language`, `system_prompt`, `default_mode`, `max_iterations` | gap-fill, or explicit override |
+| `ui`, `im` (enabled, active session policy, streaming, STT, output mode), `subagents`, `swarm`, `hooks`, `pass_env` | gap-fill |
+| `vendors`, `tool_permissions` | instance entry wins when different |
+| `im.adapters` | instance adds missing adapters |
+| `allowed_dirs`, `mcp_servers`, `plugins` | instance list only when the global list is empty |
+| `a2a` | gap-fill or explicit override; auth sub-structs only when absent globally |
+| `impersonation` | instance when the global preset is empty |
+| `vendor` / `endpoint` / `model` | not merged into the live config; the IM `/model`, `/usage` and `/cost` commands read them from the instance file (`LoadInstanceConfig`) |
 
-This applies field-by-field for primitive types. For maps (vendors, im.adapters, mcp_servers), the merge is:
-- Global keys are kept as-is
-- Instance keys are added only if not present in global
-- For matching keys, global values win
+## Saving
 
-For slices (allowed_dirs, plugins, mcp_servers):
-- Global list is kept as-is if non-empty
-- Instance list is used only if global list is empty
+- `Save()` writes the global file only. With a `globalSnap` present it deletes every key listed in `instanceFields` from the outgoing YAML, so merged values never leak into the global file; `vendors`, `im` and `mcp_servers` go through `saveExternalSections` instead of the main document.
+- `SaveInstance(workspace)` writes a **delta**: `marshalInstanceDelta` compares the live config with `globalSnap` and emits only differing keys. The delta is merged into the instance file's existing YAML (`deepMergeYAMLMaps`) after `applyInstanceResets` drops instance keys that were set back to the global value; a file that ends up empty is removed.
+- `SaveScoped(scope)` routes to `Save` for `global` and to `SaveInstance` for `instance`. `SetSaveScope` / `GetSaveScope` hold the sticky scope the config surfaces use (`global` by default); `SaveInstanceScoped` saves the instance file without touching the sticky scope.
+- API keys are never written into either YAML: endpoint credentials go to `keys.env` next to the file and are referenced with `${VAR}`.
 
-### Config struct changes
+## Surfaces
 
-```go
-type Config struct {
-    // ... existing fields ...
-    FilePath     string `yaml:"-" json:"-"`
-    FirstRun     bool   `yaml:"-" json:"-"`
+- Config tool (`internal/agentruntime/config_access.go`): `scope` key sets the sticky scope; every save goes through `SaveScoped(GetSaveScope())`.
+- WebUI (`internal/webui/server_handlers.go`, `server.go`): the config endpoints report `hasInstance`, `hasInstanceFile` and `instanceDir`, accept `scope=instance` only when an instance config is attached, and save through `SaveScoped`.
+- The model switch and the connect page save the global scope explicitly (`model_switch.go`, `cmd/ggcode/tui_connect.go`).
+- `InstanceSummary()` renders the attached-instance line in `/config`.
 
-    // Instance-level config support
-    instanceDir  string `yaml:"-" json:"-"` // ~/.ggcode/instances/{sha256}/
-    instancePath string `yaml:"-" json:"-"` // instanceDir + "/ggcode.yaml"
-}
-```
-
-### New functions in `internal/config/instance.go`
-
-```go
-// InstanceDir returns the per-workspace instance config directory.
-// Format: ~/.ggcode/instances/{sha256[:16]}
-func InstanceDir(workspace string) string
-
-// LoadInstanceConfig loads the instance-level config for a workspace.
-// Returns nil if no instance config exists.
-func LoadInstanceConfig(workspace string) *Config
-
-// MergeInstance applies instance config on top of global config.
-// Rule: global non-zero fields are never overwritten.
-func MergeInstance(global, instance *Config)
-
-// SaveInstance writes only the instance-level overrides to the instance config file.
-// It writes only the fields that differ from the global config.
-func (c *Config) SaveInstance() error
-
-// HasInstanceConfig returns true if an instance config file exists for this workspace.
-func HasInstanceConfig(workspace string) bool
-
-// EffectiveConfigPath returns the file path where config changes should be saved.
-// If scope is "instance", returns instance path. If "global", returns global path.
-func (c *Config) EffectiveConfigPath(scope string) string
-```
-
-### Modified Save() logic
-
-The existing `Save()` always writes to `c.FilePath` (global). We keep this behavior.
-
-New `SaveInstance()` writes only to `c.instancePath`.
-
-The key change: **Save() must NOT serialize fields that came from instance merge**. To do this:
-
-1. Before merge, snapshot the global config's non-zero fields
-2. `Save()` only writes fields that were present in the original global config file
-3. Instance-only fields are never written to the global file
-
-Implementation: read the original YAML file as raw map, apply only the changes made at runtime to the fields that were already present, write back.
-
-Alternative (simpler): **Save() reads the raw global file, patches only the specific field being changed, writes back.** This is what `SaveLanguagePreference` already does. We extend this pattern to all saves.
-
-### TUI panel changes
-
-Each panel that saves config needs a scope selector:
-
-1. **Model panel** (model_panel.go): save model/vendor/endpoint to instance or global
-2. **MCP panel** (mcp_panel.go): save mcp_servers to instance or global  
-3. **IM panels** (feishu/discord/dingtalk): save im config to instance or global
-4. **WebUI config API**: add `scope` parameter to all PUT endpoints
-
-UI pattern: When user presses Enter/Save in a panel, show a prompt:
-```
-Save to: [Global] [Instance (/path/to/workspace)]
-```
-
-### Migration from .ggcode/a2a.yaml
-
-On first load with the new system, if `.ggcode/a2a.yaml` exists:
-1. Load it as before
-2. If instance config dir doesn't exist yet, create it
-3. Move the A2A config into the instance `ggcode.yaml`
-4. Keep `.ggcode/a2a.yaml` as a symlink or just leave it (both work)
-
-Actually, simpler: keep `.ggcode/a2a.yaml` as a separate file loaded by the instance system. The instance directory can contain both `ggcode.yaml` and `a2a.yaml`.
-
-### Phase Plan
-
-**Phase 1: Core infrastructure** (this PR)
-- `instance.go` — InstanceDir, LoadInstanceConfig, MergeInstance, SaveInstance
-- Modify `Load()` flow to merge instance config
-- Fix `Save()` to not leak merged fields
-
-**Phase 2: TUI integration**
-- Add scope selector to config panels
-- Model panel, MCP panel, IM panels
-
-**Phase 3: WebUI integration**
-- Add `scope` to config API endpoints
-- UI toggle for global vs instance
-
-**Phase 4: Migration & polish**
-- Migrate `.ggcode/a2a.yaml` to instance config
-- Document instance config in ggcode.example.yaml
+User-facing description: `docs/guide/configuration.md`.

@@ -19,7 +19,7 @@ common version control operations directly, without falling back to raw shell co
 | `git_stash_list` | List stash entries |
 | `pr_delta` | Separate already-absorbed commits from the true delta of a PR branch (patch-id equivalence) |
 
-### Write Tools (require approval)
+### Write tools
 
 | Tool | Description |
 |------|-------------|
@@ -30,6 +30,12 @@ common version control operations directly, without falling back to raw shell co
 | `git_revert` | Revert a commit by creating a new undo commit (safe for shared branches) |
 | `git_reset` | Reset staging area and/or working tree (soft, mixed, hard modes) |
 | `git_tag` | Create, list, or delete tags for release versioning |
+
+## Pull-request helpers
+
+- `ci_status` - CI/CD status of the current branch (or a PR's head branch with `pr`) through the `gh` CLI: `status` (latest run), `list` (recent runs), `logs` (failed job logs).
+- `merge_preflight` - read-only merge preflight for a PR number: head SHA to pin, checks green on that head, no outstanding changes-requested review, no hold comment/label; concludes `PREFLIGHT: PASS` or `PREFLIGHT: HOLD(reasons)`. With `action=describe|set|unset|test` it manages the `gates.merge.*` configuration instead.
+- `pr_delta` - see below.
 
 ## git_revert
 

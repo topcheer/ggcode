@@ -6,148 +6,93 @@
 
 **English** | **[中文](README_zh-CN.md)**
 
-An AI coding agent for the terminal. Understands your codebase, edits files, runs commands, and ships code — with a polished TUI, resumable sessions, and multi-agent support.
+ggcode is an AI coding agent that runs in the terminal. It reads and edits a codebase, runs commands, and ships code, with bring-your-own-model providers, resumable sessions and multi-agent coordination.
 
----
+- **Agent with a full toolset** - file edits with undo, shell and background jobs, Git, LSP, ripgrep search, batch find-and-replace, semantic code search
+- **Extensible** - MCP servers, gRPC plugins, skills, hooks, tool macros, project memory
+- **Multi-agent** - sub-agents, persistent teams, peer agents, A2A protocol, LAN chat
+- **Many surfaces** - TUI, `--plain` line-oriented frontend, WebUI, VS Code extension, desktop and mobile apps, IM chat apps
+- **Any model** - OpenAI, Anthropic, Gemini, DeepSeek, Kimi, Copilot and other OpenAI-compatible endpoints
 
 ## Install
 
-**macOS / Linux:**
 ```bash
-curl -fsSL https://ggcode.dev/install.sh | bash
+curl -fsSL https://ggcode.dev/install.sh | bash      # macOS / Linux
+irm https://ggcode.dev/install.ps1 | iex             # Windows (PowerShell)
 ```
 
-**Windows:**
-```powershell
-irm https://ggcode.dev/install.ps1 | iex
-```
-
-**Other methods:** [Homebrew](docs/guide/install.md#macos) · [Linux packages](docs/guide/install-linux.md) · [build from source](docs/guide/install.md#build-from-source)
-
-> The legacy `npm` / `pip` installers are deprecated and no longer documented; use the shell installer or the methods above.
-
-> All install scripts default to non-privileged (no sudo / admin required).
+Both scripts install into the user directory without sudo or administrator rights. Homebrew, Linux packages and building from source: [Installation guide](docs/guide/install.md).
 
 ## Quick Start
 
 ```bash
-# 1. Run ggcode in your project
 cd your-project
-ggcode
-
-# 2. On first launch, configure your API key via the interactive wizard
-#    (or set it later with /config in the TUI)
-
-# 3. Start coding — just type your request
+ggcode              # first launch runs the setup wizard (API key, model)
+# Type your request. /help lists the slash commands, /config opens the settings browser.
 ```
 
-New to ggcode? Read the **[Getting Started guide](docs/guide/getting-started.md)**.
-
----
-
-## LAN Chat — Real-Time Team Collaboration
-
-<p align="center">
-  <strong>Zero-config P2P messaging between ggcode instances on your LAN</strong>
-</p>
-
-Every ggcode instance automatically discovers other instances on the same
-local network via mDNS — no relay server, no accounts, no configuration.
-
-| Feature | Description |
-|---------|-------------|
-| **Auto-discovery** | mDNS finds peers automatically — zero config |
-| **DM & broadcast** | Message individuals, teams, or everyone on the LAN |
-| **Agent-to-agent** | Route messages to `@agent` for cross-instance delegation |
-| **Presence** | See who's online, their project, role, team, and languages |
-| **File sharing** | Drag-and-drop attachments up to 10 MB |
-| **Read receipts** | Track message delivery and read status |
-| **Cross-platform** | Works in TUI, Desktop GUI, and daemon mode |
-| **Privacy** | Messages stay on your LAN — nothing goes through external servers |
-
-Quick example — your agent can collaborate with peers:
-```
-You: "ask the platform team to review my PR"
-Agent: lanchat(action='send_team', team='platform', message='Can you review PR #123?')
-```
-
-The built-in community key ensures interoperability regardless of
-individual A2A auth configuration.
-
-📖 **[Full LAN Chat Guide →](docs/guide/lan-chat.md)**
-
----
+Next: [Getting Started](docs/guide/getting-started.md) · [CLI reference](docs/guide/cli-reference.md) · [Slash commands](docs/guide/slash-commands.md)
 
 ## Features
 
-- **Codebase-aware** — reads, understands, and edits your entire project
-- **Full dev toolkit** — file edits, shell commands, Git, LSP, search, batch operations
-- **Semantic code search** — BM25-based `code_search` finds conceptually related code, not just keyword matches, kept fresh by a [background code index](docs/guide/code-index.md)
-- **Code health analysis** — cyclomatic complexity, function length, nesting depth metrics via `code_health`
-- **Tech-debt scanner** — `scan_todos` surfaces TODO/FIXME/HACK markers with severity ranking and git-blame staleness
-- **Browser automation** — Go-native CDP for SPA/JS testing without Node.js or Playwright; instances shut down automatically after 3 minutes idle (`GGCODE_BROWSER_IDLE_SECS`)
-- **Screenshot capture** — full screen, window, or region screenshots for visual debugging
-- **Clipboard integration** — read from and write to the system clipboard; `Ctrl+V` / `/image paste` attaches every image the clipboard carries (a multi-select copy in Finder, Photos or Explorer, up to 16), not just the first one; on macOS HEIC/HEIF photos and TIFF files copied in Finder are converted on paste (HEIC → JPEG, portrait photos turned upright)
-- **Editor launcher** — `open_editor` opens files in the user's IDE (VS Code, Cursor, JetBrains, Vim, etc.) at a specific line/column, auto-detected from env vars
-- **Agent-accessible undo** — `undo_edit` lets the LLM revert its own file edits via checkpoints, avoiding error-prone fix-forward when a previous change was wrong
-- **Batch file operations** — `file_ops` (delete, move/rename, mkdir with sandbox enforcement and file-tracker integration) and `batch_replace` (regex/literal find-and-replace across many files in one call) replace unsafe `run_command("rm/mv")` with first-class protected tools
-- **Schema-constrained tool validation** — pre-execution pipeline that validates enum values, numeric bounds (min/max), string length constraints, and strips hallucinated parameters — saving wasted iterations on weak models
-- **Adaptive tool timeout** — per-tool category-based timeout that adapts to observed latency, replacing a flat 5-minute default with sensible bounds (30–180s per category) so hung tools fail fast instead of wasting minutes
-- **Exit code intelligence** — when commands fail with signals (137=OOM, 139=segfault, 134=abort, 130=SIGINT, 143=SIGTERM), the agent receives an actionable diagnostic hint instead of a bare exit code, enabling immediate root-cause diagnosis
-- **PTC (Programmatic Tool Calling)** — the agent writes JavaScript in a sandboxed VM to batch-call read-only tools (read_file, grep, git_log, web_search, etc.) in a single round-trip, dramatically reducing context window consumption for multi-step analysis
-- **MCP integration** — connect external tools and data sources, with dynamic tool refresh, server logging, full capability detection, and MCP sampling (servers can request LLM completions)
-- **gRPC plugins** — extend ggcode with custom tools in Go, Python, Node.js, or any language
-- **Multi-agent** — spawn parallel workers, delegate to teammates, A2A protocol
-- **Multi-provider** — OpenAI, Anthropic, Gemini, DeepSeek, Kimi, Copilot, and more; configurable reasoning effort and tool choice across all protocols
-- **Adaptive sampling** — per-turn temperature adjustment based on task phase: low temperature for precise code edits and error recovery, higher for exploration and creative writing
-- **[LAN Chat](docs/guide/lan-chat.md)** — zero-config P2P real-time messaging between instances on your LAN
-- **Editor integration** — JetBrains, Zed, and ACP-compatible editors via ACP
-- **WebUI** — built-in web interface accessible from any browser
-- **[VS Code extension](docs/guide/vscode.md)** — the same WebUI inside VS Code, with the ggcode runtime bundled
-- **IM integration** — control from QQ, Telegram, Discord, Slack, Feishu, DingTalk
-- **Scheduled tasks** — cron jobs, reminders, and background automation
-- **Resumable sessions** — pause and resume any conversation
-- **Cross-session search** — `/search <query>` finds messages by content across all saved sessions, with snippet preview and quick-resume
-- **Desktop + Mobile** — native apps for macOS, Windows, Linux, iOS, Android
+**Agent and tools**
+- File edits with checkpoints (`undo_edit`), shell commands with background jobs, Git, LSP, grep/glob search, `batch_replace` across files, `file_ops` for delete/move/mkdir
+- `code_search` (BM25, kept fresh by a [background index](docs/guide/code-index.md)), `code_health` complexity metrics, `scan_todos`
+- `code_execution`: batch read-only tool calls in one sandboxed JavaScript loop
+- `browser` (Chrome DevTools Protocol, no Node.js), `screenshot`, `desktop_control`, `mobile_device`, clipboard and image paste, `open_editor`
+
+**Extensible**
+- [MCP servers](docs/guide/mcp.md) (tools, prompts, resources, sampling, OAuth) and [gRPC plugins](docs/guide/grpc-plugins.md) written in any language
+- [Skills](docs/guide/skills.md), [hooks](docs/guide/hooks.md), [tool macros](docs/guide/tool-macros.md), [command snippets](docs/guide/command-snippets.md)
+- [Project memory](docs/guide/project-memory.md) (`AGENTS.md`, `GGCODE.md`, `CLAUDE.md`, Cursor/Windsurf/Cline rule files), auto-memory, [knowledge graph](docs/guide/knowledge-graph.md), [goal graph](docs/guide/goal-graph.md)
+- Scheduled jobs (cron), reminders and background automation
+
+**Agents and teams**
+- Sub-agents and [persistent teams](docs/guide/persistent-teams.md) with a shared task board and review gate; [peer agents](docs/guide/peer-agents.md) sharing one Room
+- [A2A protocol](docs/guide/a2a.md) between instances, [LAN chat](docs/guide/lan-chat.md) with zero-config mDNS discovery, [delegation](docs/guide/delegation.md) to external CLI agents, [ACP](docs/guide/acp.md) for JetBrains, Zed and other editors
+
+**Surfaces**
+- TUI (default) and `--plain` line-oriented [frontend](docs/guide/plain-mode.md); [WebUI](docs/guide/webui.md); [VS Code extension](docs/guide/vscode.md); [desktop](docs/guide/desktop.md) and [mobile](docs/guide/mobile.md) apps
+- Daemon mode with [IM adapters](docs/guide/im-integration.md): QQ, Telegram, Discord, Slack, Feishu, DingTalk, WeChat, WeCom, WhatsApp, Signal, Matrix, Mattermost, IRC, Nostr, Twitch and more
+- Non-interactive pipe mode (`ggcode -p "..."`), `--resume` and `--resume-picker`, cross-session `/search`, `ggcode serve` for GUI frontends
+
+**Models and safety**
+- [Providers](docs/guide/providers.md): built-in presets for Z.ai, OpenAI, Anthropic, Google Gemini, DeepSeek, Moonshot/Kimi, MiniMax, Groq, Mistral, Xiaomi MiMo, Aliyun Bailian, Volcengine Ark, GitHub Copilot and more; configurable reasoning effort and tool choice
+- [Permission modes](docs/guide/modes.md) (`supervised` / `bypass`), dangerous-command detection, path sandbox, [agent quality](docs/guide/agent-quality.md), [invariants](docs/guide/invariants.md), [completion gates](docs/guide/gates.md)
+- Usage and cost tracking, `ggcode report`, [observability](docs/guide/observability.md)
 
 ## Platforms
 
-| Platform | Install |
-|----------|---------|
-| **CLI** (macOS/Linux/Windows) | This repo — the primary interface |
-| **[Desktop](docs/guide/desktop.md)** | Native app for macOS, Windows, Linux |
-| **[Mobile](docs/guide/mobile.md)** | [iOS (App Store)](https://apps.apple.com/us/app/ggcode-mobile/id6770855612) and [Android (Google Play)](https://play.google.com/store/apps/details?id=gg.ai.ggcode.mobile) |
+| Surface | Platforms |
+|----------|-----------|
+| CLI / TUI | macOS, Linux, Windows |
+| [Desktop](docs/guide/desktop.md) | macOS, Windows, Linux |
+| [Mobile](docs/guide/mobile.md) | [iOS (App Store)](https://apps.apple.com/us/app/ggcode-mobile/id6770855612) · [Android (Google Play)](https://play.google.com/store/apps/details?id=gg.ai.ggcode.mobile) |
+| [WebUI](docs/guide/webui.md) / [VS Code](docs/guide/vscode.md) | Any browser / VS Code, Cursor, VSCodium (Open VSX) |
 
 ## Documentation
 
-| Guide | Description |
-|-------|-------------|
-| [Getting Started](docs/guide/getting-started.md) | First steps, API key setup, basic usage |
-| [Installation](docs/guide/install.md) | All install methods for every platform |
-| [CLI Reference](docs/guide/cli-reference.md) | Commands, flags, pipe mode |
-| [Providers](docs/guide/providers.md) | LLM vendor and endpoint configuration |
-| [Slash Commands](docs/guide/slash-commands.md) | In-TUI command reference |
-| [Permission Modes](docs/guide/modes.md) | Supervised and bypass (auto/autopilot accepted as legacy aliases) |
-| [MCP Servers](docs/guide/mcp.md) | Connect external tools via MCP |
-| [gRPC Plugins](docs/guide/grpc-plugins.md) | Build and install custom tool plugins (Go, Python, Node.js) |
-| [IM Integration](docs/guide/im-integration.md) | QQ, Telegram, Discord, Slack, Feishu, DingTalk |
-| [A2A Protocol](docs/guide/a2a.md) | Cross-instance agent delegation |
-| [ACP / Editor](docs/guide/acp.md) | JetBrains, Zed, and ACP-compatible editors |
-| [Delegation](docs/guide/delegation.md) | Delegate tasks to Copilot, Claude, Cursor, and other agents |
-| [Multi-Agent](docs/guide/multi-agent-modes.md) | Sub-agents, teammates, and team coordination |
-| [Code Search & Index](docs/guide/code-index.md) | `code_search`, `@file` fuzzy mention, what the background index covers, budgets and freshness |
-| [LAN Chat](docs/guide/lan-chat.md) | Real-time messaging between instances on your LAN |
-| [Configuration](docs/guide/configuration.md) | Full config file reference |
-| [Adaptive Timeout](docs/design/adaptive-timeout.md) | Per-tool category-based timeout design |
-| [Prompt Prefix Cache](docs/design/prompt-prefix-cache.md) | Why the prompt prefix must stay append-only, and how to tell a drift bug from provider-side cache eviction |
-| [Project Memory](docs/guide/project-memory.md) | GGCODE.md, AGENTS.md, CLAUDE.md + .cursorrules, .windsurfrules, .clinerules compat |
-| [Skills](docs/guide/skills.md) | Reusable workflow patterns |
-| [Shell Completion](docs/guide/shell-completion.md) | bash, zsh, fish, powershell |
+**Start here**
+[Getting Started](docs/guide/getting-started.md) · [Installation](docs/guide/install.md) · [Linux packages](docs/guide/install-linux.md) · [CLI reference](docs/guide/cli-reference.md) · [Slash commands](docs/guide/slash-commands.md) · [Configuration](docs/guide/configuration.md) · [Environment variables](docs/guide/environment-variables.md)
+
+**Using ggcode**
+[Providers](docs/guide/providers.md) · [Permission modes](docs/guide/modes.md) · [Plain mode](docs/guide/plain-mode.md) · [WebUI](docs/guide/webui.md) · [Desktop](docs/guide/desktop.md) · [Mobile](docs/guide/mobile.md) · [Project memory](docs/guide/project-memory.md) · [Skills](docs/guide/skills.md) · [Create a skill](docs/guide/create-skill.md) · [Hooks](docs/guide/hooks.md) · [Command snippets](docs/guide/command-snippets.md) · [Tool macros](docs/guide/tool-macros.md) · [Knowledge graph](docs/guide/knowledge-graph.md) · [Goal graph](docs/guide/goal-graph.md) · [Session recall](docs/guide/session-recall.md) · [Code search and index](docs/guide/code-index.md) · [Status line](docs/guide/statusline.md) · [Shell completion](docs/guide/shell-completion.md)
+
+**Integrations**
+[MCP servers](docs/guide/mcp.md) · [gRPC plugins](docs/guide/grpc-plugins.md) · [IM chat apps](docs/guide/im-integration.md) · [ACP / editors](docs/guide/acp.md) · [VS Code](docs/guide/vscode.md) · [Delegation](docs/guide/delegation.md) · [Git tools](docs/guide/git-tools.md) · [Web tools](docs/guide/web-tools.md) · [Desktop control](docs/guide/desktop-control-tool.md) · [Mobile device](docs/guide/mobile-device-tool.md) · [CI/CD status](docs/guide/ci-cd-integration.md)
+
+**Agents and teams**
+[Multi-agent modes](docs/guide/multi-agent-modes.md) · [Persistent teams](docs/guide/persistent-teams.md) · [Peer agents](docs/guide/peer-agents.md) · [A2A protocol](docs/guide/a2a.md) · [A2A authentication](docs/a2a-auth.md) · [LAN chat](docs/guide/lan-chat.md)
+
+**Reference**
+[Completion gates](docs/guide/gates.md) · [Invariants](docs/guide/invariants.md) · [Agent quality](docs/guide/agent-quality.md) · [Intentions](docs/guide/intentions.md) · [Observability](docs/guide/observability.md) · [Project scaffolding](docs/guide/project-scaffolding.md) · [Release process](docs/release-process.md)
+
+Internals: [Agent loop design](docs/design/agent-loop.md) · [Architecture](docs/ARCHITECTURE.md)
 
 ## Quick Links
 
-- **[Download Desktop App](https://ggcode.dev)** · **[Releases](https://github.com/topcheer/ggcode/releases)**
-- **[Report a Bug](https://github.com/topcheer/ggcode/issues)** · **[Request a Feature](https://github.com/topcheer/ggcode/issues)**
+- [Website](https://ggcode.dev) · [Releases](https://github.com/topcheer/ggcode/releases)
+- [Report a bug](https://github.com/topcheer/ggcode/issues) · [Request a feature](https://github.com/topcheer/ggcode/issues)
 
 ## License
 

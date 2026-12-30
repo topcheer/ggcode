@@ -128,7 +128,7 @@
 - [X] T028 [P] Run pinned gofmt on all changed files via `./scripts/dev/gofmt-pinned.sh -w` in `/Volumes/new/ggai/ggcode`
 - [X] T029 Run `go vet -tags goolm ./internal/tool/... ./internal/tui2/...` and fix any findings in `/Volumes/new/ggai/ggcode`
 - [X] T030 [P] Run the 5000-entry soak test `go test -tags goolm ./internal/tui2 -run TestSoakLargeMixedTranscriptSetMessages -count=1` and confirm it stays under the existing 500ms threshold in `/Volumes/new/ggai/ggcode`
-- [X] T031 [P] Document the tool category glyph/body matrix in `/Volumes/new/ggai/ggcode/docs/ux/tui2-baseline/README.md`
+- [X] T031 [P] Document the tool category glyph/body matrix in `docs/ux/tui2-rendering.md`
 - [X] T032 Remove dead tool-row helpers only after confirming no callers (keep `toolArgsText` used by export/dialogs) in `/Volumes/new/ggai/ggcode/internal/tui2/entry.go`
 
 ---
@@ -244,7 +244,7 @@ graph TD
 | US2 | T011–T017 | `internal/tui2/tool_row.go`, `entry.go`, `approval_preview.go` | T013 与 T011 后并行；T016/T017 在 T015 后并行 |
 | US3 | T018–T024 | `internal/tui2/tool_row.go`, `tool_events.go`, `shell.go` | T018/T019 可并行；T023/T024 在 T022 后并行 |
 | US4 | T025–T027 | `internal/tui2/shell.go`, `history_tool_test.go` | T026/T027 在 T025 后并行 |
-| Polish | T028–T032 | repo root, `docs/ux/tui2-baseline/README.md` | T028/T030/T031 可并行；T032 最后 |
+| Polish | T028–T032 | repo root, `docs/ux/tui2-rendering.md` | T028/T030/T031 可并行；T032 最后 |
 | Verification | T033–T035 | repo root | 严格串行：build → deploy → UI verify |
 
 ## Parallel Example

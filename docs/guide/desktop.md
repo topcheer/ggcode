@@ -52,7 +52,7 @@ Download from GitHub Releases:
 - **MCP browser** — explore connected MCP servers, their tools, prompts, and resources
 - **Language Servers (LSP)** — view detection status and install missing servers with one click (scope: user > global > project)
 - **IM management** — configure, enable, disable, mute, and monitor IM adapters (QQ, Telegram, Discord, Slack, DingTalk, Feishu, etc.)
-- **Etunnel public mapping** (#5574) — Settings > Integrations card that exposes this desktop instance on a public https domain via the built-in etunnel tunnel. Start/Stop/Status mirror the WebUI `/et` commands; **Setup** persists a paid subdomain + API token (`etunnel_subdomain` / `etunnel_token` in `~/.ggcode/desktop-config.json`). The tunnel targets a loopback-only embedded WebUI (127.0.0.1 + `#token` fragment — the auth fragment never enters the tunnel target), state flips push to the UI via the `etunnel:state` event, and shutdown tears the tunnel down cleanly. Browser login (paid accounts) is guided by the reply text.
+- **Etunnel public mapping** - Settings > Integrations card that exposes this desktop instance on a public https domain via the built-in etunnel tunnel. Start/Stop/Status mirror the WebUI `/et` commands; **Setup** persists a paid subdomain + API token (`etunnel_subdomain` / `etunnel_token` in `~/.ggcode/desktop-config.json`). The tunnel targets a loopback-only embedded WebUI (127.0.0.1 + `#token` fragment - the auth fragment never enters the tunnel target), state flips push to the UI via the `etunnel:state` event, and shutdown tears the tunnel down cleanly. Browser login (paid accounts) is guided by the reply text.
 
 ### Collaboration
 - **Room and agents** — when the workspace has a fleet of agents, the desktop lands on the Room (stream + agents list, Board tab, spawn dialog); see [Room and agents](#room-and-agents)
@@ -119,16 +119,16 @@ Desktop-specific shortcuts:
 | `Alt+R` | Room / back to the Room from an agent panel (with a fleet; `Option+R` on macOS) |
 | `Alt+B` | Board tab (with a fleet; `Option+B` on macOS) |
 | `⌘+` / `⌘-` / `⌘0` | Zoom in / out / reset |
-| `⌘1`-`⌘7` | Switch view (chat, files, IM, MCP, settings, debug, LAN chat) |
+| `⌘1`-`⌘8` | Switch view (chat, files, IM, MCP, settings, debug, LAN chat, scheduled tasks) |
 | `?` | Show keyboard shortcuts |
 
-Behavior notes (v1.3.297):
+Behavior notes:
 
 - `⌘+` / `⌘-` / `⌘0` scale the whole interface (CSS zoom); the setting is persisted per install.
-- `⌘7` opens LAN Chat and `⌘8` opens Scheduled Tasks (the nav rail labels follow the platform modifier: `⌘` on macOS, `Ctrl+` elsewhere).
+- On Windows and Linux the shortcuts dialog and the nav rail show `Ctrl+` instead of `⌘`.
 - While an IME composition is active (for example Pinyin candidate selection), `Enter` and `Escape` keep their IME meaning - they never send the message or cancel the run.
 - The tool-approval dialog takes keyboard focus when it opens: `Enter` = allow, `Shift+Enter` = always allow, `Esc` = deny, but only while focus is inside the dialog and never during the first 400 ms. Typing in the composer when an approval appears can no longer approve it.
-- `⌘,` (Settings) and `⌘⇧P` (preview panel) work from every view, `⌘⇧[` / `⌘⇧]` switch sessions on every keyboard layout, and `⌘G` / `⌘⇧F` / `⌘.` / `⌘B` do what the shortcuts dialog says (hint audit 2026-12-28). On Windows and Linux the shortcuts dialog and the nav rail show `Ctrl+` instead of `⌘`.
+- `⌘,` (Settings) and `⌘⇧P` (preview panel) work from every view, `⌘⇧[` / `⌘⇧]` switch sessions on every keyboard layout, and `⌘G` / `⌘⇧F` / `⌘.` / `⌘B` do what the shortcuts dialog says.
 - The command palette (`⌘K`) is the top layer: `Esc` closes only it, `j` / `k` type into its search box, the arrow keys move.
 - The ask-user questionnaire and the tool-approval dialog are blocking layers: a click outside them does nothing (no cancel, no deny); answer and submit, or press Cancel / `Esc` (approval) explicitly.
 - Fonts are bundled with the app (no network needed on first launch); Chinese text falls back to PingFang / Microsoft YaHei / Noto Sans CJK.

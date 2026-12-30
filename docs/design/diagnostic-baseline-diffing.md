@@ -1,66 +1,51 @@
-# Diagnostic Baseline Diffing
+# Post-edit LSP diagnostics and baseline diffing
 
-**Status:** Implemented  
-**Date:** 2026-07-31  
-**Component:** `internal/tool/diagnostic_baseline.go`
+Code: `internal/tool/diagnostic_baseline.go`, `internal/tool/post_edit_diagnostics.go`.
+Callers: `edit_file.go`, `write_file.go`, `multi_edit.go`, `multi_file_write.go`,
+`multi_file_tools.go`, `batch_replace.go`.
 
-## Problem
+Every file-writing tool runs the same two-step sequence when an LSP server is configured for
+the workspace (`lsp.ResolveServerForWorkspace`):
 
-Post-edit LSP diagnostics show ALL issues in a file, including pre-existing ones the agent didn't cause. When a file already has 5 warnings before an edit, the agent sees those 5 + any new ones but cannot distinguish which are new vs. pre-existing. This:
+1. **Before writing**: `CaptureDiagnosticBaseline(workingDir, path)` fetches the file's current
+   diagnostics (`lsp.Diagnostics`, `baselineDiagTimeout = 150 ms`) and stores a per-path
+   snapshot in memory (`diagBaselines`, keyed by path, consumed on first use). Skipped when the
+   feature is off, the path is not a source file, or no server resolves.
+2. **After writing**: `postEditDiagnostics(workingDir, path)` fetches diagnostics again
+   (`postEditDiagTimeout = 800 ms`) and calls `diffAgainstBaseline`.
 
-1. **Wastes agent time** — the agent tries to fix unrelated, pre-existing warnings
-2. **Dilutes signal-to-noise** — real issues introduced by the edit get buried
-3. **Creates false urgency** — the agent sees "Errors (5)" and thinks its edit broke 5 things
+## Diff rule
 
-## Solution
+Diagnostics are matched on `(severity, trimmed message)`, not on line numbers, so an insert at
+the top of the file does not turn pre-existing issues into "new" ones. Counts are kept per
+key: a file with two `unused variable` warnings before and three after reports one new
+diagnostic. Whatever is left in the baseline counts as resolved.
 
-**Diagnostic Baseline Diffing** captures a snapshot of LSP diagnostics BEFORE each edit, then diffs post-edit diagnostics against it. Only **newly introduced** issues are shown to the agent.
+- No baseline (first edit, server was down, capture timed out): the full current list is
+  shown via `formatDiagnostics` - the pre-feature behaviour.
+- Baseline present: `formatNewDiagnostics` emits
+  `[New Diagnostics — introduced by this edit]` with `New errors (N):` (max 10 shown),
+  `New warnings (N):` (max 5), `New info/hints (N):` (max 5), each as `  L<line>: <message>`,
+  followed by `Fix these new issues to ensure the code compiles correctly.` when errors or
+  warnings exist. Resolved issues are reported as
+  `[Diagnostic Baseline — no new issues. This edit resolved %d pre-existing diagnostic(s).]`
+  or `(Also resolved %d pre-existing diagnostic(s).)`.
+- If `lsp.Diagnostics` fails (other than "not ready"), the baseline for that path is cleared
+  so the next edit does not diff against a stale snapshot.
 
-### How It Works
+## Cross-file follow-ups
 
-1. **Before edit** (`edit_file`, `write_file`, `multi_edit`, `multi_file_write`): calls `CaptureDiagnosticBaseline()` with a 150ms timeout — fast because it reads the LSP server's cached diagnostics
-2. **After edit** (`postEditDiagnostics()`): calls `diffAgainstBaseline()` which compares current diagnostics against the pre-edit snapshot
-3. **Output**: only NEW diagnostics are shown, labeled as "[New Diagnostics — introduced by this edit]"
-4. **Resolved issues**: if the edit fixed pre-existing issues, the agent gets positive feedback: "resolved N pre-existing diagnostic(s)"
+Regardless of the baseline, `postEditDiagnostics` appends:
 
-### Matching Strategy
+- `[Cross-file Diagnostics — sibling files in same package]` - errors/warnings in other files
+  of the same directory (max 5 errors, 3 warnings, 5 infos), ending with
+  `Sibling files in this package report errors. These may pre-date your edit — check whether
+  they reference symbols you changed before fixing.`
+- `[Cross-package Diagnostics — files in other packages that import this package]` - same
+  shape for the files returned by `lsp.CrossPackageDiagnostics`, ending with the matching
+  "may pre-date your edit" note.
 
-Diagnostics are matched by **(severity, message)** — not line number. This is critical because edits shift line numbers (e.g., inserting 10 lines at the top shifts everything down). Matching by message ensures a pre-existing "unused variable" warning at line 5 that's now at line 15 is correctly recognized as pre-existing.
+## Toggle
 
-Duplicate messages are handled with **reference counting** — if a file had 2 "unused variable" warnings before and has 3 after, only the third is reported as new.
-
-### Fallback Behavior
-
-If no baseline is available (LSP server unavailable, timeout, first edit on a new file), the system falls back to showing all diagnostics — identical to the previous behavior.
-
-## Competitor Comparison
-
-| Tool | Post-Edit Diagnostics | Baseline Diffing |
-|------|---------------------|------------------|
-| **ggcode** | LSP diagnostics after every edit | Yes — only shows new issues |
-| Claude Code | `go vet` in verify loop | No — shows all issues |
-| Cursor | Inline squiggles | No — shows all issues |
-| Cline | Lint in verification loop | No — shows all issues |
-| Aider | `--lint` flag | No — shows all issues |
-
-## Configuration
-
-Enabled by default. Controlled by the existing `postEditDiagEnabled` flag (same as post-edit diagnostics).
-
-## Performance Impact
-
-- **Baseline capture**: ≤150ms (reads cached LSP diagnostics, no expensive computation)
-- **Diff computation**: O(n+m) where n=baseline diagnostics, m=post-edit diagnostics — typically <1ms
-- **No additional LSP requests**: reuses the same diagnostics pipeline
-
-## Files Changed
-
-| File | Change |
-|------|--------|
-| `internal/tool/diagnostic_baseline.go` | New — baseline capture, diff logic, formatting |
-| `internal/tool/diagnostic_baseline_test.go` | New — 11 test cases |
-| `internal/tool/post_edit_diagnostics.go` | Modified — uses baseline diff when available |
-| `internal/tool/edit_file.go` | Modified — captures baseline before write |
-| `internal/tool/write_file.go` | Modified — captures baseline before write |
-| `internal/tool/multi_edit.go` | Modified — captures baseline before write |
-| `internal/tool/multi_file_write.go` | Modified — captures baselines before all writes |
+`postEditDiagEnabled` is a package variable defaulting to `true`; there is no config key or
+env var bound to it (tests flip it directly). Debug categories: `diag-baseline`, `post-edit-diag`.

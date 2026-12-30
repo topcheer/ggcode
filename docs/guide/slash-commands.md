@@ -1,246 +1,187 @@
 # Slash Commands
 
-Slash commands are typed directly in the chat input within the TUI.
+Slash commands are typed in the composer of the TUI. The registry is `internal/tui2/slash.go`; `/help` (or `Ctrl+P` for the command palette) lists what your build ships. A project can add its own commands (see [Project commands](#project-commands)).
 
-## Session & Conversation
-
-| Command | Description |
-|---------|-------------|
-| `/help` | Show available commands |
-| `/sessions` | List and resume sessions |
-| `/search <query>` | Search message content across all saved sessions |
-| `/resume` | Resume a specific session |
-| `/compact` | Compact conversation to save context. Summarizes the older part of the history with the `aux_model` when one is configured (else the main model), splitting payloads over ~12K tokens into up to 4 equal blocks summarized in parallel over the streaming transport; the debug log (`[ctx] Summarize:` / `summarizeParallel:` lines) carries per-phase and per-block timings. The `pre_compact` and `compaction` hooks fire with trigger `manual`, as for an automatic compaction. Long text blocks (pasted logs, injected archives) are capped in the summary payload; tool results already were. |
-| `/clear` | Start a new session (same as `/new`): fresh context, agent state and history. The old session stays on disk and in the sidebar. A view-only wipe is "Clear transcript (view only)" in the command palette; the model keeps its context there. |
-| `/context` | Show context window usage, breakdown, and provenance (external-source/injection-flagged) summary |
-| `/copy` | Copy conversation to clipboard |
-| `/export [path]` | Export session to file |
-| `/stats` | Open session statistics panel |
-| `/inbox` | (default `tui2` interface) Open the unified inbox: everything waiting on you, by priority (see Unified inbox below) |
-| `/cost` | Show session token usage and estimated cost |
-| `/mem` | Print a one-line memory reading for the running TUI: Go heap in use / released to the OS, goroutines, the C allocator and the process footprint (the Activity Monitor number, macOS), and the decoded-image cache. `/mem dump` writes `heap.pb.gz` (read with `go tool pprof -top <file>`), `goroutines.txt` and `snapshot.json` under `~/.ggcode/debug/mem-<timestamp>/` without restarting the TUI; `/mem gc` forces a GC and returns freed pages to the OS at once, printing the reading before and after |
-| `/runreport` | Evaluate this session's trajectory and print an offline efficiency scorecard (wasted calls, duplicate tool calls, error rate, token overhead); sessions with swarm/subagent activity also show a Coordination section (cross-agent duplicate work, message round trips, delegation chain integrity, parallel-layer waste, coordination token share) |
-| `/runreport all` | Cross-session aggregate scorecard (most recent 50 sessions): mean/min/max efficiency, worst-sessions leaderboard, most cross-session repeated tools, and global totals (tool calls, errors, wasted repeats, wasted context tax, overhead share) |
-| `/export-training` | Append the current session (redacted: secrets masked, images dropped, last 400 messages) as one JSONL training sample to `.ggcode/training-samples.jsonl` for RLVR/SFT corpus collection. Automatic post-run export with reward labels is available via `GGCODE_TRAINING_EXPORT=1`; manual exports carry outcome `manual` and reward 0 |
-| `/exit` | Exit ggcode |
-| `/restart` | Restart ggcode (preserves current session) |
-| `/update` | Check and install updates |
-
-## Model & Provider
+## Session & conversation
 
 | Command | Description |
 |---------|-------------|
-| `/model [name]` | Show or switch the current model. Also works while a run is in progress: the picker opens over the running turn and the switch applies from the model's next request. |
-| `/provider [vendor] [endpoint]` | Show or switch LLM provider |
-| `/connect` | (default `tui2` interface; also `/providers`, `/endpoints`) Open the Connections page: vendors → endpoints with masked key status, edit / rotate / clear API keys, base URL, context window / max tokens, model list, discover models, add or delete vendors and endpoints. See [Providers](./providers.md). |
-| `/impersonate [provider/model]` | Impersonate a provider/model for testing |
-| `/lang [en\|zh\|zh-TW\|ja\|ko\|es\|fr\|de\|ru\|pt\|vi]` | Switch interface language; the settings form applies the language on save too. Any simplified `zh*` code (the first-run wizard stores `zh-CN`) selects the Chinese catalog, `zh-hk` / `zh-mo` / `tw` select Traditional Chinese (`zh-TW`), `ja` / `ko` / `es` / `fr` / `de` / `ru` / `pt` / `vi` their own catalogs - each ships the full key set (`internal/tui2/i18n_*.go`, pinned by `TestCatalogKeyParity`). `es-es`/`spanish`, `fr-fr`/`french`, `de-de`/`german`, `ru-ru`/`russian`, `pt-br`/`pt-pt`/`portuguese`, `vi-vn`/`vietnamese` select their catalogs (`pt-br` and `pt-pt` share one Portuguese catalog); other codes are rejected. The persisted value is the canonical code. `/help` body prose, model output and provider errors follow the zh family only (all nine other languages read English help text). |
-| `/stream` | Toggle stream mode |
-| `/pc` | Open provider config panel |
+| `/help [query]` (also `/?`, `/commands`) | Keyboard shortcuts and slash-command reference, filtered by `query` |
+| `/onboard` | Reopen the setup wizard |
+| `/new` (also `/clear`, `/reset`) | Start a new session: fresh context, agent state and history; the old session stays on disk and in the sidebar |
+| `/sessions` (also `/resume`) | Browse and switch sessions |
+| `/search <query>` | Search message text across all saved sessions |
+| `/rename [title]`, `/title [title]` | Show or set the session title |
+| `/delete` | Delete the current session |
+| `/pin`, `/unpin` | Pin or unpin the current session (pinned sessions list first and survive cleanup) |
+| `/tag <tag>...`, `/untag <tag>...`, `/tags` | Manage session tags |
+| `/branch [N]`, `/fork [N]` | Fork the session, optionally dropping the last N user turns |
+| `/branches`, `/branch-switch <id>` | Browse parent, sibling and child branches; switch to one |
+| `/rewind [N]` | Drop the last N user turns (default 1) and revert the file edits those runs made, then continue in a forked session with a rewind breadcrumb; the original is preserved |
+| `/compact` | Summarize older messages to free context (the `pre_compact` / `compaction` hooks fire with trigger `manual`) |
+| `/context`, `/instructions`, `/memory`, `/rules` | Inspect the system prompt, the loaded memory files and keyed instructions |
+| `/find`, `/history` | Find in transcript; recall an earlier prompt |
+| `/copy`, `/export` | Copy the last assistant response; copy the transcript as Markdown |
+| `/info`, `/status` | Session model, mode, context usage and transcript stats |
+| `/stats` | Session latency, token, tool and per-turn metrics |
+| `/usage` | Fetch vendor quota / balance usage for the current endpoint |
+| `/cost` | Token cost breakdown for the current session |
+| `/inbox` (also `/pending`) | Everything waiting for you, by priority (see [Unified inbox](#unified-inbox)) |
+| `/toasts` (also `/toast-history`) | Recent toast notifications |
+| `/bookmark`, `/note <text>` | Bookmark the latest assistant response, with an optional note |
+| `/bookmarks` | Jump to a bookmarked response |
+| `/goal [text\|clear\|off]` | Set, clear or show the strategist autopilot goal and the workspace graph (bypass mode) |
+| `/evidence`, `/why [N]`, `/refusals [clear\|forget N]`, `/traj [list\|clear [global]\|export [path]\|import [path]]` | Diagnostics: evidence for the last answer, recent decisions, the refusal ledger, trajectory learnings |
+| `/runreport [all]`, `/export-training`, `/export-trace [--otel] [id]` | Run-quality scorecard (cross-session with `all`); export a training sample; export the execution trace (`--otel` = OTLP spans) |
+| `/mem [dump\|gc]` (also `/memstat`) | Live memory reading; `dump` writes heap/goroutine/snapshot files under `~/.ggcode/debug/mem-<timestamp>/`, `gc` forces a reclaim |
+| `/debug` | In-memory debug log |
+| `/stop`, `/cancel` | Stop the running turn |
+| `/quit`, `/exit` | Exit ggcode |
+| `/restart [debug]` | Restart ggcode on the current session, optionally with debug logging |
+| `/update` | Check for a newer release |
+| `/continue-task` | Resume the task interrupted by a crash (after the `[Crash Recovery]` notice) |
+| `/sidebar`, `/expand` | Toggle the session sidebar; expand/collapse the newest tool or thinking row |
+| `/workspaces` (also `/ws`), `/group`, `/profiles` | Switch workspace (restarts the TUI); toggle sidebar grouping; switch config profile (restarts) |
+| `/themes`, `/theme [dark\|light\|high-contrast]` | Preview and apply a theme; show or persist the theme |
+| `/keys` | Show keyboard shortcuts and configure overrides |
 
-## Permission & Configuration
-
-| Command | Description |
-|---------|-------------|
-| `/mode [supervised\|bypass]` | Switch permission mode (auto/autopilot accepted as legacy aliases; plan is tool-internal) |
-| `/config` | Configuration management |
-| `/allow [tool]` | Permanently allow a tool (override permission policy) |
-| `/init` | Create `GGCODE.md` project memory file |
-| `/memory` | Manage project memory |
-| `/rules` | Manage ratchet rules (learned error patterns) |
-| `/undo` | Undo last file changes |
-| `/redo` | Redo previously undone file changes |
-| `/checkpoints` | Show available checkpoints |
-| `/hooks` | View configured lifecycle hooks and validation status |
-| `/notify [mode <all\|long\|errors\|off> \| bell <on\|off> \| desktop <on\|off> \| min_duration <seconds>]` | Show or change notification settings (terminal bell / desktop notification on run completion, delayed ring while the agent waits for you); applies live, see [Notifications](#notifications-default-tui2-interface) |
-| `/cron [subcommand]` | Manage scheduled cron jobs (list, create, delete, pause, resume) |
-
-## Tools & Integrations
-
-| Command | Description |
-|---------|-------------|
-| `/mcp` | Show MCP server status |
-| `/im` | Show IM adapter status |
-| `/pc` | (also `/privateclaw`) Open the PrivateClaw sessions page: list relay sessions, create 1:1 or group sessions, show the invite QR, renew, close (confirm), bind the workspace to a session. See [PrivateClaw](./privateclaw.md). |
-| `/skills` | Manage skills. The agent can also search skills by keyword via the skill tool (prefix `?`, e.g. `"?deploy"`). |
-| `/skill suggest` | List the skill suggestions recorded by the `skill_suggest` gate (a workflow that succeeded twice) |
-| `/skill accept <n> [confirm\|draft] [name]` | Preview suggestion `<n>` as a `SKILL.md` scaffold; `confirm` writes it to `.ggcode/skills/<name>/SKILL.md` and consumes the suggestion line, `draft` asks the agent to distil the suggestion into a skill draft instead |
-| `/plugins` | Manage plugins |
-| `/image` | Image handling: `/image paste` (or `Ctrl+V`) attaches every image on the clipboard — a multi-select copy in Finder / Photos / Explorer attaches all of them (up to 16), non-image files in the selection are skipped. On macOS a HEIC/HEIF photo or a TIFF file copied in Finder is converted on paste (HEIC → JPEG with the portrait orientation baked in, TIFF → PNG); attached images are sent to the model downscaled to an 800 px long edge as JPEG (GIF/WebP and the original files are left as they are); `/image list`, `/image remove` (or `Ctrl+H`); `/image <path>` attaches a file, the same formats plus HEIC/HEIF and TIFF on macOS |
-| `/todo` | View/manage todo list |
-| `/status` | Show current status |
-| `/files` | Open file browser |
-| `/inspector [filter]` | Open inspector panel (view tool calls, results, logs) |
-| `/diff [file]` | Show git diff in chat |
-| `/edit` | Edit last user message and resubmit |
-| `/retry` | Retry last agent turn |
-| `/regenerate` (`/regen`) | Drop the last answer from the model context, the session history and the transcript, then re-run the same prompt in its place. `/retry` instead sends the prompt again as a new turn with the old answer still in context. |
-| `/continue-task` | Resume the task interrupted by a crash in this session (available right after the `[Crash Recovery]` notice appears; one-shot) |
-
-## LAN Chat
+## Model & provider
 
 | Command | Description |
 |---------|-------------|
-| `/chat` | Open the LAN Chat panel (broadcast, DM, history, @agent approvals) |
-| `/nick [name][@role][@team]` | Set your LAN Chat identity. Without args, shows current. Missing team defaults to the workspace name. |
+| `/model [name]` (also `/models`, `/provider`) | Switch model; the picker also opens over a running turn and applies from the next request |
+| `/connect` (also `/providers`, `/endpoints`) | Connections page: vendors, endpoints, masked key status, base URL, limits, model discovery. See [Providers](providers.md#manage-connections-in-the-tui-connect) |
+| `/impersonate` | Impersonate a client identity (`claude-cli`, `codex-cli`, ...) for the active endpoint |
+| `/lang <code>` | Switch interface language (`en`, `zh-CN`, `zh-TW`, `ja`, `ko`, `es`, `fr`, `de`, `ru`, `pt`, `vi`); the canonical code is persisted |
+| `/effort [auto\|low\|medium\|high]` | Cycle or set reasoning effort |
+| `/style <name>` | Set output style: `default`, `concise`, `detailed`, `socratic` |
+| `/stream` | Stream settings (screen-stream targets) |
 
-`/nick` examples:
-
-```
-/nick                        → show current nick, role, team
-/nick alice                  → alice_developer @ <workspace-name>
-/nick alice@frontend         → alice_frontend @ <workspace-name>
-/nick alice@frontend@platform → alice_frontend @ platform
-```
-
-## Sharing & Tunnel
+## Permission & configuration
 
 | Command | Description |
 |---------|-------------|
-| `/tunnel` | Start sharing session via mobile relay tunnel |
-| `/unshare` | Stop sharing |
+| `/mode [supervised\|bypass]` | Show or set the permission mode (`auto` / `autopilot` are legacy aliases; `plan` is tool-internal). See [Permission Modes](modes.md) |
+| `/config` | Browse the safe configuration settings |
+| `/allow <tool>` | Always allow a tool (saved to `permission_rules.json`) |
+| `/notify [mode <all\|long\|errors\|off> \| bell <on\|off> \| desktop <on\|off> \| min_duration <seconds>]` | Show or change notification settings; applies live (see [Notifications](#notifications)) |
+| `/cron` | Scheduled cron jobs (pause / resume / delete); jobs belong to the active session |
+| `/init` | Create the project memory file (`AGENTS.md`) - see [Project Memory](project-memory.md) |
+| `/tasks`, `/todo` | Task board and todo list |
+| `/checkpoints`, `/undo`, `/undo-run`, `/redo` | Browse file checkpoints; undo the last edit or the last run's edits; redo |
+| `/hooks` | Configured hook events and actions |
 
-## Advanced
+## Tools and integrations
 
 | Command | Description |
 |---------|-------------|
-| `/tmux` | Manage tmux session |
+| `/mcp` | MCP servers (reconnect, refresh, enable/disable, OAuth login, uninstall) - see [MCP](mcp.md) |
+| `/im`, `/qq`, `/telegram` (`/tg`), `/discord`, `/feishu` (`/lark`), `/slack`, `/dingtalk` (`/ding`), `/wechat`, `/wecom`, `/matrix`, `/mattermost` (`/mm`), `/signal`, `/irc`, `/nostr`, `/whatsapp` (`/wa`), `/twitch` | IM workbench, optionally filtered to one platform - see [IM Integration](im-integration.md) |
+| `/pc` (also `/privateclaw`) | PrivateClaw relay sessions: list, new, invite QR, renew, close, bind - see [PrivateClaw](privateclaw.md) |
+| `/skills` | Browse skills and insert an invocation prompt |
+| `/skill <name>`, `/skill suggest`, `/skill accept <n> [confirm\|draft] [name]` | Insert a skill prompt; review the recorded skill suggestions - see [Skills](skills.md) |
+| `/plugins` | Loaded plugins and their tools |
+| `/tools` | Browse registered tools (and the hidden-schema count of `tool_search`) |
+| `/files` | Workspace file browser (inserts paths) |
+| `/inspector` (also `/panels`) | Panel hub listing every available view |
+| `/diff` | Scrollable working-tree git diff |
+| `/agents` (also `/subagents`, `/swarm`, `/teammates`) | Live subagents and teammates with their streaming output |
+| `/image <path\|paste\|list\|remove\|clear>` | Attach images: `paste` (also `Ctrl+V`) attaches clipboard images (HEIC/TIFF converted on macOS), `<path>` attaches a file |
+| `/edit` | Load the last prompt into the composer for editing |
+| `/retry` | Resend the last prompt as a new turn |
+| `/regen` (also `/regenerate`) | Drop the last answer from context, history and transcript, then regenerate it |
+| `/commit [--amend] [message]` | Prepare a commit of the current changes through the agent |
+| `/review` | Start the code-review workflow |
+| `/reflect` | Agent self-reflection on recent runs |
+| `/guidance`, `/forecast` | Guidance statistics; token forecast |
+| `/tmux` | tmux actions (inside tmux only) |
 | `/bug` | Report a bug |
-| `/reflect` | Trigger agent self-reflection on recent runs |
-| `/export-trace` | Export session execution trace as structured JSON (TTFT, tool latency, token usage); `--otel` emits OTLP/GenAI semconv spans ingestible by Jaeger/Grafana/Langfuse |
-| `/doctor` | Run health diagnostics (provider, config, MCP, LSP, permissions) |
-| `/style` | Cycle output style (default → concise → detailed → socratic) |
-| `/branch [N]` / `/fork [N]` | Branch/fork current session; N drops the last N user turns to fork from an earlier point |
-| `/rewind [N]` | Coordinated rewind: drop the last N user turns (default 1) AND revert the file edits those runs made, then continue in a forked session with a rewind-memory breadcrumb; the original session is preserved (refuses safely if checkpoint baselines were evicted) |
-| `/pin-session` / `/unpin-session` | Pin/unpin session (pinned sessions are never removed by cleanup and list first in `/sessions`; distinct from `/pin`, which pins context items) |
-| `/tag <tag>...` | Add tags to the session (deduplicated case-insensitively) |
-| `/untag <tag>...` | Remove tags from the session |
-| `/tags` | Show the current session's tags |
+| `/chat`, `/nick [name][@role][@team]`, `/lanchat [status\|peers\|messages\|approvals]` | LAN Chat panel and identity - see [LAN Chat](lan-chat.md) |
 
-## IM-Specific Commands
-
-Per-platform commands are available when IM adapters are configured:
+## Sharing & tunnels
 
 | Command | Description |
 |---------|-------------|
-| `/qq` | QQ adapter |
-| `/telegram` / `/tg` | Telegram adapter |
-| `/discord` | Discord adapter |
-| `/feishu` / `/lark` | Feishu/Lark adapter |
-| `/slack` | Slack adapter |
-| `/dingtalk` / `/ding` | DingTalk adapter |
-| `/wechat` | WeChat adapter |
-| `/wecom` | WeCom adapter |
-| `/mattermost` / `/mm` | Mattermost adapter |
-| `/matrix` | Matrix adapter |
-| `/signal` | Signal adapter |
-| `/irc` | IRC adapter |
-| `/nostr` | Nostr adapter |
-| `/whatsapp` / `/wa` | WhatsApp adapter |
-| `/twitch` | Twitch adapter |
+| `/share [start\|status\|stop]` (also `/tunnel`, `/unshare`) | Mobile share tunnel: the invite dialog shows the QR and the connect URL; running `/share` again while live re-shows the invite - see [Mobile](mobile.md) |
+| `/webui` | Print and copy the URL of the running WebUI (with its `#token=` fragment) and open the WebUI panel - see [WebUI](webui.md) |
+| `/et [on\|off\|show\|setup\|login]` | Public etunnel tunnel for the WebUI: publish, close, status, persist a paid subdomain + token, or browser login |
 
-## Input Modes
-
-The TUI input supports three modes, indicated by the prompt prefix:
+## Input modes
 
 | Mode | Trigger | Prompt | Description |
 |------|---------|--------|-------------|
-| Normal (default) | — | `❯` | Standard chat input. Messages go to the agent. |
-| Shell mode | `$` or `!` | `$` | Run shell commands inline. Output is captured and shown in the chat. Exits after each command. Press `Esc` to exit. |
-| Chat mode | `#` | `#` | Send LAN Chat messages without opening the `/chat` panel. Stays active until you press `Esc`. |
+| Normal (default) | - | `❯` | Chat input; messages go to the agent |
+| Shell | `$` or `!` | `$` | Run a shell command inline; output is shown in the chat. Exits after each command (`Esc` to exit) |
+| Chat | `#` | `#` | Send a LAN Chat message without opening `/chat`: pick a target (or All), type, `Enter`; stays in chat mode until `Esc`. `@` reopens the user list; unread messages pre-fill `@sender` |
 
-**Shell and chat modes work independently of the agent.** You can enter `$` or `#`
-and send commands/messages even while the agent is running. Shell commands execute
-immediately and do not enter the agent queue. Chat messages are sent via LAN Chat
-and never reach the agent. Only normal-mode text is queued for the agent when busy.
+Shell and chat modes work while the agent is running. Queued shell commands chain; messages that arrive from outside (approved `@agent` LAN DMs, IM/tunnel text, cron prompts) while a shell command runs are handed to the agent as conversation turns when it finishes, never run as shell commands.
 
-**Queued input is drained by origin.** If you type more shell commands while one
-is still running they queue and chain: each runs as the next shell command when
-the previous finishes. Messages that arrive from the outside while a shell
-command runs (approved `@agent` LAN Chat DMs, IM/tunnel text, cron prompts) are
-queued in the same buffer but are never executed as shell commands - when the
-shell finishes they are handed to the agent as conversation turns instead.
-Queued text is also merged per origin, so your typed input and a teammate's
-message always submit as separate turns.
-
-### Chat Mode (`#`)
-
-Quick-send messages to other ggcode instances on your LAN directly from the main input:
-
-1. Type `#` in an empty input to enter chat mode.
-2. A user list appears showing online participants (plus "All" for broadcast).
-3. Select a target (or "All" for broadcast), type your message, and press `Enter`.
-4. **Stays in chat mode** — type another message without re-entering the mode.
-5. Press `Esc` to exit.
-
-**Unread messages**: When there are unread LAN Chat messages, entering `#` auto-fills `@sender` so you can reply immediately.
-
-**`@` inside chat mode**: Press `@` to bring up the user list again. This does not conflict with `@file` mentions in normal mode.
-
-## Keyboard Shortcuts
+## Keyboard shortcuts
 
 | Key | Action |
 |-----|--------|
-| `Esc` | Cancel current operation / exit shell/chat mode / go back |
-| `Ctrl+C` | Cancel current operation |
-| `Ctrl+D` | Exit ggcode |
-| `Ctrl+R` | Toggle sidebar visibility |
-| `Ctrl+L` | Start a new session (equivalent to `/clear`, which is `/new`) |
-| `Ctrl+G` | Cycle reasoning effort level |
-| `Ctrl+O` | Cycle output style (default → concise → detailed → socratic) |
-| `Ctrl+\` | Toggle compact mode (hide/show sidebar) |
-| `Ctrl+T` | Toggle config save scope (global ↔ instance) |
-| `Ctrl+X` | Open the tmux action menu (inside tmux only; see `/tmux`) |
-| `Ctrl+Shift+C` | Copy last assistant response to clipboard |
-| `Shift+Tab` | Cycle permission mode (supervised → bypass) |
-| `Alt+Up` / `Alt+K` | Cycle to previous session |
-| `Alt+Down` / `Alt+J` | Cycle to next session |
-| `Esc Esc` (double) | Trigger `/undo` (checkpoint rollback) |
+| `Ctrl+P` | Command palette |
+| `Ctrl+B`, `Alt+F` | Toggle the session sidebar; filter it |
+| `Ctrl+N`, `Ctrl+L` | New session |
+| `Ctrl+Q` | Quit; `Ctrl+C` once closes a panel, twice quits or stops a run; `Esc` cancels the run |
+| `Shift+Tab` | Cycle permission mode (`supervised` <-> `bypass`) |
+| `Alt+M` | Model picker |
+| `Ctrl+G` | Cycle reasoning effort |
+| `Alt+Up` / `Alt+Down` | Previous / next session |
+| `Ctrl+R`, `Ctrl+F` | Prompt history; find in transcript |
+| `PgUp` / `PgDn`, `Alt+Home` / `Alt+End` | Scroll the transcript; jump to top / bottom |
+| `Alt+E` | Expand/collapse the newest tool or thinking row |
+| `Ctrl+O`, `Alt+P`, `Ctrl+X` | Running tool: full output panel; pause/resume its follow; abort the run (see [Running tool rows](#running-tool-rows)) |
+| `Alt+R`, `Alt+A`, `Alt+B` | Room / last agent panel; agents & teams; bookmark the latest response (the Board in a fleet) |
+| `Alt+T`, `Alt+I` | Notification history; preview the latest image |
+| `Ctrl+V`, `Ctrl+Shift+C`, `Alt+C` | Paste image or text; copy selection; copy the latest response |
+| `Enter`, `Ctrl+J` | Send; newline |
+| `y`, `a`, `n`/`Esc` | Approval dialog: allow, always allow, deny; questionnaires: arrows / `Space` / `Enter` |
 
-> **Note:** The agent can also undo its own edits programmatically via the `undo_edit` tool (actions: `undo`, `list`, `revert`). This shares the same checkpoint store as the user-facing `/undo` command.
+Keybindings are configurable under `ui.keybindings` by action name (`/keys` lists them with their defaults).
 
-### Session lifecycle (default `tui2` interface)
+### Session lifecycle
 
-- **Quitting is graceful.** `Ctrl+Q`, `/quit`, `/exit` and a terminal hang-up (SIGHUP, e.g. an ssh session dropping) all take the same path: an in-flight turn is cancelled and waited for, the active session is persisted, and a session you never typed into is deleted again together with its IM channel bindings. The session lock, the WebUI port file and the cron scheduler are released on the way out, so the next start does not report a clean quit as a crash.
-- **Crash and continuation notices.** When the previous run of a session did not end cleanly (crash, `kill -9`, terminal closed without the graceful path), switching to it shows a `[Crash Recovery]` notice naming the interrupted task; a cancelled run shows a `Continuation point:` notice instead. Each notice appears once, and a side-effecting tool call that already ran before the crash is refused on replay inside the 30-minute crash window instead of duplicating its effect.
-- **`/cron` jobs belong to the session.** `/cron list|create|update|pause|resume|delete` and the agent's cron tools act on the active session's job store: switching sessions rebinds the scheduler, so the previous session's jobs stop firing and the new session's jobs load.
+- Quitting is graceful: `Ctrl+Q`, `/quit`, `/exit` and SIGHUP cancel an in-flight turn, persist the session and delete a session you never typed into (with its IM bindings); the session lock, WebUI port file and cron scheduler are released.
+- After a crash (`kill -9`, closed terminal), switching to the session shows a `[Crash Recovery]` notice naming the interrupted task (`/continue-task` resumes it); a cancelled run shows `Continuation point:` instead. Inside the 30-minute crash window a side-effecting tool call that already ran is refused on replay rather than duplicated.
+- `/cron` jobs belong to the active session: switching sessions rebinds the scheduler.
 
-### Notifications (default `tui2` interface)
+### Notifications
 
-- **Completion bell / desktop notification.** When a run finishes the terminal bell rings (and, with `desktop: true`, the OS shows a "ggcode: task complete" / "ggcode: task failed" notification) according to `notifications.mode`: `off` never, `errors` only for failed runs, `long` for successful runs that lasted at least `min_duration_sec` (failures always), `all` for every run. A run you cancel yourself stays silent. `bell: false` silences the bell, `desktop: true` turns the desktop notification on.
-- **Delayed "input needed" ring.** When a permission prompt or an `ask_user` question is waiting for you, the bell rings (desktop notification: "ggcode: input needed") once `input_bell_delay_sec` after the dialog opened (default 5 s; a negative value disables it), unless you answered before then. Answering, closing the dialog, switching sessions or quitting cancels it, so nothing rings after the fact or after exit.
-- **Settings apply live.** `/notify mode all`, `/notify bell off`, `/notify desktop on`, `/notify min_duration 10` take effect on the next run without a restart; `/notify` alone shows the current values. The same keys can be set in `ggcode.yaml` under `notifications:` (including `input_bell_delay_sec`).
+- When a run finishes, the terminal bell rings (and with `desktop: true` the OS shows a "ggcode: task complete" / "task failed" notification) according to `notifications.mode`: `off` never, `errors` only failed runs, `long` successful runs of at least `min_duration_sec` (failures always), `all` every run. A run you cancel stays silent.
+- A permission prompt or `ask_user` question waiting for you rings once `input_bell_delay_sec` after the dialog opened (default 5 s; negative disables), unless you answered before.
+- `/notify` changes apply on the next run; the same keys live under `notifications:` in the config.
 
-### Unified inbox (default `tui2` interface)
+### Unified inbox
 
-Everything that waits on you lands in one inbox, and the status bar carries one badge for it: `2 pending (approval)` counts the unread items and names the most urgent kind; click it (or type `/inbox`) to open the list. On narrow terminals the kind drops (`2 pending`), below 72 columns the badge hides (the items stay). `Enter` opens the item's surface, `m` marks it read (with the list focused), `r` the reverse, `Esc` closes. The items, most urgent first:
+Everything that waits for you lands in one inbox with one status-bar badge (`2 pending (approval)`; the kind drops on narrow terminals, the badge hides below 72 columns). `Enter` opens the item's surface, `m` / `r` mark it read / unread, `Esc` closes.
 
 | Kind | Filed when | Resolved by |
 |------|-----------|-------------|
-| `approval` | a permission prompt has the floor | your decision, or the dialog closing |
-| `ask_user` | a questionnaire is open | submitting, cancelling, or the dialog closing |
-| `lan_dm_approval` | a peer's `@agent` request awaits approval (also while it is deferred behind another dialog) | deciding it, or the request lapsing |
-| `lan_dm` | an unread human message arrives over LAN Chat | replying with `#`, or opening `/lanchat` |
-| `cron_result` | a cron job **failed**, or a one-shot job finished while you were away (no keypress for 5 min; recurring successes never file) | opening the item (the cron panel) |
-| `subagent_done` / `leader_report` | the idle digest drains a finished report or a worker-to-leader report | opening the item (its digest row) |
+| `approval` | a permission prompt has the floor | your decision or the dialog closing |
+| `ask_user` | a questionnaire is open | submitting, cancelling or the dialog closing |
+| `lan_dm_approval` | a peer's `@agent` request awaits approval | deciding it, or the request lapsing |
+| `lan_dm` | an unread human LAN Chat message | replying with `#` or opening `/lanchat` |
+| `cron_result` | a cron job failed, or a one-shot finished while you were away | opening the item |
+| `subagent_done` / `leader_report` | a finished report or worker-to-leader report drains | opening the item |
 
-Result items are one glance and done (opening them from `/inbox` with `Enter` clears them - `/cron` itself does not); the others are resolved only by the surface that filed them, so a prompt cannot be dismissed by reading about it. The badge is per-session (it does not survive a restart). The delayed "input needed" ring below subscribes to the same events: an `approval` or `ask_user` item resolved before the delay cancels the ring. The completion bell / desktop notification are unchanged: they fire when a run finishes, not from the inbox.
+The badge is per-session and does not survive a restart.
 
-### Running tool rows (default `tui2` interface)
+### Running tool rows
 
-While a tool call runs, its row streams the output so far (the last line in the collapsed header, the newest lines in the expanded body), and the row offers three affordances - each a key plus a clickable segment on the row:
+While a tool call runs, its row streams the output so far (last line in the collapsed header, newest lines in the expanded body) and offers three actions, each a key plus a clickable segment:
 
 | Key | Row segment | Action |
 |-----|-------------|--------|
-| `Alt+P` | `⏸ pause` / `▶ follow` | Freeze the expanded body on the lines shown now while the output keeps streaming (the header says `⏸ paused`); press again to return to the live tail. |
-| `Ctrl+O` | `⤢ full output` | Open the running tool's whole streamed output in a panel that follows the newest line (`PgUp`/`PgDn` scroll, `Esc` returns, `Ctrl+O` toggles). When the call ends the panel shows the result. |
-| `Ctrl+X` | `✕ abort` | Cancel the run through the same path as the double `Esc`/`Ctrl+C` interrupt, so the row ends as cancelled exactly like an interrupt. |
+| `Alt+P` | pause / follow | Freeze the expanded body on the lines shown while the output keeps streaming; press again to return to the live tail |
+| `Ctrl+O` | full output | Open the running tool's whole output in a panel (`PgUp`/`PgDn`, `Esc` returns, `Ctrl+O` toggles); when the call ends the panel shows the result |
+| `Ctrl+X` | abort | Cancel the run through the same path as the double `Esc` / `Ctrl+C` interrupt |
 
-The expanded running body keeps the last 10 wrapped lines of the stream (an `… N more lines` hint counts the rest), tail-aligned like the legacy TUI, so a long command's newest line stays in view. While paused, the row's `▶ follow` segment counts the lines that arrived since the pause (`▶ follow · +N lines` - `run_command` and `wait_command` report their cumulative line count with every streamed window, so the count is the whole stream, not the kept tail or the 5-line window); they stay hidden until `▶ follow`. A pause ends with its call - result, cancel or error - and the open panel then shows the result or `cancelled` instead of a stale stream. The actions are configurable under `ui.keybindings` as `tool.toggle_follow`, `tool.output_panel` and `tool.abort`. Behind any other dialog the three keys toast `Close the dialog first` instead of doing nothing, except panels that bind the same key themselves - those act first (the cron panel's `Ctrl+X` deletes the selected job, the model picker's `Ctrl+X` logs out). With the output panel itself open, `Ctrl+X` closes the panel and aborts, `Alt+P` pauses the row behind it and `Ctrl+O` toggles. In this interface `Ctrl+O` and `Ctrl+X` are the running-tool keys above; the generic table's output-style cycle and tmux menu belonged to the removed legacy frontend.
+Behind another dialog the three keys toast "Close the dialog first", except panels that bind the same key (the cron panel's `Ctrl+X` deletes the selected job). The actions are `tool.toggle_follow`, `tool.output_panel` and `tool.abort` under `ui.keybindings`.
 
-## Project Commands
+## Project commands
 
-A Markdown file in `.ggcode/commands/<name>.md` (project) or `~/.ggcode/commands/<name>.md` (user) becomes the slash command `/<name>` in every frontend, including the default `tui2` interface:
+A Markdown file in `.ggcode/commands/<name>.md` (project) or `~/.ggcode/commands/<name>.md` (user) becomes `/<name>`:
 
 ```markdown
 ---
@@ -250,7 +191,7 @@ argument-hint: <target>
 Deploy the current branch to $ARGS. Working directory: $DIR. Run the test suite first and stop on failure.
 ```
 
-- `$ARGS` is replaced with everything after the command name, `$DIR` with the session's working directory; the expanded text is sent as the prompt while the transcript shows `/<name> <args>`.
-- `user-invocable: false` keeps the command for the model only; running it from the composer is refused.
-- A file named like a built-in command (`model.md`, `help.md`, ...) is ignored: built-ins always win.
-- Commands complete next to the built-in slash commands while typing `/<prefix>` (description and argument hint included), their use is counted towards the skills ranking, and the directories are re-read every 2 seconds, so a file added while ggcode runs is usable without a restart.
+- `$ARGS` is everything after the command name, `$DIR` the session's working directory; the expanded text is sent as the prompt while the transcript shows `/<name> <args>`.
+- `user-invocable: false` keeps the command for the model only.
+- A file named like a built-in (`model.md`, `help.md`, ...) is ignored: built-ins win.
+- Commands complete next to the built-ins while typing `/<prefix>`, count towards the skills ranking, and the directories are re-read every 2 seconds. Command files are skills (`internal/commands` loader); see [Skills](skills.md) for frontmatter and precedence.

@@ -1,85 +1,61 @@
-# Tool Schema Strict Mode
+# Tool schema strict mode
 
-> Status: **Implemented** (sa-60) — opt-in per endpoint via `strict_tools: true`.
-> Default allowlist: `read_file`, `edit_file`, `write_file`, `run_command`;
-> override with `strict_tools_allow`. Gemini and OpenAI-Responses protocols
-> are unaffected; non-allowlisted tools serialize exactly as before.
+Code: `internal/provider/strict_tools.go`; wiring `internal/provider/registry.go`,
+`openai.go`, `anthropic.go`; config `internal/config/config.go`.
 
-## Background
+## What it does
 
-We investigated adding `strict: true` to tool definitions to guarantee LLMs always fill required fields (especially the `description` parameter used for TUI activity labels).
+With `strict: true` on a tool definition the OpenAI and Anthropic APIs constrain sampling so
+the generated arguments match the JSON Schema: every `required` field present, exact types, no
+extra properties. ggcode opts in per endpoint:
 
-### Problem Statement
+```yaml
+vendors:
+  anthropic:
+    protocol: anthropic
+    strict_tools: true                      # opt-in; off by default
+    strict_tools_allow:                     # optional; default ["read_file", "edit_file", "write_file", "run_command"]
+      - read_file
+```
 
-Without `strict: true`, LLMs may omit `required` fields in tool calls. Session data confirmed that `read_file`/`edit_file`/`write_file` never included the `description` parameter despite it being marked `required` in the JSON Schema, while `run_command` consistently included it.
+Both keys live on `EndpointConfig` (`internal/config/config.go`). `registry.NewProvider` passes
+`strictToolsAllow(resolved)` to the provider only for the `anthropic` protocol and the default
+(OpenAI chat-completions) protocol. Gemini, OpenAI Responses, Copilot and every other
+protocol ignore the setting.
 
-Root cause: `required` in JSON Schema is a **semantic hint**, not a runtime enforcement. LLMs can freely ignore it.
+## Preparation (`PrepareStrictToolSchema`)
 
-## What `strict: true` Does
+For each tool in the allowlist the provider prepares the schema before serialising it:
 
-Both OpenAI and Anthropic support `strict: true` at the **tool definition level** (not per-field). It uses **grammar-constrained sampling (CFG)** at inference time — compiling the JSON Schema into a context-free grammar that constrains token probabilities at each step, guaranteeing the generated JSON strictly matches the schema.
+- Empty or invalid schema, or a schema probe that fails: tool sent unstrict (`provider`
+  debug log).
+- Any top-level property not listed in `required`: tool sent unstrict - strict mode requires
+  all fields to be required.
+- Otherwise `InjectAdditionalPropertiesFalse` sets `"additionalProperties": false` on the root
+  and on every nested `properties` member, `items`, `anyOf/oneOf/allOf/prefixItems` entry and
+  `$defs/definitions` entry, and the tool is sent strict.
 
-### Guarantees
+A tool definition may also carry `Strict` itself (`provider.ToolDefinition.Strict`); the
+allowlist is OR-ed with it in `openai.go` (`strict := t.Strict || p.strictTools[t.Name]`).
 
-- All `required` fields are always present
-- Types match exactly (no `"2"` instead of `2`)
-- No extra properties beyond the schema
-- Tool name is always valid
+## Provider serialisation
 
-## SDK Support
+- **OpenAI chat** (`openai.go`): `openai.FunctionDefinition.Strict` (`json:"strict,omitempty"`)
+  plus the prepared `Parameters`.
+- **Anthropic** (`anthropic.go`): `ToolParam.Strict = param.NewOpt(true)` and
+  `additionalProperties: false` added to `InputSchema.ExtraFields`.
+- `Strict` is omitted (zero value) for every other tool, so non-allowlisted tools serialise
+  exactly as before.
 
-| Provider | SDK | Strict Field | Notes |
-|---|---|---|---|
-| OpenAI | `sashabaranov/go-openai` v1.41.2 | `FunctionDefinition.Strict bool` (`json:"strict,omitempty"`) | Works for GPT-4o+ |
-| Anthropic | `anthropics/anthropic-sdk-go` v1.29.0 | `ToolParam.Strict param.Opt[bool]` (`json:"strict,omitzero"`) | Needs beta header `anthropic-beta: structured-outputs-2025-11-13` |
-| Gemini | `google.golang.org/genai` v1.52.1 | No strict concept | N/A |
-| OpenAI-compatible (DeepSeek, ZAI, etc.) | Same as OpenAI | Field exists in SDK | **Unknown behavior** — may ignore or return 400 |
+## Companion soft measures
 
-### Additional Requirements
+These apply regardless of strict mode: `description` is a required property on the tools
+that use it for the TUI activity label, and `tool.InjectDescriptionFallback`
+(`internal/tool/description_fallback.go`) fills it from `path`/`file_path`/`pattern`/`command`
+/`query`/... when the model omits it (matched via the `activity label` marker in the property
+description).
 
-When `strict: true` is set, the JSON Schema **must** include `"additionalProperties": false` at the top level (and on all nested objects). This is enforced by both OpenAI and Anthropic APIs.
+## Risk
 
-Current tool schemas do **not** include `"additionalProperties": false`.
-
-## Implementation (shipped)
-
-### Files Changed
-
-1. **`internal/provider/strict_tools.go`** — schema validation (`PrepareStrictToolSchema`),
-   recursive `additionalProperties: false` injection, `DefaultStrictTools` allowlist
-2. **`internal/provider/provider.go`** — `Strict bool` on `ToolDefinition`
-3. **`internal/provider/openai.go`** — `convertTools()` sets `Strict` + prepared schema (raw JSON round-trip injects nested levels)
-4. **`internal/provider/anthropic.go`** — `ToolParam.Strict = true` + root
-   `additionalProperties: false` via `ExtraFields` (typed `ToolInputSchemaParam`
-   fields cannot carry it); structured outputs are GA — no beta header needed
-5. **`internal/provider/registry.go`** — `strict_tools`/`strict_tools_allow`
-   resolution (`strictToolsAllow`), empty allowlist falls back to `DefaultStrictTools`
-6. **`internal/config/config.go` + `config_vendor.go`** — `strict_tools`, `strict_tools_allow` endpoint options
-
-Not required: editing every tool schema (injection is automatic at request
-build time); gemini.go is untouched (no strict concept).
-
-### Safety Analysis
-
-- **OpenAI SDK**: `Strict bool` with `json:"strict,omitempty"` — `false` (zero value) is not serialized. Safe by default.
-- **Anthropic SDK**: `Strict param.Opt[bool]` with `json:"strict,omitzero"` — zero value not serialized. Safe by default.
-- **Gemini**: No strict field in SDK or API. Completely unaffected.
-- **Third-party OpenAI-compatible APIs**: **RISK** — some may return HTTP 400 when receiving `strict: true`. Mitigated by the opt-in `strict_tools` knob: enable only on endpoints known to support it (first-party OpenAI/Anthropic).
-
-## Current Soft Enforcement Strategy
-
-Before implementing strict mode, we applied these soft enforcement measures:
-
-1. **Schema fix**: All 21 tools with `description` parameter now have it correctly inside `properties` (was broken — either invalid JSON or at root level)
-2. **Required enforcement**: `description` is in every tool's `required` array
-3. **Description text emphasis**: Field description starts with "REQUIRED." and ends with "You MUST always provide this field."
-   *(Update 2026-10: the closing emphasis phrase was condensed to save per-tool schema tokens — the enforced contract is now the "REQUIRED." prefix plus the "activity label" marker phrase that `InjectDescriptionFallback` matches on. See commit 95486f64f.)*
-4. **TUI rendering fix**: `tool_labels.go` now checks `description` for 15 tools that previously ignored it
-
-This soft approach may be sufficient — `run_command` proved LLMs will comply with `required` + strong descriptions. The schema was previously broken for file tools, so historical non-compliance doesn't predict future behavior with fixed schemas.
-
-## References
-
-- [OpenAI Structured Outputs](https://platform.openai.com/docs/guides/structured-outputs)
-- [Anthropic Strict Tool Use](https://docs.anthropic.com/en/docs/agents-and-tools/tool-use/strict-tool-use)
-- [Anthropic Tool Definition Best Practices](https://docs.anthropic.com/en/docs/agents-and-tools/tool-use/define-tools)
+Third-party OpenAI-compatible endpoints may reject `strict: true` with HTTP 400; that is why
+the switch is opt-in per endpoint.

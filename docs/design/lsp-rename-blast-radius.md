@@ -1,46 +1,22 @@
-# LSP Rename Blast-Radius Warning
+# LSP rename blast-radius warning
 
-## Problem
+Code: `applyLSPFileEdits` in `internal/tool/lsp.go`, used by the `lsp_rename` tool.
 
-When `lsp_rename` is invoked on an exported symbol (function, type, constant),
-the LSP server (e.g. gopls) returns workspace edits that may span many files.
-The tool previously applied all edits silently, only reporting a flat list of
-file paths. This made it easy for the agent to unknowingly rename a widely-used
-symbol and modify dozens of files without understanding the scope.
+`lsp_rename` asks the LSP server for workspace edits and applies them with
+`applyLSPFileEdits(edits, sandboxCheck)`: every path is checked against the sandbox policy
+(`error: path not allowed by sandbox policy: %s`), rewritten atomically file by file, and the
+tool result lists one line per file, `path (N edits)`, under `Applied workspace edits:`.
 
-Competitors handle this differently:
-- **Cursor**: shows a rename preview in the IDE before applying
-- **Claude Code**: shows a preview with file count before committing changes
-- **Devin**: includes changed file list in post-completion summary
-
-## Solution
-
-`applyLSPFileEdits` now counts the number of distinct files and total edits.
-When the file count exceeds `renameBlastRadiusThreshold` (currently 3), the
-result includes a prominent `WARNING:` line:
+When the number of written files is `>= renameBlastRadiusThreshold` (3) the result is prefixed
+with:
 
 ```
 WARNING: High blast-radius rename -- 5 files changed (12 total edits).
 This rename touched many files. Verify all changes are correct before proceeding.
-
-Applied workspace edits:
-internal/foo/bar.go (3 edits)
-internal/foo/baz.go (2 edits)
-...
 ```
 
-This gives the agent (and the user via tool output) immediate visibility into
-the scope of the rename, enabling informed decisions about whether to proceed
-or revert.
+The threshold is a constant, not configurable; the warning is advisory, the edits are already
+applied when it appears.
 
-## Configuration
-
-The threshold is hardcoded as `renameBlastRadiusThreshold = 3` in
-`internal/tool/lsp.go`. This is intentionally conservative -- most renames
-affect 1-2 files (same package), so 3+ files reliably signals a cross-package
-or exported symbol rename.
-
-## Testing
-
-- `TestApplyLSPFileEdits_BlastRadiusWarning`: verifies warning appears for 4 files
-- `TestApplyLSPFileEdits_NoWarningForSingleFile`: verifies no warning for 1 file
+Tests: `TestApplyLSPFileEdits_BlastRadiusWarning` (4 files -> warning),
+`TestApplyLSPFileEdits_NoWarningForSingleFile` (`internal/tool/lsp_test.go`).

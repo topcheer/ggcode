@@ -1,52 +1,43 @@
-# Dependency Graph Analysis (`dep_graph`)
+# Dependency graph (`dep_graph`)
 
-The `dep_graph` tool provides package-level dependency intelligence for Go projects. It builds an import graph from source files and supports architectural queries.
+`dep_graph` builds the package-level import graph of the Go module that
+contains the working directory (nearest `go.mod`) and answers architecture
+questions about it. `internal/tool/dep_graph.go`. Read-only; no LLM cost.
+
+## Parameters
+
+| Parameter | Values |
+|---|---|
+| `action` | `overview` (default), `reverse_deps`, `cycles`, `hotspots` |
+| `target` | Required for `reverse_deps`: a package import path or a path suffix. Must match exactly one package - `util` matches `github.com/x/repo/internal/util` only if no other package ends in `/util`; otherwise the result names the candidates. |
+| `path` | Directory to analyse (default: working directory). |
+| `max_results` | Result cap, default 30. |
+| `description` | Required activity label. |
+
+```json
+{"action": "reverse_deps", "target": "internal/util", "description": "blast radius of util"}
+{"action": "cycles", "description": "check import cycles"}
+{"action": "hotspots", "max_results": 10, "description": "most imported packages"}
+```
 
 ## Actions
 
-### `overview` (default)
-Returns a summary of all packages in the module with their import counts, dependent counts, and file counts. Use to understand the overall architecture before making changes.
-
-### `reverse_deps`
-Finds all packages that depend on a target package (directly or transitively). Use before modifying a package to understand blast radius.
-
-**Parameters:**
-- `target` (required): Package import path suffix, last path component, or full path. Matches any package whose import path ends with this value.
-
-### `cycles`
-Detects import cycles in the module. Import cycles cause Go compilation errors and indicate architecture violations.
-
-### `hotspots`
-Returns packages ranked by fan-in (number of packages that import them). High fan-in packages are architectural bottlenecks - changes to them have the broadest impact.
-
-## Example Usage
-
-```
-# Get overview of the entire module
-dep_graph(action="overview")
-
-# What packages depend on internal/util?
-dep_graph(action="reverse_deps", target="util")
-
-# Check for import cycles
-dep_graph(action="cycles")
-
-# Find the most depended-upon packages
-dep_graph(action="hotspots")
-```
+- `overview`: `Dependency Graph: N packages, M edges (module: ...)`, then up
+  to `max_results` packages as `path [files, deps, dependents]`; the rest is
+  `... (K more packages)`.
+- `reverse_deps`: transitive importers of `target`
+  (`Packages that depend on '<target>':`), sorted, capped at `max_results`.
+- `cycles`: `No import cycles detected.` or `Import cycles found (N):` with
+  `Cycle i: a -> b -> a` lines.
+- `hotspots`: packages ranked by fan-in (number of direct importers), ties by
+  path.
 
 ## Scope
 
-- Only analyzes **intra-module** imports (packages within the same Go module)
-- Skips `_test.go` files (test dependencies are ephemeral)
-- Uses `parser.ImportsOnly` mode for fast parsing
-- No external dependencies beyond `golang.org/x/mod/modfile`
-
-## Competitor Comparison
-
-| Feature | ggcode | Cursor | Sourcegraph Cody | Aider |
-|---------|--------|--------|-------------------|-------|
-| Package-level dependency graph | Yes | Implicit (indexing) | Yes (via search) | No |
-| Import cycle detection | Yes | No | No | No |
-| Reverse dependency lookup | Yes | No | Yes (via search) | No |
-| Fan-in/fan-out metrics | Yes | No | No | No |
+- Only intra-module imports are edges: an import outside `module/...` is
+  ignored.
+- `_test.go` files are skipped; files are parsed with `parser.ImportsOnly`
+  and filtered through the current build constraints.
+- `vendor`, `testdata`, `.git` and other dot-directories are skipped.
+- Without a `go.mod` above the directory the tool returns
+  `no go.mod found - dep_graph requires a Go module`.

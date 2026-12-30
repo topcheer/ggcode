@@ -1,92 +1,78 @@
 # CLI Reference
 
-> Run `ggcode --help` to see all available commands and flags for your version.
+Every command below is defined in `cmd/ggcode`. Run `ggcode --help` or `ggcode <command> --help` to see the flags of your build.
 
-## Core Commands
-
-### Interactive TUI (default)
+## Interactive TUI (default)
 
 ```bash
 ggcode                    # Launch interactive TUI
 ggcode --bypass           # Start in bypass permission mode
 ggcode --config <path>    # Use a specific config file
+ggcode --profile <name>   # Use ~/.ggcode/profiles/<name>.yaml (not with --config)
+ggcode --plain            # Line-oriented frontend (auto-selected when TERM=dumb or unset)
 ```
 
-### Pipe Mode
+When `--config` is not given, the config file is resolved as `./ggcode.yaml`, then `./.ggcode/ggcode.yaml`, then `~/.ggcode/ggcode.yaml`. Without `--bypass`, the first run without a usable provider starts the setup wizard (see [Getting Started](getting-started.md)).
 
-```bash
-ggcode -p "prompt"        # Non-interactive: send prompt, print response
-echo "fix typo" | ggcode  # Read from stdin
-```
-
-Additional pipe-mode flags:
-- `--allowedTools <name>` — restrict tools (repeatable)
-- `--output <path>` — write output to file (default: stdout)
-- `--output-schema <path>` — constrain the final response to a JSON Schema file (structured outputs; supported endpoints use constrained decoding, others fall back to prompt guidance + a JSON-validity exit-code check)
-
-### Resume Session
+### Session selection
 
 ```bash
 ggcode --resume <id>      # Resume a specific session
-ggcode --resume           # Auto-resume latest session
-ggcode --resume-picker    # Open session picker
-ggcode --new-session      # Skip auto-resume, always start fresh
+ggcode --resume-picker    # Open the session picker (a numbered text list under --plain / TERM=dumb)
+ggcode --new-session      # Skip auto-loading the most recent unlocked session
 ```
 
-`--resume`, `--resume-picker`, and `--new-session` are mutually exclusive.
+Without any of these flags the most recent unlocked session of the workspace is loaded. The flags are applied in the order `--resume-picker`, `--new-session`, `--resume`; only `daemon` rejects combining them.
 
-### Daemon Mode
+### Pipe mode
 
 ```bash
-ggcode daemon             # Start daemon (headless + IM gateway + lanchat)
-ggcode daemon --follow    # Daemon with terminal follow display
-ggcode daemon --bypass    # Daemon in bypass mode
-ggcode daemon --background  # Fork to background
-ggcode daemon --tunnel    # Start with mobile tunnel (QR code for GGCode Mobile)
-ggcode daemon --follow --etunnel  # Follow mode + auto-start the et WebUI tunnel (prints URL + scannable QR)
-ggcode daemon --new-session  # Skip auto-loading most recent session
+ggcode -p "prompt"                  # Non-interactive: run the prompt, print the response
+cat notes.md | ggcode -p "summarize"  # stdin is prepended to the prompt (text) or attached (image)
+ggcode -p "..." --output out.md     # Write the response to a file (also printed to stdout)
+ggcode -p "..." --output-schema s.json  # Constrain the final response to a JSON Schema file
 ```
 
-The daemon automatically loads the most recent unlocked session on startup. Use `--new-session` to always start fresh. The daemon also initializes a lanchat Hub for LAN discovery and messaging.
+Pipe-mode flags:
+
+- `-p, --prompt <prompt>` - the prompt (required to enter pipe mode; `echo "x" | ggcode` without `-p` starts the TUI, not a pipe run)
+- `--allowedTools <name>` - restrict the tools (repeatable)
+- `--output <path>` - write the response to a file (default: stdout only)
+- `--output-schema <path>` - JSON Schema the final response must conform to; endpoints with constrained decoding use it, others get prompt guidance plus a JSON-validity check (exit 1 when the response is not JSON)
+- `--token-budget`, `--time-budget` - per-run budget overrides (see [Configuration](configuration.md))
+- `--llm-*` - ad-hoc provider without a config file (see [Providers](providers.md#ad-hoc-provider-mode))
+
+Piped stdin is read only in pipe mode (idle timeout 30s, 10 MiB limit): text is prepended to the prompt, an image becomes an image block. Tool progress and reasoning go to stderr, the response to stdout.
+
+Exit codes: `0` success; `1` on any error (provider failure, a tool run flagged as failed, invalid `--output-schema`, response not valid JSON, write error); `130` / `143` when a second Ctrl-C / SIGTERM arrives while the first one is still winding the run down.
+
+### Daemon mode
+
+```bash
+ggcode daemon                  # Headless: IM gateway + WebUI + lanchat hub
+ggcode daemon --follow         # Terminal follow display (mutually exclusive with --background)
+ggcode daemon --etunnel        # Also start the public etunnel tunnel and print URL + QR
+ggcode daemon --background     # Fork to the background (-b)
+ggcode daemon --tunnel         # Start with the mobile share tunnel (QR code for GGCode Mobile)
+ggcode daemon --bypass         # Bypass permission mode
+ggcode daemon --resume <id> | --resume-picker | --new-session   # mutually exclusive
+ggcode daemon --full           # Load all messages of the session (default: last 24h for rendering)
+```
+
+The daemon requires at least one IM channel bound to the workspace and loads the most recent unlocked session unless told otherwise.
 
 ## Subcommands
 
-
-
-
-```bash
-```
-
-**Review & Promote:**
-
-```bash
-```
-
-**Release (progressive delivery):**
-
-```bash
-```
-
-**Monitor:**
-
-```bash
-```
-
 ### onboard
 
-Re-run the interactive setup wizard (provider, endpoint, API key, model, optional IM/A2A settings):
+Re-run the interactive setup wizard (provider, endpoint, API key, model, options):
 
 ```bash
-ggcode onboard                # fix a missing key, or switch provider
+ggcode onboard
 ggcode onboard --config /path/to/ggcode.yaml
 ```
 
-The key goes to `~/.ggcode/keys.env`; the vendor file keeps only a `${ENV}` reference. The wizard
-refuses to advance on an empty API key when the chosen provider needs one (a key already exported in
-the environment satisfies the step).
-
-The wizard needs an interactive terminal. Run without a TTY (a non-interactive SSH command, a
-container exec, a systemd unit) it exits with the non-interactive alternative instead of blocking:
+The key goes to `~/.ggcode/keys.env`; the vendor file keeps only a `${ENV}` reference. The wizard refuses to advance on an empty API key when the chosen provider needs one (a key already exported in the environment satisfies the step). Without a TTY (non-interactive SSH, container exec, systemd unit) it exits with the non-interactive alternative instead of blocking:
 
 ```
 Error: onboarding needs an interactive terminal (no TTY on stdin/stdout).
@@ -95,298 +81,241 @@ Set the API key non-interactively instead:
   or add it to ~/.ggcode/keys.env as: export DEEPSEEK_API_KEY='<your key>'
 ```
 
-### mcp
-
-MCP (Model Context Protocol) server management:
+### login
 
 ```bash
-ggcode mcp list                        # List configured MCP servers
-ggcode mcp install                     # Interactive MCP setup wizard
-ggcode mcp install <name> <command...> # Install a stdio MCP server
-ggcode mcp install <name> -t http <url>  # Install an HTTP MCP server
-ggcode mcp install <name> -t ws <url>  # Install a WebSocket MCP server
-ggcode mcp uninstall <name>            # Remove an MCP server
+ggcode login opencode         # OAuth login for a vendor, credential stored in ~/.ggcode/provider_auth.json
+ggcode login deveco           # HUAWEI ID login for DevEco Code
+ggcode login <vendor> --logout  # Drop the stored credential
 ```
 
-Install options:
-- `-t, --type <stdio|http|ws>` — transport type (default: stdio)
-- `-e, --env KEY=VALUE` — environment variables (repeatable)
-- `--header KEY:VALUE` — HTTP headers for http/ws transports (repeatable)
+Supported vendors: `opencode`, `deveco` (see [Providers](providers.md#deveco-code-huawei-id-login)).
 
-> See [MCP Guide](mcp.md) for the full guide.
+### config
+
+```bash
+ggcode config                 # Print the version, the config file in effect and the merged
+                              # (global + instance) configuration as YAML, secrets masked
+```
+
+`config` only prints; change settings through `/connect`, the settings form, the `update-config` skill or the files themselves.
+
+### mcp
+
+```bash
+ggcode mcp list                          # List configured MCP servers
+ggcode mcp install                       # Interactive MCP setup wizard
+ggcode mcp install <name> stdio <command...>      # Install a stdio server
+ggcode mcp install <name> -t http <url>  # Install an HTTP server (also: ws)
+ggcode mcp install <name> --env KEY=VALUE -- <command...>
+ggcode mcp install <name> -t http <url> --header "Authorization: Bearer xxx"
+ggcode mcp uninstall <name>              # Remove a server
+ggcode mcp list-project                  # Show workspace .mcp.json servers and gate status
+ggcode mcp approve-project <name>...     # Approve workspace .mcp.json servers for this workspace
+ggcode mcp revoke-project <name>...      # Revoke those approvals
+```
+
+Install options: `-t, --transport <stdio|http|ws>` (default `stdio`), `--env KEY=VALUE` (repeatable), `--header KEY:VALUE` (http/ws only, repeatable). Put `--` before the server command so its own flags are not read as installer flags. See [MCP](mcp.md).
 
 ### plugin
 
-Manage gRPC and command plugins:
-
 ```bash
-ggcode plugin list                     # List configured plugins
-ggcode plugin install <name> <cmd...>  # Install a plugin
-ggcode plugin uninstall <name>         # Remove a plugin
-ggcode plugin test <name>              # Test a plugin can start and handshake
+ggcode plugin list                               # List configured plugins
+ggcode plugin install <name> <command...> [-- env KEY=VALUE ...]   # gRPC plugin
+ggcode plugin install <name> --type command      # command plugin (tools defined in YAML)
+ggcode plugin uninstall <name>
+ggcode plugin test <name>                        # Connect and list the plugin's tools
 ```
 
-Install options:
-- `-e, --env KEY=VALUE` — environment variables (repeatable)
-- `--type grpc|command` — plugin type (default: grpc)
-
-> See [gRPC Plugins](grpc-plugins.md) for the full guide.
+Options: `-e, --env KEY=VALUE` (repeatable), `--type grpc|command` (default `grpc`; auto-detected when the first argument is an executable). See [gRPC Plugins](grpc-plugins.md).
 
 ### im
 
-IM (Instant Messaging) adapter and binding management:
-
 ```bash
-ggcode im status                       # Show overview of adapters + bindings
-ggcode im list                         # List configured IM adapters
-ggcode im list --json                  # JSON output for scripting
-ggcode im bindings                     # List channel bindings
-ggcode im bind <adapter>               # Bind a channel to an adapter
-ggcode im unbind [<adapter>]           # Unbind a channel
-ggcode im pair <adapter>               # Start interactive pairing
-ggcode im share                        # Stub: create and share a PrivateClaw session with /pc in the TUI
+ggcode im status                 # Overview of adapters + bindings (default)
+ggcode im list [--json]          # Configured adapters
+ggcode im bindings               # Channel bindings
+ggcode im bind <adapter> --channel <id> [--thread <id>] [--target <name>] [--workspace <path>]
+ggcode im unbind [<adapter>] [--workspace <path>] [--all]
+ggcode im pair <adapter> [--timeout 120s]        # Interactive pairing
+ggcode im share                  # Stub: prints that share-link generation requires a running PrivateClaw adapter (use /pc)
+ggcode im config add [name]      # Add an adapter (interactive wizard when name and --platform are absent)
+ggcode im config remove <name>
+ggcode im config show <name> [--json]
+ggcode im config set <name> <key> <value>
 ```
 
-Binding options:
-- `--channel <id>` — target channel/thread ID
-- `--thread <id>` — thread ID (platform-specific)
-- `--target <name>` — target name for binding
-- `--workspace <path>` — workspace path (default: current directory)
-
-IM adapter configuration:
-
-```bash
-ggcode im config add [name]            # Add an adapter configuration
-ggcode im config remove <name>         # Remove an adapter configuration
-ggcode im config show <name>           # Show adapter details
-ggcode im config show <name> --json    # JSON output
-ggcode im config set <name> <key> <val>  # Modify a single setting
-```
-
-> See [IM Integration](im-integration.md) for the full guide.
+`config add` options: `--platform <qq|telegram|feishu|dingtalk|discord|slack|privateclaw>` (required without the wizard), `--extra key=value` (repeatable, the platform credentials), `--transport`, `--enabled`, `--allow-from`. `config add`, `remove` and `set` take `--scope auto|global|instance` (default `auto`), choosing between `~/.ggcode/ggcode.yaml` and the workspace's instance config. See [IM Integration](im-integration.md).
 
 ### acp
 
-Agent Client Protocol support for editor integration (JetBrains, Zed, VS Code, etc.):
-
 ```bash
-ggcode acp                             # Start ACP server (stdio JSON-RPC)
-ggcode acp --vendor openai             # Override vendor
-ggcode acp --endpoint <name>           # Override endpoint
-ggcode acp --model <name>              # Override model
+ggcode acp                     # ACP agent over stdio JSON-RPC (editors: Zed, JetBrains, ...)
+ggcode acp --vendor openai --endpoint api --model gpt-4o
 ```
 
-> See [ACP Guide](acp.md) for the full guide.
+See [ACP](acp.md).
 
-### usage (slash command)
-
-Available inside the TUI and over IM (`/usage`):
-
-- Shows the active vendor's live balance and coding-plan window usage
-  (5h / weekly bars with reset countdowns) for the eight supported
-  vendors: zai, kimi, minimax, deepseek, moonshot, anthropic-oauth,
-  openrouter, siliconflow.
-- The right sidebar renders the same data continuously (refreshes every
-  60 s; data is cached 3 minutes; yellow at 80% window usage, red at 95%).
-  A failed probe does not blank the row: the last successfully fetched
-  balance and windows stay, marked "last known value", until a probe succeeds
-  again; only a vendor that never returned data shows "probe failed".
-- Vendors without a usage endpoint show nothing (ambient information -
-  never an error). Data is cached 3 minutes; rate-limited endpoints are
-  re-probed only after the server's Retry-After window (#2150).
-
-### webui (slash command)
-
-Available inside the TUI (`/webui`):
-
-- Prints the URL of the running WebUI server (address + `#token=` fragment
-  for one-click auth) and opens it in the system browser.
-- If no WebUI server is running in this session (e.g. `--no-webui` or
-  headless mode), prints a friendly notice instead of an error.
-
-### et (slash command)
-
-Manage the etunnel public tunnel for the WebUI (top-level command,
-replaces the former `/webui tunnel`):
-
-- `/et on` — publish the running WebUI over a public HTTPS URL (prints the
-  URL with its `#token=` auth fragment; free plan: 4h lifetime, 1 Mbps).
-- `/et off` — close the tunnel.
-- `/et show` — status plus a masked plan summary.
-- `/et setup <subdomain> <token>` — persist a paid-plan custom subdomain
-  and API token to the config `etunnel` section (token is redacted in
-  API responses).
-- `/et login` — browser authorization against the tunnel server (SDK
-  loopback flow): opens the auth page and persists the account's API
-  token, plan and custom-domain list to the config `etunnel` section.
-  Takes effect on the next `/et on`; requires the interactive TUI (the
-  IM `/et login` surface points back here).
-
-### llm-probe
-
-Test LLM provider connectivity, authentication, and token usage accuracy:
+### a2a
 
 ```bash
-ggcode llm-probe                       # Test all configured endpoints
-ggcode llm-probe --vendor zai          # Test only a specific vendor
-ggcode llm-probe --endpoint <name>     # Test only a specific endpoint
-ggcode llm-probe --model <name>        # Override model for all endpoints
-ggcode llm-probe --list-models         # List models (no API call tests)
-ggcode llm-probe --timeout 30          # 30s timeout per API call
-ggcode llm-probe -v                    # Verbose: full request/response
+ggcode a2a introspect <peer>               # Read a peer instance's context (eight faces, verbatim)
+ggcode a2a introspect list                 # Peers reachable from this workspace
+ggcode a2a introspect <peer> --depth brief --faces plan --category state
 ```
+
+Flags: `--depth brief|full`, `--faces <comma list>`, `--category mounts|state|content`. See [Peer Agents](peer-agents.md) and [A2A](a2a.md).
 
 ### status
 
-Discover running ggcode instances and query their runtime state:
-
 ```bash
-ggcode status              # List all running instances
-ggcode status list         # Same as above (explicit)
-ggcode status list --agent # Show only agent busy/idle status
-ggcode status list --im    # Show only IM adapter status
-ggcode status list --mobile # Show only mobile tunnel connections
-ggcode status list --json  # JSON output for scripting
-ggcode status get [workspace] # Detailed status for a specific workspace
+ggcode status                  # List running instances
+ggcode status list             # Same, explicit
+ggcode status list --agent | --im | --mobile | --json
+ggcode status get [workspace]  # Detailed status (default: current workspace)
 ```
 
-The status command reads port files from `~/.ggcode/run/<sessionID>.json`. Each running
-ggcode instance (TUI, daemon, desktop) writes its own port file keyed by session ID.
-Multiple instances in the same workspace each appear as separate entries.
-
-| Column | Description |
-|--------|-------------|
-| PID | OS process ID |
-| WORKSPACE | Working directory |
-| SESSION | Session ID (truncated) |
-| MODE | Permission mode |
-| AGENT | `busy` or `idle` |
-| IM | Number of IM adapters (online count in parentheses) |
-| MOBILE | Mobile tunnel connection status |
-| MODEL | Active LLM model |
-
-Stale port files (from crashed or killed processes) are automatically cleaned up on read.
+Each running instance writes `~/.ggcode/run/<hash>.json` (WebUI address, token, PID); `status` reads those files and queries `/api/status`. Columns: `PID`, `WORKSPACE`, `SESSION`, `MODE`, `AGENT` (busy/idle), `IM` (adapters, online count), `MOBILE`, `MODEL`. Stale port files of dead processes are removed on read.
 
 ### observe
 
-Read a running instance's live memory and performance data from outside - the
-complete Go memory state, every `runtime/metrics` series, the heap by
-allocation site, goroutines by state / label / stack, and each hosted agent
-sized - at any polling interval. Served by the instance's WebUI port with the
-token from its run file; nothing is cached, so every reading is current.
+Live memory and performance readings of a running instance, served by its WebUI port with the token from its run file. Nothing is cached: every reading is taken at request time, so you can poll at any interval.
 
 ```bash
-ggcode observe                              # every instance, one quick reading each
-ggcode observe get [pid|workspace]          # one complete reading
-ggcode observe get 21090 -i 500ms           # streamed, one line per tick
-ggcode observe get 21090 -i 1s --json       # raw JSON per tick
-ggcode observe mem 21090 --top 20           # MemStats + metrics + GC + heap sites
-ggcode observe heap 21090 --profile -o h.pb # raw profile for go tool pprof
-ggcode observe goroutines 21090            # states, seat=/go= labels, stacks, waits
-ggcode observe seats 21090                 # each hosted agent, sized
+ggcode observe                              # Every instance, one quick reading each
+ggcode observe get [pid|workspace]          # One complete reading
+ggcode observe get 21090 -i 500ms           # Streamed, one line per tick
+ggcode observe get 21090 -i 1s --json       # Raw JSON per tick
+ggcode observe mem 21090 --top 20           # MemStats + runtime/metrics + GC + top heap sites
+ggcode observe heap 21090 --top 20          # The heap by allocation site
+ggcode observe heap 21090 --profile -o h.pb # Raw pprof heap profile
+ggcode observe goroutines 21090             # States, seat=/go= labels, stacks, waits
+ggcode observe seats 21090                  # Each hosted agent, sized
 ggcode observe profile 21090 --name cpu --seconds 30 -o cpu.pb
-ggcode observe gc 21090                    # force a reclaim
-ggcode observe memlimit 21090 --bytes 4GiB # change GOMEMLIMIT live
+ggcode observe gc 21090                     # Force a reclaim
+ggcode observe memlimit 21090 --bytes 4GiB  # Change GOMEMLIMIT live
+ggcode observe pprof 21090                  # The go tool pprof commands for the instance
 ```
 
-See [Observability](observability.md) for the readings, their cost on the
-observed process, and the HTTP routes (`/api/observe/*`) a script can poll.
+A target is a PID or a workspace path prefix; without one the current workspace's instance (or the only one running) is used. Flags: `--json` (any subcommand); `get`: `-i, --interval`, `--goroutines` (include the goroutine summary in every streamed tick), `--no-goroutines`, `--no-metrics`; `mem`: `--top N`; `heap`: `--top` (default 20), `--profile`, `-o, --out`, `--gc`; `goroutines`: `--debug 0|1|2`, `--top` (default 25); `profile`: `--name cpu|heap|goroutine|block|mutex|threadcreate|allocs`, `--seconds` (default 30, 1..300), `--debug`, `-o, --out`; `memlimit`: `--bytes` (a number, or `512MiB` / `4GiB`; negative lifts the limit). See [Observability](observability.md).
 
 ### serve
 
-Run the backend that GUI frontends use, headlessly, and announce it on stdout:
-
 ```bash
-ggcode serve                                # print the JSON handshake once the API is listening
-ggcode serve --ready-file /run/ggcode.json  # also write the handshake to a file
-ggcode serve --resume <sessionID>           # resume a previous session (full mode only)
+ggcode serve                              # Backend for GUI frontends; prints one JSON handshake line
+ggcode serve --ready-file /run/ggcode.json  # Also write the handshake to a file
+ggcode serve --resume <sessionID>         # Resume a previous session (full mode only)
 ```
 
-`serve` hosts the same HTTP+WebSocket API as the daemon on `127.0.0.1` (random port), protected by a
-random bearer token. The VS Code extension starts it; other frontends can use it the same way. The
-handshake is one JSON line on stdout:
+`serve` hosts the same HTTP+WebSocket API as the daemon on `127.0.0.1` (random port) behind a random bearer token. The VS Code extension starts it; other frontends can use it the same way. Handshake:
 
 ```json
 {"type": "ggcode.serve.ready", "addr": "127.0.0.1:52341", "url": "http://127.0.0.1:52341", "token": "...", "pid": 1234, "configured": true, "first_run": false}
 ```
 
-- `configured` is `false` when no usable provider is selected (a machine that never ran ggcode, or
-  a key that was never entered). The process then serves only the configuration API, so a frontend
-  can run its first-run setup through the same endpoints the CLI uses, and restarts the process
-  afterwards to get an agent.
+- `configured` is `false` when no usable provider is selected; the process then serves only the configuration API so a frontend can run its first-run setup through the same endpoints the CLI uses, then restart the process.
 - `first_run` is `true` when no config file existed before this start.
-- `--ready-file` writes the same object atomically (readable by the owner only) to the given path,
-  for a parent process that does not read stdout.
-- The process exits with code `75` when the API requested a restart.
+- `--ready-file` writes the same object atomically (owner-readable) for a parent that does not read stdout.
+- Exit code `75` when the API requested a restart.
+
+### llm-probe
+
+```bash
+ggcode llm-probe                       # Test every configured endpoint (streaming + non-streaming)
+ggcode llm-probe --vendor zai          # One vendor
+ggcode llm-probe --endpoint <name>     # One endpoint
+ggcode llm-probe --model <name>        # Override the model for all endpoints
+ggcode llm-probe --list-models         # List models, no API call tests
+ggcode llm-probe --timeout 30          # Seconds per API call (default 20)
+ggcode llm-probe -v                    # Full request/response bodies
+```
+
+### skill
+
+```bash
+ggcode skill lock [--project <dir>]    # Pin the sha256 of every loaded skill into skills-lock.json
+```
+
+With `GGCODE_SKILL_LOCK_STRICT=1` the loader refuses project-source skills that are not in the lock file. See [Skill Supply Chain](skill-supply-chain.md).
+
+### memory
+
+```bash
+ggcode memory sweep [--gate]           # One autonomous LLM curator sweep over global memory
+```
+
+`--gate` runs the double-run consistency gate. See [Configuration](configuration.md#memory).
 
 ### bom
 
-Print a bill of materials for the agent's learning artifacts (see [Learning-Artifact BOM](learning-artifact-bom.md)):
-
 ```bash
-ggcode bom                      # Inventory for the current workspace + home
-ggcode bom --workspace /path    # Inventory for another workspace
+ggcode bom                     # Bill of materials of the learning artifacts (skills, memories, trajectory insights)
+ggcode bom --workspace /path   # Another workspace (--home overrides the home directory)
 ```
 
-Aggregates skills, memories, and trajectory insights into one
-deterministic JSON inventory with content hash, source path, and the promotion
-gate each artifact passed (`auto` / `manual`).
-Read-only.
+Read-only JSON inventory with content hash, source path, scope and promotion gate (`auto` / `manual`) for skills, staged skills, memories and trajectory insights.
+
+### audit
+
+```bash
+GGCODE_AUDIT_LEDGER=~/.ggcode/audit.jsonl ggcode    # Record a tamper-evident ledger during the session
+ggcode audit report [--session <id>] [--path <ledger>] [--files a,b] [--strict]
+ggcode audit viz [--session <id>] [--path <ledger>] [-o ggaudit.html] [--no-open] [--max-entries N]
+```
+
+`report` reconstructs a run as text (`--strict` exits non-zero when chain verification fails); `viz` renders an offline HTML decision timeline.
 
 ### report
 
-Generate a self-contained HTML analytics report from all session JSONL files:
-
 ```bash
-ggcode report                           # Generate report and open in browser
-ggcode report -o ~/Desktop/report.html  # Specify output path
-ggcode report --no-open                 # Generate without opening browser
-ggcode report --sessions-dir /custom    # Override sessions directory
+ggcode report                           # Self-contained HTML analytics report, opened in the browser
+ggcode report -o ~/Desktop/report.html
+ggcode report --no-open
+ggcode report --sessions-dir /custom    # Default ~/.ggcode/sessions
 ```
 
-The report includes:
-- **Overview**: daily token usage trends, workspace distribution, tool call summary, date range filter
-- **Sessions**: sortable table with workspace/date filters, click-through to detail
-- **Session Detail**: per-turn token bars, TTFT model comparison, draggable time range slider
-- **Daily Details**: per-model token breakdown for any selected day (click daily chart bars)
-- **Performance**: TTFT/duration histograms (P50/P95/P99), tool success rates
-
-Charts use embedded Chart.js — fully offline, no CDN dependencies. The generated HTML
-file is self-contained and shareable.
+Daily token usage, workspace distribution, session table and per-turn detail, TTFT and duration histograms (P50/P95/P99), tool success rates. Charts are embedded (Chart.js); the file works offline.
 
 ### completion
 
-Generate shell completion scripts:
-
 ```bash
-ggcode completion bash                 # Bash completion
-ggcode completion zsh                  # Zsh completion
-ggcode completion fish                 # Fish completion
-ggcode completion powershell           # PowerShell completion
+ggcode completion bash | zsh | fish | powershell
 ```
 
-> See [Shell Completion](shell-completion.md) for installation instructions.
+See [Shell Completion](shell-completion.md).
 
 ### version
 
 ```bash
-ggcode version                         # Print version, commit, and build date
+ggcode version          # or ggcode --version / -v: version, commit, build date
 ```
 
-## Global Flags
+## Global flags
 
 | Flag | Description |
 |------|-------------|
-| `--config <path>` | Use a specific config file |
-| `--bypass` | Start in bypass permission mode |
+| `--config <path>` | Config file path (persistent; accepted by every subcommand) |
+| `--profile <name>` | Config profile `~/.ggcode/profiles/<name>.yaml` (`default` = the user config; not with `--config`) |
+| `--bypass` | Start in bypass permission mode (auto-approve safe ops, warn on dangerous) |
+| `--plain` | Line-oriented frontend; sets `NO_COLOR`; auto-selected when `TERM=dumb` or unset. See [Plain Mode](plain-mode.md) |
+| `--persist-session` | With `--plain`: append every message to the session store (write-only; auto-resume and the picker ignore these sessions) |
+| `--resume [id]` | Resume a session by ID |
+| `--resume-picker` | Open the session picker |
+| `--new-session` | Skip auto-resume, always start a new session |
 | `-p, --prompt <prompt>` | Non-interactive pipe mode |
 | `--allowedTools <name>` | Restrict tools in pipe mode (repeatable) |
-| `--output <path>` | Output file path (default: stdout) |
+| `--output <path>` | Output file path (pipe mode; default stdout) |
 | `--output-schema <path>` | JSON Schema the final response must conform to (pipe mode) |
-| `--resume [id]` | Resume a session |
-| `--resume-picker` | Open session picker (a numbered text list on `--plain` / `TERM=dumb`) |
-| `--new-session` | Skip auto-resume, always start a new session |
-| `--plain` | Linear no-TUI frontend (also auto-selected when `TERM=dumb` or unset). See [Plain Mode](plain-mode.md) |
-| `--persist-session` | With `--plain`: append every message to the session store (write-only; auto-resume/picker ignore these sessions) |
-| `-v` | Shorthand for `--version` |
+| `--token-budget <n>` | Per-run session token budget override (0 = config) |
+| `--time-budget <d>` | Per-run wall-clock soft budget override, e.g. `10m` (0 = config) |
+| `--llm-base-url <url>` | Ad-hoc provider mode (env `GGCODE_LLM_BASE_URL`) |
+| `--llm-model <name>` | Ad-hoc provider model (env `GGCODE_LLM_MODEL`) |
+| `--llm-api-key <key>` | Ad-hoc provider API key (env `GGCODE_LLM_API_KEY`) |
+| `--llm-protocol <p>` | `openai`, `anthropic` or `gemini`; default inferred from the URL (env `GGCODE_LLM_PROTOCOL`) |
+| `--llm-context-window <n>` | Context window override (env `GGCODE_LLM_CONTEXT_WINDOW`) |
+| `--llm-max-tokens <n>` | Max output tokens override (env `GGCODE_LLM_MAX_TOKENS`) |
+| `--llm-retry-always` | Retry every LLM error indefinitely; only Ctrl-C stops (env `GGCODE_LLM_RETRY_ALWAYS=true`) |
+| `--version`, `-v` | Print version and exit |
 | `-h, --help` | Show help |
+
+`--tui <frontend>` is deprecated: `opentui` is accepted as a no-op, the Bubble Tea frontend was removed (use `--plain` for the line-oriented frontend). Hidden flags (`--allowedDir`, `--readOnlyAllowedDir`, `update-helper`, `selfcheck`, the screen-capture helper) are internal.

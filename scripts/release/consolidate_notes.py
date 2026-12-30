@@ -251,7 +251,7 @@ HIGHLIGHTS = [
     "- **The legacy Bubble Tea TUI is retired and deleted.** tui2 (opentui) is the only terminal UI; `--plain` /"
     " `TERM=dumb` keep a line-oriented first-run wizard and a numbered resume picker. The deletion (390 files, ~90k"
     " lines) followed a 198-item audit whose dispositions - including what was deliberately **not** carried over -"
-    " are recorded in `docs/reviews/tui2-retirement/TRIAGE.md` and listed below.",
+    " are recorded in `docs/archive/reviews/tui2-retirement/TRIAGE.md` and listed below.",
     "- **Knight is removed.** The autonomous background agent and all of its wiring are gone (228 files); skill"
     " suggestions stay through the run-reflection pipeline that never depended on it.",
     "- **Running tools stream in tui2.** Each tool row shows its output while it runs, with follow / pause"

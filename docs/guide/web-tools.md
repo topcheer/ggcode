@@ -33,6 +33,7 @@ query ─► cache (10 min) ─► DuckDuckGo HTML ─► Bing ─► 360 Search
 | Relevance gate | Each backend's results are scored by query-term coverage (title hits weigh 3x snippet hits; CJK queries use Han bigrams). A set covering ≥40% of the terms is returned immediately; otherwise the next backend is tried and the best set wins. | Filters Bing's decoy SERPs (HTTP 200, ten well-formed results, zero terms in common with the query) and oneboxes. |
 | Engine-self links dropped | Results pointing into `duckduckgo.com`, `bing.com`, `so.com`, `baidu.com` are discarded. | Those are ads, image/translate oneboxes and redirect helpers, not web results. |
 | Cache | The chosen raw result set is cached per query for 10 minutes (64 entries). | Agents repeat the same query while refining a prompt; each repeat would otherwise cost another rate-limited request. |
+| Result count | `max_results` defaults to 5 and is capped at 10. | |
 | Headers | Desktop-Chrome `User-Agent`, `Accept`, `Accept-Language` chosen from the query script (`zh-CN` for CJK). Bing additionally gets `mkt=zh-CN` for CJK queries. | Engines 403/202 non-browser agents and rank by language. |
 | Domain filters | `allowed_domains` / `blocked_domains` are applied **after** fetching (3x results are fetched when a filter is present) and match the host and its subdomains. | A filter must not hide the fact that the engine answered. |
 
@@ -84,17 +85,6 @@ GET (browser identity) ──► 403/406? ──► GET again with the plain too
   (real Chrome) - `web_fetch` will tell you when it hits one of these.
 - **PDFs / Office documents**: download with `run_command` (`curl -L -o file
   URL`) and read with `read_file`, which parses them.
-
-## Live health check
-
-```bash
-GGCODE_LIVE_WEB=1 go test -tags goolm -run TestLiveWebProbe -v ./internal/tool/     # search + fetch probes
-GGCODE_LIVE_WEB=fetch go test -tags goolm -run TestLiveWebProbe -v ./internal/tool/ # fetch only
-```
-
-The probe prints one line per query/URL (latency, result count, first hit)
-and fails only when a tool returns an error or zero results; third-party
-ranking is reported, not asserted.
 
 ## Related
 

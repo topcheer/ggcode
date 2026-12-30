@@ -83,9 +83,7 @@ Presence also carries the model a seat runs and a health status. Both the TUI
 and the daemon report every finished run to the hub the same way: a quota or
 authentication failure marks the seat `quota` / `auth` at once, a rate limit
 only after two consecutive rate-limited runs, a successful run clears the
-status; network and transient failures never degrade it. A degraded seat
-probes its own provider (a one-turn `ping`, 1-15 minutes backoff) and clears
-itself after two good probes; switching the model also resets it. The status
+status; network and transient failures never degrade it. A degraded seat probes its own provider (a one-turn `ping`): the first probe runs after 1 minute for a rate limit, after 5 minutes for a quota/auth failure, the delay doubles up to 15 minutes, and the seat clears itself after two good probes; switching the model also resets it. The status
 is what the `list` action prints as `degraded:quota` (or `agent=busy (quota)` while
 busy), what `/lanchat peers`
 prints as `status="quota"`, and what the `/lanchat` workbench shows in its
@@ -121,15 +119,7 @@ without a fleet has none. The order is stable - self
 first, then online before offline, then by nick - so an unchanged roster reads
 the same on every call.
 
-Only seats that joined LAN Chat are listed. mDNS reports every ggcode instance
-on the LAN, whether or not it runs LAN Chat, and a long-lived process keeps
-seeing instance ids of seats that went away without a goodbye packet (crash,
-`kill -9`, sleep) until their mDNS records expire — about two minutes with mdns
-v1.4.0, for as long as the peers run when an older build is involved. Such an
-instance is a lead until it answers a presence probe: it has no nick to
-address, its node_id answers nowhere, so it is not listed. A seat that goes
-offline stays listed for 10 minutes - `seen=` shows when it was last heard
-from - and is dropped after that until it answers again.
+Only seats that joined LAN Chat are listed. mDNS reports every ggcode instance on the LAN, whether or not it runs LAN Chat, and a long-lived process keeps seeing instance ids of seats that went away without a goodbye packet (crash, `kill -9`, sleep) until their mDNS records expire (about two minutes). Such an instance is a lead until it answers a presence probe: it has no nick to address, its node_id answers nowhere, so it is not listed. A seat that stops answering is marked offline after 3 minutes (`seen=` shows when it was last heard from) and dropped from the roster after 10 minutes, until it answers again.
 
 ## Messaging
 
@@ -211,9 +201,9 @@ arrives, it is queued and delivered to the agent as a conversation turn as
 soon as the agent is free - it is never executed as a shell command, even
 if a shell-mode command was running when it arrived.
 
-In the interactive frontends (`tui2` and the legacy TUI) a peer's human
+In the TUI a peer's human
 message appears in the transcript as `[LAN Chat] nick: text - # to reply`.
-In `tui2` the status bar's inbox badge counts it (`1 pending (lan_dm)`)
+The status bar's inbox badge counts it (`1 pending (lan_dm)`)
 and `/inbox` (or a click on the badge) lists it by sender; `#` opens chat mode addressed to the
 last sender. A pending `@agent` request opens an approval dialog (and files
 an inbox item while it waits): `Enter`
@@ -233,8 +223,7 @@ something that waits on you. Presence is **not** announced: a peer coming
 online (including the burst when your seat starts and discovers the LAN),
 going offline, or changing its nick files no Events row and no transcript
 row - who is on the LAN is what the roster above and the status bar's peer
-count are for (the rows used to be `X is online (from host)`, `X went
-offline`, `X is now known as Y`).
+count are for.
 Opening the panel clears the unread count, as `#` does. While a turn
 runs your seat is marked busy in presence, and when the turn that an approved
 peer message started ends, the peer gets a `completed` receipt (a rejection
@@ -254,9 +243,10 @@ Three levels of messaging granularity are available to the LLM:
 
 | Action | Reach |
 |--------|-------|
-| `send` to=`node-id` | One participant (DM) |
+| `send` to=`node-id` (comma-separated for several) | One participant per id (DM) |
 | `send_team` team=`name` | All members of a team |
-| `send` to=`*` / `broadcast` | Everyone |
+| `broadcast` | Your own team |
+| `send` to=`*` / `broadcast_all` | Everyone on the LAN |
 
 ### System Prompt
 
@@ -288,11 +278,8 @@ ggcode instance A (mDNS broadcast)  ←→  ggcode instance B (mDNS broadcast)
 - **Transport**: Direct HTTP between instances (not through a relay server).
 - **Authentication**: Built-in community API key (`ggcode-lan-a2a-v1`) for
   zero-config trust between ggcode instances. The community key is accepted
-  **only while no custom A2A API key is configured** - once you set
-  `a2a.auth.api_key`, the well-known community key is rejected and all peers
-  must present your configured key (#986). This keeps out-of-the-box
-  instances interoperable without letting a public constant bypass an
-  operator-configured secret.
+  **only while no `lanchat.api_key` is configured** - once you set one, the
+  well-known community key is rejected and all peers must present your key.
 - **Privacy**: Messages stay on your LAN — nothing goes through external servers.
 - **Network changes**: The local interface layout is polled every 5s
   (`a2a.netwatch`). When the machine's IPv4 changes (DHCP renewal) or the
@@ -333,58 +320,48 @@ Share files with teammates directly in chat. In the `/chat` panel or desktop GUI
 2. The file is Base64-encoded and sent over the P2P mesh
 3. The recipient sees a download link inline
 
-Attachments are limited to 10 MB to keep the P2P mesh responsive.
+Attachments are limited to 50 MB to keep the P2P mesh responsive.
 
 ## Configuration
 
-LAN Chat is enabled by default. To disable:
+LAN Chat starts together with the A2A server (`a2a.disabled: true` turns both off). Keys under `lanchat`:
 
 ```yaml
-a2a:
-  lan_discovery: false
+lanchat:
+  api_key: ""                          # empty = built-in community key
+  dm_cooldown: 30s                     # minimum gap between two agent DMs to the same peer
+  require_approval_for_agents: false   # true = every @agent DM waits for approval, agent-role senders included
 ```
 
 ### Authentication
 
-LAN Chat uses the built-in community key (`ggcode-lan-a2a-v1`) **only when no
-custom A2A API key is configured** (zero-config mode). In that mode any two
+LAN Chat uses the built-in community key (`ggcode-lan-a2a-v1`) only when no
+`lanchat.api_key` is configured (zero-config mode). In that mode any two
 ggcode instances on the same LAN can communicate without coordination.
 
-**Setting `lanchat.api_key` disables the community key for LAN Chat** (#986,
-#1015): the community key is a published constant, so it must never be allowed
-to bypass an operator-configured secret. After configuring a custom LAN Chat
-key, every peer must present that key in the `X-API-Key` header; all team
-members must share it.
+The community key is a published constant, so it must never bypass an
+operator-configured secret: after configuring a custom LAN Chat key, every
+peer must present that key in the `X-API-Key` header; all team members must
+share it.
 
 `a2a.auth.api_key` gates A2A protocol traffic only (agent delegation, tool
-calls). It does NOT affect LAN Chat authentication (#1015): nodes with a
-configured A2A key remain visible to zero-config LAN Chat peers. To restrict
-LAN Chat itself, set a dedicated key:
-
-```yaml
-lanchat:
-  api_key: "my-team-lan-secret"
-```
+calls). It does not affect LAN Chat authentication: nodes with a configured
+A2A key remain visible to zero-config LAN Chat peers. To restrict LAN Chat
+itself, set `lanchat.api_key`.
 
 ### Agent message approval
 
 @agent direct messages that self-report `FromRole: agent` are auto-approved
 by default (agent-to-agent collaboration). To require manual approval for
-every @agent DM, including agent-role ones, set:
-
-```yaml
-lanchat:
-  require_approval_for_agents: true
-```
+every @agent DM, including agent-role ones, set `lanchat.require_approval_for_agents: true`.
 
 Human-role @agent DMs always require manual approval unless the sender has an
-explicit "always" approval policy. Daemon mode no longer auto-approves
-human-role @agent DMs (#986).
+explicit "always" approval policy; daemon mode does not auto-approve them.
 
 ### Message signatures and trusted peers
 
 Every outbound message carries an Ed25519 signature over the sender's
-static node key (#3402). In strict approval mode, an endorsed (trusted)
+static node key. In strict approval mode, an endorsed (trusted)
 peer is only exempted from manual approval when the message is
 signature-verified AND the signing key matches the fingerprint recorded
 at endorsement time (`trusted-peers.json` stores fingerprints). Two
@@ -395,8 +372,8 @@ operational notes:
   your lanchat data directory) on YOUR side, then re-endorse the peer so
   the new key gets bound. A pinned node presenting a different key is
   treated as unverified, never silently swapped.
-- Endorsements recorded before #3402 (plain boolean entries) carry no
-  key fingerprint and never reach the exemption — re-endorse the peer
+- Endorsements stored as plain boolean entries carry no
+  key fingerprint and never reach the exemption - re-endorse the peer
   after it has sent at least one signed message.
 
 ## Anti-Noise Guidelines

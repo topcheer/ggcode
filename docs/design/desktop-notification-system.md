@@ -1,52 +1,47 @@
 # Desktop Notification System
 
+`desktop/ggcode-desktop-wails/notifications.go`, `agent_bridge.go`, `app.go`
+
 ## Overview
 
-GGCode Desktop sends OS-level notifications when the agent finishes a task, encounters an error, or needs user interaction (approval/ask_user) -- but only when the app window is **not focused** (the user has switched to another application).
+ggcode Desktop raises OS-level notifications for agent events the user should hear about while working in another application: a finished run, an error, an approval request, an agent question. Ordinary completion and error banners are suppressed while the window is focused (the in-app banner already shows them); approval and question notifications are raised regardless of focus.
 
-This matches the behavior of Claude Desktop and ChatGPT Desktop, ensuring users never miss important agent events while working in other apps.
+## How it works
 
-## How It Works
+### Focus tracking
 
-### Window Focus Tracking
-The frontend (`Layout.tsx`) listens to `visibilitychange`, `window.blur`, and `window.focus` events and reports focus state to the Go backend via `App.SetWindowFocused(focused: boolean)`.
+`Layout.tsx` reports `visibilitychange`, window `blur` and `focus` through `App.SetWindowFocused(focused)`; the manager's `SetFocused` clears the unread counter when the window regains focus.
 
-### Notification Triggers
-The Go backend (`app.go`) monitors stream events and triggers notifications for:
-- **Task completion** (`complete` event): "Task completed"
-- **Errors** (`error` event): "An error occurred"
-- **Approval requests** (`approval:request`): "Approval needed" -- fires even when focused (high priority)
-- **Agent questions** (`ask_user:request`): "Question from agent" -- fires even when focused
+### Triggers
 
-### Platform-Specific Delivery
-- **macOS**: `osascript` displays native notifications with "Glass" sound
-- **Linux**: `notify-send` (libnotify) for desktop notifications
-- **Windows**: PowerShell balloon tip via `System.Windows.Forms.NotifyIcon`
+| Source | Event | Call |
+|---|---|---|
+| Home agent stream (`app.go`) | `run_done` without an error | `Notify(title, "Task completed")` |
+| Home agent stream | `error` | `Notify(title, message)` |
+| Home agent stream | `approval:request` / `ask_user:request` | `NotifyApprovalNeeded` (always shown) |
+| Fleet bridge (`agent_bridge.go`) | a Room post from another agent that is urgent or @mentions the human | `Notify(agentTitle, one-line text)` |
+| Fleet bridge | another agent's pending-approval count rises | `NotifyApprovalNeeded(agentTitle, "Approval needed: <inflight>")` once per rising edge (the home agent's approval comes from its own stream event) |
 
-### Unread Badge Tracking
-When notifications fire while unfocused, an unread counter increments. Returning to the app (focus) automatically resets the counter.
+The title names the agent once the fleet has other members (`notifyTitle` / `agentTitle`). Repeats of the same title and body within 5 seconds are collapsed into the unread counter rather than re-shown.
+
+### Platform delivery
+
+- macOS: `osascript` displays the notification with the "Glass" sound.
+- Linux: `notify-send --app-name=GGCode`.
+- Windows: a PowerShell balloon tip through `System.Windows.Forms.NotifyIcon`.
+
+### Unread badge
+
+Banners raised while unfocused increment `unread`; `GetUnread` feeds the badge and focus resets it (`ClearUnread`).
 
 ## Configuration
 
-Notifications are enabled by default and can be toggled via:
-- **Go API**: `App.SetNotificationsEnabled(enabled: boolean)` -- persists to `~/.ggcode/desktop-config.json`
-- **Config file**: `notifications_enabled: true` in `desktop-config.json`
-
-## Competitor Comparison
-
-| Feature | GGCode | Claude Desktop | ChatGPT Desktop | Cursor |
-|---------|--------|----------------|-----------------|--------|
-| OS notification on completion | Yes | Yes | Yes | No |
-| OS notification on error | Yes | No | No | No |
-| OS notification on approval | Yes | Yes | No | N/A |
-| Suppress when focused | Yes | Yes | Yes | N/A |
-| Configurable toggle | Yes | Yes | Yes | N/A |
-| Cross-platform | Yes | Yes | Yes | N/A |
+Enabled by default. `App.SetNotificationsEnabled(enabled)` persists `notifications_enabled` in `~/.ggcode/desktop-config.json` through `desktop/wailskit/desktop_config.go`; `NotificationManager.SetEnabled` applies it live (disabling also drops queued toasts).
 
 ## Files
 
-- `desktop/ggcode-desktop-wails/notifications.go` -- NotificationManager (OS notifications, focus tracking, badge)
-- `desktop/ggcode-desktop-wails/notifications_test.go` -- 10 unit tests
-- `desktop/ggcode-desktop-wails/app.go` -- Notification wiring in stream events + frontend API methods
-- `desktop/ggcode-desktop-wails/frontend/src/components/Layout.tsx` -- Window focus/visibility tracking
-- `desktop/wailskit/desktop_config.go` -- Notification preference persistence
+- `desktop/ggcode-desktop-wails/notifications.go` - `NotificationManager`: OS banners, focus state, dedup, unread badge
+- `desktop/ggcode-desktop-wails/app.go` - home-agent stream triggers, `SetWindowFocused`, `SetNotificationsEnabled`
+- `desktop/ggcode-desktop-wails/agent_bridge.go` - fleet triggers (Room posts, approvals of other agents)
+- `desktop/ggcode-desktop-wails/frontend/src/components/Layout.tsx` - focus and visibility reporting
+- `desktop/wailskit/desktop_config.go` - preference persistence

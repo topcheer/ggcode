@@ -1,48 +1,23 @@
-# Disk Space Monitor
+# Disk space monitor
 
-## Overview
+Code: `internal/agent/disk_space.go`, `disk_space_unix.go` (`syscall.Statfs`),
+`disk_space_windows.go` (`GetDiskFreeSpaceEx`); called from
+`internal/agent/run_stream_setup.go` at the start of every run.
 
-ggcode proactively checks available disk space on the workspace volume at the start of each agent run. When space is critically low, a concise advisory is injected into the agent's context so it can prioritize cleanup (clear caches, remove temp files, prune worktrees) before file operations fail.
+`diskSpaceState.check(workingDir)` runs once per user turn (`reset()` in `run_stream_setup.go`):
 
-## Problem
+- `diskUsage` -> `diskUsageOS` on the absolute workspace directory. If the stat fails
+  (network FS, permissions) the check is skipped silently (`disk-space` debug log).
+- Thresholds on free bytes: `diskCriticalThreshold = 500 MiB` ->
+  `[disk-space] CRITICAL: only %s free on workspace volume. File writes, builds, and git
+  operations will likely fail. Free up space before proceeding (clear caches, remove temp
+  files, prune worktrees).`; else `diskWarnThreshold = 2 GiB` ->
+  `[disk-space] Warning: %s free (%.0f%% of volume). Large file operations may fail. Consider
+  cleaning up before heavy builds.`
+- A result is cached for `diskCheckInterval = 2 min`: a second run inside that window reuses
+  the last message (if any) without another statfs call.
+- The message, if any, is added directly to the context as a `user` message (not through the
+  guidance budget).
 
-When disk space runs out, AI coding agents waste iterations on cryptic errors:
-- `write_file` and `edit_file` fail with "no space left on device"
-- `git commit` fails silently or with confusing lock errors
-- Build commands (`go build`, `npm install`) crash mid-execution
-- The agent misdiagnoses these as code bugs, retrying endlessly
-
-No major competitor (Claude Code, Cursor, Devin, OpenHands, Aider) proactively checks disk space before working. This is especially critical for:
-- Long autopilot sessions that accumulate temp files
-- Harness worktrees that multiply disk usage
-- CI runners with constrained ephemeral storage
-
-## How It Works
-
-1. **At run start**, the agent calls `syscall.Statfs` (Unix) or `GetDiskFreeSpaceEx` (Windows) on the workspace directory
-2. **Two thresholds** trigger advisories:
-   - **Warning** (< 2 GiB free): suggests cleanup before heavy operations
-   - **Critical** (< 500 MiB free): warns that writes/builds will likely fail
-3. **Caching**: results are cached for 2 minutes to avoid repeated statfs calls across rapid user turns
-4. **Non-fatal**: if the stat call fails (network FS, permissions), the check is silently skipped
-
-## Design
-
-- **Zero LLM cost**: deterministic syscall check, no API calls
-- **Fires at most once per run**: avoids repetitive context injection
-- **Cross-platform**: build-tag separated implementations for Unix and Windows
-- **Non-blocking**: statfs is a microsecond-level kernel call
-
-## Files
-
-| File | Purpose |
-|------|---------|
-| `internal/agent/disk_space.go` | Core state machine, threshold logic, formatting |
-| `internal/agent/disk_space_unix.go` | Unix `syscall.Statfs` implementation |
-| `internal/agent/disk_space_windows.go` | Windows `GetDiskFreeSpaceEx` implementation |
-| `internal/agent/disk_space_test.go` | Unit tests (9 tests) |
-| `internal/agent/agent.go` | Integration: struct field, init, run-start hook |
-
-## Integration Point
-
-The check runs at the start of `RunStreamWithContent`, after the change reconciliation capture and before the main agent loop begins. If an advisory is generated, it's injected as a `user` role message into the context manager.
+Sizes are formatted with `formatDiskSize` (`%.1f GiB`, `%.0f MiB`, `%.0f KiB`, `%d B`).
+No configuration.

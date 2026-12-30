@@ -57,6 +57,8 @@ Restart ggcode — the agent can now use the plugin's tools.
 
 ## CLI Commands
 
+`type: command` plugins (shell commands wrapped as tools) are configured in YAML only - `ggcode plugin install <name> --type command` creates the entry, the tools go under `plugins[].commands` (see [Configuration](configuration.md#tools-plugins-mcp)).
+
 ### Install
 
 ```bash
@@ -208,6 +210,7 @@ ggcode plugin install ticket-tools $(pwd)/my-plugin
 | `WorkingDir` | `string` | Agent's current working directory |
 | `SessionID` | `string` | Current session identifier |
 | `Extra` | `map[string]string` | Additional context values |
+| `Done()` | `<-chan struct{}` | Channel closed when the host cancelled the call (user cancellation or deadline); nil when unavailable |
 
 ### Result
 
@@ -252,5 +255,5 @@ See the [Python](https://github.com/topcheer/ggcode-plugin-demo-python) and [Nod
 ## Limitations
 
 - One plugin process per config entry
-- Plugin startup adds to ggcode launch time (~200ms per plugin)
+- Plugin startup adds to ggcode launch time
 - No hot-reload (restart ggcode to pick up changes)

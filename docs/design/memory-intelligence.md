@@ -1,114 +1,73 @@
-# Agent Memory Intelligence
+# Auto-memory lifecycle
 
-## Overview
+Code: `internal/memory` (`curation.go`, `gc.go`, `duplicate_check.go`, `supersede.go`,
+`staleness.go`, `consolidation.go`, `taint.go`, `forget.go`), consumer `internal/tool/save_memory.go`,
+startup wiring `internal/agentruntime/startup_assets.go`.
 
-ggcode implements a comprehensive memory intelligence system inspired by
-MemGPT (hierarchical memory), Mem0 (memory management), and Anthropic's
-Memory Best Practices. All intelligence features are zero-LLM-cost
-deterministic implementations using pattern matching.
+Auto-memory entries are markdown files (`<key>.md`) plus sidecar JSON under
+`.ggcode/memory/` (project) and `~/.ggcode/memory/` (global). Everything below is
+deterministic pattern matching; no LLM call is involved. The system prompt does not inject
+memories any more - it only tells the agent to call `memory_recall`
+(`memoryRecallPointerSection`, `internal/agentruntime/prompt.go`).
 
-## Memory Lifecycle
+## Classification (`curation.go`)
 
-```
-Create → Classify → Inject → Curate → Staleness Check → GC
-  │         │          │          │           │            │
-  │    transient/  auto-inject  expire/    broken-path   disk
-  │    evolving/   persistent  dedup/     oversized     cleanup
-  │    persistent   + index    cap        ancient
-```
+`classifyMemory(key)` applies regexes to the key, first match wins:
 
-## Features
+| Category | Patterns | Curation |
+|---|---|---|
+| persistent | `-impl$`, `-design$`, `-architecture`, `^build-`, `^release-` | never expires |
+| evolving | `^competitor-`, `^research-`, `^perf-`, `^ux-research-`, `^frontier-`, `^multi-agent-research-` | same dedup key keeps the newest |
+| transient | `^impl-task-`, `-fix$`, `-bug$`, `-fix-` | expires after `transientExpiry` (30 days) |
+| default | anything else | counts toward the cap |
 
-### Memory Classification (`curation.go`)
-- **Transient**: one-time task records (impl-task-*, *-fix, *-bug) - expire after 30 days
-- **Evolving**: research/analysis superseded by newer versions (competitor-*, research-*) - same-prefix dedup keeps only latest
-- **Persistent**: architecture decisions, design docs (*-impl, *-design) - never expire
-- **Default**: general memories - capped at 60 total active entries
+`curateEntries(metas, now)` returns the active list plus what was expired, deduplicated and
+capped; the active set is capped at `maxActiveMemories = 60` (oldest default-category entries
+evicted first). `dedupKeyFor` strips dates, version tags (`r12`, `cycle3`) and trailing
+`summary` so `research-foo-2026-01-01` and `research-foo-2026-02-02` share a dedup key.
 
-### Memory Staleness Detection (`staleness.go`)
-Detects three types of staleness in memory entries:
-1. **Broken file paths**: References to files/dirs that no longer exist in the project
-2. **Oversized entries**: Content exceeding the inline budget (1200 bytes)
-3. **Ancient persistent**: Entries older than 180 days that may be outdated
+## Write-time checks (`save_memory` tool)
 
-```go
-report := am.ScanStaleness(workingDir)
-// report.BrokenPaths, report.Oversized, report.Ancient
-```
+In this order, each only appends a note to the tool result:
 
-### Duplicate Detection (`duplicate_check.go`)
-Prevents redundant memory creation by checking similarity before save:
-- Uses Jaccard token-set similarity on memory keys
-- Threshold: 0.6 similarity triggers a warning
-- Integrated into `save_memory` tool — warns agent when creating near-duplicates
+1. `CheckDuplicate(key, content)` - token/bigram similarity against existing keys; a
+   similarity >= 0.6 yields `Warning: memory %q is very similar to existing %q (similarity: %.0f%%)...`
+   (or `Warning: memory %q already exists...` at 1.0).
+2. `CheckContradiction(key, content)` - warns when the new content contradicts an existing
+   entry on the same subject.
+3. `DetectSupersession(key, content)` - only when the content carries an explicit active-voice
+   replacement marker (`replaces`, `supersedes`, `instead of`, `switched to`, `migrated to`,
+   `now use`, `no longer`, `deprecated`, 取代/改用/替换为/不再/弃用) and contradicts an older
+   entry: `ApplySupersession` retires the older key (recorded in `.superseded.json`, up to
+   `maxSupersedeTargets = 3` shown) and revives the new key if it was itself retired. Retired
+   files stay on disk; `SupersededSet()` excludes them from recall.
+4. `DetectInjectionTaint(key, content)` (`taint.go`) - an entry that carries an instruction-like
+   payload is marked tainted in a sidecar; tainted keys are reported as `key [tainted: <pattern>]`
+   by recall instead of being returned verbatim.
 
-```go
-dc := am.CheckDuplicate(key, content)
-if dc.IsDuplicate() {
-    // dc.SimilarTo, dc.Similarity, dc.ExistingContent
-}
-```
+`ForgetKey` / `RestoreKey` (`forget.go`) record user-forgotten keys; GC is the only deleter.
 
-### Memory Supersession (`supersede.go`)
-Memory evolution — "change as evolution, not replacement" (2026 agent-memory
-research open problem). When a `save_memory` write carries EXPLICIT
-active-voice replacement semantics ("replaces", "instead of", "switched to",
-"now use", "取代", "改用", "不再", ...) AND its claims conflict with an
-existing entry on the same subject, the old entry is retired:
-- Retired = excluded from prompt injection and recall arbitration; the file
-  stays on disk for history (still readable via read_file)
-- Edges recorded in `.ggcode/memory/.superseded.json` sidecar
-  (`{old: {by: new, at: time}}`); re-saving a retired key revives it
-- Conservative by design: passive voice ("superseded by X") is NOT a marker
-  (there X, not the new entry, is the winner); plain conflicting saves
-  without replacement intent keep the warn-only path
-- Replacement prose is stripped before claim extraction so transition
-  commentary does not dilute conflict detection
-- Distinct from existing guards: write-time CheckContradiction only warns;
-  recall-time arbitration only annotates — supersession is the lifecycle
-  resolution that finally closes the conflict
+## Startup (`internal/agentruntime/startup_assets.go`)
 
-```go
-if olds := am.DetectSupersession(key, content); len(olds) > 0 {
-    _ = am.ApplySupersession(key, olds) // retire olds, revive key if retired
-}
-set := am.SupersededSet() // keys excluded from prompt injection
-```
+In a background goroutine per memory store:
 
-### Memory Health Report (`health_report.go`)
-Diagnostic dashboard showing:
-- Total/active/expired/deduped/capped counts
-- Category distribution (persistent/evolving/transient/default)
-- Context budget usage (inline bytes vs limit)
-- Age range (oldest-newest entry in days)
-- Staleness signals (broken paths, oversized, ancient)
-- Potential duplicate groups
+- `GarbageCollect()` (`gc.go`) removes expired, deduplicated and forgotten files (archived with
+  a tombstone, under a file lock), and prunes forgotten digests.
+- `Consolidate(workingDir)` (`consolidation.go`), skipped when the last run was less than
+  `startupConsolidationSkipWindow` (6 h) ago: scans at most `maxConsolidationEntries = 120`
+  entries, reports stale findings, contradiction pairs and superseded pairs into
+  `consolidation-state.json`.
 
-```go
-report := am.HealthReport(workingDir)
-fmt.Println(report.FormatHealthReport())
-```
+## Staleness scan (`staleness.go`)
 
-### Memory Curation (`curation.go`, `gc.go`)
-- **Expiry**: transient entries removed after 30 days
-- **Dedup**: evolving entries with same prefix keep only newest
-- **Cap**: max 60 active entries (oldest defaults evicted first)
-- **GC**: physical disk cleanup of expired/deduped files
+`ScanStaleness(workingDir)` flags, per entry: file paths that no longer exist, content longer
+than `maxInlineBytes` (1200 bytes; "oversized"), and persistent entries older than
+`ancientThreshold` (180 days). `annotateStaleInline` attaches up to `maxStaleInlineAnnotations`
+(5) such notes to entries handed to recall.
 
-### Auto-Injection (`auto.go`)
-- Persistent entries (small enough) inlined directly into system prompt
-- All other entries listed as title-only index for on-demand read_file
-- Budget: 6000 bytes total inline (~1500 tokens)
+## Not wired
 
-## Competitor Comparison
-
-| Feature              | ggcode | Claude Code | Cursor | Devin |
-|---------------------|--------|-------------|--------|-------|
-| Persistent memory    | Yes    | CLAUDE.md   | .cursorrules | Yes  |
-| Auto-classification  | Yes    | No          | No     | No    |
-| Expiry/TTL           | Yes    | No          | No     | No    |
-| Dedup                | Yes    | No          | No     | No    |
-| Staleness detection  | Yes    | No          | No     | No    |
-| Duplicate detection  | Yes    | No          | No     | No    |
-| Health dashboard     | Yes    | No          | No     | No    |
-| Budget management    | Yes    | No          | No     | No    |
+`HealthReport` / `FormatHealthReport`, `RepairSuggestions` and `LoadForPrompt` /
+`LoadForPromptForTask` (`auto.go`, `relevance.go`) compile and are unit-tested but have no
+caller outside the package; the two-tier inline/index prompt injection the last pair served was
+replaced by the recall pointer.

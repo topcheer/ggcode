@@ -1,42 +1,32 @@
-# Diff Summary Self-Review Gate
+# Diff summary self-review gate
 
-## Problem
+Code: `internal/agent/diff_summary_gate.go`; called from
+`internal/agent/chat_response_processing.go` on the turn's exit path.
 
-When the agent finishes a coding task, it returns to the user without a holistic view of all its changes. Existing systems provide fragmented views:
+When the agent produces a turn without tool calls and the preceding gates (incomplete todos,
+fulfilment, final-turn evidence, research report, sync verify, change reconciliation,
+adversarial review) let it finish, `checkDiffSummaryGate(runStats)` runs once per run
+(`diffSummaryState.fired`, reset in `run_stream_setup.go`):
 
-- **compactDiff**: per-edit line-level diffs (micro view, lost in conversation history)
-- **changeReconcile**: only flags unexpected side-effect files (negative check)
-- **fulfillmentGate**: checks IF work was done (boolean check)
-- **scopeDrift**: warns when too many files are edited (quantity check)
+1. Returns early unless this run called a mutating source-edit tool (`codeChangedInRun`).
+2. Runs `git diff --stat HEAD` (falls back to `git diff --stat` when there is no `HEAD`),
+   scoped to the files recorded in `RunStats.FilesEdited` after dropping harness-state paths
+   (`util.FilterHarnessStatePaths`); on a shared tree this keeps other agents' edits out of
+   "your changes". If the scoped stat fails, it retries whole-tree. `.ggcode/` is excluded by
+   pathspec, untracked files are appended from `git status --porcelain` as `path | 0 +`, and
+   any path matched by `git check-ignore --no-index` is dropped. Each git call has a 5 s
+   timeout (`gitDiffTimeout`).
+3. Needs at least `diffSummaryMinFiles = 2` file lines (single-file edits already have per-edit
+   diffs); shows at most `diffSummaryMaxFiles = 15` and appends `  ... and N more`.
+4. Adds a `user` message:
 
-None provide the agent with a consolidated "here's everything you changed" summary for self-review before declaring completion. Claude Code, Cursor Composer, and Windsurf all surface consolidated change summaries.
+   ```
+   [Self-review: you are about to finish. Here is a summary of your changes (git diff --stat of the files edited this run; .ggcode/ and git-ignored paths excluded). Review this list, verify each change is intentional, complete, and matches the user's request.]
+     path/to/a.go | 12 ++++---
+     ...
+   ```
 
-## Design
+   (the scope note reads `git diff --stat` when the whole tree was used) and returns
+   `chatTurnContinue`, so the model gets one more iteration to react.
 
-A new pre-completion gate (`checkDiffSummaryGate`) runs as the **last gate** before the agent exits (after complexity gate and change reconciliation). It:
-
-1. Runs `git diff --stat HEAD` (fast, <50ms even for large repos)
-2. Filters to non-trivial file changes (excludes the summary line)
-3. Only fires when 2+ files changed (single-file edits already have per-edit diffs)
-4. Injects a compact per-file summary with insertions/deletions
-5. Fires once per run (tracked via `diffSummaryState.fired`)
-
-The gate is positioned after sync verify and change reconciliation, so the agent has already confirmed builds pass and no unexpected side effects exist. The summary gives the LLM a final opportunity to catch:
-- Incomplete edits (file listed but unusually small diff)
-- Accidental deletions (file with only deletions)
-- Leftover debug code (file that shouldn't have been touched)
-
-## Gate Ordering (exit point)
-
-1. Incomplete todo check
-2. Fulfillment gate
-3. Companion file guard
-4. Sync verify (build/test)
-5. Complexity quality gate
-6. Change reconciliation gate
-7. **Diff summary self-review gate** (NEW)
-8. Return to user
-
-## Configuration
-
-No configuration needed. The gate is always active, fires deterministically, and has zero LLM cost.
+No configuration; deterministic, no LLM cost. Debug category `diff-summary`.

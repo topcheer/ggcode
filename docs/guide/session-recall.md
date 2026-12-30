@@ -14,13 +14,7 @@ re-reading and re-parsing multi-hundred-megabyte files on every query.
 ## Usage
 
 ```
-session_recall(query, session_id?, role?, limit)
-
-## 内存上界（自帽）
-
-- 每实例**本会话索引**常驻上界默认 256MB（`GGCODE_SESSIONIDX_SELF_BUDGET` 可调，字节）；超帽后停止摄入 trigram，检索自动降级为有界源扫描（结果仍正确，代价为按查询的 I/O）。
-- 跨会话/兄弟席索引由机器全局预算（默认 1GB）+ 30 分钟空闲卸载约束；宿主 socket 位于 `~/.ggcode/idxd.sock`。
-
+session_recall(query, session_id?, role?, limit?)
 ```
 
 | Parameter | Description |
@@ -61,6 +55,15 @@ session_recall(query, session_id?, role?, limit)
   200 MB — recall for those serves from the bounded source scan.
 - The first query against a large never-indexed history pays a one-time
   index build; queries afterwards are posting-list lookups.
+- **Memory bounds**: the per-instance budget for its own live-session index
+  defaults to 256 MB (`GGCODE_SESSIONIDX_SELF_BUDGET`, bytes; the total
+  decoded cap is `GGCODE_SESSIONIDX_TOTAL_BUDGET`). Past the cap a live
+  session stops ingesting trigrams and recall degrades to the bounded source
+  scan, which still returns correct results at the cost of per-query I/O.
+  The shared host is bounded by a machine-wide budget (default 1 GB,
+  `GGCODE_SESSIONIDX_BUDGET`) and unloads idle sibling indexes after 30
+  minutes; its socket is `~/.ggcode/idxd.sock`. `GGCODE_SESSIONIDX_DAEMON=0`
+  disables the client role.
 
 ## What Gets Indexed
 

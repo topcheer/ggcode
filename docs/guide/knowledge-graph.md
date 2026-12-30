@@ -40,7 +40,7 @@ Data is persisted at `<project>/.ggcode/knowledge-graph.json`. The file is loade
 
 ## Temporal Validity (bi-temporal model)
 
-Edges follow the bi-temporal knowledge graph model used by Zep/Graphiti (arXiv:2501.13956). Each edge carries:
+Each edge carries two time axes (a bi-temporal model):
 
 - `recorded_at`: system time when the agent recorded the fact
 - `valid_from` / `valid_until`: the fact's real-world validity interval
@@ -100,20 +100,6 @@ Output shows the relationship chain:
   --[depends-on]--> [entity] OAuth Provider
     --[relates-to]--> [entity] Session Manager
 ```
-
-## Competitor Comparison
-
-No major AI coding agent maintains a structured, queryable knowledge graph:
-
-| Product | Knowledge Persistence |
-|---------|----------------------|
-| Claude Code | Flat CLAUDE.md + ephemeral memory |
-| Cursor | .cursorrules only |
-| Cline/OpenHands | No cross-session knowledge |
-| Aider | Static repo map, not accumulated |
-| Windsurf | Flat rules files |
-
-ggcode's knowledge graph is unique in supporting typed entities, typed relationships, lifecycle status tracking, and graph traversal - all persisting across sessions.
 
 ## Limits
 

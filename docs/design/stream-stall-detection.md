@@ -1,50 +1,25 @@
-# Stream Stall Detection
+# Stream stall detection
 
-## Problem
+Code: `internal/agent/stream_health.go`; wrapped around every provider stream in
+`internal/agent/stream_chat.go` (`streamWithStallDetection(streamCtx, rawStream, streamStallThreshold)`).
 
-When an LLM provider stalls during streaming (network degradation, server
-overload, or dropped connection), the user sees a frozen spinner with no
-feedback. They cannot distinguish "model is thinking" from "connection died."
+`streamStallThreshold = 30s`. The wrapper goroutine forwards events from the provider channel
+to a new channel and resets a timer on every event. When no event arrives for 30 s it emits
+one advisory per gap:
 
-## Solution
+```
+stream stall: no data for 30s, connection may be degraded
+```
 
-`internal/agent/stream_health.go` wraps the provider stream channel with a
-timer that injects an advisory `StreamEventSystem` event when no data arrives
-for `streamStallThreshold` (30s).
+as a `provider.StreamEventSystem` event (text as shown, threshold formatted with `%s`). The
+flag resets as soon as a real event arrives, so a long stall produces one notice per 30 s
+window. The stream is never cancelled; the user keeps Ctrl+C, and the wrapper exits on
+`ctx.Done()` or when the source closes. Delivery is back-pressure-safe: the timer branch
+blocks on `out <- event` like the forward branch, so a slow consumer suppresses the warning
+rather than racing the stream.
 
-The warning flows through the existing `StreamEventSystem` handling in
-`streamChatResponse`, which forwards it to `onEvent`. The TUI already displays
-`StreamEventSystem` events as system notification messages in the chat panel
-(`internal/tui/submit.go:354-363`), so no UI changes are needed.
+Every frontend renders `StreamEventSystem` text as a system notice; the TUI does so in
+`internal/tui2/shell.go`, the tunnel/daemon relays in `cmd/ggcode/tui2_tunnel_status.go` and
+`cmd/ggcode/daemon_tunnel.go` forward the same event type.
 
-## Design Decisions
-
-1. **Advisory only** -- does not cancel or interrupt the stream. The user
-   retains control via Ctrl+C.
-2. **Single warning per stall period** -- resets when a real event arrives,
-   preventing spam.
-3. **30s threshold** -- generous enough for extended reasoning pauses
-   (Anthropic can have 10-20s gaps between thinking chunks) but catches real
-   network degradation.
-4. **Zero LLM cost** -- purely deterministic timer-based detection.
-5. **Thread-safe** -- all events (including stall warnings) flow through one
-   channel, avoiding concurrent `onEvent` calls.
-6. **Backpressure-safe** -- if the consumer is slow, the goroutine blocks on
-   `out <- event` and the timer cannot fire. A slow consumer is not a stream
-   stall, so suppressing the warning is correct behavior.
-
-## Files
-
-- `internal/agent/stream_health.go` -- wrapper function + threshold constant
-- `internal/agent/stream_health_test.go` -- 5 tests
-- `internal/agent/agent.go` -- wired into `streamChatResponse`
-
-## Competitor Comparison
-
-| Product       | Stall Detection |
-|---------------|----------------|
-| Claude Code   | Shows "still working" after delay |
-| Cursor        | Progress bar with elapsed time |
-| Aider         | No stall feedback |
-| Cline         | VS Code progress notification |
-| ggcode        | Advisory stall warning via StreamEventSystem |
+Tests: `internal/agent/stream_health_test.go`.

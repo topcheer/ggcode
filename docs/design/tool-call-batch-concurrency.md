@@ -1,6 +1,6 @@
 # Concurrent tool-call batches
 
-Status: implemented (2026-12-26, owner decision). Code: `internal/agent/batch_concurrency.go`,
+Code: `internal/agent/batch_concurrency.go`,
 `internal/agent/chat_tool_loop.go` (`runToolBatch`), the gate in `internal/agent/agent_tool.go`.
 
 ## Decision
@@ -59,7 +59,7 @@ own**: a call that already holds a result (it ran, was resolved during planning,
 copy with a reusable twin) is processed and delivered like any other result; only calls that
 never started get the balanced `operation cancelled by user` fill. The serial loop could fill
 "from the current index" because nothing after it had run - under concurrency that would report
-an executed call as never run (reviewer repro on #6336).
+an executed call as never run.
 
 Cache hits are their own kind (`callCacheHit`): the common post-result block runs on them - redaction,
 prompt-injection guard, compression, the dedup registry - minus the executed-only bookkeeping
@@ -74,8 +74,8 @@ in the tool seam (recovered upstream) must not leave `toolExecMu` locked for the
 
 | Situation | Serial loop | Concurrent batch |
 |-----------|-------------|------------------|
-| a result carries `HaltAgent` (restart handover, #5520) | the remaining calls never execute | the calls that already started finish and are collected; the wait wave is cancel-filled; the run still stops with the system note |
-| mid-tool retraction (#5842) | the remaining calls never execute | the executing calls are cancelled through their contexts; started siblings may finish once; the run stops |
+| a result carries `HaltAgent` (restart handover) | the remaining calls never execute | the calls that already started finish and are collected; the wait wave is cancel-filled; the run still stops with the system note |
+| mid-tool retraction | the remaining calls never execute | the executing calls are cancelled through their contexts; started siblings may finish once; the run stops |
 | run cancellation | the remaining calls never execute | started calls observe the context; the transcript stays balanced (one `tool_result` per `tool_use`) |
 | two edits of the same file in one batch | second edit sees the first | both run from the same disk state - the existing batch-conflict warning still applies |
 
@@ -103,7 +103,7 @@ finish fast/mid/slow: the notices come in that order, all before the first resul
 turn emits none), a command-cache hit is redacted and does not execute, the yield close releases
 exactly once. The serial
 "remaining calls never execute" expectations in `agent_test.go`, `halt_workdir_regression_test.go`,
-`zz_issue5520_test.go` and `zz_issue5842_midtool_test.go` became "at most once", and the #5520
+`zz_issue5520_test.go` and `zz_issue5842_midtool_test.go` became "at most once", and the halt
 pin now checks that the sibling which ran with the halt keeps its real result.
 `internal/tui2/tool_finished_test.go`: a parked row stops spinning with a frozen duration and
 the pending placeholder, a finish notice without a start event renders nothing, the result

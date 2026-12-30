@@ -1,15 +1,6 @@
 # Session Refusal Rules
 
-A standing prohibition the user gives - "不要动 package.json", "never push with
-`--force`" - must outlive the message it came in: not be scrolled away, not be
-dropped by compaction, not be outweighed by later context. That is the lesson
-of [arXiv 2605.00055 "Ambient Persuasion in a Deployed AI Agent"](https://arxiv.org/abs/2605.00055)
-(Cuadros & Maiga, 2026), where an agent overrode an earlier refusal:
-
-> "prior refusals must persist as enforceable constraints rather than message-level reminders"
-
-A refusal rule is such a constraint. It belongs to the **session** it was given
-in, it is **enforced** before write actions, and only the **user** ends it.
+A standing prohibition the user gives - "不要动 package.json", "never push with `--force`" - must outlive the message it came in: not be scrolled away, not be dropped by compaction, not be outweighed by later context. A refusal rule is such a constraint. It belongs to the **session** it was given in, it is **enforced** before write actions, and only the **user** ends it.
 
 ## What
 
@@ -40,28 +31,18 @@ agent: forget_refusal {id: 1, reason: "the user said package.json may be edited 
 
 The three `/refusals` forms also work over IM in daemon mode, so a blocked run
 can be inspected or unblocked from a phone; the daemon answers the command and
-it never becomes an agent turn ([IM integration](im-integration.md#daemon-mode-slash-commands)).
+it never becomes an agent turn ([IM integration](im-integration.md#slash-commands-over-im)).
 
 ## The model decides what is a standing prohibition
 
-The first version of this feature matched keywords in the user's words
-(`don't`, `never`, ...). It was wrong in two ways that no amount of patterns
-fix:
-
-- **It only worked in English.** `\b` after a verb does not hold between CJK
-  characters; "不要修改 config.yaml" produced no rule at all, and neither did
-  Japanese, Spanish, French, German or Russian.
-- **An offhand remark became law.** "I don't like the name `utils/helper.go`,
-  rename it to `utils/support.go`" was recorded as a refusal of
-  `utils/helper.go` - and blocked the very rename asked for, for 30 days.
-  "For now, don't modify `package.json`" was recorded the same way.
-
 Deciding whether a sentence is a standing prohibition is a judgment, and the
-model is the one that makes it, in any language. `remember_refusal` exists so
-that the judgment is made as a tool call: its description sets the threshold
-(a prohibition for good, not a remark scoped to the task: "for now", "this
-time", "until X is done"), and requires the targets to be named explicitly.
-Nothing is recorded from the text by pattern.
+model is the one that makes it, in any language - keyword matching on
+`don't` / `never` does not hold between CJK characters and turns an offhand
+remark ("I don't like the name `utils/helper.go`, rename it") into law.
+`remember_refusal` exists so that the judgment is made as a tool call: its
+description sets the threshold (a prohibition for good, not a remark scoped to
+the task: "for now", "this time", "until X is done"), and requires the
+targets to be named explicitly. Nothing is recorded from the text by pattern.
 
 ## Only the user's own words count
 
@@ -80,9 +61,9 @@ point is safe by construction.
 ## The block never touches the cached prefix
 
 The rules are never written into the system head. They ride the per-turn tail
-(`AddTurnContextSection`, #5807) as a section that is attached to a new user
-turn **only when its text changed**: the first turn of a session, and again
-after a rule is added or ended. The text is byte-stable while the rules are -
+(`AddTurnContextSection`) as a section that is attached to a new user turn
+**only when its text changed**: the first turn of a session, and again after
+a rule is added or ended. The text is byte-stable while the rules are -
 no "just now", no relative times - so an unchanged rule set is not a change.
 Recording a rule therefore costs nothing on the prompt cache, and changing one
 costs a single tail message, not the whole prefix.
@@ -118,9 +99,9 @@ reminder only** and blocks nothing.
 
 Every add and every removal appends one immutable `refusal` record to the
 session's JSONL, and loading folds the records in order - independently of
-message checkpoints and compaction, the way keyed instructions do (#5698). The
-log is also the audit trail of what changed when. Older binaries skip records
-they do not know and never rewrite them.
+message checkpoints and compaction, the way keyed instructions do. The log is
+also the audit trail of what changed when. Older binaries skip records they
+do not know and never rewrite them.
 
 An agent loads the rules of a session **when a run starts in it**: the session
 is the one the entry point last named (`SetSessionID`), and the rules come from
@@ -170,5 +151,5 @@ an edit there could end a rule the user set.
 - **approval-memory / command deny patterns** cover the approval UI and
   command approvals; neither covers conversational refusals.
 - The advisory `constraint_amnesia` layer (regex reminders extracted from
-  English messages) was removed with the keyword ledger: it shared the same
-  limits, and the tail block replaces what it did for refusal rules.
+  English messages) is gone; the tail block replaces what it did for refusal
+  rules.

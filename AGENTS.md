@@ -19,7 +19,7 @@ Cross-CLI agent instructions for this repo. `GGCODE.md` is only a pointer stub t
 | Go | `go 1.26.10` from `go.mod` — never hand-bump; gates use the *pinned* toolchain |
 | Build tag | **`goolm`** on every `go build` / `go test` / `go vet` (without it mautrix `crypto/libolm` fails: `olm/olm.h` not found) |
 | Release | tag-driven (`vX.Y.Z`); playbook in `docs/release-process.md` |
-| Sibling modules | `desktop/ggcode-desktop-wails` (`.../desktop/wails`), `ggcode-relay` — separate `go.mod`, each with its own CI job |
+| Sibling modules | `desktop/ggcode-desktop-wails` (`.../desktop/wails`), `ggcode-relay` — separate `go.mod`. `desktop/wailskit` stays in the main module (CI tests it); CI's `test` job also builds/vets/tests the relay module, the Wails module only runs under `VERIFY_CI_FULL=1` and in the release workflow |
 | Current release | `v1.3.311` (update this row on every release — `docs/release-process.md` §2 requires it) |
 
 ## Validation
@@ -41,8 +41,8 @@ GOOS=windows GOARCH=amd64 go build -tags goolm ./...   # CI also builds darwin/a
 ```
 
 What `make verify-ci` actually enforces, in order: gofmt cleanliness via `scripts/dev/gofmt-pinned.sh -l ./cmd ./internal`
-→ `go mod download` → build → `go vet` → `go run ./scripts/dev/goroutine_check.go ./internal ./cmd ./desktop`
-→ `go test` per `./cmd` + each `./internal/<pkg>` chunk. `VERIFY_CI_FULL=1` adds cross-compile,
+→ `go mod download` → build → `go vet` (native and `GOOS=windows`) → `go run ./scripts/dev/goroutine_check.go ./internal ./cmd ./desktop`
+→ `go test` per `./cmd` + each `./internal/<pkg>` chunk. `VERIFY_CI_FULL=1` adds cross-compile (linux/amd64 + windows/amd64),
 the desktop module (gofmt/vet/test), desktop frontend Vitest, and `python3 scripts/eval/validate_tasks.py`.
 
 Traps that cost real time here:
@@ -71,7 +71,7 @@ Traps that cost real time here:
   alive — adapt the test to the live API instead.
 
 Integration tests are build-tag gated: `integration` (Tier 1, written to be CI-safe), `integration_local` and
-`integration_service` (need network/keys) — 65 test files carry one of these tags. No CI job passes those tags
+`integration_service` (need network/keys). No CI job passes those tags
 (`ci.yml` runs `-tags goolm` only), so run them yourself:
 `go test -tags goolm,integration ./cmd/... ./internal/...`.
 
@@ -81,7 +81,7 @@ Integration tests are build-tag gated: `integration` (Tier 1, written to be CI-s
 cmd/ggcode/            CLI: main.go, root.go (TUI path), pipe.go (non-interactive path), daemon.go, status.go, webui_convert.go
 cmd/ggcode-installer/  Go installer that downloads release binaries
 internal/agent/        agent loop, tool dispatch, autopilot strategist, sub-agent notify, compaction   (largest logic surface)
-internal/tool/         ~168 built-in tools: registry + the core set (builtin.go), sandbox/file guard, risk ledger
+internal/tool/         built-in tools: registry + the core set (builtin.go), shell sandbox, file guard, risk ledger
 internal/tui2/         default opentui shell (go-opentui), panels, onboarding, approvals, i18n
 internal/agentruntime/ runtime assembly + subsystems wiring shared by TUI/daemon/desktop; run-reflection
                        pipeline (SetupReflection) shared by every frontend
@@ -98,6 +98,12 @@ internal/swarm/        teams, teammates, shared task board, review gate
 internal/subagent/     one-shot sub-agent runs, worktree isolation
 internal/a2a/          A2A protocol + mDNS discovery; internal/a2aintrospect = peer context snapshots
 internal/mcp/          MCP client/server, capability detection, sampling
+internal/acp/          ACP agent for editors (JetBrains, Zed); internal/acpclient = client half that runs external ACP agents
+internal/tunnel/       mobile/remote tunnel: broker, relay client, replay, QR pairing (ggcode-relay is the server)
+internal/peers/        peer agents (Room): fleet roster, Room log, Board, file claims, LAN side
+internal/cron/         scheduled jobs and one-shot reminders; internal/hooks = pre/post tool hooks
+internal/lsp/          LSP client and server discovery; internal/screen + internal/image = screen capture, clipboard images
+internal/auth/         provider OAuth (Copilot, Anthropic, ...) and A2A bearer-token validation
 internal/plugin/       gRPC plugin host (proto/ggcode_plugin.proto); merged with MCP tools at runtime
 internal/permission/   permission modes, dangerous-command detection, sandbox policy
 internal/debug/        category-based ring-buffer debug log; internal/safego = goroutine panic recovery
@@ -137,8 +143,7 @@ merge in through `internal/mcp` + `internal/plugin`.
 - **i18n**: tui2 UI text goes through `s.trUI(text)` with the per-language catalogs (`internal/tui2/i18n_<lang>.go`, one per catalog language - zh, zh-TW, ja, ko, es, fr, de, ru, pt, vi - registered in `internal/tui2/i18n.go`; every new key needs an entry in all ten - `TestCatalogKeyParity`)
   (`zhUIStrings`, keyed by the English string); the plain frontend uses `plainTr(lang, key)` with
   `plainCatalogs` in `cmd/ggcode/plain_i18n.go`. Languages are normalized in `internal/uilang`.
-- **TUI panels**: full-screen panels use `renderContextBox`; compact elements (status bar) use
-  `renderContextBoxAuto`. Composer position must stay fixed regardless of panel height.
+- **TUI layout**: the composer position must stay fixed regardless of panel height.
 - **WebUI**: `web/` is React+TS built by pnpm (`web/package.json`, `packageManager: pnpm@9.15.9`); the Go side
   only serves `internal/webui/dist` via `go:embed`. Never hand-edit `dist`. Dev loop: `make webui-dev`, which
   proxies `/api` to `GGCODE_WEBUI_TARGET` (default `127.0.0.1:8090`) — point it at a live instance's port from

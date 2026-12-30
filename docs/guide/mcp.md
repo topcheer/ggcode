@@ -58,17 +58,18 @@ ggcode mcp uninstall my-server
 
 In the TUI, open `/mcp`, highlight the server and press `x` (confirmed first): this removes the entry **and** the server's stored OAuth credential (`mcp:<name>` in `~/.ggcode/provider_auth.json`). The CLI uninstall above removes the configuration only.
 
-## Pre-configured Servers
+## Workspace `.mcp.json` and the project gate
 
-The default config includes these servers:
+ggcode also reads a Claude-compatible `./.mcp.json` in the workspace (`mcpServers`, `mcpServers` entries of the `claude-project` source) and the `mcp.json` of Agent Plugins (below). Those servers come with the cloned repository, so they are blocked by the startup containment gate until approved **for this workspace**:
 
-| Server | Purpose |
-|--------|---------|
-| `cloudflare` | Cloudflare API and docs |
-| `web-reader` | Fetch and read web pages |
-| `zai-mcp-server` | Image analysis and OCR |
+```bash
+ggcode mcp list-project                 # workspace servers and their gate status
+ggcode mcp approve-project <name>...    # approve (bound to the server's command signature; a changed command needs re-approval)
+ggcode mcp revoke-project <name>...     # revoke
+GGCODE_ALLOW_PROJECT_MCP=1 ggcode       # per-invocation bypass
+```
 
-> **Note:** The `playwright` MCP preset has been removed. Use the built-in `browser` tool instead — it provides Go-native Chrome DevTools Protocol (CDP) automation with no Node.js or Playwright dependency. See the Tools section in `GGCODE.md` for details.
+Approvals are stored per workspace in `~/.ggcode/instances/<hash>/mcp_project_grants.json`.
 
 ## Read-Only Mode
 
@@ -90,7 +91,7 @@ When `read_only: true`, ggcode blocks any MCP tool whose name matches a write/cr
 
 Every MCP tool schema is sent with every request, so a large mount eats context on each turn. When a workspace registers 20 or more MCP tools, ggcode hides their schemas and exposes a `tool_search` meta-tool instead. The `tool_search` description lists the hidden servers, each with its tool names and the opening sentence of the server's usage notes, so the model can pick a tool by name or search by those keywords even when the conversation never mentions the service; a keyword search returns the full schemas of the matching tools (up to 10 per search) and activates them, after which they are called directly by name. Calling a hidden MCP tool by a name the model already knows also activates it without a search. Matching surfaces every tool that matches a strict majority of the keywords, so one stray keyword does not hide the right tool. Three rules keep noise out: a keyword of up to 3 characters must be a whole word of a name or description (`cf`, `d1`, not `cf` inside `config`); a keyword that matches at least a quarter of the hidden tools (`api`, `get`, `list`) adds no rank, though it still counts toward the majority; and when the query has a specific keyword, a tool must hit at least one of them, so `railway project status` does not return every tool that merely mentions a project status. Articles, `please`, `show` and similar filler words are ignored. In the TUI, `/tools` lists `tool_search` together with the number of hidden schemas (it is dispatched by name rather than registered, so it appears there only through that status line). The hidden set follows the live registry: a server that connects, or is hot-loaded, while a request is in flight joins the index within that request, so it can be searched without starting a new one, and a removed server leaves the index the same way.
 
-The trade-off is round-trips versus schema size: each search is a full LLM turn, and each activation appends to the tools array, which sits at the head of the provider's cached prefix. The next request is therefore a complete cache miss even though the new definition is only appended; the request after it hits again. One search per task, with a complete and specific query, is cheaper than several narrow ones. For a small mount that is a net loss, which is why the registry-size gate exists. Set `GGCODE_TOOL_SEARCH=off` to always send the full list; `GGCODE_TOOL_SEARCH=on` opts in explicitly. The 20-tool gate applies either way (see [Environment Variables](environment-variables.md)).
+The trade-off is round-trips versus schema size: each search is a full LLM turn and each activation appends to the tools array at the head of the cached prefix (the next request is a cache miss). One search per task, with a complete and specific query, is cheaper than several narrow ones. Set `GGCODE_TOOL_SEARCH=off` to always send the full list; the 20-tool gate applies either way (see [Environment Variables](environment-variables.md)).
 
 Independently of this switch, an MCP server's usage notes are sent once per server instead of being repeated on every tool the server contributes.
 
@@ -286,7 +287,7 @@ To re-authenticate a specific MCP server with a different account:
 
 **TUI**: Open the `/mcp` panel, highlight the server, press `a` and confirm.
 
-**Desktop**: Go to Settings > MCP Servers, click the key icon next to an HTTP/WS server.
+**Desktop**: Settings > MCP Servers > *Reset OAuth (switch account)* for the server.
 
 This will:
 1. Unregister all existing tools (clears stale metadata like embedded account IDs).

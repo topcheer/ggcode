@@ -207,8 +207,4 @@ each agent a Room host runs and, with more than one agent, gives the process
 Go's own GOGC (100) back. Operator `GOMEMLIMIT` / `GOGC` win, and
 `GGCODE_MEM_DEFAULTS=0` leaves everything alone. `observe` shows the live
 values (`LIMIT`, `GOGC`) - `GOGC off` would mean the collector is not
-running. (Before this release `HostSeats` read GOGC with
-`debug.SetGCPercent(-1)`, which is not a read but switches the collector
-off; from the second roster change on, a Room host ran with GOGC=off and
-collected only at the soft limit. It now reads the `runtime/metrics` gauge
-and never touches the setting.)
+running.

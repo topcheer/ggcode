@@ -1,103 +1,74 @@
 # ggcode-acp-go integration
 
-ggcode now consumes the standalone ACP client/runtime library from:
+ggcode delegates to external ACP agents through the standalone client library `github.com/topcheer/ggcode-acp-go` (pinned in `go.mod`, currently `v0.1.6`). This document describes the boundary between the library and ggcode's own code.
 
-- `github.com/topcheer/ggcode-acp-go`
-
-This document explains what moved, what stayed local, and how ggcode wires the library into its
-existing delegate/tool system.
-
-## Why this split exists
-
-The old `internal/acp` package mixed together two different responsibilities:
-
-1. **reusable ACP client/runtime logic** for talking to external ACP CLIs
-2. **ggcode-specific ACP host/server logic** for running `ggcode acp`
-
-`ggcode-acp-go` extracts the first part into a standalone module while leaving the second part
-inside ggcode.
-
-## Current boundary
+## Boundary
 
 ```text
 github.com/topcheer/ggcode-acp-go
-  ├─ discovery
-  ├─ transport
+  ├─ agent discovery (built-in registry + PATH lookup)
+  ├─ transport (ACP over JSON-RPC 2.0 on stdio)
   ├─ protocol types
-  ├─ client runtime
-  └─ standalone permission/logger hooks
+  ├─ client runtime (process lifecycle, prompt streaming, sessions)
+  └─ permission and logger hooks
 
 ggcode/internal/acpclient
-  └─ adapter layer into ggcode's tool + permission interfaces
+  └─ adapter into ggcode's tool + permission interfaces
 
 ggcode/internal/acp
-  ├─ ACP server command path
+  ├─ ACP server command path (`ggcode acp`)
   ├─ protocol handler
   ├─ auth
   ├─ session host/state
   └─ MCP bridge / ask_user / host-side behavior
 ```
 
-`internal/acp` holds the agent side only. A copy of the client runtime used to live next to it (`Client`, `ClientManager`, discovery, the agent adapters); it was removed once nothing in ggcode called it, so `ggcode-acp-go` is the one client implementation.
+`internal/acp` is the agent side (ggcode as an ACP agent, see [ACP](acp.md)); `internal/acpclient` plus the library are the client side (ggcode as an ACP client). The client runtime lives only in the library.
 
-## Runtime flow inside ggcode
+## Runtime flow
 
-When ggcode wants to delegate to an external ACP agent:
+1. `internal/agentruntime/subsystems.go` creates `internal/acpclient.ClientManager` (discovery runs at construction).
+2. The adapter constructs the library's `ClientManager` and maps ggcode permission decisions into the library's decision model.
+3. If at least one agent was discovered, `RegisterDelegateTool` registers the `delegate` tool (see [Delegation](delegation.md)); with no agent on the system the tool is not offered.
+4. `delegate` calls the adapter's `Get(name)` and gets an `internal/tool.ACPAgentClient`; prompt events and results are converted into `internal/tool.ACPPromptEvent` / `ACPPromptResult`.
 
-1. `cmd/ggcode/root.go`, `pipe.go`, or `daemon.go` creates `internal/acpclient.ClientManager`
-2. that adapter constructs `ggcode-acp-go.ClientManager`
-3. the adapter maps ggcode permission decisions into the standalone library's decision model
-4. delegate calls from `internal/tool` use the adapter's `Get(...)`
-5. prompt events/results are converted back into `internal/tool.ACPPromptEvent` and `ACPPromptResult`
+The rest of the app never sees the library directly: `internal/tool.ACPAgentRegistry` / `ACPAgentClient` are the only interfaces in play.
 
-That means the delegate tool does not need to know anything about the standalone library directly.
-
-## Protocols and interfaces in play
-
-There are two boundaries here, and they are intentionally different:
-
-| Boundary | Protocol / interface | Owner |
-| --- | --- | --- |
-| external agent transport | ACP over JSON-RPC 2.0 on stdio | `ggcode-acp-go` |
-| ggcode delegate integration | `internal/tool.ACPAgentRegistry` / `ACPAgentClient` | ggcode adapter |
-
-So ggcode does **not** expose `ggcode-acp-go` directly to the rest of the app. It translates it into
-the interface shape the existing delegate tool already understands.
-
-## Key adapter responsibilities
+## Adapter responsibilities
 
 `internal/acpclient/manager.go` is intentionally small. It owns:
 
-- debug logger bridging into `internal/debug`
-- permission policy adaptation from `internal/permission.PermissionPolicy`
-- approval callback adaptation
-- prompt event/result conversion into `internal/tool` types
+- debug logging bridged into `internal/debug`,
+- permission policy adaptation from `internal/permission.PermissionPolicy`,
+- approval callback adaptation,
+- prompt event/result conversion into `internal/tool` types.
 
-It does **not** reimplement process lifecycle, transport, or discovery. Those now live in
-`ggcode-acp-go`.
+It does not implement process lifecycle, transport or discovery.
 
-## Why `internal/acp` still exists
+## Discovered agents
 
-`internal/acp` is still the source of truth for server-side ACP behavior used by `ggcode acp`.
+The library's built-in registry lists these launch targets; a target is offered only when its check binary is found on `PATH` (an absolute path outside the working directory):
 
-That code remains local because it is coupled to:
+| Agent | Check binary | Launched as |
+| --- | --- | --- |
+| `pi` | `npx` | `npx pi-acp@^0.0.26` |
+| `codex` | `npx` | `npx -y @agentclientprotocol/codex-acp@^0.0.44` |
+| `claude` | `npx` | `npx -y @agentclientprotocol/claude-agent-acp@^0.37.0` |
+| `gemini` | `gemini` | `gemini --acp` |
+| `cursor` | `agent` or `cursor-agent` | `agent acp` |
+| `copilot` | `copilot` | `copilot --acp --stdio` |
+| `droid` (aliases `factory-droid`, `factorydroid`) | `droid` | `droid exec --input-format stream-jsonrpc --output-format stream-jsonrpc` |
+| `fast-agent` | `uvx` | `uvx fast-agent-mcp acp` |
+| `kilocode` | `npx` | `npx -y @kilocode/cli@rc acp` |
+| `kimi` | `kimi` | `kimi acp` |
+| `kiro` | `kiro-cli` or `kiro-cli-chat` | `kiro-cli acp` |
+| `opencode` | `npx` or `opencode` | `npx -y opencode-ai acp` |
+| `qoder` | `qodercli` | `qodercli --acp` |
+| `qwen` | `qwen` | `qwen --acp` |
+| `trae` | `traecli` | `traecli acp serve` |
+| `ggcode` | `ggcode` | `ggcode acp` |
 
-- ggcode sessions and projection state
-- tool execution and permission UX
-- ask_user routing
-- auth and host-side protocol decisions
-- session persistence rules
-
-Trying to extract those pieces together with the client runtime would have created a much less
-reusable library.
-
-## Local development wiring
-
-`go.mod` requires a published version of the module:
-
-```go
-require github.com/topcheer/ggcode-acp-go v0.1.6
-```
+## Local development
 
 To work against a local checkout of the library, add a `replace` for the session and leave it out of the commit:
 
@@ -105,30 +76,4 @@ To work against a local checkout of the library, add a `replace` for the session
 go mod edit -replace github.com/topcheer/ggcode-acp-go=../topcheer-ggcode-acp-go
 ```
 
-## Publishing / release flow
-
-A library release reaches ggcode through the normal dependency path:
-
-1. tag a release in `topcheer/ggcode-acp-go`
-2. in ggcode: `go get github.com/topcheer/ggcode-acp-go@vX.Y.Z && go mod tidy`
-3. run `make verify-ci`
-
-## Supported discovered ACP targets
-
-The standalone library preserves ggcode's current discovery model and includes:
-
-- `copilot`
-- `droid`
-- `opencode`
-- `ggcode`
-
-`ggcode` is exposed as a normal discovered ACP target via `ggcode acp`.
-
-## Supported CLI command forms
-
-| Agent name | Executed command |
-| --- | --- |
-| `copilot` | `copilot agent` |
-| `droid` | `droid acp` |
-| `opencode` | `opencode acp` |
-| `ggcode` | `ggcode acp` |
+A library release reaches ggcode through the normal dependency path: tag the release, then in ggcode `go get github.com/topcheer/ggcode-acp-go@vX.Y.Z && go mod tidy` and run `make verify-ci`.

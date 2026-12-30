@@ -4,33 +4,37 @@ Connect ggcode to instant messaging platforms so you can send prompts and receiv
 
 ## Supported Platforms
 
-| Platform | Key | Required Credentials |
+| Platform | Key (`im.adapters.<name>.platform`) | Credentials (`extra` keys) |
 |----------|-----|---------------------|
-| QQ | `qq` | `app_id`, `app_secret`, `token` |
-| Telegram | `telegram` | `token` |
+| QQ | `qq` | `app_id` (or `appid`), `app_secret` (or `appsecret`); the bot token is obtained from the QQ API |
+| Telegram | `telegram` | `bot_token` (or `token`); optional `api_root`, `parse_mode` |
 | Discord | `discord` | `token` |
-| Slack | `slack` | `token`, `signing_secret` |
-| Feishu (Lark) | `feishu` | `app_id`, `app_secret` |
+| Slack | `slack` | `bot_token` (`xoxb-...`, Socket Mode), `app_token` (`xapp-...`) |
+| Feishu (Lark) | `feishu` | `app_id`, `app_secret`; optional `domain`, `encrypt_key`, `verification_token`, `webhook_port` |
 | DingTalk | `dingtalk` | `app_key`, `app_secret` |
-| WeChat | `wechat` | `token` |
-| WeCom | `wecom` | `token` |
+| WeChat | `wechat` | `bot_token` (iLink QR login, see below); optional `base_url` |
+| WeCom | `wecom` | `bot_id`, `secret` |
 | Mattermost | `mattermost` | `url`, `token` |
-| Matrix | `matrix` | `homeserver`, `user_id`, `access_token` |
-| Signal | `signal` | `phone_number` |
-| IRC | `irc` | `server`, `nick`, `channel` |
-| Nostr | `nostr` | `private_key` |
-| Synology Chat | `synology` | `url`, `token` |
-| Twitch | `twitch` | `token`, `client_id` |
-| WhatsApp | `whatsapp` | `phone_number` |
-| PrivateClaw | `privateclaw` | none (relay invite; optional `relay_base_url`) |
+| Matrix | `matrix` | `homeserver`, `access_token`, `user_id` (or the `GGCODE_IM_MATRIX_*` env vars) |
+| Signal | `signal` | `base_url` (signal-cli-rest-api, default `http://127.0.0.1:8080`), `account` |
+| IRC | `irc` | `host`, `nick`, `channels` (comma-separated; `IRC_CHANNELS` env fallback) |
+| Nostr | `nostr` | `private_key` (generated when blank), `relays`; optional `proxy` |
+| Twitch | `twitch` | `token`, `nick`, `channels`; optional `client_id` |
+| WhatsApp | `whatsapp` | none (link-device QR); optional `store_dir`, `proxy` |
+| PrivateClaw | `privateclaw` | none (relay invite); optional `relay_base_url` (or `relay_url`), `provider_label`, `session_ttl_ms`, `welcome_message` |
 
 ## Configuration
 
 ### Add an Adapter
 
 ```bash
-ggcode im config add --platform telegram --name my-tg --token YOUR_TOKEN
+ggcode im config add                 # interactive wizard
+ggcode im config add my-tg --platform telegram --extra bot_token=123456:ABC
+ggcode im config add my-qq --platform qq --extra app_id=cli_xxx --extra app_secret=sss
+ggcode im config add my-slack --platform slack --extra bot_token=xoxb-xxx --extra app_token=xapp-xxx
 ```
+
+`--scope auto|global|instance` picks the config file (`global`: `~/.ggcode/im.yaml`; `instance`: the workspace's instance config).
 
 ### Edit an Adapter from the TUI
 
@@ -41,7 +45,8 @@ Saving writes through the config APIs key by key, so fields the form does not sh
 ### List Adapters
 
 ```bash
-ggcode im config list
+ggcode im list              # configured adapters (ggcode im for the overview with bindings)
+ggcode im config show my-tg  # one adapter's details
 ```
 
 ### Remove an Adapter
@@ -69,7 +74,7 @@ A configured QQ adapter is started on the way and the workspace's QQ channel is 
 
 ## Platform logins from the TUI
 
-Four platforms need more than a pasted token. The legacy per-platform panels each had their own flow; the `/im` panel carries the same semantics:
+Four platforms need more than a pasted token. The `/im` panel carries each flow:
 
 ### WeChat QR login
 
@@ -108,22 +113,26 @@ Signal adapters talk to a local [signal-cli-rest-api](https://github.com/bbernha
 
 ## Slash Commands Over IM
 
-The following slash commands are available in any connected IM channel - in daemon mode and in the interactive frontends (opentui `tui2` and the legacy Bubble Tea TUI) once the session has a bound adapter. Every frontend routes them through the same registry (`internal/im/slash_registry.go`), so the rules are identical:
+The following slash commands are available in any connected IM channel - in daemon mode and in the interactive TUI once the session has a bound adapter. Every frontend routes them through the same registry (`internal/im/slash_registry.go`):
 
 | Command | Description |
 |---------|-------------|
+| `/help` | Show available commands |
 | `/listim` | List all IM adapters with status (online/muted/active) |
 | `/muteim <name>` | Mute a specific adapter (cannot mute yourself) |
 | `/muteall` | Mute all adapters except the one you're messaging from |
-| `/muteself` | Mute the current adapter — stops all replies |
-| `/restart` | Restart daemon (unmutes all — mute is in-memory) |
-| `/refusals [forget <n> \| clear]` | List this session's refusal rules, end rule `<n>`, or end all of them (same subcommands as the TUI command) - see [Session refusal rules](session-refusal-rules.md) |
-| `/help` | Show available commands |
+| `/muteself` | Mute the current adapter - stops all replies |
+| `/restart` | Restart the daemon / exec a fresh TUI process (unmutes all - mute is in-memory) |
+| `/model <name>`, `/provider <vendor>` | Switch through the same path as the local pickers (persisted) |
+| `/mode <supervised\|bypass>` | Permission mode - `bypass` is refused unless `im.remote_dangerous_commands: true` (see below) |
+| `/config`, `/tools`, `/files`, `/diff` | Config view; registered tools; workspace files; working-tree diff |
+| `/et [on\|off\|show\|setup \|login]` | Public WebUI tunnel control; the browser `login` needs the interactive TUI |
+| `/agents`, `/all <text>`, `/nick` | Room roster and broadcast (see [IM is the Room](#im-is-the-room)); LAN chat identity |
+| `/refusals [forget <n> \| clear]` | List this session's refusal rules, end rule `<n>`, or end all of them - see [Session refusal rules](session-refusal-rules.md) |
 
-- The sender gets a receipt on the channel for every command (result or error), and unknown commands get the registry's "Unknown command" reply instead of being run as a prompt.
-- `/mode` to `bypass`/`autopilot` is refused over IM unless `im.remote_dangerous_commands: true` is set in the instance config (`.ggcode/ggcode.yaml` of the workspace) - a zero-confirmation privilege escalation from a chat window is never the default. In the interactive frontends the switch goes through the TUI's own mode path, so the header and status bar show the new mode.
-- TUI-only commands (`/quit`, panel and picker commands) are not in the registry, so a remote sender gets the "Unknown command" reply and nothing runs; a remote `/quit` must never exit the terminal session.
-- `/model <name>` and `/provider <vendor>` switch through the same path as the local picker (saved to config and persisted on the session); `/restart` in `tui2` execs a fresh process on the current session.
+- The sender gets a receipt on the channel for every command (result or error); unknown commands get the registry's "Unknown command" reply instead of being run as a prompt.
+- `/mode` to `bypass`/`autopilot` is refused over IM unless `im.remote_dangerous_commands: true` is set in the instance config (`.ggcode/ggcode.yaml` of the workspace) - a zero-confirmation privilege escalation from a chat window is never the default.
+- TUI-only registry entries (`/stats`, `/status`, `/edit`, `/copy`, `/context`) answer that they need the terminal UI; panel and picker commands are not in the registry at all, so a remote `/quit` never exits the terminal session.
 
 ## LLM Tool: `im`
 
@@ -139,7 +148,7 @@ The agent can manage IM adapters and send messages via the `im` tool. This tool 
 | `disable` | `adapter` | Disable an adapter: moves binding to disabled state, drops connection. |
 | `enable` | `adapter` | Re-enable: moves binding back, reconnects. |
 | `send` | `adapter`, `message`, `auto_start?` | Send a text message to the adapter's bound channel. |
-| `send_file` | `adapter`, `path`, `caption?`, `auto_start?` | Push a local file to the bound channel (absolute path, ≤20MB). Image files (png/jpg/jpeg/gif/webp) are uploaded as preview-capable media; on adapters implementing the file channel (#3316 — telegram/qq/discord/matrix/slack) ANY file type is uploaded as a real downloadable file/document (caption rides the same message where the platform allows it, otherwise as a follow-up text). On other adapters non-image files are delivered as the file path text; wechat only carries public http(s) image URLs, so local files degrade to path text there. Message text that contains local image paths also triggers media upload automatically — no explicit call needed. |
+| `send_file` | `adapter`, `path`, `caption?`, `auto_start?` | Push a local file to the bound channel (absolute path, ≤20MB). Image files (png/jpg/jpeg/gif/webp) are uploaded as preview-capable media; on adapters implementing the file channel (telegram / qq / discord / matrix / slack) ANY file type is uploaded as a real downloadable file/document (caption rides the same message where the platform allows it, otherwise as a follow-up text). On other adapters non-image files are delivered as the file path text; wechat only carries public http(s) image URLs, so local files degrade to path text there. Message text that contains local image paths also triggers media upload automatically — no explicit call needed. |
 
 ### Send with `auto_start`
 
@@ -191,7 +200,7 @@ How much of a run reaches the IM channel is decided per adapter, by its output m
 
 ## Mute all / disable all
 
-In the `/im` panel four keys act on every bound adapter at once (the legacy TUI's batch keys):
+In the `/im` panel four keys act on every bound adapter at once:
 
 | Key | Action | Confirmation |
 |-----|--------|---------------|
@@ -205,9 +214,9 @@ Mute is runtime-only (not persisted; a restart recovers adapters unmuted) while 
 ## Runtime Behavior
 
 - IM adapters **auto-start** when the daemon launches, and when an interactive
-  session (opentui `tui2` or the legacy Bubble Tea TUI) binds its session.
+  session binds its session.
 - Users send prompts from their IM client; ggcode responds directly in the chat.
-- Both interactive frontends mirror the run to the bound channels with the same
+- The daemon and the interactive session mirror the run to the bound channels with the same
   contract: the local prompt echo (skipping the channel a message came from),
   tool status for long-running tools, tool results by `im.output_mode`, one
   round summary per assistant turn, a user-facing error line when a run fails,
@@ -221,144 +230,25 @@ Mute is runtime-only (not persisted; a restart recovers adapters unmuted) while 
   and enabling it again (`E` in the `/im` panel, or the per-adapter toggle) writes `enabled: true` back.
 - Tool result delivery granularity is controlled by the output mode - the global
   `im.output_mode`, overridden per adapter by `im.adapters.<name>.output_mode`
-  (see [Output modes](#output-modes)):
-  - `verbose` (default) — full tool results
-  - `quiet` — minimal output (only failed tool results) plus the compact summary
-  - `summary` — summarized results (tool results are held back; the round
-    summary carries the turn's text). WeChat adapters default to `summary`.
+  (see [Output modes](#output-modes)); WeChat adapters default to `summary`.
 - Each instance registers itself under `<workspace>/.ggcode/instances/`. When
   another live instance shares the workspace, channels it owns are auto-muted so
   two instances never both answer the same channel.
 
 ## IM is the Room
 
-When the process runs a [fleet of agents](./peer-agents.md) (the interactive
-`ggcode` session with its Room), a chat bound to that process **is the Room for
-you**: the bound chat and the terminal's Room composer are the same surface.
-Nothing changes for a single-agent session or for the daemon - the mapping
-below switches on the Room being there (the IM runtime feature-detects it), so
-the single-agent relay described in [Runtime Behavior](#runtime-behavior) stays
-byte-for-byte what it was.
+When the process runs a [fleet of agents](peer-agents.md) (the interactive `ggcode` session with its Room), a chat bound to that process **is the Room for you**: the bound chat and the terminal's Room composer are the same surface. Nothing changes for a single-agent session or for the daemon - the IM runtime feature-detects the Room.
 
-**One account = one gateway.** The bot account belongs to the process, not to
-one agent: every adapter bound to the process speaks for the whole fleet, and
-one relay per process feeds them. A second adapter bound to the same process
-sees the same Room (and the `[User] …` echo of a message you sent from the
-first one, as today) - with one exception, below: a chat bound to a loaded
-agent's session is that agent's own chat.
+- **One account = one gateway.** The bot account belongs to the process, not to one agent: every adapter bound to the process speaks for the whole fleet. The exception is a chat whose binding names a session that a loaded agent runs - that chat stays that agent's own chat.
+- **Your messages** appear in the Room as your posts. Agents' Room posts arrive with a `name_role` prefix, batched into digests like the round summaries; join / leave / notice rows arrive as `[room] …` lines; a question an agent asks another (`peer_ask`) arrives at once with its reply token (`❓ alice_dev: @bob_qa ... [reply_to=57]`).
+- **Mentions wake agents** exactly as in the composer: a bare message reaches the Room agent (with one agent, that agent directly), `@name` wakes that agent, `@all` everyone, `@room` the Room agent. `/agents` lists the roster; `/all <text>` is the broadcast shorthand. The Room's own commands work from the chat (`/room`, `/room close`, `/room setname <name>`, `/agent list`, `/agent close <name>`, `/agent spawn <role> --new`, `/continue`); a spawn from IM needs `--new` or `--session <id>` because the session picker exists only in the terminal.
+- **Answering a question:** reply `@asker <answer> [reply_to=N]` with the token from the line (threaded under the question, the asker mentioned). Without the token the text is a plain Room post - unless an agent asked you (`@human …`) in the last three minutes, then a plain answer goes to that agent.
+- **Approvals are numbered actions.** The chat gets `🔒 Approval required · <agent> · <role> · #N` cards; `1` allows #1, `n 1` denies, `a 1` always allows, `2 always` works in either order. The words `y` / `n` / `a` (also `yes` / `no` / `always`) answer the **oldest** pending approval; anything else is a message. A bare number counts only within two minutes of the last card; a number naming no pending approval answers `⚠ There is no approval #7 (2 pending)`. The terminal shows the same request and answering on either side resolves it on both.
+- **Finished turns** arrive as `[room] <agent> finished` (or `failed: <reason>`). An open `ask_user` questionnaire is still answered by replying from IM.
+- **Not relayed:** your own posts (the terminal shows them), the tool calls and results of agents other than home (open their panel or the WebUI), images (`[Attached image from remote IM]` - describe the picture), and the conversation guard's refusal (post or `/continue` in the Room to reset it).
 
-**What you see**
-
-- Your messages appear in the Room as **your** posts (the Room log records them
-  like a composer line), so the terminal shows them too. The chat you wrote in
-  never gets them echoed back.
-- Agents' Room posts (`room_say`, assignments, answers) arrive with a
-  `name_role` prefix - `alice_dev: the tests pass`, `room_host: …` for the Room
-  agent - **batched into one digest** like the round summaries: posts that land
-  within about a second of each other go out as one message, so a short
-  exchange is one line group instead of a storm.
-- Join / leave / notice rows arrive as `[room] …` lines.
-- A question an agent asks another (`peer_ask`) is marked `❓` and goes out at
-  once, carrying its reply token: `❓ alice_dev: @bob_qa does the build pass? [reply_to=57]`.
-
-**Mentions wake agents**, exactly as in the composer:
-
-- a bare message reaches the **Room agent** when two or more agents exist (it
-  answers, routes with an @mention, spawns or plans); with one agent it goes to
-  that agent directly, as today's chat;
-- `@name …` wakes that agent; `@all …` wakes everyone; `@room …` the Room agent.
-  `/agents` lists the roster (`name · role · status`) and `/all <text>` is the
-  shorthand that mentions every agent for you.
-- The Room's other commands work from the chat too, on the host as in the
-  terminal: `/room`, `/room close`, `/room setname <name>`, `/agent list`,
-  `/agent close <name>`, `/agent spawn <role> --new` (a spawn from IM needs
-  `--new` or `--session <id>` - the session picker exists only in the
-  terminal), `/continue`; their answers are Room rows the chat relays, a
-  refusal is a receipt. The process commands the IM registry does not know
-  (`/webui`, `/share`...) run on the terminal's `home` agent the same way,
-  while the registry's own set (`/help`, `/model`, `/config`, `/mode`,
-  `/et`...) keeps its receipts; `/help` lists the Room commands while a Room
-  is up.
-
-**A loaded agent's own chat stays its own.** The agents [`/agent add`](./peer-agents.md)
-loads bring their sessions - and with them the chats bound to those sessions. A
-chat whose binding names a session a loaded agent runs is **that agent's
-private chat**, not the Room: what you write there reaches that agent as
-before the Room (its prompt, its answers, its round summaries), never as a
-Room post - it needs no `@name`, and the Room's stream does not show it. Its
-approvals come the legacy way in that chat (`Approve? … reply 1 allow · 2
-always · 3 deny`), answered there; the Room's numbered actions are for the
-Room. While nobody runs that session, the chat is nobody's here - a message on
-it gets no answer and the binding is *owned by another session* in the panel.
-
-Muting, unmuting, rebinding or unbinding it is done from **any** agent's IM
-panel (`/im` on that agent, or the home's): the actions act on the process's
-chats, and unmute keeps the agent as the owner. When the agent leaves (`x`,
-`/agent close`, `/room close`) its chat leaves with it - the binding stays
-recorded for that session, and the next ggcode run that loads the session
-(a standalone `ggcode` in that directory, or the Room loading it again) owns
-it again. A session that is deleted (empty at exit) takes its bindings'
-ownership with it. Mute state is runtime-only, as everywhere.
-
-**Answering a question.** Reply with `@asker <answer> [reply_to=N]`, copying the
-token from the line: the reply is posted as the answer to that question
-(threaded under it in every client) and the asker is mentioned so it wakes; a
-mention is added for you when you leave it out. Without the token the same text
-is a plain Room post - unless an agent asked you (`@human …`) in the last three
-minutes: then a plain answer goes to that agent (`↳ 已转给 alice_dev`).
-
-**Approvals are numbered actions.** When any agent needs one - home, a spawned
-agent, the Room agent's own tools - the chat gets the request with the agent's
-name and its number:
-
-```
-🔒 Approval required · alice_dev · dev · #1
-   Write README.md
-
-Reply 1 allow · a 1 always allow · n 1 deny
-Pending: #1 alice_dev · #2 bob_qa
-```
-
-- `1` allows approval #1 - **that agent's** request, never another's; `n 1`
-  denies it and `a 1` always allows it (`n 2` / `2 always` work in either order).
-  Numbers are stable: `#2` stays `#2` after `#1` is resolved.
-- The words that count as an approval reply are exactly `y` / `n` / `a` (also
-  `yes` / `no` / `always`): they answer the **oldest** pending approval, so the
-  single-agent habit still works. Anything else - `ok`, `好的`, `允许` - is a
-  message, never a decision.
-- A bare number is an approval reply only within two minutes of the last card;
-  `n 1` / `1 always` always are. A number that names no pending approval
-  answers `⚠ There is no approval #7 (2 pending)` with the list instead of
-  posting.
-- The outcome comes back naming the agent: `✅ Allowed: Write README.md —
-  alice_dev`.
-- The terminal shows the same request in that agent's panel (its `⚠` badge),
-  and answering it on either side resolves it on both.
-
-**Working and finished.** Agents' posts, questions (`❓`) and urgent lines are
-relayed as they come; a turn that ends arrives as `[room] alice_dev finished`
-(or `[room] alice_dev failed: <reason>`) with the next digest, so a long run is
-not minutes of silence.
-
-An `ask_user` questionnaire still works as before: replying from IM while one
-is open answers it instead of starting a turn.
-
-**Not relayed:** your own posts (the terminal shows them), tool calls and tool
-results of agents that are not the home agent (open the agent's panel or the
-WebUI for those), images (the Room gets `[Attached image from remote IM]` -
-describe the picture in text), and the conversation guard's refusal (post or
-`/continue` in the Room to reset it).
+The Room contract (frames, actions, replay) is in [Multi-Agent Room](peer-agents.md#other-surfaces); mute, rebind and unbind are done from any agent's `/im` panel, and a chat whose agent leaves keeps its binding for the next run that loads that session.
 
 ## Sharing Sessions
 
-Share a session with an IM channel:
-
-```bash
-ggcode im share
-```
-
-This mirrors the agent's output to the IM channel, allowing remote monitoring and interaction.
-
-For PrivateClaw, `ggcode im share` is a stub: open `/pc` in the TUI to create a
-relay session and scan its invite QR on the phone (see
-[PrivateClaw](./privateclaw.md)).
+A channel bound to a session (pairing, `/im` > bind, or `ggcode im bind`) receives that session's run; that is the share. `ggcode im share` is a stub that prints where to continue: for a phone or desktop relay session, open `/pc` in the TUI to create a PrivateClaw session and scan its invite QR (see [PrivateClaw](./privateclaw.md)); for the mobile share tunnel use `/share` (see [Mobile](mobile.md)).

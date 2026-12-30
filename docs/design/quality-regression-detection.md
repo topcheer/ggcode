@@ -1,69 +1,24 @@
-# Quality Regression Detection (Eval-Driven Development)
+# Quality regression detection
 
-## Background
+Code: `internal/agent/quality_regression.go`; scorer `internal/agent/response_quality.go`;
+call site `maybeReflect` in `internal/agent/reflection.go` (from `RunStreamWithContent`,
+`internal/agent/agent.go`).
 
-Eval-Driven Development is the 2025-2026 core methodology for systematically
-measuring AI agent quality and driving continuous improvement. Representative
-platforms: LangSmith Evals (trajectory evaluation), Braintrust (experiment
-tracking + regression alerts), OpenAI Evals Framework, DeepEval, Phoenix/Arize.
+`ResponseQualityScorer` keeps one `QualityEntry` per finished run (score, `Signals.IterationRatio`,
+`Signals.ErrorRate`, provider, model). After every `ScoreRun`, `maybeDetectRegression()` compares
+the latest entry with the baseline of the same provider/model pair:
 
-A central capability of every eval platform is **regression detection**:
-flagging when a run's quality has dropped significantly below the historical
-baseline, so teams catch quality degradation early rather than discovering it
-weeks later.
+- Baseline = up to `regressionWindow = 10` previous entries for that pair; below
+  `regressionMinHistory = 3` nothing is compared.
+- Signals: `scoreDrop = baselineMean - current >= regressionScoreDrop (0.15)`;
+  `IterationRatio > baselineMean * regressionIterationMultiple (1.6)`;
+  `ErrorRate > max(regressionErrorFloor 0.15, baselineMean * regressionErrorMultiple 1.8)`.
+- Severity (`classifyRegression`): drop >= 0.35 `severe`, >= 0.25 `moderate`, >= 0.15 `minor`;
+  otherwise iteration ratio >= 2x baseline `moderate` / >= 1.6x `minor`; otherwise error-rate
+  regression `minor`; otherwise score below the baseline minimum - 0.05 `minor`; else `none`.
 
-## Gap in ggcode
-
-`ResponseQualityScorer` (`response_quality.go`) recorded per-run quality
-metrics and compared providers A/B, but it **never compared the latest run
-against its own rolling historical baseline**. So a slow quality erosion (from
-a config change, model swap, or accumulating context bloat) went completely
-silent. This detector fills that gap.
-
-## Implementation
-
-`quality_regression.go` adds `DetectRegression()` to `ResponseQualityScorer`:
-
-1. After each scored run, builds a rolling baseline (mean over the previous N
-   runs for the same provider/model pair, up to 10 runs)
-2. Classifies the current run's deviation across three dimensions:
-   - **Overall score regression** (current << baseline mean)
-   - **Iteration inflation** (current iteration ratio >> baseline) -- the most
-     actionable leading indicator of degrading agent efficiency
-   - **Error-rate regression** (current error rate >> baseline)
-3. Assigns a severity tier: `none`, `minor`, `moderate`, `severe`
-
-Wired into `reflection.go` `maybeReflect()` via `maybeDetectRegression()` --
-fires after each `ScoreRun` call, emits a `debug.Log` when regression is
-detected, and stores the latest report on the scorer.
-
-## Design Decisions
-
-- **Per-provider/model isolation**: baselines are scoped to the same
-  provider/model pair, so switching models doesn't cross-contaminate
-- **Minimum history threshold** (3 runs): below this, variance noise dominates
-- **Rolling window** (10 runs): keeps the baseline responsive to recent trends
-- **Advisory only**: never blocks the run -- follows existing gate/check pattern
-- **Zero LLM cost**: all signals are deterministic heuristics derived from
-  RunStats, consistent with the existing scorer design
-- **Iteration ratio as leading indicator**: iteration count inflation is the
-  earliest detectable signal of degrading efficiency (fires before score
-  drops enough to trigger the score-based check)
-
-## Competitor Analysis
-
-| Platform       | Regression Detection | Trajectory Eval | Iteration Trend |
-|----------------|---------------------|-----------------|-----------------|
-| LangSmith      | Yes (threshold)     | Yes             | Partial         |
-| Braintrust     | Yes (alerts)        | Yes             | Partial         |
-| Claude Code    | No                  | No              | No              |
-| Cursor         | No                  | No              | No              |
-| OpenHands      | Partial             | Yes             | No              |
-| **ggcode**     | **Yes (this)**      | Partial (HTC)   | **Yes**         |
-
-## Files
-
-- `internal/agent/quality_regression.go` -- detector implementation
-- `internal/agent/quality_regression_test.go` -- 11 tests
-- `internal/agent/response_quality.go` -- added `latestRegression` field
-- `internal/agent/reflection.go` -- wired `maybeDetectRegression()` call
+A detected regression is stored as `latestRegression` on the scorer and written to the
+`agent` debug log as `[quality regression: <severity>] <provider>/<model> run scored %.3f vs
+baseline %.3f (n=%d): <signals>. Investigate recent config/model/context changes that may have
+degraded agent quality.` It never blocks or injects anything into the conversation. The
+provider's own reflection handler (`reflectionFunc`) runs afterwards in a goroutine.

@@ -30,8 +30,9 @@ Useful options:
 | | macOS / Linux | Windows (save the script to a file) |
 |---|---|---|
 | Show resolved URLs only | `bash install.sh --dry-run` | `.\install.ps1 -DryRun` |
-| Custom install directory | `GGCODE_INSTALL_DIR=~/.bin bash install.sh` | `.\install.ps1 -InstallDir C:\Tools` |
+| Custom install directory | `GGCODE_INSTALL_DIR=~/.bin bash install.sh` or `bash install.sh --install-dir ~/.bin` | `.\install.ps1 -InstallDir C:\Tools` |
 | Pin a release | `GGCODE_VERSION=v1.3.292 bash install.sh` | `.\install.ps1 -Version v1.3.292` |
+| Custom download mirror | `GGCODE_DOWNLOAD_BASE=<url>` | `$env:GGCODE_DOWNLOAD_BASE` |
 
 Verify:
 
@@ -115,7 +116,7 @@ Download the `.zip` from [GitHub Releases](https://github.com/topcheer/ggcode/re
 
 > `winget install topcheer.ggcode` is not available yet: the CLI has not been published to winget. Use the PowerShell installer.
 
-> **Terminal and fonts (zh / ja / ko interface text):** ggcode does not set a terminal font. In Windows Terminal, CJK UI text renders through per-glyph fallback; in the legacy conhost, pick a font that carries the glyphs (zh: NSimSun or SimSun from simsun.ttc, or SimHei) under Properties > Font, otherwise CJK text shows as '?' or boxes. A bare Windows image may not carry these fonts: Japanese UI needs a Japanese font installed (e.g. Meiryo or Yu Gothic), and the zh fonts named above (NSimSun / SimSun / SimHei) may be absent just the same on a bare non-CJK image - check Properties > Font and install a CJK font before starting ggcode. The conhost behaviour is general Windows console behaviour, not ggcode-specific.
+> **Terminal and fonts (zh / ja / ko interface text):** ggcode does not set a terminal font. In Windows Terminal, CJK UI text renders through per-glyph fallback; in the legacy conhost, pick a font that carries the glyphs (zh: NSimSun / SimSun / SimHei, ja: Meiryo or Yu Gothic) under Properties > Font, otherwise CJK text shows as `?` or boxes. A bare Windows image may not carry these fonts - install a CJK font before starting ggcode. This is general Windows console behaviour, not ggcode-specific.
 
 ---
 
@@ -123,29 +124,16 @@ Download the `.zip` from [GitHub Releases](https://github.com/topcheer/ggcode/re
 
 ### Prerequisites
 
-- **Go 1.26.2+** (check your Go version: `go version`)
-- **libolm** (for the mautrix crypto dependency)
+- **Go 1.26.10** (the version pinned in `go.mod`; `go version` to check)
 
-macOS:
-```bash
-brew install libolm
-```
-
-Linux:
-```bash
-# Debian/Ubuntu
-sudo apt install libolm-dev
-
-# Fedora
-sudo dnf install libolm-devel
-```
+No system libraries are needed: the build uses the pure-Go `goolm` build tag (`-tags goolm`), so libolm is not required.
 
 ### Build
 
 ```bash
 git clone https://github.com/topcheer/ggcode.git
 cd ggcode
-make install   # installs to $GOPATH/bin with -tags goolm
+make install   # go install -tags goolm -> $GOBIN or $GOPATH/bin
 ```
 
 > **Note**: All Go build/test commands require the `-tags goolm` build tag. The Makefile handles this automatically via `TAGS := goolm`. If running `go` commands directly, always add `-tags goolm`.

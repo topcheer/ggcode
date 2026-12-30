@@ -1,462 +1,351 @@
 # Configuration
 
-## Config File
+## Config files
 
-ggcode stores its configuration in `~/.ggcode/ggcode.yaml`. See `ggcode.example.yaml` for the full schema.
+| File | Contents |
+|------|----------|
+| `~/.ggcode/ggcode.yaml` | Main config: active `vendor` / `endpoint` / `model`, behavior keys, hooks, sub-agents, A2A, ... |
+| `~/.ggcode/vendors.yaml` | The `vendors` map (presets plus your edits) |
+| `~/.ggcode/im.yaml` | The `im` section (adapters and bindings) |
+| `~/.ggcode/mcp_servers.yaml` | The `mcp_servers` list |
+| `~/.ggcode/keys.env` | Secrets (`export OPENAI_API_KEY=...`), referenced from the YAML as `${VAR}` |
+| `~/.ggcode/instances/<hash>/ggcode.yaml` | Per-workspace overrides (the `instance` scope of the config setters and of `ggcode im config ... --scope instance`) |
+| `~/.ggcode/profiles/<name>.yaml` | A profile selected with `--profile <name>` |
 
-### Resolution Order
+A `vendors:`, `im:` or `mcp_servers:` section written inside `ggcode.yaml` still loads; on the next start it is moved to its own file. `ggcode config` prints the merged effective configuration with secrets masked. `ggcode.example.yaml` in the repository shows the full shape.
+
+### Resolution order
 
 ```
-1. --config <path>          (explicit flag, highest priority)
-2. ./ggcode.yaml             (current directory)
-3. ./.ggcode/ggcode.yaml     (project-local .ggcode directory)
-4. ~/.ggcode/ggcode.yaml     (user home, default location)
+1. --config <path>        explicit flag (highest)
+2. --profile <name>       ~/.ggcode/profiles/<name> ("default" = the user config); not with --config
+3. ./ggcode.yaml          current directory
+4. ./.ggcode/ggcode.yaml  project-local
+5. ~/.ggcode/ggcode.yaml  user config (default)
 ```
 
-### Instance Scope
+The chosen file is then merged with the workspace's instance config (instance values win). Env vars are expanded with `${VAR}` everywhere in the YAML.
 
-Per-workspace overrides are stored in `~/.ggcode/instances/<hash>/`. Use `scope=instance` in the config tool to save settings for a specific workspace only.
+## Core keys
 
-## Core Settings
+| Key | Default | Description |
+|-----|---------|-------------|
+| `vendor` | `zai` | Active vendor key (a key of `vendors`, e.g. `openai`, `anthropic`, `deveco`) |
+| `endpoint` | `cn-coding-openai` | Named endpoint under `vendors.<vendor>.endpoints` - not a URL |
+| `model` | `glm-5-turbo` | Model override; empty = the endpoint's `selected_model`, else `default_model` |
+| `aux_model` | - | Cheaper model on the same endpoint for auxiliary calls (compaction summaries, autopilot strategist, health check); empty = `model`. Failure falls back to the main model |
+| `language` | `en` | Interface language: `en`, `zh-CN`, `zh-TW`, `ja`, `ko`, `es`, `fr`, `de`, `ru`, `pt`, `vi` (regional aliases such as `zh-hk`, `pt-br`, `japanese` normalize to these; anything else loads as English). `--plain` ships `en` and `zh-CN` only |
+| `default_mode` | `supervised` | Permission mode for new sessions: `supervised` or `bypass` (`auto` / `autopilot` are legacy aliases). See [Permission Modes](modes.md) |
+| `output_style` | `default` | Response verbosity: `default`, `concise`, `detailed`, `socratic` (`/style`) |
+| `extra_prompt` | - | Text appended to the system prompt |
+| `allowed_dirs` | `[.]` | Directories the agent may access |
+| `protected_paths` | - | Paths the write tools refuse even inside the sandbox |
+| `max_iterations` | `0` | Agent loop limit per turn (0 = unlimited) |
+| `session_token_budget` | `0` | Max total tokens (input + output) per run incl. sub-agent spend; hard stop with a summary. 0 = off |
+| `session_cost_limit_usd` | `0` | Max priced USD spend per run (metered models with known pricing; subscription models accumulate $0) |
+| `session_time_budget` | `0` | Wall-clock soft budget per run (duration, e.g. `1h`); 0 = off |
+| `session_timeout` | `0` | Wall-clock hard timeout per run (duration); 0 = none, except 72h in bypass (cruise) mode |
+| `tool_call_budget` | `0` | Hard cap on tool calls per run; 0 = off |
+| `disable_handoff` | `false` | Do not inject the previous-session handoff brief into fresh sessions |
+| `mcp_sampling_disabled` | `false` | Refuse MCP `sampling/createMessage` requests |
+| `onboard_incomplete` | - | Set by the wizard when it ended without a usable key; makes ggcode offer onboarding again |
 
-| Key | Type | Description |
-|-----|------|-------------|
-| `vendor` | string | Provider vendor name (e.g. `openai`, `anthropic`, `google`, `deepseek`) |
-| `endpoint` | string | Named endpoint key within the vendor (e.g. `default`, NOT a URL) |
-| `model` | string | Model override (e.g. `gpt-4o`, `claude-sonnet-4-20250514`) |
-| `aux_model` | string | Optional cheaper model on the SAME endpoint for auxiliary LLM calls (context compaction summarization, autopilot strategist, health check). Task-tier model routing cuts cost without touching the primary loop. Empty = all calls use `model`. Construction failure degrades permanently to the main model. |
-| `api_key` | string | API key (use `${ENV_VAR}` syntax; stored in `keys.env`) |
-| `default_mode` | string | Permission mode for **new** sessions: `supervised` (default) or `bypass`. Legacy names `auto`/`autopilot` normalize to supervised/bypass; `plan` is tool-internal (a stored legacy `plan` value normalizes to `supervised` instead of failing config load) |
-| `language` | string | Interface language: `en`, `zh` (any simplified `zh*` code normalizes to `zh`), `zh-TW` (also `zh-hk` / `zh-mo` / `tw`), `ja`, `ko`, `es` (also `es-es` / `spanish`), `fr` (`fr-fr` / `french`), `de` (`de-de` / `german`), `ru` (`ru-ru` / `russian`), `pt` (`pt-br` / `pt-pt` / `portuguese` - one Brazilian-register catalog), `vi` (`vi-vn` / `vietnamese`). Saved as the canonical code by `/lang`, the settings form and the first-run wizard; other codes are rejected. Plain mode (`--plain`) renders `en` and `zh-CN` only and falls back to English for the other codes |
-| `max_iterations` | int | Agent loop limit per turn (0 = unlimited, the default; applies to every loop - the ACP loop no longer forces 100 when unset) |
-| `session_token_budget` | int | Max total tokens (input + output) per agent run, including sub-agent spend (spawn_agent / use_namedagent). Hard stop at 100% with a user-facing summary; nothing is injected into the conversation (the former 80%/95% "finalize" nudges made the model wind down early). Default 0 (disabled). |
-| `session_cost_limit_usd` | float | Max priced USD spend per agent run for metered models with known pricing. Same hard-stop-only semantics as `session_token_budget` (no conversation injections), priced from the cost table (input/output/cache rates). Subscription/bundled/free or unknown-pricing models accumulate $0 — use `session_token_budget` for those. Default 0 (disabled). |
-| `tool_call_budget` | int | Optional hard cap on total tool calls per agent run. 0 (default) = no cap. When set, the run ends with a summary at the cap; no warnings are injected into the conversation. |
-| `output_style` | string | Response verbosity: `default`, `concise` (terse), `detailed` (reasoning + context), `socratic` (guided learning). Default: `default`. Cycle at runtime with `Ctrl+O` or `/style`. |
-| `allowed_dirs` | []string | Directories the agent may access |
+`--token-budget` / `--time-budget` override the two budgets for one run.
 
-## Vendors & Endpoints
+## Vendors and endpoints
 
-Define multiple providers under `vendors`. Each vendor has a `protocol` and one or more named `endpoints`:
+Vendors live in `~/.ggcode/vendors.yaml`. Each vendor has a `display_name`, an optional vendor-level `api_key` and named `endpoints`; every endpoint declares its own `protocol` and `base_url` (vendor-level `protocol` / `reasoning_effort` keys are not read - set them on the endpoint):
 
 ```yaml
 vendors:
   openai:
-    protocol: openai
+    display_name: OpenAI
+    api_key: ${OPENAI_API_KEY}     # vendor-level key, inherited by endpoints without their own
     endpoints:
-      default:
+      api:                          # the built-in endpoint id; "default" is NOT special
+        display_name: OpenAI API
+        protocol: openai
         base_url: https://api.openai.com/v1
-        model: gpt-4o
-  anthropic:
-    protocol: anthropic
-    endpoints:
-      default:
-        base_url: https://api.anthropic.com
-        model: claude-sonnet-4-20250514
+        auth_type: api_key          # api_key (default) | oauth (copilot, deveco, anthropic/oauth)
+        default_model: gpt-4o-mini
+        selected_model: gpt-4o
+        models: [gpt-4o, gpt-4o-mini]   # static list; /connect "discover models" appends live results
+        context_window: 0           # 0 = per-model capability table
+        max_tokens: 0               # 0 = per-model capability table
+        request_timeout: 0s         # per-call deadline; 0 = none (unbounded in-place retry on timeouts)
+        max_retries: 0              # attempt budget; 0 = default 20
+        reasoning_effort: high      # low | medium | high (default high; "" sends nothing)
+        thinking_mode: auto         # anthropic: auto | manual | adaptive
+        context_editing: ""         # anthropic: tool_results | thinking | all
+        tool_choice: auto           # auto | required | none
+        strict_tools: false         # openai/anthropic grammar-constrained tool inputs
+        strict_tools_allow: [read_file, edit_file, write_file, run_command]
+        logprobs: false             # openai/gemini confidence telemetry
+        text_verbosity: ""          # openai-responses: low | medium | high
+        service_tier: ""            # openai/openai-responses: auto | default | flex | priority | fast | scale
+        responses_background: false # openai-responses background mode
+        server_tools: []            # provider-executed tools: [{type: web_search}, ...]
+        memory_tool: false          # openai-responses
+        supports_vision: true       # override the capability table
+        model_limits: {}            # per-model {context_window, max_tokens, request_timeout, max_retries}
+        tags: [official]
 ```
 
-### Supported Protocols
+Protocols: `openai` (chat completions), `openai-responses` (Responses API; an `openai` endpoint whose `base_url` ends in `/responses` is routed there too), `anthropic`, `gemini`, `copilot` (GitHub OAuth). See [Providers](providers.md) for the built-in presets and the semantics of each key.
 
-| Protocol | Description |
-|----------|-------------|
-| `openai` | OpenAI-compatible API (most providers) |
-| `anthropic` | Anthropic Claude native API |
-| `gemini` | Google Gemini native API |
-| `copilot` | GitHub Copilot (OAuth-based, no API key needed) |
+### API keys
 
-See [Providers](./providers.md) for the full list of built-in vendor presets.
+Keys are stored in `~/.ggcode/keys.env` as `export NAME=value` lines and referenced as `${NAME}` in the YAML; plaintext keys found in the YAML are migrated there (the startup `confirmPlaintextAPIKeys` flow; disabled with `GGCODE_SKIP_AUTOCONFIG`). An endpoint key (`vendors.<v>.endpoints.<e>.api_key`) overrides the vendor key. `/connect` edits keys with masked input (blank keeps the current key).
 
-## API Key Security
-
-API keys are stored in `~/.ggcode/keys.env` - **never** in the YAML file. This keeps secrets out of version control.
-
-In the default TUI, `/connect` manages vendors, endpoints and their keys (masked input; blank keeps the current key, a typed key rotates it) without touching either file by hand - see [Manage connections in the TUI](./providers.md#manage-connections-in-the-tui-connect).
-
-```bash
-# keys.env (auto-managed by ggcode)
-OPENAI_API_KEY=sk-...
-ANTHROPIC_API_KEY=sk-ant-...
-```
-
-Use `${ENV_VAR}` syntax in the YAML to reference them:
+### Provider failover
 
 ```yaml
-vendor: anthropic
-api_key: ${ANTHROPIC_API_KEY}
+fallback:                      # single fallback (kept for compatibility)
+  enabled: true
+  vendor: anthropic
+  endpoint: api
+  model: claude-sonnet-4-5
+fallbacks:                     # ordered chain, tried after `fallback`
+  - enabled: true
+    vendor: deepseek
+    endpoint: api
+    model: deepseek-chat
 ```
 
-## MCP Servers
+A fallback entry counts only when `enabled`, `vendor` and `model` are set. The chain takes over on quota exhaustion, auth errors, sustained transient failures, or when a `request_timeout` fires. See [Providers](providers.md#timeouts-and-retry-behavior).
 
-Configure MCP (Model Context Protocol) servers for tool integration:
+## Tools, plugins, MCP
+
+```yaml
+tool_permissions:          # per-tool rule: allow | ask | deny
+  run_command: ask
+  git_commit: deny
+```
+
+Explicit rules win over the mode default in every mode; they cannot cross the safety floors (see [Permission Modes](modes.md)).
+
+```yaml
+plugins:
+  - name: my-grpc-tool            # gRPC plugin: a subprocess speaking the plugin protocol
+    type: grpc                    # grpc (default) | command | so
+    command: ["./bin/my-plugin"]
+    env: {API_KEY: "${MY_API_KEY}"}
+  - name: my-cmd-tool             # command plugin: wraps shell commands as tools
+    type: command
+    commands:
+      - name: deploy
+        description: Deploy the current project
+        execute: ./scripts/deploy.sh
+        args: ["--prod"]          # the tool also takes a free-text `args` parameter
+```
+
+`type: so` (`go-plugin`) loads a Go `.so` from `path`. `~/.ggcode/plugins/` is scanned for additional entries. See [gRPC Plugins](grpc-plugins.md).
 
 ```yaml
 mcp_servers:
   - name: filesystem
     command: npx
     args: ["-y", "@modelcontextprotocol/server-filesystem", "/tmp"]
-  - name: remote-api
-    url: https://mcp.example.com/sse
-    headers:
-      Authorization: "Bearer ${MCP_TOKEN}"
+    env: {}
+  - name: remote
+    type: http                    # stdio (default) | http | ws
+    url: https://mcp.example.com/mcp
+    headers: {Authorization: "Bearer ${MCP_TOKEN}"}
+    read_only: false              # block write/create/delete/execute tools
+    stateless: false              # MCP 2026-07-28 stateless mode
+    allow_tool_drift: false       # suppress tool-definition drift alerts
+    skip_osv_check: false         # skip the OSV malware gate for package-runner commands
+    oauth_client_id: ""
+    oauth_client_secret: ""
 ```
 
-See [MCP Integration](./mcp.md) for details.
-
-## LSP Servers
-
-Override auto-detected LSP servers or configure custom ones:
+Workspace `.mcp.json` servers are gated behind `ggcode mcp approve-project`. See [MCP](mcp.md).
 
 ```yaml
 lsp_servers:
-  go:
-    binary: /usr/local/bin/gopls
-    args: ["-rpc.trace"]
-  rust:
-    binary: rust-analyzer
+  go: {binary: /usr/local/bin/gopls, args: ["-rpc.trace"]}
+  rust: {binary: rust-analyzer}
 ```
 
-### Post-Edit Diagnostics with Baseline Diffing
-
-After every file edit (`edit_file`, `write_file`, `multi_edit`, `multi_file_write`), ggcode queries the LSP server for diagnostics. Instead of showing **all** issues, it uses **diagnostic baseline diffing**:
-
-1. Before the edit, a pre-edit diagnostic snapshot is captured (150ms timeout)
-2. After the edit, post-edit diagnostics are compared against the snapshot
-3. Only **newly introduced** issues are shown - pre-existing warnings are suppressed
-4. If the edit **resolved** pre-existing issues, you get positive feedback
-
-This keeps the signal focused on what the agent's change actually caused. See [design doc](../design/diagnostic-baseline-diffing.md) for details.
-
-## Plugins
-
-ggcode supports two plugin types:
-
-### gRPC Plugins (recommended)
-
-Run as independent subprocesses, communicate via gRPC. Zero version coupling with the host. Supports any language (Go, Python, Node.js, etc.).
+After every edit, diagnostics are compared with a pre-edit snapshot and only newly introduced issues are shown ([design](../design/diagnostic-baseline-diffing.md)).
 
 ```yaml
-plugins:
-  - name: my-grpc-tool
-    type: grpc
-    command: ["./bin/my-plugin"]
-    env:                          # optional
-      API_KEY: "secret"
+sandbox:
+  enabled: false
+  allow_network: true
+  extra_write_paths: []
 ```
 
-Install via CLI:
-
-```bash
-ggcode plugin install my-grpc-tool ./bin/my-plugin --env API_KEY=secret
-```
-
-See [gRPC Plugins](grpc-plugins.md) for the full development guide and demo repos.
-
-### Command Plugins
-
-Wrap external shell commands as tools:
-
-```yaml
-plugins:
-  - name: my-cmd-tool
-    type: command
-    commands:
-      - name: deploy
-        description: Deploy the current project
-        command: ["./scripts/deploy.sh"]
-```
-
-## Tool Permissions
-
-Per-tool permission rules:
-
-```yaml
-tool_permissions:
-  run_command: ask
-  write_file: allow
-  git_commit: deny
-```
-
-| Value | Behavior |
-|-------|----------|
-| `allow` | Auto-approve |
-| `ask` | Prompt for confirmation |
-| `deny` | Auto-deny |
-
-## Session-Scoped Permission Mode
-
-The `default_mode` setting only applies to **new sessions**. When you switch
-modes mid-session (via `/mode`, Tab key, or the `switch_mode` tool), the mode
-is saved to the session's metadata - not to this config file. This means:
-
-- Switching to `bypass` in one session doesn't affect other sessions
-- Resuming a session restores the mode that was active when it was last used
-- To change the global default for all future sessions, edit `default_mode` in the
-  config file (`ggcode config` only prints it; `/mode` changes the current session)
-
-See [Permission Modes](./modes.md) for details.
-
-## Hooks
-
-Configure lifecycle hooks for security policies, auto-formatting, CI/CD triggers, audit logging, and custom automation:
-
-```yaml
-hooks:
-  on_user_message:
-    - match: "*"
-      type: http
-      url: "https://audit.example.com/log"
-
-  pre_tool_use:
-    - match: "run_command(rm -rf *)"
-      command: "echo 'blocked' >&2; exit 2"
-    - match: "^run_command\\s+git\\s+(push|force)"
-      match_mode: regex
-      command: "echo 'git push/force blocked' >&2; exit 2"
-
-  post_tool_use:
-    - match: "write_file|edit_file"
-      command: "gofmt -w ${FILE_PATH}"
-      inject_output: true
-```
-
-See [Hooks](./hooks.md) for the full guide (5 events, match patterns, command/http types, payload schema).
-
-## Multi-Agent
-
-### Sub-Agents
-
-Control the behavior of sub-agents spawned via the `spawn_agent` tool:
+## Behavior
 
 ```yaml
 subagents:
-  max_concurrent: 16   # Max concurrent sub-agents (0 = default 16)
-  max_total: 64        # Lifetime spawn budget per session (0 = unlimited)
-  timeout: 300s        # Timeout per sub-agent run (0 = no timeout)
-  show_output: true    # Stream sub-agent output to the parent's TUI
-```
+  max_concurrent: 16      # simultaneous sub-agents (0 or negative = 16)
+  max_total: 0            # lifetime spawn budget per session; 0 = unlimited
+  timeout: 0s             # per sub-agent run; 0 = 180m
+  show_output: false      # stream sub-agent events to the parent UI
 
-| Key | Type | Default | Description |
-|-----|------|---------|-------------|
-| `max_concurrent` | int | 16 | Maximum number of sub-agents running simultaneously. `0` means the built-in default of 16, not unlimited (the code treats any value <= 0 as 16). |
-| `max_total` | int | 0 (unlimited) | Lifetime spawn budget for the session; completed agents do NOT release budget. Bounds total agent calls even when concurrency slots free up (cost control against runaway spawn loops) |
-| `timeout` | duration | 0 (none) | Maximum duration for a sub-agent run |
-| `show_output` | bool | false | Whether to stream sub-agent events to the parent's UI |
-
-See [Multi-Agent Modes](./multi-agent-modes.md) for the full architecture guide.
-
-## Provider Failover
-
-Configure automatic provider switching when the primary provider fails with quota exhaustion, auth errors, or sustained transient failures:
-
-```yaml
-fallback:
-  enabled: true
-  vendor: anthropic            # Must be configured in vendors section
-  endpoint: default            # Optional, defaults to "default"
-  model: claude-sonnet-4-20250514
-```
-
-| Key | Type | Default | Description |
-|-----|------|---------|-------------|
-| `enabled` | bool | false | Enable automatic provider failover |
-| `vendor` | string | - | Fallback vendor name (must exist in `vendors`) |
-| `endpoint` | string | `default` | Fallback endpoint name |
-| `model` | string | - | Fallback model name |
-
-### Swarm Teams
-
-Configure persistent team-based coordination:
-
-```yaml
 swarm:
-  max_teammates_per_team: 16   # Max teammates per team
-  teammate_timeout: 600s       # Timeout for a teammate task (0 = no timeout)
-  inbox_size: 32               # Task inbox depth per teammate
-  teammate_early_compact_ratio: 0.70  # Proactive pre-compact trigger (0 = disable)
-```
+  max_teammates_per_team: 16
+  teammate_timeout: 0s          # per teammate task; 0 = none
+  inbox_size: 32
+  poll_interval: 1s
+  teammate_early_compact_ratio: 0.70   # proactive pre-compact trigger; 0 disables
 
-| Key | Type | Default | Description |
-|-----|------|---------|-------------|
-| `max_teammates_per_team` | int | 16 | Maximum teammates allowed in a single team |
-| `teammate_timeout` | duration | 0 (none) | Maximum duration for a single teammate task. A task that hits it is parked for the leader (`permanent_error=timeout`, not re-claimed) instead of being retried into the same timeout; re-dispatch it, with a larger timeout if the work is real |
-| `inbox_size` | int | 32 | Task inbox buffer size per teammate |
-| `teammate_early_compact_ratio` | float | 0.70 | Context-window fraction at which teammate agents proactively pre-compact; 0 disables (mirrors the sub-agent runner) |
+verify:
+  auto_after_run: false          # run the post-loop verification pass after a run that edited code
+  claims_supervision: false      # supervise the run's claims against evidence
+  adversarial_review: false      # adversarial review of changes
 
-## Cron Jobs
-
-Cron jobs support a `queue_if_busy` parameter (default: `false`):
-
-- `queue_if_busy: false` - If the agent is busy when the job fires, the prompt is **skipped** (a system line in the chat records the skip). Use for non-critical periodic checks.
-- `queue_if_busy: true` - The prompt is **queued** and runs after the current task finishes. Use for important tasks that must run.
-
-Only recurring jobs are persisted to `~/.ggcode/cron-jobs.json` (grouped by workspace).
-One-shot reminders are in-memory only and will be lost if the process exits before they fire.
-
-One-shot (non-recurring) schedules are guarded against accidental far-future
-rollover: a `HH:MM`-style schedule whose time has already passed today would
-otherwise resolve to the **same time next year**, silently delaying the
-reminder for months. Creating a one-shot job whose first fire time is more
-than 90 days away is rejected with an error showing the computed trigger
-time. If you really want a reminder that far ahead, spell out the full date
-(month and day) in the schedule. Recurring jobs (daily/weekly/...) are not
-affected by this limit.
-
-A one-shot whose explicit day and month already passed **this year** is
-rejected outright ("the specified date/time is in the past"), because cron
-semantics would roll it to the same date next year and `far: true` does not
-bypass that. The one exception is a next-year fire that is itself within the
-90-day horizon: writing `0 0 1 1 *` (January 1) on December 1 is a fire 31
-days out, not a stale date. Before 2026-12-01 that case was rejected too
-(every January expression written in December), which broke the cron
-regression test and main CI on the first of the month.
-
-To create a genuinely far-future one-shot on purpose, pass `far: true` at the tool layer (or `Scheduler.CreateAcknowledgedFar` in Go): the job is created and a WARNING is logged, so the far fire stays visible in diagnostics.
-
-
-## File-Watch Triggers (Ambient Agents)
-
-Cron fires on a schedule; `watch` fires **on change**. Each trigger watches
-a set of glob patterns and enqueues a prompt when a modification settles
-(editor save-storms are coalesced by requiring the change set to stay
-identical for one poll interval, plus a per-trigger cooldown).
-
-```yaml
-watch:
-  - globs: ["internal/permission/*_test.go", "internal/agent/*.go"]
+watch:                           # file-watch triggers: a prompt when globs change
+  - globs: ["internal/permission/*_test.go"]
     prompt: "Watched files changed ({files}) - run the affected tests and report."
-    queue_if_busy: false   # default; true queues the prompt instead of skipping
-    cooldown_sec: 10       # default minimum re-fire interval
+    queue_if_busy: false
+    cooldown_sec: 10
 ```
 
-- `{files}` in the prompt is replaced with the changed paths (capped at 10);
-  without it, the file list is appended.
-- Globs are relative to the working directory and use `filepath.Glob`
-  semantics (no `**` recursion - list directory-scoped patterns instead).
-- Detection is polling-based (2s interval, no fsnotify dependency), so it
-  behaves identically on macOS/Linux/Windows.
-- Triggers are configuration-driven (not persisted like cron jobs) and are
-  active in both the interactive TUI and daemon sessions; the TUI runtime
-  starts the poller with its session cron scheduler and stops it on exit
-  (v1.3.311).
-
-## A2A (Agent-to-Agent)
-
-Configure the A2A server for cross-instance communication:
+`watch` globs are relative to the working directory with `filepath.Glob` semantics (no `**`), polled every 2s; `{files}` is replaced with the changed paths (max 10). Cron jobs are created by the `cron_create` tool (`queue_if_busy` is a tool parameter); only recurring jobs persist to `~/.ggcode/cron-jobs.json`. See [Multi-Agent Modes](multi-agent-modes.md), [Persistent Teams](persistent-teams.md).
 
 ```yaml
-a2a:
-  auth:
-    api_key: "shared-secret"
-    # oauth2:
-    #   provider: "github"
-    # oidc:
-    #   provider: "google"
-    #   client_id: "xxx"
-    # mtls:
-    #   cert_file: ".ggcode/certs/server.pem"
-    #   key_file: ".ggcode/certs/server.key"
-  lan_discovery: false
-  # Runtime introspection (#5575): exposes read-only runtime/* snapshot
-  # methods (busy, todos, crons, recent tool trace, conversation tail).
-  # "" (default) = off, byte-identical to not having the feature.
-  # "metadata" = identity/counters only; "full" = adds content faces.
-  # HMAC domain key (.git/a2a.key, 0600) is the trust boundary: conversation
-  # content in "full" mode is served raw to same-key peers (no content
-  # redaction; size truncation only).
-  introspection: ""
+ui:
+  sidebar_visible: true
+  theme: dark                     # dark | light | high-contrast (env GGCODE_TUI_THEME overrides)
+  keybindings: {palette.open: ctrl+p, sidebar.toggle: ctrl+b}   # overrides by action name (/keys lists them)
+
+notifications:
+  mode: long                      # all | long | errors | off
+  bell: true
+  desktop: false
+  min_duration_sec: 3             # "long" threshold
+  input_bell_delay_sec: 5         # delayed "input needed" ring; negative disables
+
+statusline:                       # user-scripted status bar; see statusline.md
+  command: ""
+  timeout_ms: 2000
+  osc_7501: false
+
+stream:                           # screen-stream targets; see desktop.md
+  hardware_encoder: ""
+  fps: 0
+  width: 0
+  height: 0
+  quality: 0
+  font_size: 0
+  font_path: ""
+  targets: [{name: "", enabled: false, url: "", key: ""}]
+
+impersonate:                      # client identity presets for provider requests
+  preset: none                    # none | claude-cli | codex-cli | gemini-cli | opencode | copilot | cline | aider
+  custom_version: ""
+  custom_headers: {}
 ```
-
-See [A2A Authentication](../a2a-auth.md) for the full guide.
-
-## IM (Instant Messaging)
-
-Configure IM adapters for remote access:
-
-```yaml
-im:
-  output_mode: verbose  # verbose | quiet | summary
-```
-
-IM adapters (QQ, Telegram, Discord, Slack, DingTalk, Feishu, etc.) are configured at runtime via the TUI or daemon. See [IM Integration](./im-integration.md) for details.
-
-PrivateClaw (relay sessions for the phone / desktop app) needs no adapter entry
-by default; a configured entry takes `extra.relay_base_url` (or `relay_url`),
-`extra.provider_label`, `extra.session_ttl_ms` and `extra.welcome_message`. The
-`GGCODE_PC_RELAY_BASE_URL` environment variable replaces the default relay for
-every adapter without `relay_base_url` (tests and self-hosted relays). Its
-sessions are managed with `/pc` - see [PrivateClaw](./privateclaw.md).
 
 ## Memory
-
-Memory v2: durable memories (global + project) are no longer injected into
-the system prompt. The prompt carries only a fixed two-line pointer to the
-`memory_recall` tool, which searches memories on demand by keyword (scope
-`all` | `project` | `global`). This keeps the prompt byte-stable regardless
-of store size and stops the KV-cache drift caused by injecting hundreds of
-memory titles.
 
 ```yaml
 memory:
   curator:
-    enabled: true         # resident background curator (default true)
-    model: ""             # curator LLM; empty = current provider default model
-    sweep: false          # #5512 weekly autonomous adjudication sweep (default off)
-    dry_run_rounds: 0     # #5527 observation window (default 0 = off)
-    dry_run: false        # #5527 debug force-pin (default false)
+    enabled: true                 # resident background curator (default true)
+    model: ""                     # curator LLM; empty = current provider default model
+    sweep: false                  # weekly autonomous adjudication sweep (ggcode memory sweep runs one on demand)
+    dry_run_rounds: 0             # first N sweep rounds produce verdicts only (audit to sweep-audit.jsonl)
+    dry_run: false                # force observe-only rounds
 ```
 
-- The curator watches `save_memory`/`delete_memory` events, batches them
-  behind a 45s debounce, and runs headless LLM passes that tag/normalize
-  titles, merge near-duplicates, and archive stale temporal facts
-  ("has completed ... do NOT ..." style one-time events). Batches loop
-  pass-by-pass until every pending key is settled, executed through the
-  same store APIs the memory tools use. A startup sweep walks the entire
-  backlog in 40-key chunks (10-minute budget, resumable cursor, repeated
-  every 6h), so large stores converge instead of only curating new
-  deltas. Consecutive failures trip a 10-minute breaker; nothing is
-  retried on its own.
-- **Fleet behaviour of the startup sweep** (2026-12-01): the first chunk
-  waits a random jitter of 0-30 min after boot (never t=0), and each pass
-  claims a per-store slot file (`curator-sweep-slot.json` in the memory
-  directory, flock-guarded, stale after 10 min, heartbeat-refreshed
-  between chunks). A store another live instance is already curating is
-  left out of this instance's pass. Before this, every instance of a
-  batch-restarted fleet started curating the shared global backlog at
-  boot, i.e. N x ceil(backlog/40) concurrent LLM requests. The
-  event-driven loop (45s debounce on new saves) is not delayed by the
-  jitter.
-- `sweep: true` opts into the #5512 autonomous weekly adjudication round
-  over global memory (`ggcode memory sweep` runs one on demand,
-  `--gate` the double-run go-live self-certification). `dry_run_rounds: N`
-  (#5527) is the opt-in observation window: the first N sweep rounds
-  produce a verdict table only — full five-action schema with rationale,
-  written to `sweep-audit.jsonl` with `dry_run:true` per record — while
-  the store stays untouched; round N+1 onward auto-applies. The rounds
-  count persists in `sweep-state.json` and observe-only rounds still
-  count toward sweep scheduling. `dry_run: true` force-pins observe-only
-  for every round (unbounded) until unset. Both default off; the flag is
-  read live at each tick.
+Durable memories are not injected into the prompt; the agent searches them with `memory_recall` (see [Project Memory](project-memory.md)).
 
-## Environment Variables
+## Hooks
 
-| Variable | Description |
-|----------|-------------|
-| `GGCODE_API_KEY` | Fallback API key (used if no key in config) |
-| `GGCODE_ZAI_API_KEY` | Z.ai provider API key |
-| `ANTHROPIC_API_KEY` | Anthropic API key |
-| `OPENAI_API_KEY` | OpenAI API key |
-| `GGCODE_DEBUG` | Enable debug logging (`1` to enable) |
-| `GGCODE_SESSIONIDX_TOTAL_BUDGET` | Cap on the decoded sibling-session-index heap per instance, in bytes (default `268435456` = 256MB). `0` disables the cap — only sensible for the shared index host. Keeps non-host instances from holding multi-GB decoded indexes (#5149 amplification) |
-| `GGCODE_CHAT_MAX_ITEMS` | Chat-list watermark: max rendered items kept in the TUI scrollback before the oldest are trimmed to 75% (default `250`). Full transcripts stay on disk (session JSONL). Raise it (e.g. `2000`) for longer visual scrollback at the cost of memory |
-| `GGCODE_MEMRECLAIM_INTERVAL` | Seconds between conditional heap-to-OS reclaim passes (default `1800`). Each tick calls `debug.FreeOSMemory()` only when idle spans exceed the threshold, shrinking RSS that MADV_FREE would otherwise pin. `0` disables (#5682) |
-| `GGCODE_MEMRECLAIM_THRESHOLD` | Idle-span bytes that must accumulate before a reclaim fires (default `536870912` = 512MB; floor 64MB). Below it, ticks are no-ops. Idle spans are the freed spans not yet returned to the OS (`HeapIdle` minus `HeapReleased`), so a tick after a big release is a no-op. Independent of the ticks, the TUI reclaims right after a session restore once 64MB of idle spans pile up (#6162): on macOS a freed page that waits too long gets compressed and then stays in the process footprint even after the runtime releases it |
-| `GGCODE_MEM_SAMPLE` | Memory sampling with variable-level detail: `1`/`true` (or creating the marker file `~/.ggcode/mem-sample`) makes each reclaim tick append one JSONL record to `~/.ggcode/memstats-<pid>.jsonl` — MemStats summary plus the top-10 heap consumers aggregated by allocation site (in-use bytes + live objects per site), plus a `native` block (`mallocBytes` live in the C allocator, `mallocNodes` allocations, `footprintBytes` = the Activity Monitor number on macOS) for memory no Go profile can see. Default off. For an ad-hoc look from a running TUI use `/mem`, `/mem dump` and `/mem gc` instead of restarting with sampling on; for a live reading from outside at any interval use `ggcode observe` ([Observability](observability.md)) |
-| `~/.ggcode/ctx-sample` (marker) | Prompt-cache drift sampling (#5812): creating this marker file makes each completed model turn append one JSONL record to `~/.ggcode/ctxstats-<pid>.jsonl` — stable system-head SHA-256 fingerprint, head bytes, non-tail mutation seq, provider cache usage (read/write tokens), hit_ratio, and drift_event with reason classification (`expected-append`/`compaction`/`ptl-truncate`/`unknown`; unknown drift logs a WARN). First record baselines the head (never drifts). Default off; sampling failures are silently swallowed and never affect the agent loop |
-| `GGCODE_MEM_SAMPLE_TOP` | Number of top allocation sites kept per sampling record (default `10`) |
-| `GGCODE_MEM_SAMPLE_JSONL_DIR` | Directory for the sampling JSONL records (default `~/.ggcode`) |
-| `GGCODE_TOOL_TAPE` | Deterministic tool-call cassette: `record:<path>` or `replay:<path>` (one indented JSON document, `{"version": N, "entries": [...]}`). Replay misses fail closed — never a silent live call. A tape that records a `NoFit` observation shot is written with `"version": 2`; binaries older than v1.3.311 refuse it (version mismatch) instead of refitting the shot under the replayed coordinates. Tapes without one stay version 1 and load everywhere |
-| `GGCODE_LLM_TAPE` | LLM response cassette: `record:<path>` or `replay:<path>` (JSONL). Set together with `GGCODE_TOOL_TAPE` to reproduce a full trajectory offline with zero network calls. The TUI, pipe, daemon and desktop close their record handles on teardown; under `ggcode acp` they live for the process lifetime (released at exit, see [ACP](acp.md)) |
-| `GGCODE_LLM_FAULT` | Deterministic LLM fault injection for agent chaos testing (sa-65): comma-separated `<kind>@<call>` directives with 1-based call index; kinds `crash`, `omit-tool`, `omit-content`, `value-args`, `value-text`. Pairs with `GGCODE_LLM_TAPE=replay:<path>` to test resilience mechanisms offline; invalid directives are skipped |
-| `${ENV_VAR}` | Expansion syntax used throughout YAML config |
+```yaml
+hooks:
+  pass_env: [GITHUB_TOKEN, MY_TOOL_*]   # extra env vars forwarded to hook commands
+  pre_tool_use:
+    - match: "run_command(rm -rf *)"
+      command: "echo 'blocked' >&2; exit 2"
+```
 
-> API keys in `keys.env` are referenced via `${VAR}` expansion in the YAML - they are never stored directly in `ggcode.yaml`.
+Nine events (`on_user_message`, `pre_tool_use`, `post_tool_use`, `pre_compact`, `on_compaction`, `on_agent_stop`, `on_stream_stop`, `on_session_start`, `on_session_end`), `command` and `http` hook types, match patterns and the payload schema: see [Hooks](hooks.md).
+
+## IM
+
+```yaml
+im:
+  enabled: false
+  output_mode: verbose            # verbose | quiet | summary (per-adapter override: adapters.<name>.output_mode)
+  active_session_policy: ""
+  require_local_session: false
+  remote_dangerous_commands: false  # allow /mode bypass over IM
+  streaming: {enabled: false, transport: "", edit_interval_sec: 0, buffer_threshold: 0, cursor: ""}
+  stt: {provider: "", base_url: "", api_key: "", model: "", local_model: ""}
+  adapters:
+    my-tg:
+      enabled: true
+      platform: telegram
+      transport: ""
+      command: ""
+      args: []
+      env: {}
+      allow_from: []
+      output_mode: ""
+      targets: [{id: "", label: "", channel: "", thread: "", metadata: {}}]
+      extra: {bot_token: "${TELEGRAM_BOT_TOKEN}"}   # platform credentials
+```
+
+Managed by `ggcode im ...` and the `/im` panel. See [IM Integration](im-integration.md).
+
+## A2A, LAN chat, tunnels
+
+```yaml
+a2a:
+  disabled: false
+  host: 0.0.0.0
+  port: 0                          # 0 = pick a free port
+  max_tasks: 5
+  task_timeout: 5m
+  interfaces: []
+  require_auth: false              # refuse the unauthenticated loopback arm even without credentials
+  introspect_same_workspace_only: false
+  delegation: {require_on_behalf_of: false, max_depth: 0}
+  extensions: []                   # [{uri, description, required, params}]
+  activate_extensions: []
+  auth:
+    api_key: ""                    # or api_keys: [...]
+    hmac_secret: ""
+    valid_issuers: []
+    # oauth2: {provider, client_id, client_secret, issuer_url, scopes, flow}
+    # oidc: {provider, client_id, client_secret, issuer_url, scopes, flow}
+    # mtls: {cert_file: server.pem, key_file: server.key, ca_file: ca.pem}
+
+lanchat:
+  dm_cooldown: 30s                 # per-pair cooldown for agent-originated DMs
+  require_approval_for_agents: false
+  api_key: ""                      # empty = the shared LAN key
+
+etunnel:                           # public WebUI tunnel (/et setup, /et login write these)
+  subdomain: ""
+  token: ""
+  plan: ""
+  subdomains: []
+
+p2p:
+  disabled: false                  # WebRTC direct path for mobile shares
+```
+
+`a2a.introspection` is deprecated: runtime introspection is always on, `introspect_same_workspace_only` is the remaining switch. See [A2A Authentication](../a2a-auth.md), [A2A](a2a.md), [LAN Chat](lan-chat.md), [WebUI](webui.md).
+
+## Gates
+
+```yaml
+gates:
+  merge:
+    enabled: true
+    commands: [gh pr merge, gh pr close]   # default protected lifecycle commands
+    hold_patterns: []
+    preflight_ttl: 60s            # 1s..10m: how long a PREFLIGHT: PASS stays fresh
+```
+
+See [Gates](gates.md).
+
+## Environment variables
+
+Environment variables are listed in [Environment Variables](environment-variables.md); provider keys such as `OPENAI_API_KEY` are read through `${VAR}` references in `keys.env` and the vendor file.

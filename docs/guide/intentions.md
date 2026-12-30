@@ -36,7 +36,7 @@ isolation and merge rules are specified in
   plus an explicit realize-or-retire instruction. The engine never edits
   code or takes actions autonomously.
 - **Availability**: the `intention` tool and the poll engine are wired in the
-  default TUI (tui2), the daemon and the desktop app (not in `--plain`). In
+  TUI, the daemon and the desktop app (not in `--plain` or `pipe`). In
   the TUI a fired cue starts a turn the way a cron job does - an `[intention] firing`
   system row, queued silently while the agent is busy - and a turn that fails is
   filed in the inbox as `Intention <id> failed`. With no captured

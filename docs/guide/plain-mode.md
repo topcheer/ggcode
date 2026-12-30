@@ -1,6 +1,6 @@
 # Plain Mode (Linear Frontend)
 
-`--plain` starts ggcode in a line-oriented frontend with no Bubble Tea TUI: line-buffered stdin, linear streaming output, no raw mode, no frame refresh. It exists for environments the full-screen TUI cannot serve — dumb terminals, screen readers, restricted SSH sessions, or anyone who prefers plain line IO.
+`--plain` starts ggcode in a line-oriented frontend with no full-screen TUI: line-buffered stdin, linear streaming output, no raw mode, no frame refresh. It exists for environments the full-screen TUI cannot serve - dumb terminals, screen readers, restricted SSH sessions, or anyone who prefers plain line IO.
 
 The same frontend is **auto-selected** when `TERM=dumb` or `TERM` is unset, so those environments never see garbled frames.
 
@@ -33,7 +33,7 @@ Providers that carry the tool-turn narration in the reasoning stream (glm via Op
 
 ## Slash Commands
 
-Anything not starting with `/` is sent to the agent as a conversation turn.
+Anything not starting with `/` or `!` is sent to the agent as a conversation turn; `! <command>` runs a shell command directly (agent idle).
 
 | Command | Description |
 |---------|-------------|
@@ -48,7 +48,7 @@ Anything not starting with `/` is sent to the agent as a conversation turn.
 | `/endpoint --add-model ...` | Add a model to the **active endpoint** (see below) |
 | `/endpoint --set-apikey --apikey <key>` | Set the API key on the active endpoint |
 | `/lang <en\|zh-CN>` | Switch interface language (persists globally; plain mode ships `en` and `zh-CN` only - the other nine TUI codes (`zh-TW` / `ja` / `ko` / `es` / `fr` / `de` / `ru` / `pt` / `vi`), saved from the TUI, fall back to English here) |
-| `/help`, `/exit` | Command list; leave the REPL (Ctrl-D also works) |
+| `/help`, `/exit` (also `/quit`, `/q`) | Command list; leave the REPL (Ctrl-D also works) |
 
 ### /provider --add-endpoint
 

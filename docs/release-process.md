@@ -68,20 +68,17 @@ For a normal release, bump these version references together:
 
 ### 3.3 Sync the model capability table
 
-Regenerate the static model capability database (context windows, max output
-_tokens, vision support for ~700+ models) from upstream catwalk data. This
-keeps `supports_vision` inference and context-window auto-detection current
-for newly released models:
+Regenerate the static model capability table (context windows, max output tokens, vision support) from the models.dev catalog (`https://models.dev/api.json`). This keeps `supports_vision` inference and context-window auto-detection current for newly released models:
 
 ```bash
 make sync-model-caps
 ```
 
 This rewrites `internal/config/context_window.go` and
-`internal/config/vendor_defaults.go`, then verifies the generated code builds.
+`internal/config/vendor_defaults.go` (formatted with the pinned gofmt), then verifies the generated code builds.
 Review the diff (`git diff internal/config/`) and include any changes in the
 release commit. No diff means the table is already current. Needs network
-access to raw.githubusercontent.com; skip only if offline.
+access to models.dev; skip only if offline.
 
 ### 3.4 Run CI-aligned local validation
 
@@ -93,13 +90,13 @@ make verify-ci
 
 That runs `scripts/dev/verify-ci.sh`, which does:
 
-1. `gofmt -l ./cmd ./internal` cleanliness check
+1. `scripts/dev/gofmt-pinned.sh -l ./cmd ./internal` cleanliness check (the go.mod-pinned gofmt)
 2. `go mod download`
 3. `go build -tags goolm -o /tmp/ggcode ./cmd/ggcode`
-4. `go vet -tags goolm ./...`
+4. `go vet -tags goolm ./...`, native and `GOOS=windows`
 5. goroutine canary check (`go run ./scripts/dev/goroutine_check.go ./internal ./cmd ./desktop`)
-6. `go test -tags goolm` over `./cmd` and each `./internal/<pkg>` chunk — unit tests only, no integration tag
-7. with `VERIFY_CI_FULL=1`: cross-compile, desktop-module `gofmt` / `go vet` / `go test`, desktop frontend Vitest, and `python3 scripts/eval/validate_tasks.py`
+6. `go test -tags goolm` over `./cmd` and each `./internal/<pkg>` chunk - unit tests only, no integration tag
+7. with `VERIFY_CI_FULL=1`: cross-compile (linux/amd64, windows/amd64), desktop-module `gofmt` / `go vet` / `go test`, desktop frontend Vitest, and `python3 scripts/eval/validate_tasks.py`
 
 `make verify-ci` (and every CI workflow) passes `-tags goolm` only. None of the integration tiers below run in CI — Tier 1 is a manual pre-release step.
 
@@ -191,13 +188,14 @@ gh workflow run mobile-release.yml --ref main \
 
 ### 3.6 Know what the pre-commit hook will do
 
-If `.githooks/pre-commit` is installed, `git commit` will:
+If `.githooks/pre-commit` is installed (`make install-git-hooks`), `git commit` will:
 
-1. `gofmt -w` all staged `.go` files
+1. run `scripts/dev/gofmt-pinned.sh -w` on the staged `.go` files
 2. re-stage those files
-3. run `./scripts/dev/verify-ci.sh`
+3. run `go vet -tags goolm ./...`
+4. run `CGO_ENABLED=0 go build -tags goolm -o /dev/null ./cmd/ggcode`
 
-So a commit may fail even after you already ran checks if something changed between runs.
+So a commit may fail on vet or a build error even after you already ran checks if something changed between runs. `GGCODE_SKIP_CI_HOOK=1` bypasses the hook; don't ship that.
 
 ## 4. Exact release command flow
 
@@ -269,7 +267,12 @@ gh workflow run deploy-mas.yml --ref main -f package_version=v1.3.302 -f testfli
 
 ## 5. What the release workflow does
 
-The main workflow is `.github/workflows/release-mas.yml` ("Release MAS").
+The main workflow is `.github/workflows/release-mas.yml` ("Release MAS"). A tag push fans out through these jobs, in dependency order:
+
+1. `dedup` - skips the run when an earlier successful run already handled the same tag (re-pushed tags do not publish twice). Manual dispatch never skips.
+2. `changes` - compares the tagged commit with the previous tag and flags which areas changed (`cli`, `desktop_darwin`, `desktop_windows`, `desktop_linux`, `site`). On the first tag everything is built.
+3. `verify` - the gate every other job waits for.
+4. `release` - GoReleaser, release notes, then the installer and desktop jobs in parallel, then `upload-release-assets` and the publish jobs.
 
 ### 5.1 `verify`
 
@@ -277,73 +280,45 @@ Runs on Ubuntu before anything else:
 
 1. `go mod download`
 2. `go build -tags goolm -o /tmp/ggcode-release ./cmd/ggcode`
-3. `go test -tags goolm -timeout 5m $(go list -tags goolm ./... | grep -v /desktop | grep -v ggcode-desktop)`
+3. `go test -tags goolm -timeout 300s $(go list -tags goolm ./... | grep -v /desktop | grep -v ggcode-desktop)`
 4. `go vet -tags goolm $(go list -tags goolm ./... | grep -v /desktop | grep -v ggcode-desktop)`
 
-This differs from `make verify-ci`: release verification runs the non-desktop Go package set with `-tags goolm`, while `make verify-ci` runs the CI-aligned main-module checks plus desktop-module validation when present.
+This differs from `make verify-ci`: release verification runs the non-desktop Go package set with `-tags goolm`, while `make verify-ci` runs the CI-aligned main-module checks plus desktop-module validation when `VERIFY_CI_FULL=1`.
 
-### 5.2 `release`
+### 5.2 `release` (GoReleaser)
 
-If `verify` succeeds:
+If `verify` succeeds and `cli` changed (always on `workflow_dispatch`):
 
 1. installs Syft
-2. installs GoReleaser
-3. runs `goreleaser check`
-4. runs:
-   - `goreleaser release --clean` for tag-driven releases
-   - `goreleaser release --snapshot --clean --skip=publish` for manual `workflow_dispatch`
-5. renders release notes using `scripts/release/render-notes.sh`
-6. updates the GitHub Release body with `gh release edit`
-7. uploads the `dist/` directory as a workflow artifact named `goreleaser-dist`
+2. installs GoReleaser and runs `goreleaser check` (non-fatal)
+3. runs `goreleaser release --clean` for tag-driven releases, `goreleaser release --snapshot --clean --skip=publish` for manual `workflow_dispatch`
+4. renders release notes with `scripts/release/render-notes.sh` and sets the GitHub Release body with `gh release edit`
+5. attaches the full `docs/releases/vX.Y.Z.md` as the asset `release-notes-vX.Y.Z.md` whenever that file exists (the body may be capped, see section 8)
+6. uploads the `dist/` directory as a workflow artifact named `goreleaser-dist`
 
-### 5.3 Smoke tests
+### 5.3 Installer and desktop jobs
 
-After the release artifacts exist, the workflow runs:
+After `verify`, these jobs build in parallel (tag runs only, gated on the matching `changes` flag):
 
-- `release-smoke-linux`
-- `release-smoke-macos`
-- `release-smoke-windows`
-- `release-smoke-installer`
+| Job | What it builds |
+|-----|----------------|
+| `release-macos-pkg` | `.pkg` via `scripts/release/build-macos-pkg.sh` |
+| `release-windows-msi` | `.msi` via `scripts/release/build-windows-msi.ps1` (WiX 4) |
+| `build-desktop-darwin` | macOS `.dmg` via `scripts/release/build-desktop-darwin.sh` (Wails) |
+| `build-desktop-windows` | `ggcode-desktop.exe` via `scripts/release/build-desktop-windows.ps1` (Wails) |
+| `build-desktop-linux-amd64`, `build-desktop-linux-arm64` | Linux desktop packages via `scripts/release/build-desktop-linux.sh` |
 
-These jobs unpack the built artifacts and run smoke scripts from `scripts/release/`.
+The desktop application uses the separate module `desktop/ggcode-desktop-wails/go.mod`, Wails (Go backend + web frontend), `CGO_ENABLED=1`, the `goolm` tag, and `make build-desktop-wails` for local builds.
 
-### 5.4 Extra installer artifacts
+### 5.4 Asset upload and publish jobs
 
-If all smoke tests pass, the workflow additionally builds:
+- `upload-release-assets` collects the artifacts of the jobs above (and the CLI archives when `cli` changed) onto the GitHub Release. Manual dispatch runs stop before publishing.
+- `publish-winget` (desktop) and `publish-winget-cli` (CLI) run `scripts/release/publish-winget.ps1` after the assets are up.
+- `publish-homebrew-desktop` updates the Homebrew Cask for the desktop app.
 
-1. `release-macos-pkg`
-   - runs `scripts/release/build-macos-pkg.sh`
-   - uploads `.pkg` files to the GitHub Release
-2. `release-windows-msi`
-   - installs WiX 4
-   - runs `scripts/release/build-windows-msi.ps1`
-   - uploads `.msi` files to the GitHub Release
+The smoke scripts in `scripts/release/` (`smoke-binary.sh` / `.ps1`, `smoke-installer.sh`) are not wired into any workflow; run them by hand against a built artifact when you need to.
 
-### 5.5 Desktop application builds
-
-After `verify` succeeds, two additional jobs build the desktop application in parallel with the CLI release:
-
-1. `build-desktop-darwin` (macOS runner)
-   - Installs Wails CLI
-   - Builds via Wails (Go backend + web frontend)
-   - Packages as `.dmg`
-   - Script: `scripts/release/build-desktop-darwin.sh`
-
-2. `build-desktop-windows` (Windows runner)
-   - Installs Wails CLI
-   - Builds `ggcode-desktop.exe` via Wails
-   - Script: `scripts/release/build-desktop-windows.ps1`
-
-Both jobs upload artifacts to the GitHub Release (tag-driven) or as workflow artifacts (dispatch).
-
-The desktop application uses:
-- Separate Go module: `desktop/ggcode-desktop-wails/go.mod`
-- Wails framework (Go backend + web frontend)
-- `CGO_ENABLED=1`
-- Build tag `goolm` (same as CLI)
-- `make build-desktop-wails` for local builds
-
-### 5.6 Release asset mirror and site deployment branch refresh
+### 5.5 Release asset mirror and site deployment branch refresh
 
 Release assets are mirrored at **https://download.ggcode.dev** by a Cloudflare Worker
 (`workers/download-mirror/`): it resolves `releases/latest`, streams the assets from GitHub
@@ -352,11 +327,14 @@ nothing in the release workflow. URLs: `/latest/manifest.json` (built from the t
 `checksums.txt`, no GitHub API call), `/latest/checksums.txt`, `/vX.Y.Z/<asset>`. The
 installers use it as their download base and fall back to GitHub for every step.
 
-`publish-site-release-branch` still pushes the **site** (not the assets) to the deployment
-branch `copilot/site-release-update` when `docs/site/**` changed:
+`publish-site-release-branch` runs only when `docs/site/**` changed between the previous tag
+and this one. It pushes the site (not the assets) to the deployment branch
+`copilot/site-release-update`:
 
 ```bash
-./scripts/release/publish-site-branch.sh \   --target-branch "copilot/site-release-update" \   --source-label "${GITHUB_REF_NAME}"
+./scripts/release/publish-site-branch.sh \
+  --target-branch "copilot/site-release-update" \
+  --source-label "${GITHUB_REF_NAME}"
 ```
 
 ## 6. What GoReleaser publishes
@@ -418,14 +396,14 @@ It also generates:
 
 ## 7. Static site publishing outside a release
 
-The repository also has `.github/workflows/site-release.yml`.
+The repository also has `.github/workflows/site-release.yml` ("Publish Site").
 
-This is separate from the normal release flow and is used when:
+This is separate from the normal release flow and runs when:
 
-1. `docs/site/**` changes on `main`, or
-2. someone manually dispatches the workflow
+1. `docs/site/**`, `.github/workflows/site-release.yml` or `scripts/release/publish-site-branch.sh` changes on `main`, or
+2. someone manually dispatches the workflow (optional `target_branch` input)
 
-It publishes the static site branch while preserving the existing `docs/site/downloads/latest` directory unless explicitly rebuilding from release artifacts.
+It pushes the built site to the deployment branch `copilot/site-release-update` through `scripts/release/publish-site-branch.sh`, then purges the Cloudflare cache once the Railway deployment that serves the branch has picked it up.
 
 SEO / GEO baseline for the site (structured data, `llms.txt`, robots, canonical
 redirects) and the Cloudflare-side settings that live outside the repo are
@@ -451,6 +429,8 @@ The fallback changelog excludes commits whose subjects start with:
 - `chore:`
 - `style:`
 
+GitHub rejects a release body over 125,000 characters, so `render-notes.sh` keeps the heading and as many whole lines as fit under 120,000 and appends a pointer to the full notes; the workflow uploads the complete file as `release-notes-vX.Y.Z.md` on the release.
+
 ## 9. Recommended operator checklist
 
 Use this checklist for every real release:
@@ -466,13 +446,13 @@ Use this checklist for every real release:
 9. Commit `release: vX.Y.Z`.
 10. Push `main`.
 11. Create and push tag `vX.Y.Z`.
-12. Monitor GitHub Actions — **all workflows must reach `completed` / `success` before the release is considered done**. A `v*` tag fans out to (check with `gh run list --branch vX.Y.Z`):
-    - `Release MAS` (verify → GoReleaser → smoke tests → macos-pkg → windows-msi → desktop builds → Homebrew Cask / winget → publish-site-release-branch)
+12. Monitor GitHub Actions - **all workflows must reach `completed` / `success` before the release is considered done**. A `v*` tag fans out to (check with `gh run list --branch vX.Y.Z`):
+    - `Release MAS` (dedup → verify → GoReleaser → macOS pkg / Windows msi / desktop builds → upload release assets → winget / Homebrew → site branch)
     - `Mobile Release` (verify → build & deploy Android / iOS; runs on every `v*` tag)
     - `Deploy Mac App Store` (GGCode Desktop: build, sign, upload, submit for review - see §4.1)
     - `docker-release` (container images)
-    - `store-submission` (Microsoft Store). If the previous version's submission is still in Store certification, the run **defers** (exit 0 with a notice: "Windows publish for <version> deferred - re-dispatch store-submission after it publishes") instead of failing; once that submission publishes, run the workflow's `workflow_dispatch` from `main` with the four-part package version. Never delete a committed Store submission to make room - that skips a Store version irreversibly (`-DeletePendingSubmission` is the explicit opt-in; v1.3.300 postmortem). A commit that fails with `InvalidState: Submission has active validation errors which cannot be exposed via API` is deterministic (v1.3.302: identical on a fresh submission, with the MSIX structurally equal to the last accepted package) and must be read in Partner Center; the script no longer PUTs the retired empty `pricing.sales` resource, and the MSIX is kept as the `submitted-msix` artifact even when the submit step fails.
-    - on `main`: `CI` (build → vet → test) and `CodeQL` (security scan)
+    - `store-submission` (Microsoft Store). If the previous version's submission is still in Store certification, the run **defers** (exit 0 with a notice: "Windows publish for <version> deferred - re-dispatch store-submission after it publishes") instead of failing; once that submission publishes, run the workflow's `workflow_dispatch` from `main` with the four-part package version. Never delete a committed Store submission to make room - that skips a Store version irreversibly (`-DeletePendingSubmission` is the explicit opt-in). A commit that fails with `InvalidState: Submission has active validation errors which cannot be exposed via API` is deterministic and must be read in Partner Center; the script no longer PUTs the retired empty `pricing.sales` resource, and the MSIX is kept as the `submitted-msix` artifact even when the submit step fails.
+    - on `main`: `CI` (build → vet → test)
 13. If any workflow fails:
     - `gh run view <run-id> --log-failed` to identify root cause
     - Fix the issue locally, commit, push to `main`
@@ -488,7 +468,7 @@ Useful commands after pushing a tag:
 
 ```bash
 gh run list --limit 10
-gh run list --workflow Release --limit 5
+gh run list --workflow "Release MAS" --limit 5
 gh run watch <run-id>
 gh release view vX.Y.Z
 ```
@@ -517,7 +497,7 @@ gh run view <run-id> --log-failed
 
 Symptom:
 
-- `GGCODE.md` or `docs/releases/README.md` still points to the previous release
+- `AGENTS.md` or `docs/releases/README.md` still points to the previous release
 
 Fix:
 
@@ -531,14 +511,14 @@ Symptom:
 
 Cause:
 
-- staged `.go` files were reformatted
-- or CI-aligned validation failed in the hook
+- staged `.go` files were reformatted and need re-staging
+- or the hook's `go vet` / build step failed
 
 Fix:
 
 - inspect the hook output
 - re-stage any gofmt changes
-- rerun `make verify-ci`
+- fix the vet / build error, then rerun `make verify-ci`
 
 ### 11.3 Tag exists but the release content is wrong
 
@@ -613,7 +593,7 @@ git push origin vX.Y.Z
 
 ## 12. Manual packaging runs
 
-The `Release` workflow supports `workflow_dispatch` with `package_version`.
+The `Release MAS` workflow supports `workflow_dispatch` with `package_version`.
 
 In manual mode:
 

@@ -16,7 +16,7 @@ GGCode Desktop is a native macOS/Windows/Linux app built with Wails (Go backend 
 - Chat with the AI agent in a rich markdown panel
 - View tool execution results inline (file edits, terminal commands, git operations)
 - Monitor sub-agent and teammate activity in real-time
-- **Share your session**: Click the Share button in the sidebar to generate a QR code that mobile devices can scan to connect remotely
+- **Share your session**: Share Session (command palette, or ⌘/Ctrl+Shift+S) shows a QR code that mobile devices can scan to connect remotely
 
 The GUI app installs and runs alongside the TUI — you can use either or both.
 

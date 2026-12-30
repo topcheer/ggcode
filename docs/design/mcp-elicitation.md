@@ -1,147 +1,52 @@
-# MCP Elicitation (Server-to-User Input)
+# MCP elicitation (server asks the user)
 
-## Overview
+Code: `internal/mcp/elicitation.go` (types, validation), `internal/mcp/client.go`
+(`handleElicitation`, capability), `internal/agentruntime/mcp_elicitation.go` (handler),
+wiring `internal/agentruntime/interactive_core.go` (`mcpMgr.SetElicitationHandler(...)`);
+`internal/plugin/mcp_loader.go` propagates the handler to each plugin client.
 
-Elicitation is an MCP protocol feature (introduced in 2025-06-18) that allows servers to request structured information directly from the user. Unlike sampling (which asks the LLM to generate text), elicitation asks the human — making it essential for:
+## Protocol
 
-- **Credentials**: API keys, tokens, passwords that servers can't hardcode
-- **Configuration choices**: Deploy target, environment selection, feature flags
-- **Confirmations**: Approval prompts for sensitive server-side operations
-- **Free-form input**: Bug descriptions, project names, custom parameters
-
-## Protocol Flow
-
-```
-MCP Server                    ggcode Client                    User
-    |                              |                              |
-    |--- elicitation/create ------>|                              |
-    |   {message, requestedSchema} |                              |
-    |                              |--- validate schema           |
-    |                              |--- convert to AskUserRequest |
-    |                              |--- route via broker -------->|
-    |                              |                              |
-    |                              |<-- user response ------------|
-    |                              |--- map to ElicitationResult  |
-    |<-- {action, content} --------|                              |
-```
-
-### Request
+The server sends a JSON-RPC request `elicitation/create` with either a form schema or a URL:
 
 ```json
-{
-  "method": "elicitation/create",
-  "params": {
-    "message": "Please provide your deployment configuration",
-    "requestedSchema": {
-      "type": "object",
-      "properties": {
-        "region": {
-          "type": "string",
-          "enum": ["us-east", "us-west", "eu", "asia"],
-          "description": "Deployment region"
-        },
-        "confirm": {
-          "type": "boolean",
-          "description": "Confirm production deployment"
-        }
-      },
-      "required": ["region"]
-    }
-  }
-}
+{"method":"elicitation/create","params":{
+  "message":"Deployment region?",
+  "requestedSchema":{"type":"object",
+    "properties":{"region":{"type":"string","enum":["us-east","eu"],"description":"Region"}},
+    "required":["region"]}}}
 ```
 
-### Response (Accept)
+The client answers `{"action":"accept","content":{...}}`, `{"action":"decline"}` or
+`{"action":"cancel"}` (`ElicitationResult`). The `elicitation` capability (`form` and `url`
+modes) is advertised at initialize only when a handler is registered.
 
-```json
-{
-  "action": "accept",
-  "content": {
-    "region": "eu",
-    "confirm": true
-  }
-}
-```
+## Client side (`handleElicitation`)
 
-### Response (Decline)
+- No handler -> `-32601 elicitation not supported`.
+- `ParseElicitationParams` + `validateElicitationParams`: form mode runs
+  `ValidateElicitationSchema` - `type` must be `object` (or absent), 1..`MaxElicitationFields`
+  (20) properties, each of type `string`/`number`/`integer`/`boolean`, no empty enum member,
+  every `required` name present in `properties`. URL mode requires `elicitationId` and an
+  `https` URL (`http` only for localhost/127.0.0.1/::1). Failures -> `-32602 invalid
+  elicitation params: <err>`.
+- URL mode: the `elicitationId` is tracked so the later
+  `notifications/elicitation/complete` is recognised; `content` is stripped from the answer.
+- The handler runs under a 5 minute timeout; an error -> `-32603 elicitation failed: <err>`.
 
-```json
-{
-  "action": "decline"
-}
-```
+## Runtime handler (`newMCPElicitationHandler`)
 
-## Implementation
+Form mode converts the schema into one `ask_user` request (one question per field, required
+fields first; `enum` -> single-choice, `boolean` -> Yes/No, otherwise free text; the field
+description is the prompt, the server `message` the title) and calls `AskUserTool.AskDirect`.
+Without an `ask_user` tool in the registry the request fails with `ask_user tool unavailable;
+cannot route MCP elicitation`. Mapping back: submitted -> `accept` with the typed content, but
+`decline` if a required field is empty; cancelled with a live context -> `ErrDeferInputRequest`
+(the MRTR loop queues the round as a pending answer instead of failing the tool call);
+cancelled because the run is being torn down -> `cancel`; anything else -> `decline`.
 
-### Layer Architecture
+URL mode asks for consent with a single-choice question (`I opened the URL and want to
+continue` / `Decline`) that shows the URL and its host; `accept` only tells the server the user
+consented, no data is shared.
 
-```
- elicitation.go (mcp package)
-   - Types: ElicitationParams, ElicitationResult, ElicitationHandler
-   - Schema validation: ValidateElicitationSchema
-   - Security: MaxElicitationFields=20, primitive types only
-       │
-       ▼
- client.go (mcp package)
-   - handleElicitation: dispatches elicitation/create requests
-   - SetElicitationHandler: registers handler
-   - Capability advertisement: elicits in ClientCaps during initialize
-   - 5-minute bounded timeout
-       │
-       ▼
- mcp_loader.go (plugin package)
-   - MCPPlugin.SetElicitationHandler: propagates to client
-   - MCPManager.SetElicitationHandler: propagates to all plugins
-       │
-       ▼
- mcp_elicitation.go (agentruntime package)
-   - mcpElicitationHandler: converts to AskUserRequest
-   - Routes through InteractionBroker (same path as ask_user tool)
-   - Maps AskUserResponse back to ElicitationResult
-       │
-       ▼
- interactive_core.go (agentruntime package)
-   - Wires handler into MCPManager at startup
-```
-
-### Schema Mapping
-
-MCP elicitation schemas are a subset of JSON Schema. ggcode maps them to the existing `AskUserQuestion` system:
-
-| MCP Schema Type | AskUser Kind | Notes |
-|-----------------|-------------|-------|
-| `string` (no enum) | `text` | Free-form text input |
-| `string` (with enum) | `single` | Choice selection from enum values |
-| `boolean` | `single` | Yes/No choice |
-| `number`, `integer` | `text` | Free-form text (parsed to number) |
-
-### Security Considerations
-
-1. **Schema validation**: Server-provided schemas are validated before any user interaction. Only primitive types (string, number, integer, boolean) are accepted. Complex types (arrays, nested objects) are rejected.
-
-2. **Field count limit**: Maximum 20 properties per schema to prevent UI overwhelm.
-
-3. **Untrusted content**: The server-provided `message` and field descriptions are treated as untrusted content — they are displayed to the user but never executed or interpreted.
-
-4. **Non-interactive fallback**: When no InteractionBroker is available (e.g., headless mode, cron runner), elicitation requests are rejected with an error, preventing silent failures.
-
-5. **Bounded timeout**: The handler has a 5-minute timeout to prevent blocking the MCP read loop indefinitely.
-
-## Competitor Analysis
-
-| Feature | ggcode | Claude Desktop | Cursor | Cline |
-|---------|--------|---------------|--------|-------|
-| Elicitation support | Yes | Yes | Yes | Yes |
-| Schema validation | Yes (capped at 20 fields) | Yes | Limited | Limited |
-| Non-interactive fallback | Rejects gracefully | N/A | N/A | N/A |
-| UI routing | Multi-surface (TUI, IM, desktop, mobile) | Desktop only | Desktop only | Desktop only |
-
-## Files Changed
-
-- `internal/mcp/elicitation.go` — Types, handler interface, schema validation
-- `internal/mcp/client.go` — Client handler, capability advertisement, request dispatch
-- `internal/mcp/elicitation_test.go` — Unit tests (10 test cases)
-- `internal/plugin/mcp_loader.go` — Plugin and manager wiring
-- `internal/agentruntime/mcp_elicitation.go` — Handler implementation via InteractionBroker
-- `internal/agentruntime/interactive_core.go` — Startup wiring
-- `docs/guide/mcp.md` — User guide section
+Tests: `internal/mcp/elicitation_test.go`, `internal/agentruntime/mcp_elicitation_test.go`.

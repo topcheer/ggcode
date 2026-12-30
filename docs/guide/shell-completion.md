@@ -48,13 +48,9 @@ Add to your PowerShell profile:
 ggcode completion powershell | Out-String | Invoke-Expression
 ```
 
-## What Completion Includes
+## What completion includes
 
-| Category | Examples |
-|----------|----------|
-| Flags | `--help`, `--model`, `--resume`, `--vendor` |
-| Session IDs | Previous session IDs for `--resume` |
-| MCP server names | Configured server names for tab completion |
+Completion is Cobra's stock script: it completes subcommand names (`ggcode <TAB>`, `ggcode im <TAB>`) and flag names (`ggcode --<TAB>`, `ggcode mcp install --<TAB>`). There are no custom value completions (session ids, server names) - pass those as arguments.
 
 ## Verification
 
@@ -62,6 +58,6 @@ After installing, open a new shell and test:
 
 ```bash
 ggcode <TAB>
-ggcode config <TAB>
-ggcode --resume <TAB>
+ggcode mcp <TAB>
+ggcode --<TAB>
 ```

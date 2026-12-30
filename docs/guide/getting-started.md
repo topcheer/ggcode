@@ -4,130 +4,67 @@
 
 See the [Installation Guide](./install.md) for all available methods.
 
-## 2. Configure Your API Key
+## 2. Configure your API key
 
-On first run, ggcode auto-detects your environment and prompts for configuration:
+On first run, ggcode starts the setup wizard:
 
 ```bash
 ggcode
 ```
 
-The onboarding wizard will:
-- Ask you to select a provider (Z.ai, OpenAI, Anthropic, etc.)
-- Prompt for your API key - **required** for any provider that needs one (the step will not
-  advance on an empty field unless the provider's API key environment variable is already set)
-- Write the configuration to `~/.ggcode/ggcode.yaml`
-- Store the API key securely in `~/.ggcode/keys.env` (the vendor file keeps only a `${VAR}` reference)
+The wizard:
 
-The wizard's own copy follows the language picked on its first step - all eleven interface languages
-(English plus the ten catalog languages `zh-CN`, `zh-TW`, `ja`, `ko`, `es`, `fr`, `de`, `ru`, `pt`, `vi`;
-Simplified is stored as `zh-CN` and read from the `zh` catalog, `zh-TW` gets Traditional copy);
-the rest of the interface follows once ggcode restarts.
+- asks for the interface language, then the provider (Z.ai, OpenAI, Anthropic, ... or a custom endpoint) and its endpoint,
+- prompts for the API key - required for any provider that needs one (the step does not advance on an empty field unless the key's environment variable is already set; OAuth, keyless and loopback endpoints need none),
+- picks the model and the permission mode (the `--plain` wizard also asks whether to enable A2A),
+- writes `~/.ggcode/ggcode.yaml` and stores the key in `~/.ggcode/keys.env`; the vendor file keeps only a `${VAR}` reference.
 
-If the wizard ever finishes without a usable key, it now says so instead of starting into a
-provider that answers 401 `API 密钥无效或未配置`:
+If `ANTHROPIC_BASE_URL` together with `ANTHROPIC_AUTH_TOKEN` / `ANTHROPIC_API_KEY` is already exported and points at a known relay, the first launch pre-selects that vendor/endpoint instead of asking. When the wizard ends without a usable key it says so and names the fix; a headless start prints the same remediation before the first message instead of failing with 401. Re-run the wizard at any time with `ggcode onboard`. Onboarding does not re-open once a config file exists unless the active endpoint lacks its credential; `GGCODE_SKIP_AUTOCONFIG` disables every automatic configuration decision.
 
-```
-Warning: onboarding finished without a usable API key for deepseek/api.
-  Fix it by re-running the wizard (`ggcode onboard`), or without it:
-    - export DEEPSEEK_API_KEY in your shell/profile, or
-    - add it to ~/.ggcode/keys.env as: export DEEPSEEK_API_KEY='<your key>'
-```
+### Manual setup
 
-A headless start (`--plain`, `TERM=dumb`, or no TTY) prints the same remediation **before** the
-first message instead of letting it fail with 401:
-
-```
-[notice] no usable API key for deepseek/api - the first message will fail with 401.
-  Fix it with `ggcode onboard`, or without the wizard:
-    - export DEEPSEEK_API_KEY='<your key>', or
-    - add it to ~/.ggcode/keys.env as: export DEEPSEEK_API_KEY='<your key>'
-```
-
-Re-run the wizard at any time with `ggcode onboard` (to fix a key or switch provider). Onboarding
-does not re-open on its own once a config file exists; `GGCODE_SKIP_AUTOCONFIG` disables every
-automatic configuration decision, and a loopback base URL or `auth_type: none` endpoint needs no key.
-
-You can also manually create the config file. See [Configuration](./configuration.md) for details.
-
-### Manual Setup
-
-Create `~/.ggcode/ggcode.yaml`:
+Create `~/.ggcode/ggcode.yaml` (the endpoint id must exist under the vendor - the built-in OpenAI endpoint is `api`):
 
 ```yaml
 vendor: openai
-endpoint: default
+endpoint: api
 model: gpt-4o
 ```
 
-Then add your API key to `~/.ggcode/keys.env`:
+Then add the key to `~/.ggcode/keys.env` (`OPENAI_API_KEY=sk-...`) or export `OPENAI_API_KEY` in your shell. See [Configuration](./configuration.md).
 
-```bash
-OPENAI_API_KEY=sk-your-key-here
-```
-
-Or set it via environment variable:
-
-```bash
-export OPENAI_API_KEY=sk-your-key-here
-```
-
-## 3. Start Chatting
+## 3. Start chatting
 
 ```bash
 ggcode
 ```
 
-Type a message and press Enter. ggcode will:
-1. Send your message to the configured LLM
-2. Stream the response in real-time
-3. Execute any tool calls (file reads, searches, etc.) with your approval
-4. Close the turn with a system line showing when the agent finished - `Finished at 2026-11-24 09:08:07`
-   (`Canceled at` / `Failed at` for the other outcomes) - so if you step away for hours you can see at a glance
-   when the work stopped. Resumed sessions print a recap with the last-active time for the same reason.
+Type a message and press Enter. ggcode sends it to the configured model, streams the response, runs tool calls with your approval where the mode asks for it, and closes the turn with a system line such as `Finished at 2026-11-24 09:08:07` (`Canceled at` / `Failed at` for the other outcomes). The terminal title follows the session: `> <workspace> [model]` while the agent works, `<workspace> [model]` when idle.
 
-The terminal / tab title (OSC 0) follows the session so a strip full of
-instances stays readable: while the agent is working it reads
-`> <activity> — <workspace> [model]` (e.g. `> Thinking ... — burrow [glm-5.4]`),
-and when it is idle just `> <workspace> [model]` (e.g. `> ggcode [glm-5.4]`) -
-no product-name prefix, so the workspace name keeps the width.
+### Input modes
 
-### Input Modes
+- **Normal** (`❯`): chat with the agent (default).
+- **Shell** (`$` or `!`): run a shell command inline; exits after each command.
+- **Chat** (`#`): send a LAN Chat message to other ggcode instances; stays active until `Esc`.
 
-The input supports three modes:
-
-- **Normal** (`❯`): Chat with the agent (default).
-- **Shell** (`$`): Type `$` or `!` to run shell commands inline. Exits after each command.
-- **Chat** (`#`): Type `#` to send LAN Chat messages to other ggcode instances. Stays active until `Esc`.
-
-## 4. Essential Slash Commands
+## 4. Essential slash commands
 
 | Command | Description |
 |---------|-------------|
-| `/help` | Show available commands |
-| `/sessions` | List and resume sessions |
+| `/help` | Shortcuts and the full command list |
+| `/sessions` | Browse and resume sessions |
 | `/model [name]` | Switch model |
-| `/mode [mode]` | Switch permission mode (supervised/bypass; auto/autopilot accepted as legacy aliases) |
-| `/compact` | Compact conversation to save context |
+| `/mode [mode]` | Switch permission mode (`supervised` / `bypass`; `auto` / `autopilot` are legacy aliases) |
+| `/compact` | Summarize older messages to free context |
 | `/exit` | Exit ggcode |
 
-The agent itself can also reclaim context by calling the `compact_context`
-tool (Context-as-Tool): it runs a cheap mechanical pass immediately and, at
-or above the auto-compact threshold, schedules background summarization that
-applies at the next turn boundary.
+The agent can also reclaim context itself with the `compact_context` tool. Compaction is lossy, so what it removes (summarized turns, superseded tool results) is kept in a session-scoped archive (~1 MB, oldest first) that the agent reads back verbatim with `recall_compacted`.
 
-Compaction is lossy, so anything it removes (summarized-away turns and
-superseded tool results) is kept in a session-scoped archive (~1MB, oldest
-entries evicted first). The agent can retrieve the verbatim original text
-later via the read-only `recall_compacted` tool — e.g. to recover an exact
-error message or command output that predates the last summary — instead of
-re-running the work.
+## 5. Next steps
 
-## 5. Next Steps
-
-- [Configuration](./configuration.md) — Full config reference
-- [Providers](./providers.md) — Set up multiple providers
-- [Slash Commands](./slash-commands.md) — All available commands and input modes
-- [Permission Modes](./modes.md) — Control agent autonomy
-- [LAN Chat](./lan-chat.md) — Real-time messaging between instances
-- [CLI Reference](./cli-reference.md) — All CLI flags and subcommands
+- [Configuration](./configuration.md) - config reference
+- [Providers](./providers.md) - set up multiple providers
+- [Slash Commands](./slash-commands.md) - all commands and input modes
+- [Permission Modes](./modes.md) - control agent autonomy
+- [LAN Chat](./lan-chat.md) - real-time messaging between instances
+- [CLI Reference](./cli-reference.md) - all CLI flags and subcommands

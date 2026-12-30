@@ -1,44 +1,39 @@
-# Project Scaffolding
+# Project scaffolding
 
-The `scaffold_project` tool generates a complete multi-file project skeleton (Go, TypeScript/Node, Python, or Rust) in a single tool call, eliminating the need for 8-15 sequential `write_file` calls.
+`scaffold_project` generates a project skeleton in one call instead of a
+series of `write_file` calls. `internal/tool/scaffold_project.go`,
+templates in `scaffold_templates.go`.
 
-## Why
+## Parameters
 
-When starting a new project or module, the agent would previously create files one at a time -- each call consuming a full LLM round-trip. This tool collapses that into one deterministic operation with best-practice defaults.
+| Parameter | Meaning |
+|---|---|
+| `language` | Required: `go`, `typescript`, `python` or `rust`. |
+| `project_name` | Required; used for the Go module path default (`github.com/example/<name>`), the binary directory and package names. |
+| `output_dir` | Project root (default: working directory). Must pass the sandbox check or the call fails with `output_dir not allowed by sandbox policy`. |
+| `options.module_path` | Go module path. |
+| `options.ci` | Write `.github/workflows/ci.yml`. Default `true`; an explicit `false` turns it off. |
+| `options.docker` | Write a `Dockerfile`. Default `false`. |
 
-## Supported Languages
+## Files
 
-| Language | Files Generated |
-|----------|----------------|
-| Go | `go.mod`, `cmd/<name>/main.go`, test file, `Makefile`, `.gitignore`, `README.md`, CI workflow, optional `Dockerfile` |
-| TypeScript | `package.json`, `tsconfig.json`, `src/index.ts`, test file, `.gitignore`, `README.md`, CI workflow, optional `Dockerfile` |
-| Python | `pyproject.toml`, `<pkg>/__init__.py`, `<pkg>/main.py`, test file, `.gitignore`, `README.md`, CI workflow, optional `Dockerfile` |
-| Rust | `Cargo.toml`, `src/main.rs`, `src/lib.rs`, integration test, `.gitignore`, `README.md`, CI workflow, optional `Dockerfile` |
+| Language | Files |
+|---|---|
+| Go | `go.mod`, `cmd/<name>/main.go`, `cmd/<name>/main_test.go`, `Makefile`, `.gitignore`, `README.md`, `.github/workflows/ci.yml`, `Dockerfile` |
+| TypeScript | `package.json`, `tsconfig.json`, `src/index.ts`, `src/index.test.ts`, `eslint.config.js`, `jest.config.js`, `.gitignore`, `README.md`, `.github/workflows/ci.yml`, `Dockerfile` |
+| Python | `pyproject.toml`, `<name>/__init__.py`, `<name>/main.py`, `tests/test_main.py`, `.gitignore`, `README.md`, `.github/workflows/ci.yml`, `Dockerfile` |
+| Rust | `Cargo.toml`, `src/main.rs`, `src/lib.rs`, `tests/integration_test.rs`, `.gitignore`, `README.md`, `.github/workflows/ci.yml`, `Dockerfile` |
 
-## Usage
+## Behaviour
 
-```
-scaffold_project(
-  language: "go",
-  project_name: "my-service",
-  output_dir: "/path/to/project",
-  options: {
-    module_path: "github.com/user/my-service",  // Go only
-    ci: true,          // default: true
-    docker: false      // default: false
-  }
-)
-```
-
-## Safety
-
-- **Never overwrites** existing files -- pre-existing files are skipped with a "skipped" status.
-- **Sandbox enforced** -- all paths are validated against the sandbox policy.
-- **Plan mode** -- the tool is blocked in plan mode (it writes files).
-
-## Output
-
-Returns a JSON manifest with per-file results:
+- Existing files are never overwritten: a path that already exists is
+  reported as `skipped (already exists)`; the rest of the scaffold is still
+  written. A path outside the sandbox is `failed (outside sandbox)`.
+- The result is a JSON manifest: `summary`, `language`, `project_name`,
+  `output_dir`, `total`, `created`, `skipped`, and `files` with a per-file
+  `status` (`created`, `skipped (already exists)`, `failed (outside sandbox)`,
+  `failed (I/O error)`).
+- Templates are capped at 40 files.
 
 ```json
 {
@@ -46,13 +41,7 @@ Returns a JSON manifest with per-file results:
   "language": "go",
   "project_name": "my-service",
   "output_dir": "/path/to/project",
-  "total": 8,
-  "created": 8,
-  "skipped": 0,
-  "files": [
-    {"path": "go.mod", "status": "created"},
-    {"path": "cmd/my-service/main.go", "status": "created"},
-    ...
-  ]
+  "total": 8, "created": 8, "skipped": 0,
+  "files": [{"path": "go.mod", "status": "created"}]
 }
 ```

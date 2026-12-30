@@ -12,11 +12,9 @@ is the single largest lever on cost: same work, a tenth of the input bill.
 
 A prefix survives only if everything the provider sees up to the cache breakpoint
 is **byte-identical** to the previous call. One changed byte early in the list and
-every token after it is billed as new input.
-
-Measured on a real session before the fixes described here: **17% cache hit rate**
-over ~20M input tokens, with the context pushed to 89% by duplicated content. The
-same session's traffic should have been >85% cached.
+every token after it is billed as new input. Before the rules below were enforced a
+real session ran at a 17% cache hit rate over ~20M input tokens with the context
+pushed to 89% by duplicated content; the same traffic should have been >85% cached.
 
 ## The invariant
 
@@ -27,17 +25,17 @@ same session's traffic should have been >85% cached.
 Two consequences that are easy to violate:
 
 1. **No system-role message may appear anywhere but index 0.** The openai-compatible
-   adapters call `provider.MergeSystemMessages`, which folds *every* system
-   message's blocks into `messages[0]`. A system message appended at the tail
-   therefore lands at the **head** and invalidates the entire conversation behind
-   it. This is not a provider quirk we can patch around; it is how the API is
-   shaped.
+   adapters call `provider.MergeSystemMessages` (`internal/provider/merge_system.go`),
+   which folds *every* system message's blocks into `messages[0]`. A system message
+   appended at the tail therefore lands at the **head** and invalidates the entire
+   conversation behind it. This is not a provider quirk we can patch around; it is
+   how the API is shaped.
 2. **Content injected "for this turn" must not be re-injected per model call.**
    A turn runs several model calls (one per tool round trip). Anything staged on
    shared turn state must be *drained* on first use, or it is appended again on
    every call and the head moves forward each time.
 
-## The three legitimate routes
+## The legitimate routes
 
 | Content lifetime | Route | Lands in |
 |---|---|---|
@@ -53,120 +51,48 @@ write. Change-gated sections take that one step further: an unchanged roster is
 not re-sent, so a long session does not accumulate one copy per turn. Their
 provider must render byte-identical text for unchanged state, or the block looks
 changed and is re-sent. The goal is deliberately not change-gated: while it is
-open every user turn carries it, because the tail is the only place a new run
+open every user turn carries it (`## Active autopilot goal`), every strategist
+guidance message leads with `[Autopilot goal: …]`, and the post-compaction note
+restores it (`Agent.renderPostCompactNote`); the tail is the only place a new run
 can learn the goal without touching the head.
 
 The head side of the same rule: every section the head carries must be
-session-stable. `SectionCollector` computes the marker- and tree-derived
-sections (project layout, project profile, project commands, toolchain,
-package symbols, dependencies) once per process and reuses them, and the
-`Git:` line of `## Environment` says only that the directory is a repository.
-Nothing that follows the working tree may be added to the head; put it in a
-change-gated tail section instead.
+session-stable. `SectionCollector` (`internal/agentruntime/section_collector.go`)
+computes the marker- and tree-derived sections (project layout, project profile,
+project commands, toolchain, package symbols, dependencies) once per process and
+reuses them, and the `Git:` line of `## Environment` says only that the directory
+is a repository. Nothing that follows the working tree may be added to the head;
+put it in a change-gated tail section instead (`agentruntime.RepoStateTurnSection`
+is the precedent; `BuildInteractiveSystemPrompt*` takes no roster input, so the
+lanchat roster cannot return to the head either). One-shot (sub-agent, pipe)
+prompts still embed `## Modified files` / `## Repo HEAD`: they are built once.
 
-## Incidents fixed in #5993
+## What has gone wrong, and the rule each case now enforces
 
-Both were bypasses of the routes above, and both looked locally correct.
+Every item below looked locally correct and was a bypass of the routes above.
 
-### Path-scoped project memory re-injected every model call
+| Defect | Effect | Rule it pins |
+|---|---|---|
+| Path-scoped project memory appended as a **system** message and never cleared (`pendingProjectMemoryForTool` → consumer) | the same path injected 93 times in one turn; head moved on every model call | `injectDeferredProjectMemory` merges into one **user** message and clears the deferred state |
+| Turn-impact report and env-drift warning sent as system messages at turn start | head rewritten at every turn boundary | both go through `queueTurnContext` |
+| Peer roster (`lanchat.FormatWorkspaceAgents`) in the head | every peer idle/busy flip rewrote the prefix without changing its size | change-gated tail section |
+| `## Modified files`, `## Repo HEAD`, the `Git:` line and the project-profile sections in the head | a commit, checkout, marker file or edit rewrote the head on the next run | repo state in the tail; tree-derived sections frozen per process (6h); `system head rewritten … changed-section=<section>` names the drifting input; `internal/agentruntime/head_stability_test.go` |
+| Open cruise-mode goal rendered by `maybeInjectStableSystemHead` | up to two full-price re-reads per autopilot session (129K and 171K input tokens with nothing cached on a measured session) | goal rides appends only; `internal/agent/autopilot_goal_prefix_test.go` |
+| `delegate` listed discovered ACP agents in Go map order | a different tools array on nearly every run | `acpclient.Manager.Available` returns a sorted list; `TestDelegateToolDefinitionIsDeterministic` |
+| tui2 user turns carried no `Origin` | the session store collapsed repeated identical prompts on reload; no session rule could be recorded | composer, queued follow-ups, slash prompts and cron firings are `agent.OriginHuman` (`tui2.TurnRequest.Origin`, `TestShellUserTurnsCarryHumanOriginAndSurviveReload`) |
+| `/compact` summary not persisted (checkpoint handler unwired) | a reload replayed the uncompacted transcript, a different and larger prefix | `Summarize` persists the summary and the backend records the cut point (`TestBackendCompactRecordsCheckpointAndRestoresCompactedContext`) |
+| Image-block fallback left the rejected image turn in context | every later request re-sent it and paid the rejection | the rejected turn is removed before the retry (`TestShellImageFallbackDropsRejectedTurn`) |
+| `prompt_cache_key` bound to the provider current at bind time; the fallback wrapper dropped it | a model switch or provider swap lost the key | `agent.SetProvider` rebinds; `FallbackProvider.SetPromptCacheKey` forwards |
+| Persistent-teams hint carried a minute-level "last active" stamp | every head rebuild after team activity changed the bytes | day-level stamp (`internal/agentruntime/prompt.go`) |
+| MCP `sampling/createMessage` set temperature/stop/max_tokens on the shared provider | sub-agents calling through the same object inherited them | per-call copy (`internal/agentruntime/mcp_sampling.go`) |
 
-`loopState` is shared for the whole turn. The producer (`pendingProjectMemoryForTool`)
-correctly emits a path's nested memory once per turn — but the consumer appended it
-as a **system** message and never cleared the deferred state. Every subsequent model
-call in that turn appended it again.
+## Two prefix breakers outside the message list
 
-Observed: the same path injected **93 times** in one turn (~254 tokens each, ~24K
-tokens of pure duplication). Two effects: the context hit 89% and kept triggering
-compaction — itself a full prefix rewrite — and defect (1) above moved the head on
-every call.
-
-Fix: `injectDeferredProjectMemory` merges the blocks into one **user** message and
-clears the deferred triple after injecting.
-
-### Turn-impact report and env-drift warning in the system role
-
-Both change every turn by design (files touched, risk tier, fingerprint drift) and
-were shipped as system messages at turn start. `MergeSystemMessages` hoisted them
-into the head, so **the head was rewritten at every turn boundary** and the whole
-conversation prefix was invalidated once per user prompt.
-
-Fix: both go through `queueTurnContext` and ride the new user turn's volatile tail.
-
-### Shared-workspace roster in the stable head
-
-`lanchat.FormatWorkspaceAgents` lists same-workspace peers with an `idle`/`busy`
-flag and was appended to the system head, which is rebuilt per run. Every peer
-flip or membership change therefore rewrote the cached prefix, and because the
-two status words have the same byte length the rewrite did not even change the
-head size. Fix: the roster is a change-gated tail section
-(`Agent.AddTurnContextSection`) and `BuildInteractiveSystemPrompt*` takes no
-roster input, so the head cannot carry it again.
-
-### Live repository state in the stable head (2026-12-07)
-
-More head sections followed the working tree: `## Modified files`,
-`## Repo HEAD`, the `Git: on branch …, N uncommitted file(s)` line of
-`## Environment`, and through the project-profile detection also
-`Project: lang=…`, `## Project commands`, `## Toolchain`,
-`## Package symbols` and `## Package dependencies`. A commit, a checkout, a
-scaffolded marker file or an ordinary edit changed one of them, and the next
-run rewrote the head and with it the cache of the whole history. Fix:
-
-- HEAD and uncommitted files are a change-gated tail section
-  (`agentruntime.RepoStateTurnSection`). The interactive, daemon and desktop
-  entries register it; pipe mode appends it to its one-shot prompt.
-- `SectionCollector` freezes the marker- and tree-derived sections for the
-  process and lists tracked paths only in the layout, so an untracked file
-  does not move the head across restarts either. One-shot (sub-agent)
-  prompts still read the live state: they are built once.
-- `system head rewritten …` ends in `changed-section=<first differing
-  "## " section>`, so the log line names the next drifting input.
-
-`head_stability_test.go` pins the head byte-for-byte across untracked files,
-commits, branch switches and marker-file changes.
-
-### Autopilot goal in the stable head (2026-12-08)
-
-`maybeInjectStableSystemHead` rendered the open cruise-mode goal as a head
-segment, on the assumption that a goal is session-stable. It is not: the head is
-assembled once per run, the goal is parsed from the model's first response, and
-the strategist clears it once the goal is achieved. The goal therefore entered
-the head at the first user turn after its declaration and left it at the first
-user turn after completion — up to two head rewrites per autopilot session, each
-a full-price re-read of the whole history. Measured in a 130K-171K-token
-session: 129K and 171K input tokens with nothing cached.
-
-Fix — the goal reaches the model through appends only:
-
-- Every new user turn while the goal is open carries it in the volatile tail
-  (`## Active autopilot goal`).
-- Every strategist guidance message leads with `[Autopilot goal: …]`, so the
-  goal is the first line of the most recent message at each iteration.
-- Compaction restores it deterministically: the post-compaction note composes
-  the goal with the task-board digest (`Agent.renderPostCompactNote`) instead
-  of hoping the summarizer keeps it.
-- The base prompt carries one stable sentence saying where the goal lives, so
-  the instruction itself never changes.
-
-The run that declares the goal never had it in the head to begin with, which is
-the evidence that the strategist guidance drives the loop, not the head segment.
-
-`autopilot_goal_prefix_test.go` pins the head byte-for-byte across goal
-declaration, clearing and a run boundary, and pins the three append points.
-
-## Two prefix breakers outside the message list (measured 2026-12-07)
-
-A controlled probe against the live `zai/cn-coding-openai` endpoint
-(glm-5.4; 12.7K tokens of byte-identical messages, streaming, fixed
-`prompt_cache_key`):
-
-| Only this changed | `cached_tokens` |
-|---|---|
-| nothing (identical repeat) | 12672 of 12714 |
-| one tool definition **appended** to the tools array | 0 |
-| tools reordered, or dropped entirely | 0 |
-| `reasoning_effort` set to `low`, then to `medium` | 0 |
-| the same value again, or back to a value used before | 12672 |
+Measured against the live `zai/cn-coding-openai` endpoint (glm-5.4; 12.7K tokens of
+byte-identical messages, streaming, fixed `prompt_cache_key`): an identical repeat
+cached 12672 of 12714 tokens; appending **one** tool definition, reordering the
+tools array, dropping it, or changing `reasoning_effort` cached 0; returning to a
+value used before hit that value's own older entry.
 
 - **The tools array sits at the head of the cached prefix**, before the
   system prompt and the messages. A `tool_search` activation is a pure
@@ -175,63 +101,20 @@ A controlled probe against the live `zai/cn-coding-openai` endpoint
   is below the provider's minimum cacheable block. Reordering buys nothing.
   The cost is one cold request per activation; the request after it hits
   again. The lever is fewer activations: stricter matching and one complete
-  query per task (`tool_search_match.go`).
+  query per task (`internal/agent/tool_search_match.go`).
 - **The cache is partitioned by `reasoning_effort`.** The parameter never
-  enters the messages, yet a changed value is a cold request, and returning
-  to a value used before hits that value's own, older entry. The effort is
+  enters the messages, yet a changed value is a cold request. The effort is
   therefore the user's and only changes when the user switches it
   (`/effort`, `reasoning_effort`); the per-turn adaptive switcher that used
   to flip it on tool results was removed (each of its switches was a silent
   cold full-prefix request).
 
-## Determinism gaps closed by the 2026-12-21 audit
-
-The tui2 request path was audited end to end (`internal/tui2` → `agent` →
-`context` → `provider`) with the invariant above as the yardstick. The
-append-only message list held; the gaps were in the **tools array**, the
-**request parameters** and **restore fidelity**. Each is pinned by a test:
-
-- `delegate` listed the discovered ACP agents in Go map order
-  (`internal/tool/delegate.go`); with two or more agents installed nearly
-  every run shipped a different tools array — a full miss at the very head
-  of the prefix. The registry returns a sorted list now
-  (`internal/acpclient/manager.go`), and the description sorts again
-  (`TestDelegateToolDefinitionIsDeterministic`).
-- tui2 user turns carried no `Origin`, unlike every other frontend: the
-  session store collapsed repeated identical human prompts on reload and
-  no session rule could ever be recorded. Composer, queued follow-ups,
-  slash prompts and cron firings are `agent.OriginHuman`; machine-written
-  idle digests stay untagged (`TurnRequest.Origin`,
-  `TestShellUserTurnsCarryHumanOriginAndSurviveReload`).
-- tui2 did not wire the agent's compaction checkpoint handler and the
-  manual `/compact` summary was never persisted, so a reload replayed the
-  whole uncompacted transcript (a different, larger prefix than the live
-  one, and large enough to compact again). `Summarize` persists the
-  summary now and the backend records the cut point
-  (`TestBackendCompactRecordsCheckpointAndRestoresCompactedContext`).
-- The image-block fallback left the rejected image turn in the live
-  context, so every later request re-sent it (and paid the rejection) and
-  the retry added a second user turn. The rejected turn is removed before
-  the retry (`TestShellImageFallbackDropsRejectedTurn`).
-- `prompt_cache_key` was bound once, to the provider current at the time;
-  a model switch or session provider swap dropped it and the fallback
-  wrapper never forwarded it (`agent.SetProvider`,
-  `FallbackProvider.SetPromptCacheKey`).
-- The persistent-teams hint in the head carried a minute-level "last
-  active" stamp, so every head rebuild after team activity changed the
-  bytes; it is day-level now (`agentruntime/prompt.go`).
-- MCP `sampling/createMessage` set its temperature/stop/max_tokens on the
-  shared provider instance; sub-agents calling through the same object in
-  that window inherited them. The override lives on a per-call copy
-  (`agentruntime/mcp_sampling.go`).
-
-Still open, by design or pending a decision: usage hints from past
-failures ride the tool **description** (`internal/agent/tool_usage_hints.go`),
-so a qualifying tool error costs two cold requests (hint appears, then
-disappears after the next success); moving them into the turn-context tail
-would keep the array stable. MCP servers that connect or reconnect
-mid-session change the array once per event; adaptive `reasoning_effort`
-and `tool_search` activation remain the documented exceptions.
+Still open, by design or pending a decision: usage hints from past failures ride
+the tool **description** (`internal/agent/tool_usage_hints.go`), so a qualifying
+tool error costs two cold requests (hint appears, then disappears after the next
+success); moving them into the turn-context tail would keep the array stable. MCP
+servers that connect or reconnect mid-session change the array once per event;
+`tool_search` activation remains the documented exception.
 
 ## Instrumentation
 
@@ -246,7 +129,7 @@ Two layers, `internal/context/prefix_drift.go`.
 | `bare_inserts` | a system-role `Add` onto an empty list |
 
 There is no exported accessor: the rewrite path attaches them to the
-`system head rewritten` debug line:
+`system head rewritten` debug line (`prompt-cache` category):
 
 ```
 [prompt-cache] system head rewritten: prefix-cache invalidation event
@@ -273,7 +156,8 @@ bracket — enough to name the block and the line that moved.
 Counters tell you *that* the head moved. They cannot tell you whether a **low hit
 rate** is your fault, because the head can be perfectly stable while the payload
 behind it changes — and the head is only the first few thousand tokens. The
-per-turn sampler settles it. Opt in with the marker file:
+per-turn sampler (`internal/context/ctxstats.go`) settles it. Opt in with the
+marker file:
 
 ```bash
 touch ~/.ggcode/ctx-sample     # one JSONL line per turn in ~/.ggcode/ctxstats-<pid>.jsonl
@@ -291,33 +175,21 @@ touch ~/.ggcode/ctx-sample     # one JSONL line per turn in ~/.ggcode/ctxstats-<
 
 | `prefix_preserved` | hit rate | Conclusion |
 |---|---|---|
-| `false` | low | **ours** — something was inserted, rewritten or reordered mid-history. Find it (`drift_reason`, then the drift JSONL). |
+| `false` | low | **ours** — something was inserted, rewritten or reordered mid-history. Find it (`drift_reason`, then the drift JSONL). The one legitimate case is an LLM compaction landing, which shows up once, with the token count dropping. |
 | `true` | low | **provider-side** — the bytes were identical and the cache still evicted (idle TTL, retention). Not a code defect. |
 
-One `false` + low-hit shape **is ours, and used to be systematic**: with the context sitting between the
-prompt budget (85% of the window) and the auto-compact threshold (90%), a pre-send hard guard
-truncated the oldest conversation groups on every send (`pre-send hard guard ... dropped_groups=N`
-in the debug log, `non_tail_mut_seq` climbing by exactly N each turn), so the prompt prefix was
-rewritten on every request while the cut kept the context below the threshold and the LLM summary
-never ran. Measured on the v1.3.302 binary (327,680-token window): 163 of 168 turns at 276K-288K
-input reported `prefix_preserved=false` with a 0.68 hit ratio, while the same session under 278K
-input had a 59-turn unbroken `true` run at 0.97. The guard was removed in 2026-12 together with the
-pre-compact folds, so a stable head plus `prefix_preserved=false` is a real mutation again — find
-it (`drift_reason`, then the drift JSONL). The one legitimate case is an LLM compaction landing,
-which shows up once, with the token count dropping.
+A stable head plus a systematic `prefix_preserved=false` run is exactly the shape
+the removed pre-send hard guard produced (it truncated the oldest groups on every
+send while the context sat between the prompt budget, 85% of the window, and the
+auto-compact threshold, 90%: 163 of 168 turns false with a 0.68 hit ratio on a
+measured session, against 59 unbroken `true` turns at 0.97 under 278K input). A
+healthy fresh headless session reads 13/13 `prefix_preserved=true`, `system_msgs=1`
+on every turn, one `merged_head_sha256`, and 99.6-99.9% of input tokens served from
+cache on every turn after the first.
 
-The healthy baseline for comparison (v1.3.302 binary, fresh headless session, 13 turns): 13/13
-`prefix_preserved=true`, `system_msgs=1` on every turn, one `merged_head_sha256`, and 99.6-99.9%
-of input tokens served from cache on every turn after the first.
-
-Measured on the session that motivated #5993, after the fix: every low-hit turn
-reported `prefix_preserved=true` — the remaining misses were cache expiry across
-idle gaps, not drift. Before the fix the same session sat at 28.9% hit with the
-head stable and the payload rewritten on nearly every call.
-
-One caveat worth knowing: `head_sha256` alone is blind to this whole failure
-class. Hashing only `messages[0]` looks perfectly clean while the provider folds
-a mid-conversation system message into the head and invalidates everything behind
+One caveat worth knowing: `head_sha256` alone is blind to the whole mid-conversation
+system-message failure class. Hashing only `messages[0]` looks perfectly clean while
+the provider folds such a message into the head and invalidates everything behind
 it. That is exactly why the merged and whole-payload fields exist.
 
 ## Enforcement
