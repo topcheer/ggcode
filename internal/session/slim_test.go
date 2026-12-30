@@ -591,6 +591,10 @@ func TestSlimMaybeSlimGrowthGateAndInflightLoop(t *testing.T) {
 	// fresh checkpoint whose summary sits next to it, like real compaction.
 	s.mu.Lock()
 	s.slimInterval = 5 * time.Millisecond
+	// The loop parks itself once writes stop for slimIdle; a late tick on a
+	// loaded machine (30 ms idle) parked it before the slim ran. One second
+	// keeps the park observable below while leaving the tick ample slack.
+	s.slimIdle = time.Second
 	s.slimTickerRunning = false // the hour-long loop stays parked; the next append arms a fast one
 	s.mu.Unlock()
 	summary2 := slimMessage("g-sum-2", "system", "[Previous conversation summary] two")
