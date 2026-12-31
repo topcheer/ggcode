@@ -31,9 +31,15 @@ ggcode --resume <id>      # Resume a specific session
 ggcode --resume           # Auto-resume latest session
 ggcode --resume-picker    # Open session picker
 ggcode --new-session      # Skip auto-resume, always start fresh
+ggcode --resume <id> --full  # Load every message of the session, not just the last 24h
 ```
 
 `--resume`, `--resume-picker`, and `--new-session` are mutually exclusive.
+
+A resumed session of 500+ messages renders only the messages of the last 24
+hours by default (the whole transcript stays on disk; `/export`, search and
+`session_recall` still cover it). Pass `--full` - the daemon's flag - to load
+and render every message instead.
 
 Large sessions load fast because of automatic slimming: after a resume - and
 periodically while a session stays open - messages that cannot affect context
@@ -409,6 +415,7 @@ ggcode version                         # Print version, commit, and build date
 | `--resume [id]` | Resume a session |
 | `--resume-picker` | Open session picker (a numbered text list on `--plain` / `TERM=dumb`) |
 | `--new-session` | Skip auto-resume, always start a new session |
+| `--full` | Load all messages from the session file (default: only last 24h for rendering) |
 | `--plain` | Linear no-TUI frontend (also auto-selected when `TERM=dumb` or unset). See [Plain Mode](plain-mode.md) |
 | `--persist-session` | With `--plain`: append every message to the session store (write-only; auto-resume/picker ignore these sessions) |
 | `-v` | Shorthand for `--version` |

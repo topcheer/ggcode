@@ -1,6 +1,7 @@
 package im
 
 import (
+	"errors"
 	"testing"
 
 	"github.com/topcheer/ggcode/internal/agent"
@@ -94,5 +95,47 @@ func TestBeginVisionTurn_NoSessionKeepsSwitchUntilNoop(t *testing.T) {
 	restore()
 	if len(*calls) != 1 {
 		t.Fatalf("restore must be a no-op without a session model, got %v", *calls)
+	}
+}
+
+// The shared helper's degrade branches - the tui2 IM bridge runs the same
+// code through VisionTurnHooks: without a usable vision model, or when the
+// switch fails, the turn is not switched, the restore never switches, and
+// the caller strips the images (text-only).
+func TestVisionTurnHooksDegradeToTextOnly(t *testing.T) {
+	newAgent := func(vision bool) *agent.Agent {
+		ag := agent.NewAgent(&daemonBridgeMetricsProvider{}, tool.NewRegistry(), "vision-turn-hooks", 1)
+		ag.SetSupportsVision(vision)
+		return ag
+	}
+	image := []provider.ContentBlock{{Type: "image", ImageMIME: "image/png"}}
+	cases := []struct {
+		name  string
+		agent *agent.Agent
+		hooks VisionTurnHooks
+	}{
+		{name: "hooks not installed", agent: newAgent(false), hooks: VisionTurnHooks{}},
+		{name: "select only", agent: newAgent(false), hooks: VisionTurnHooks{Select: func() string { return "vision-model" }}},
+		{name: "no comparable vision model", agent: newAgent(false), hooks: VisionTurnHooks{Select: func() string { return "" }, Switch: func(string) error { return errors.New("must not switch") }}},
+		{name: "vision model is the user model", agent: newAgent(false), hooks: VisionTurnHooks{Select: func() string { return "user-model" }, Switch: func(string) error { return errors.New("must not switch") }}},
+		{name: "switch fails", agent: newAgent(false), hooks: VisionTurnHooks{Select: func() string { return "vision-model" }, Switch: func(string) error { return errors.New("endpoint down") }}},
+		{name: "agent already sees images", agent: newAgent(true), hooks: VisionTurnHooks{Select: func() string { return "vision-model" }, Switch: func(string) error { return errors.New("must not switch") }}},
+		{name: "no agent", agent: nil, hooks: VisionTurnHooks{Select: func() string { return "vision-model" }, Switch: func(string) error { return errors.New("must not switch") }}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			restore, switched := tc.hooks.BeginVisionTurn(tc.agent, "user-model", image)
+			if switched {
+				t.Fatal("expected switched=false on the text-only path")
+			}
+			restore()
+		})
+	}
+	// Text-only content never switches, hooks or not.
+	hooks := VisionTurnHooks{Select: func() string { return "vision-model" }, Switch: func(string) error { return errors.New("must not switch") }}
+	if restore, switched := hooks.BeginVisionTurn(newAgent(false), "user-model", []provider.ContentBlock{{Type: "text", Text: "plain"}}); switched {
+		t.Fatal("expected switched=false for text-only content")
+	} else {
+		restore()
 	}
 }

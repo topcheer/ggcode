@@ -189,6 +189,19 @@ type tui2RuntimeDeps struct {
 	onShareBroker func(*tunnel.Broker)
 	// bypass is the process permission mode (spawned agents inherit it).
 	bypass bool
+	// a2aRegistry is the LAN A2A registry (nil when A2A is disabled or its
+	// start failed): the hosted WebUI's /api/a2a/discover reads the cached
+	// instances from it, as the daemon's does (daemon.go SetA2ADiscoverFn).
+	a2aRegistry *a2a.Registry
+	// a2aHandler is the A2A task handler (nil when A2A is off): its task
+	// lifecycle events (start / complete / cancel / input-required) are
+	// surfaced in the home shell and on IM, as the daemon does with
+	// SetOnTaskEvent.
+	a2aHandler *a2a.TaskHandler
+	// etCtl drives the /et WebUI tunnel (nil without a WebUI); the hosted
+	// WebUI's /api/tunnel/status reports it under "et" next to the mobile
+	// share under "share" (the nested shape web/src/api/tunnel.ts reads).
+	etCtl *webui.TunnelCtl
 }
 
 // newOpenTUITunnelHost returns the runtime-owned tunnel host. The host is
@@ -587,6 +600,9 @@ func runOpenTUI(
 	deps.webuiSrv = webuiSrv
 	etCtl := &webui.TunnelCtl{}
 	defer etCtl.StopTunnel()
+	// The hosted WebUI reports the /et tunnel next to the mobile share
+	// (wireOpenTUIWebUI, daemon parity).
+	deps.etCtl = etCtl
 	// The `runtime` tool answers from live values under tui2 (S6#64): the
 	// session, permission mode, vendor/model, IM adapters, mobile share and
 	// etunnel state, as the legacy REPL's provider did.
@@ -630,6 +646,11 @@ func runOpenTUI(
 		imEmitter.SetOutputMode(im.WechatDefaultOutputMode)
 	}
 	imMirror := newTUI2IMMirror(imEmitter, cfg.Language)
+	// Daemon parity (daemon.go SetOnTaskEvent): remote A2A task lifecycle
+	// events reach the home shell as system notes and the IM channels; the
+	// shell is resolved at call time because it is created below. No-op when
+	// A2A is disabled (deps.a2aHandler nil).
+	wireOpenTUIA2ATaskEvents(deps.a2aHandler, func() *tui2.Shell { return sh }, imEmitter.EmitText)
 	tunnelRun := &tunnelRunState{}
 	// Completion and input-needed notifications (tui2_notify.go); the shell
 	// is resolved at call time because it is created below.
@@ -664,6 +685,10 @@ func runOpenTUI(
 		}
 		if ag != nil {
 			agentruntime.ApplyProviderToAgent(ag, prov, resolved)
+			// Daemon parity (daemon.go provider-switch hook): the relay catalog
+			// re-resolves the new model's limits in the background, so a switch
+			// to a model the endpoint does not pin limits for picks them up.
+			agentruntime.StartAsyncRelayModelLimitRefresh(cfg, resolved, ag, nil)
 		}
 		if deps.lanchat != nil {
 			// Peers see the model this seat now runs (also resets a degraded
@@ -2182,6 +2207,14 @@ Heuristically detected hints (VERIFY each against the repository; discard anythi
 			shell:   func() *tui2.Shell { return sh },
 			emitter: imEmitter,
 			lang:    cfg.Language,
+			// Daemon parity (daemon.go SetVisionTurnHook): an IM photo to a
+			// model without vision switches to a vision model for the turn
+			// (restored once the turn ends through the backend), or is
+			// dropped with a note on the channel.
+			vision:    openTUIVisionTurnHooks(ag, cfg),
+			agent:     func() *agent.Agent { return ag },
+			userModel: func() string { return openTUIVisionUserModel(backend, cfg) },
+			turnEnd:   backend.AfterTurn,
 			// IM = Room (room view audit 2026-12-28): the Room's commands and the
 			// process commands the registry does not know run on the host; the
 			// answer rows are relayed, a refusal is the receipt.
@@ -2490,6 +2523,11 @@ func applySessionProvider(ag *agent.Agent, cfg *config.Config, ses *session.Sess
 		return
 	}
 	agentruntime.ApplyProviderToAgent(ag, prov, resolved)
+	// No StartAsyncRelayModelLimitRefresh here, unlike syncProvider: the
+	// refresh applies its result only while the config's active selection
+	// still matches the resolved one (agentruntime/model_limits.go stale-apply
+	// guard), and this path leaves the config untouched on purpose - so the
+	// request could never apply.
 	if lanchatHub != nil {
 		lanchatHub.SetModel(resolved.Model)
 	}
@@ -2539,6 +2577,15 @@ func activateTUISession(ag *agent.Agent, backend *tui2.AgentBackend, store sessi
 	}
 	ag.Clear()
 	ag.SetSessionID(ses.ID)
+	// Daemon parity (daemon.go SetProcessOwnerSession): the persistent-teams
+	// prompt surface filters by the process-level owner session, and root.go
+	// recorded ag.SessionID() - "" at that time - so the "## Persistent Teams"
+	// section stayed empty in the TUI. Bind the real id on every activation
+	// path (startup resume, sidebar switch, /new, branch, delete-replacement);
+	// the next system-prompt rebuild reads it, exactly as the daemon's does.
+	if id := strings.TrimSpace(ses.ID); id != "" {
+		swarm.SetProcessOwnerSession(id)
+	}
 	var instrSink agent.KeyedInstructionSink
 	if store != nil {
 		if is, ok := store.(session.InstructionStore); ok {
@@ -3692,8 +3739,18 @@ func wireOpenTUIWebUI(srv *webui.Server, sh tui2WebUIShell, ag webui.TUIAgent, d
 			return out
 		})
 	}
-	if shareHost != nil {
-		srv.SetTunnelStatusFn(shareHost.ShareStatusSnapshot)
+	if shareHost != nil || deps.etCtl != nil {
+		// Daemon parity (daemon.go SetTunnelStatusFn): the nested
+		// {share: ..., et: ...} shape web/src/api/tunnel.ts reads - the flat
+		// share map made both browser panels read as inactive.
+		srv.SetTunnelStatusFn(func() map[string]any {
+			return openTUITunnelStatusSnapshot(shareHost, deps.etCtl)
+		})
+	}
+	// Daemon parity (daemon.go SetA2ADiscoverFn): /api/a2a/discover serves the
+	// LAN registry's cached instances instead of an empty list.
+	if deps.a2aRegistry != nil {
+		srv.SetA2ADiscoverFn(openTUIA2ADiscoverFn(deps.a2aRegistry))
 	}
 	if deps.imMgr != nil {
 		srv.SetIMStatusFn(func() []webui.IMRuntimeStatus {
@@ -4149,7 +4206,7 @@ func wireOpenTUIRuntime(sh *tui2.Shell, ag *agent.Agent, policy permission.Permi
 		sh.SetSubagentCanceler(openTUICancelSubagents(deps.subMgr))
 	}
 	if registry != nil && policy != nil {
-		switcher := &openTUIModeSwitcher{policy: policy}
+		switcher := &openTUIModeSwitcher{policy: policy, backend: backend}
 		_ = registry.Register(toolpkg.EnterPlanModeTool{Switcher: switcher})
 		_ = registry.Register(toolpkg.ExitPlanModeTool{Switcher: switcher, DefaultMode: permission.SupervisedMode})
 		if sm, ok := registry.Get("switch_mode"); ok {
@@ -4376,6 +4433,10 @@ func wireOpenTUIRuntime(sh *tui2.Shell, ag *agent.Agent, policy permission.Permi
 type openTUIModeSwitcher struct {
 	policy   permission.PermissionPolicy
 	previous permission.PermissionMode
+	// backend records the switched mode on the active session and persists it
+	// at once, the daemon's daemonModeSwitcher.SetMode (ses + store); nil
+	// without a backend (peer seats without a session store).
+	backend *tui2.AgentBackend
 }
 
 func (s *openTUIModeSwitcher) Mode() permission.PermissionMode {
@@ -4394,6 +4455,12 @@ func (s *openTUIModeSwitcher) SetMode(mode permission.PermissionMode) {
 	}); ok {
 		s.previous = s.Mode()
 		setter.SetMode(mode)
+	}
+	// Daemon parity (daemon.go daemonModeSwitcher.SetMode): the mode reaches
+	// the session and disk now, so a tool-driven switch (enter/exit plan
+	// mode, switch_mode) followed by quit survives the restart.
+	if s.backend != nil {
+		s.backend.RecordPermissionMode(mode)
 	}
 }
 
