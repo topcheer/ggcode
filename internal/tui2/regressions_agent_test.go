@@ -202,6 +202,44 @@ func TestAgentBackendSnapshotTaskBoardPersists(t *testing.T) {
 	}
 }
 
+// SnapshotTaskBoard persists the session it snapshotted, never the one the
+// backend is attached to by the time the save runs (L3: a session switch in
+// between used to write the board onto the wrong session). Pinned through the
+// store: the snapshotted session's meta carries the board, the next attached
+// session's does not.
+func TestAgentBackendSnapshotTaskBoardSavesTheSnapshottedSession(t *testing.T) {
+	st, err := session.NewJSONLStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	ag := agent.NewAgent(&blockingProvider{started: make(chan struct{}), release: make(chan struct{})}, tool.NewRegistry(), "", 5)
+	pol := permission.NewConfigPolicyWithMode(nil, []string{"."}, permission.ParsePermissionMode("bypass"))
+	ag.SetPermissionPolicy(pol)
+	backend := NewAgentBackend(ag, pol)
+	now := time.Now()
+	msg := []provider.Message{{Role: "user", Content: []provider.ContentBlock{{Type: "text", Text: "hi"}}}}
+	left := &session.Session{ID: "board-left", Title: "Left", Workspace: "/tmp", Vendor: "zai", Endpoint: "default", Model: "glm", CreatedAt: now, Messages: msg}
+	entered := &session.Session{ID: "board-entered", Title: "Entered", Workspace: "/tmp", Vendor: "zai", Endpoint: "default", Model: "glm", CreatedAt: now, Messages: msg}
+	backend.AttachSession(st, left)
+
+	backend.SnapshotTaskBoard([]byte(`{"tasks":"left"}`), []byte(`{"branch":"main"}`))
+	// The switch that follows a snapshot (the host snapshots the board of the
+	// session being left, then activates the one being entered).
+	backend.AttachSession(st, entered)
+
+	if got, err := st.Load(left.ID); err != nil || got == nil || string(got.TasksJSON) != `{"tasks":"left"}` || string(got.TasksEnvJSON) != `{"branch":"main"}` {
+		t.Fatalf("the snapshotted session's meta on disk must carry the board: %v, %v", got, err)
+	}
+	// The entered session was never written: either no record exists or one
+	// without the board - never the left session's board.
+	if got, err := st.Load(entered.ID); err == nil && got != nil && len(got.TasksJSON) != 0 {
+		t.Fatalf("the newly attached session must not receive the board: %+v", got)
+	}
+	if string(entered.TasksJSON) != "" || string(left.TasksJSON) != `{"tasks":"left"}` {
+		t.Fatalf("in-memory boards: left=%q entered=%q", left.TasksJSON, entered.TasksJSON)
+	}
+}
+
 // AppendSystemNote shows a host notice as a system row.
 func TestAppendSystemNote(t *testing.T) {
 	sim := newSim(t, 100, 30)

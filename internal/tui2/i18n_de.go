@@ -1316,4 +1316,11 @@ var deUIStrings = map[string]string{
 	"Added %d agents: %s": "%d Agents hinzugefügt: %s",
 	"%d failed: %s":       "%d fehlgeschlagen: %s",
 	"start fresh":         "frisch beginnen",
+	// Unknown-command suggestion and /debug export (audit follow-ups 2 and 5)
+	"Unknown command %s. Type /help or press Ctrl+P for commands.":                  "Unbekannter Befehl %s. /help eingeben oder Strg+P drücken, um die Befehle zu sehen.",
+	"Unknown command %s. Did you mean %s? Type /help or press Ctrl+P for commands.": "Unbekannter Befehl %s. Meinten Sie %s? /help eingeben oder Strg+P drücken, um die Befehle zu sehen.",
+	"Debug log export failed: %s":                                                   "Export des Debug-Logs fehlgeschlagen: %s",
+	"No debug log entries to export":                                                "Keine Debug-Log-Einträge zu exportieren",
+	"all categories":                                                                "alle Kategorien",
+	"Exported %d debug log entries (%s) to: %s":                                     "%d Debug-Log-Einträge (%s) exportiert nach: %s",
 }

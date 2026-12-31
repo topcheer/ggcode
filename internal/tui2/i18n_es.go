@@ -1316,4 +1316,11 @@ var esUIStrings = map[string]string{
 	"Added %d agents: %s": "Se añadieron %d agentes: %s",
 	"%d failed: %s":       "%d fallaron: %s",
 	"start fresh":         "empezar de cero",
+	// Unknown-command suggestion and /debug export (audit follow-ups 2 and 5)
+	"Unknown command %s. Type /help or press Ctrl+P for commands.":                  "Comando desconocido %s. Escribe /help o pulsa Ctrl+P para ver los comandos.",
+	"Unknown command %s. Did you mean %s? Type /help or press Ctrl+P for commands.": "Comando desconocido %s. ¿Quisiste decir %s? Escribe /help o pulsa Ctrl+P para ver los comandos.",
+	"Debug log export failed: %s":                                                   "Error al exportar el registro de depuración: %s",
+	"No debug log entries to export":                                                "No hay entradas de depuración para exportar",
+	"all categories":                                                                "todas las categorías",
+	"Exported %d debug log entries (%s) to: %s":                                     "Se exportaron %d entradas de depuración (%s) a: %s",
 }

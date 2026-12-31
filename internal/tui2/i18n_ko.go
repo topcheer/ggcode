@@ -1316,4 +1316,11 @@ var koUIStrings = map[string]string{
 	"Added %d agents: %s": "agent %d개를 추가했습니다: %s",
 	"%d failed: %s":       "%d개 실패: %s",
 	"start fresh":         "새로 시작",
+	// Unknown-command suggestion and /debug export (audit follow-ups 2 and 5)
+	"Unknown command %s. Type /help or press Ctrl+P for commands.":                  "알 수 없는 명령 %s. /help를 입력하거나 Ctrl+P를 눌러 명령 목록을 확인하십시오.",
+	"Unknown command %s. Did you mean %s? Type /help or press Ctrl+P for commands.": "알 수 없는 명령 %s. %s을(를) 찾으셨나요? /help를 입력하거나 Ctrl+P를 눌러 명령 목록을 확인하십시오.",
+	"Debug log export failed: %s":                                                   "디버그 로그 내보내기 실패: %s",
+	"No debug log entries to export":                                                "내보낼 디버그 로그가 없습니다",
+	"all categories":                                                                "모든 카테고리",
+	"Exported %d debug log entries (%s) to: %s":                                     "디버그 로그 %d건(%s)을 내보냈습니다: %s",
 }

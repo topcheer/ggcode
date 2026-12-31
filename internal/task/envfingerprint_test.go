@@ -123,3 +123,59 @@ func TestBoardReconciliationNote(t *testing.T) {
 		t.Fatalf("snapshot not json: %v", err)
 	}
 }
+
+// DisplayBranchName renders a detached HEAD - git names it "HEAD" - and an
+// unborn branch ("" from the capture) as "(detached)" (L5: "HEAD" used to be
+// shown verbatim in the "branch switched" finding).
+func TestDisplayBranchNameDetachedHEAD(t *testing.T) {
+	for in, want := range map[string]string{"HEAD": "(detached)", "": "(detached)", "main": "main", "feature/x": "feature/x"} {
+		if got := DisplayBranchName(in); got != want {
+			t.Errorf("DisplayBranchName(%q) = %q, want %q", in, got, want)
+		}
+	}
+	// End to end: a detached checkout captures "HEAD" as the branch and the
+	// finding names it "(detached)".
+	dir := initRepo(t)
+	if out, err := exec.Command("git", "-C", dir, "checkout", "-q", "--detach", "HEAD").CombinedOutput(); err != nil {
+		t.Fatalf("git checkout --detach: %v: %s", err, out)
+	}
+	fp := CaptureEnvFingerprint(dir)
+	if fp == nil || fp.Branch != "HEAD" {
+		t.Fatalf("CaptureEnvFingerprint on a detached HEAD = %+v, want Branch HEAD", fp)
+	}
+	prev := *fp
+	prev.Branch = "main"
+	for _, f := range DiffEnvFingerprints(&prev, fp) {
+		if strings.Contains(f, "branch switched") && !strings.Contains(f, "main → (detached)") {
+			t.Fatalf("detached finding = %q", f)
+		}
+	}
+}
+
+// BoardReconciliationNoteWith compares against a fingerprint the caller
+// captured a moment earlier (L4); nil means "not a work tree", like a nil
+// capture, and on the real tree it equals the dir-taking form.
+func TestBoardReconciliationNoteWithUsesGivenFingerprint(t *testing.T) {
+	dir := initRepo(t)
+	mgr := NewManager()
+	mgr.Create("ship it", "", "", nil)
+	snap, err := mgr.SnapshotJSON()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cur := CaptureEnvFingerprint(dir)
+	stale := *cur
+	stale.Head = strings.Repeat("a", 40)
+	if got := BoardReconciliationNoteWith(snap, EncodeEnvFingerprint(&stale), cur); !strings.Contains(got, "HEAD moved") {
+		t.Fatalf("note with the given fingerprint = %q", got)
+	}
+	if got := BoardReconciliationNoteWith(snap, EncodeEnvFingerprint(cur), cur); got != "" {
+		t.Fatalf("unchanged workspace produced a note: %q", got)
+	}
+	if got := BoardReconciliationNoteWith(snap, EncodeEnvFingerprint(&stale), nil); got != "" {
+		t.Fatalf("a nil current fingerprint produced a note: %q", got)
+	}
+	if a, b := BoardReconciliationNote(snap, EncodeEnvFingerprint(&stale), dir), BoardReconciliationNoteWith(snap, EncodeEnvFingerprint(&stale), cur); a != b || a == "" {
+		t.Fatalf("BoardReconciliationNote = %q, With = %q; want the same note", a, b)
+	}
+}

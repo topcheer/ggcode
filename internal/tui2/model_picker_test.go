@@ -116,3 +116,73 @@ func TestModelPickerUnavailableWhenNoOptions(t *testing.T) {
 	waitText(t, app, sim, "No configured models are available")
 	waitForUI(t, app, "no picker opened", func() bool { return !sh.modelOpen })
 }
+
+// "/model <text>" switches straight to the matching option through the
+// picker's own OnModelSwitch call, "/model" opens the picker, and a text that
+// matches nothing (or "/provider <vendor>") opens the picker pre-filtered
+// (audit follow-up 4: the argument used to be dropped).
+func TestModelSlashArgumentSwitchesOrFilters(t *testing.T) {
+	sim := newSim(t, 100, 30)
+	app := opentui.New(opentui.Options{Screen: sim, Mouse: true})
+	backend := &fakeBackend{info: SessionInfo{Model: "m1", Vendor: "a", Endpoint: "e", Mode: "auto"}}
+	var mu sync.Mutex
+	var calls []string
+	sh := New(Options{
+		App: app, SessionName: "model-slash", Backend: backend,
+		ModelOptions: []ModelOption{
+			{Vendor: "a", Endpoint: "e", Model: "m1"},
+			{Vendor: "b", Endpoint: "e", Model: "m2"},
+		},
+		OnModelSwitch: func(vendor, endpoint, model string) error {
+			mu.Lock()
+			calls = append(calls, vendor+"/"+endpoint+"/"+model)
+			mu.Unlock()
+			backend.mu.Lock()
+			backend.info.Vendor, backend.info.Endpoint, backend.info.Model = vendor, endpoint, model
+			backend.mu.Unlock()
+			return nil
+		},
+	})
+	startRun(t, app)
+	waitText(t, app, sim, "m1")
+	switchCalls := func() []string {
+		mu.Lock()
+		defer mu.Unlock()
+		return append([]string(nil), calls...)
+	}
+
+	typeAndEnter(sim, "/model m2")
+	waitForUI(t, app, "/model m2 switches directly", func() bool {
+		got := switchCalls()
+		return len(got) == 1 && got[0] == "b/e/m2" && !sh.modelOpen && backend.Info().Model == "m2"
+	})
+	waitText(t, app, sim, "Model: m2")
+
+	typeAndEnter(sim, "/model")
+	waitForUI(t, app, "bare /model opens the picker unfiltered", func() bool {
+		return sh.modelOpen && sh.modelIn != nil && len(sh.modelHits) == 2 && sh.modelIn.Value() == ""
+	})
+	sim.InjectKey(tcell.KeyEsc, 0, 0)
+	waitForUI(t, app, "picker closed", func() bool { return !sh.modelOpen })
+
+	typeAndEnter(sim, "/provider b")
+	waitForUI(t, app, "/provider b opens the picker filtered to the vendor", func() bool {
+		return sh.modelOpen && sh.modelIn != nil && len(sh.modelHits) == 1 && sh.modelIn.Value() == "b" &&
+			sh.modelOptions[sh.modelHits[0]].Vendor == "b"
+	})
+	sim.InjectKey(tcell.KeyEsc, 0, 0)
+	waitForUI(t, app, "picker closed again", func() bool { return !sh.modelOpen })
+
+	typeAndEnter(sim, "/model nothing-like-it")
+	waitForUI(t, app, "/model without a match opens the picker filtered, no switch", func() bool {
+		return sh.modelOpen && sh.modelIn != nil && len(sh.modelHits) == 0 && sh.modelIn.Value() == "nothing-like-it"
+	})
+	if got := switchCalls(); len(got) != 1 {
+		t.Fatalf("a non-matching /model argument must not switch: %v", got)
+	}
+	sim.InjectKey(tcell.KeyEsc, 0, 0)
+	waitForUI(t, app, "picker closed for good", func() bool { return !sh.modelOpen })
+	if got := switchCalls(); len(got) != 1 {
+		t.Fatalf("closing the filtered picker must not switch: %v", got)
+	}
+}

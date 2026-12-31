@@ -30,13 +30,60 @@ func (s *Shell) recordHistory(text string) {
 }
 
 // resetHistoryFromMessages rebuilds recall history from a session transcript.
+// Turns the host injected rather than the human typed stay out of the recall
+// list (isAutoInjectedPrompt), like the legacy TUI's restoreHistoryFromMessages.
 func (s *Shell) resetHistoryFromMessages(msgs []Message) {
 	s.history = nil
 	for _, m := range msgs {
-		if strings.EqualFold(strings.TrimSpace(m.Role), "user") {
-			s.recordHistory(m.Text)
+		if !strings.EqualFold(strings.TrimSpace(m.Role), "user") || isAutoInjectedPrompt(m) {
+			continue
+		}
+		s.recordHistory(m.Text)
+	}
+}
+
+// isAutoInjectedPrompt reports whether a stored user turn was written by the
+// runtime rather than typed by the human: a user message carrying a non-human
+// Origin ("" is unknown - older transcripts - and stays recallable), or one
+// of the bracket-tagged notices the host injects as user turns ("[cron]
+// firing ...", "[LAN Chat] <nick>: ...", queued-prompt and compaction notices)
+// or an advisory prefix. The bracket rule is the legacy TUI's
+// (isAutoInjectedUserMessage): a leading "[" closed within the first 50
+// bytes, on a text of at least 20 bytes, so a short "[WIP] why?" the human
+// typed is still recalled.
+func isAutoInjectedPrompt(m Message) bool {
+	if origin := strings.TrimSpace(m.Origin); origin != "" && origin != humanTurnOrigin {
+		return true
+	}
+	return isAutoInjectedUserText(m.Text)
+}
+
+func isAutoInjectedUserText(text string) bool {
+	text = strings.TrimSpace(text)
+	if len(text) < 20 {
+		return false
+	}
+	if text[0] == '[' {
+		head := text
+		if len(head) > 50 {
+			head = head[:50]
+		}
+		if strings.Contains(head, "]") {
+			return true
 		}
 	}
+	for _, phrase := range []string{
+		"Code quality advisory:",
+		"Before finishing:",
+		"Before finishing your request",
+		"You are entering autopilot mode",
+		"You are in autopilot mode",
+	} {
+		if strings.HasPrefix(text, phrase) {
+			return true
+		}
+	}
+	return false
 }
 
 // OpenHistory opens the prompt-history picker unless another modal is active.

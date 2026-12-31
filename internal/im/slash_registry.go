@@ -153,6 +153,10 @@ var imSlashRegistry = []SlashCommand{
 	{Name: "edit", Help: "Edit last message in editor (TUI-only)", Category: "tui", Interactive: true},
 	{Name: "copy", Help: "Copy last reply (TUI-only)", Category: "tui", Interactive: true},
 	{Name: "context", Help: "Context budget view (TUI-only)", Category: "tui", Interactive: true},
+	// /quit and /exit close the terminal UI; over IM they are refused with the
+	// interactive wording instead of "Unknown command".
+	{Name: "quit", Help: "Exit the terminal UI (TUI-only)", Category: "tui", Interactive: true},
+	{Name: "exit", Help: "Exit the terminal UI (TUI-only)", Category: "tui", Interactive: true},
 }
 
 func LookupIMSlashCommand(name string) (SlashCommand, bool) {

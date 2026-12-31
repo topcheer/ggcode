@@ -2661,7 +2661,42 @@ func (s *Shell) submitExternal(text string, images []attachedImage) {
 			s.onComposerChange(draft)
 		}
 	}()
+	if s.compacting {
+		// Submit would refuse it with a toast, and the sender - a LAN approve,
+		// a queued prompt, cron - is not there to read the composer (L11): an
+		// approved prompt that lands during a context compaction is queued
+		// like a follow-up typed during a run and starts when the compaction
+		// ends. The mirror fires now, as it does for a queued follow-up.
+		if s.opts.OnUserPrompt != nil && text != "" {
+			s.opts.OnUserPrompt(text, s.promptSourceAdapter)
+		}
+		s.recordHistory(text)
+		s.queueFollowUp(text, images, humanTurnOrigin)
+		return
+	}
 	s.Submit(text)
+}
+
+// queueFollowUp appends a prompt to the follow-up queue as a dimmed user row
+// that starts automatically when the current turn (or compaction) ends - the
+// path Enter takes while a turn runs, and an external prompt takes while a
+// compaction runs. The caller owns the composer.
+func (s *Shell) queueFollowUp(text string, imgs []attachedImage, origin string) {
+	display := displayPromptWithImages(text, imgs)
+	entry := s.appendEntry(&Entry{Kind: EntryUser, Text: display, Queued: true, Origin: origin}, true)
+	s.appendImageRefsForAttachments(entry, imgs)
+	s.queuedMu.Lock()
+	s.queued = append(s.queued, queuedPrompt{text: text, entry: entry, images: imgs, display: display, origin: origin, session: s.activeSess})
+	n := len(s.queued)
+	s.queuedMu.Unlock()
+	s.updateHeaderHint()
+	s.emitQueueEvent("append", display)
+	s.SetStatusf("Waiting \u00b7 %d queued", n)
+	// A toast is a one-shot event (shown for three seconds, then kept as
+	// pushed in the notification history), so it cannot re-translate on a
+	// live /lang switch the way the status line does: the text is routed
+	// through the catalog at emit time, in the current language (F6).
+	s.toast(fmt.Sprintf(s.trUI("Queued \u00b7 %d waiting"), n), s.theme.Accent)
 }
 
 // forceComposerMode switches the composer mode even while a turn is running.
@@ -2734,22 +2769,8 @@ func (s *Shell) Submit(text string) {
 		// Queue follow-ups instead of rejecting them: the message shows up as
 		// a dimmed user row and starts automatically when the current turn ends.
 		imgs := s.takePendingImages()
-		display := displayPromptWithImages(text, imgs)
 		s.composer.Clear()
-		entry := s.appendEntry(&Entry{Kind: EntryUser, Text: display, Queued: true, Origin: humanTurnOrigin}, true)
-		s.appendImageRefsForAttachments(entry, imgs)
-		s.queuedMu.Lock()
-		s.queued = append(s.queued, queuedPrompt{text: text, entry: entry, images: imgs, display: display, origin: humanTurnOrigin, session: s.activeSess})
-		n := len(s.queued)
-		s.queuedMu.Unlock()
-		s.updateHeaderHint()
-		s.emitQueueEvent("append", display)
-		s.SetStatusf("Waiting \u00b7 %d queued", n)
-		// A toast is a one-shot event (shown for three seconds, then kept as
-		// pushed in the notification history), so it cannot re-translate on a
-		// live /lang switch the way the status line does: the text is routed
-		// through the catalog at emit time, in the current language (F6).
-		s.toast(fmt.Sprintf(s.trUI("Queued \u00b7 %d waiting"), n), s.theme.Accent)
+		s.queueFollowUp(text, imgs, humanTurnOrigin)
 		return
 	}
 	imgs := s.takePendingImages()
@@ -2761,8 +2782,11 @@ func (s *Shell) Submit(text string) {
 		s.lastPrompt = text
 		if s.opts.OnSubmit != nil {
 			if strings.Contains(text, "@") {
-				expanded, err := filemention.ExpandMentions(text, s.info().WorkingDir)
+				expanded, err := expandFileMentions(text, s.info().WorkingDir)
 				if err != nil {
+					// The turn never started: the images taken for it go back on the
+					// composer so the human can retry (audit follow-up 6).
+					s.restorePendingImages(imgs)
 					s.appendEntry(&Entry{Kind: EntryError, Text: "Could not expand file mentions: " + err.Error()}, true)
 					return
 				}
@@ -4759,6 +4783,11 @@ func (s *Shell) TranscriptStatsSync() (items int, bytes uint64) {
 	}
 }
 
+// expandFileMentions is filemention.ExpandMentions behind a variable so the
+// failure path (a turn that never starts) can be exercised by tests; the
+// production call is the package function.
+var expandFileMentions = filemention.ExpandMentions
+
 func (s *Shell) runBackendTurn(ctx context.Context, turn int, prompt string, content []provider.ContentBlock, images []attachedImage, workingDir, origin string) {
 	backend := s.backend
 	// Expand @mentions off the UI thread: the transcript keeps the original
@@ -4766,9 +4795,14 @@ func (s *Shell) runBackendTurn(ctx context.Context, turn int, prompt string, con
 	expanded := prompt
 	if strings.Contains(prompt, "@") {
 		var err error
-		expanded, err = filemention.ExpandMentions(prompt, workingDir)
+		expanded, err = expandFileMentions(prompt, workingDir)
 		if err != nil {
-			s.ui(func() { s.finishTurn(turn, err) })
+			// The images taken for the turn were never sent: put them back on the
+			// composer so the human can retry with them (audit follow-up 6).
+			s.ui(func() {
+				s.restorePendingImages(images)
+				s.finishTurn(turn, err)
+			})
 			return
 		}
 		content = s.buildTurnContent(expanded, images)
@@ -4937,6 +4971,12 @@ func CanonicalLanguage(code string) (string, bool) {
 	case uilang.LangVi: // vi vi-vn vietnamese
 		return "vi", true
 	case uilang.LangEnglish:
+		// The normalizer strips a codeset suffix ("en_US.UTF-8" reaches it as
+		// "en-us"); the raw spelling compared here must drop it too, or the
+		// locale form of English was rejected as unrenderable (L9).
+		if i := strings.IndexByte(raw, '.'); i >= 0 {
+			raw = raw[:i]
+		}
 		switch strings.ReplaceAll(raw, "_", "-") {
 		case "en", "en-us", "en-gb", "english":
 			return "en", true

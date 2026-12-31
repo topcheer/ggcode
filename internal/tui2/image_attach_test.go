@@ -2,6 +2,7 @@ package tui2
 
 import (
 	"context"
+	"errors"
 	"image"
 	"image/color"
 	"image/png"
@@ -72,6 +73,65 @@ func TestImageSlashAttachesImageToNextTurn(t *testing.T) {
 	}
 	if len(sh.pendingImages) != 0 {
 		t.Fatalf("pending images = %d, want consumed", len(sh.pendingImages))
+	}
+}
+
+// An @mention that fails to expand fails the turn before the model sees the
+// images taken for it: they go back on the composer (preview row, placeholder
+// count) so the human can retry, and the retry carries them (audit follow-up
+// 6).
+func TestExpandFailureRestoresPendingImages(t *testing.T) {
+	path := writeTestPNG(t)
+	sim := newSim(t, 100, 30)
+	app := opentui.New(opentui.Options{Screen: sim, Mouse: true})
+	reqCh := make(chan TurnRequest, 1)
+	backend := &fakeBackend{}
+	backend.runFn = func(ctx context.Context, prompt string, req TurnRequest) error {
+		reqCh <- req
+		req.OnEvent(provider.StreamEvent{Type: provider.StreamEventDone})
+		return nil
+	}
+	sh := New(Options{App: app, SessionName: "image-expand", Backend: backend})
+	startRun(t, app)
+	waitText(t, app, sim, "Ask a question")
+
+	typeAndEnter(sim, "/image "+path)
+	waitForUI(t, app, "image pending", func() bool { return len(sh.pendingImages) == 1 })
+
+	orig := expandFileMentions
+	expandFileMentions = func(string, string) (string, error) { return "", errors.New("mention boom") }
+	t.Cleanup(func() { expandFileMentions = orig })
+	// Submitted through Submit rather than typed: a typed "@" opens the
+	// mention completer, which takes the Enter.
+	uiEval(t, app, func() bool { sh.Submit("look at @missing.txt"); return true })
+	waitForUI(t, app, "failed expand restores the image", func() bool {
+		if sh.running || len(sh.pendingImages) != 1 || !sh.composerPreview.Visible ||
+			!strings.Contains(sh.composer.Placeholder, "1 image(s) attached") {
+			return false
+		}
+		for _, e := range sh.entries {
+			if e.Kind == EntryError && strings.Contains(e.Text, "mention boom") {
+				return true
+			}
+		}
+		return false
+	})
+	select {
+	case req := <-reqCh:
+		t.Fatalf("the backend must not run when the expand fails: %+v", req.Content)
+	case <-time.After(200 * time.Millisecond):
+	}
+	expandFileMentions = orig
+
+	uiEval(t, app, func() bool { sh.Submit("describe @missing.txt"); return true })
+	waitForUI(t, app, "retry consumes the restored image", func() bool { return !sh.running && len(sh.pendingImages) == 0 })
+	select {
+	case req := <-reqCh:
+		if len(req.Content) != 2 || req.Content[1].Type != "image" {
+			t.Fatalf("retry content = %+v, want text + the restored image", req.Content)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("retry turn request not received")
 	}
 }
 
