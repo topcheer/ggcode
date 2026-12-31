@@ -228,3 +228,37 @@ func TestAgentNameFromTitle(t *testing.T) {
 		}
 	}
 }
+
+// A duplicate's "-N" suffix must not push the name past the fleet's limit
+// (owner report 2027-01-01: "create-the-project-memory-file-a-2" - a
+// 31-character base plus "-2" - was refused with "Name ... will not do:
+// 1-32 characters" and the batch lost that agent).
+func TestUniqueAgentNameKeepsTheSuffixWithinTheLimit(t *testing.T) {
+	base := agentNameFromTitle("Create the project memory file a", "")
+	if base != "create-the-project-memory-file-a" {
+		t.Fatalf("base = %q", base)
+	}
+	taken := map[string]bool{"create-the-project-memory-file-a": true}
+	name := uniqueAgentName(base, func(n string) bool { return taken[n] })
+	if len(name) > agentNameMaxLen {
+		t.Fatalf("%s is %d characters", name, len(name))
+	}
+	if err := (peers.AgentSpec{Name: name}).Validate(); err != nil {
+		t.Fatalf("the suffixed name must be valid: %v", err)
+	}
+	if !strings.HasPrefix(name, "create-the-project-memory-fil") || !strings.HasSuffix(name, "-2") {
+		t.Fatalf("name = %q, want the shortened base with the -2 suffix", name)
+	}
+	// Free base: unchanged. Every suffix step stays valid too.
+	if got := uniqueAgentName("free", func(string) bool { return false }); got != "free" {
+		t.Fatalf("free base = %q", got)
+	}
+	taken[name] = true
+	for i := 3; i < 15; i++ {
+		name = uniqueAgentName(base, func(n string) bool { return taken[n] })
+		if err := (peers.AgentSpec{Name: name}).Validate(); err != nil {
+			t.Fatalf("step %d: %q invalid: %v", i, name, err)
+		}
+		taken[name] = true
+	}
+}
