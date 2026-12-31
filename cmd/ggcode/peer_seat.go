@@ -343,6 +343,9 @@ func (h *peerHost) buildPeerSeat(spec peers.AgentSpec) (*peerSeat, error) {
 		s.stops = append(s.stops, stop)
 	}
 	ag.SetTaskBoardSnapshotter(func() string { return s.taskMgr.Digest(20, 1200) })
+	// The periodic self-reflection runs on the seat's own agent and scheduler
+	// like on the home shell (it never did before the tui2 wiring audit).
+	s.seatReflection()
 	resumeNotes := &resumeNoteHolder{}
 	ag.AddSystemPromptLayer("resume-reconciliation", resumeNotes.get)
 	continuity := activateTUISession(ag, backend, store, ses, nil, nil, cfg, s.subMgr, s.cron)
@@ -684,6 +687,12 @@ func (h *peerHost) buildPeerSeat(spec peers.AgentSpec) (*peerSeat, error) {
 				}
 			}
 		}
+		// The per-session host callbacks (tasks, cron, MCP, tags, pin,
+		// branches, commit/review/init prompts ...) over this seat's own
+		// runtime, the same hooks the home shell hands its panel.
+		s.wireSeatHostOptions(&opts, seatHostDeps{
+			mcpMgr: mcpMgr, pluginMgr: rt.PluginManager, commandMgr: commandMgr, summaries: summaries,
+		})
 		sh := tui2.New(opts)
 		s.shell = sh
 		if h.deps.imMgr != nil && s.imEmitter != nil {
@@ -751,6 +760,9 @@ func (h *peerHost) buildPeerSeat(spec peers.AgentSpec) (*peerSeat, error) {
 				debug.Log("peers", "room host: %d tools outside the allowlist removed", n)
 			}
 		}
+		// The host-dependent builtin tools (im, runtime, send_file_to_mobile)
+		// answer from this seat's own session and the process's services.
+		s.wireSeatTools(registry, policy)
 		h.rememberSeat(name, s)
 		if stop := startTUI2CommandReload(commandMgr, refreshAgentSystemPrompt); stop != nil {
 			s.stops = append(s.stops, stop)

@@ -2038,6 +2038,10 @@ func (s *Shell) CopyIMHooksTo(opts *Options) {
 	o.OnIMWechatConfirm = so.OnIMWechatConfirm
 	o.OnIMOutputMode = so.OnIMOutputMode
 	o.OnIMAdapterOutputMode = so.OnIMAdapterOutputMode
+	o.IMOutputModeProvider = so.IMOutputModeProvider
+	o.OnIMSignalDaemonCheck = so.OnIMSignalDaemonCheck
+	o.OnIMSignalDockerAvailable = so.OnIMSignalDockerAvailable
+	o.OnIMSignalDaemonInstall = so.OnIMSignalDaemonInstall
 }
 
 // ResumeApprovals opens the next queued approval (if any) on the UI thread -

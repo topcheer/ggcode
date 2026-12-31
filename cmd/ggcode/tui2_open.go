@@ -747,6 +747,16 @@ func runOpenTUI(
 	// The home shell is the first frame of the main-agent fleet: the Room view
 	// and the other agent panels mount on the same App (cmd/ggcode/fleet_ui.go).
 	homeFrame := core.NewNode("tui2.frame.home")
+	// The per-session host callbacks (tags, pin, tasks, cron, MCP, commit,
+	// review ...) come from the shared hooks so every Room seat hands its
+	// shell the same behaviour over its own runtime (tui2_host_hooks.go).
+	hooks := tui2SessionHooks{
+		cfg: cfg, wd: workingDir, store: store, ag: ag, backend: backend,
+		taskMgr: taskMgr, cron: cronScheduler, mcpMgr: deps.mcpMgr, pluginMgr: deps.pluginMgr,
+	}
+	mcpHooks := hooks.MCPHooks()
+	taskProvider, taskStatus := hooks.TaskProviders()
+	cronHooks := hooks.CronHooks()
 	sh = tui2.New(tui2.Options{
 		FrameHost: homeFrame,
 		OnCommand: func(text string) bool {
@@ -979,56 +989,8 @@ func runOpenTUI(
 		OnExportTrace: func(id string, otel bool) (string, error) {
 			return openTUIExportTrace(backend, store, workingDir, id, otel)
 		},
-		OnBugReport: func() string {
-			info := backend.Info()
-			report := fmt.Sprintf("ggcode bug report\nVersion: %s\nOS: %s/%s\nGo: %s\nProvider: %s\nModel: %s\nSession: %s (%d messages)\n",
-				version.Display(), runtime.GOOS, runtime.GOARCH, runtime.Version(), info.Vendor, info.Model, info.SessionID, backend.SessionMessageCount())
-			report += "\nOpen an issue at https://github.com/topcheer/ggcode/issues with this report and reproduction steps."
-			return report
-		},
-		OnCommitPrompt: func(amend bool, custom string) (string, error) {
-			rev := exec.Command("git", "rev-parse", "--is-inside-work-tree")
-			rev.Dir = workingDir
-			if out, err := rev.CombinedOutput(); err != nil || strings.TrimSpace(string(out)) != "true" {
-				return "", fmt.Errorf("not a git repository")
-			}
-			staged := exec.Command("git", "diff", "--cached", "--stat")
-			staged.Dir = workingDir
-			stagedStat, _ := staged.CombinedOutput()
-			status := exec.Command("git", "status", "--porcelain")
-			status.Dir = workingDir
-			statusOut, _ := status.CombinedOutput()
-			if strings.TrimSpace(string(stagedStat)) == "" && strings.TrimSpace(string(statusOut)) == "" {
-				return "", fmt.Errorf("nothing to commit: working tree clean")
-			}
-			fullDiff := exec.Command("git", "diff", "--cached")
-			fullDiff.Dir = workingDir
-			fullDiffOut, _ := fullDiff.CombinedOutput()
-			var b strings.Builder
-			b.WriteString("Create a git commit for the current changes. Follow these steps:\n\n")
-			b.WriteString("1. Review the staged and unstaged changes below\n")
-			b.WriteString("2. Use git_add for unstaged files that belong in this commit\n")
-			b.WriteString("3. Generate a conventional commit message (type(scope): description)\n")
-			b.WriteString("4. Use git_commit with the generated message\n")
-			if amend {
-				b.WriteString("5. This is an --amend: update the previous commit\n")
-			}
-			if custom != "" {
-				b.WriteString("\nUser-specified commit message:\n" + custom + "\n")
-			}
-			b.WriteString("\nStatus:\n```\n" + strings.TrimSpace(string(statusOut)) + "\n```\n")
-			if s := strings.TrimSpace(string(stagedStat)); s != "" {
-				b.WriteString("\nStaged --stat:\n```\n" + s + "\n```\n")
-			}
-			if d := strings.TrimSpace(string(fullDiffOut)); d != "" {
-				lines := strings.Split(d, "\n")
-				if len(lines) > 500 {
-					d = strings.Join(lines[:500], "\n") + fmt.Sprintf("\n(diff truncated: showing first 500 of %d lines)", len(lines))
-				}
-				b.WriteString("\nStaged diff:\n```diff\n" + d + "\n```\n")
-			}
-			return b.String(), nil
-		},
+		OnBugReport:    hooks.BugReport(),
+		OnCommitPrompt: hooks.CommitPrompt(),
 		OnLanChatReport: func() string {
 			return openTUILanChatReport(deps.lanchat, "")
 		},
@@ -1060,41 +1022,8 @@ func runOpenTUI(
 			}
 			return openTUILanChatNick(deps.lanchat, input)
 		},
-		OnReviewPrompt: func() (string, error) {
-			rev := exec.Command("git", "rev-parse", "--is-inside-work-tree")
-			rev.Dir = workingDir
-			if out, err := rev.CombinedOutput(); err != nil || strings.TrimSpace(string(out)) != "true" {
-				return "", fmt.Errorf("not a git repository")
-			}
-			diff := exec.Command("git", "diff", "HEAD")
-			diff.Dir = workingDir
-			diffOut, _ := diff.CombinedOutput()
-			if strings.TrimSpace(string(diffOut)) == "" {
-				return "", fmt.Errorf("no working-tree changes to review")
-			}
-			status := exec.Command("git", "status", "--porcelain")
-			status.Dir = workingDir
-			statusOut, _ := status.CombinedOutput()
-			lines := strings.Split(string(diffOut), "\n")
-			if len(lines) > 800 {
-				diffOut = []byte(strings.Join(lines[:800], "\n") + fmt.Sprintf("\n(diff truncated: showing first 800 of %d lines)", len(lines)))
-			}
-			return "Review the current working-tree changes. Focus on correctness, regressions, missing tests and security. Do not edit files; report findings with file and line references.\n\nStatus:\n```\n" + strings.TrimSpace(string(statusOut)) + "\n```\n\nDiff:\n```diff\n" + string(diffOut) + "\n```", nil
-		},
-		OnReflect: func() (string, error) {
-			autoMem := memory.NewProjectAutoMemory(workingDir)
-			if autoMem == nil {
-				return "", fmt.Errorf("project auto-memory is unavailable")
-			}
-			content, _, err := autoMem.LoadAll()
-			if err != nil {
-				return "", err
-			}
-			if content == "" {
-				return "Reflection memory is empty.", nil
-			}
-			return "Project reflection memory:\n\n" + content + "\n\nLocation: " + autoMem.Dir(), nil
-		},
+		OnReviewPrompt: hooks.ReviewPrompt(),
+		OnReflect:      hooks.Reflect(),
 		OnNotifyChange: func(arg string) (string, error) {
 			fields := strings.Fields(arg)
 			if len(fields) == 0 {
@@ -1157,55 +1086,7 @@ func runOpenTUI(
 			}
 			return "Notification settings updated.", nil
 		},
-		OnTmuxCommand: func(arg string) (string, error) {
-			if os.Getenv("TMUX") == "" {
-				return "tmux is not available in this terminal session", nil
-			}
-			fields := strings.Fields(arg)
-			sub := "status"
-			if len(fields) > 0 {
-				sub = strings.ToLower(fields[0])
-			}
-			if sub == "status" {
-				out, err := exec.Command("tmux", "display-message", "-p", "#{session_name}:#{window_index}.#{pane_index}").CombinedOutput()
-				if err != nil {
-					return "", err
-				}
-				return "tmux session: " + strings.TrimSpace(string(out)), nil
-			}
-			if sub == "list" {
-				out, err := exec.Command("tmux", "list-panes", "-F", "#{pane_id} #{pane_current_command} #{pane_current_path}").CombinedOutput()
-				if err != nil {
-					return "", err
-				}
-				return "tmux panes:\n" + strings.TrimSpace(string(out)), nil
-			}
-			var name, command string
-			switch sub {
-			case "split", "shell":
-				name = "shell"
-				command = strings.TrimSpace(strings.Join(fields[1:], " "))
-			case "test":
-				name = "test"
-				command = "go test -tags goolm ./..."
-			case "build":
-				name = "build"
-				command = "go build -tags goolm ./..."
-			case "verify":
-				name = "verify"
-				command = "make verify-ci"
-			default:
-				return "Usage: /tmux [status|list|split <cmd>|test|build|verify]", nil
-			}
-			args := []string{"split-window", "-h", "-c", workingDir}
-			if command != "" {
-				args = append(args, command)
-			}
-			if out, err := exec.Command("tmux", args...).CombinedOutput(); err != nil {
-				return "", fmt.Errorf("%v: %s", err, strings.TrimSpace(string(out)))
-			}
-			return "Opened tmux split: " + name, nil
-		},
+		OnTmuxCommand: func(arg string) (string, error) { return openTUITmuxCommand(workingDir, arg) },
 		OnImpersonateReport: func() string {
 			info := backend.Info()
 			return fmt.Sprintf("## Current identity\n\nProvider: %s\nModel: %s\nMode: %s\nSession: %s\n\n## Version\n\n%s\n\n## Custom headers\n\nNo custom impersonation headers are active in tui2. Use the model picker to test another provider/model without changing the saved default.", info.Vendor, info.Model, info.Mode, info.SessionID, version.Display())
@@ -1257,44 +1138,9 @@ func runOpenTUI(
 			}
 		},
 		CustomCommands: newTUI2CustomCommands(deps.commandMgr, func() string { return workingDir }),
-		OnInitProject: func() (string, error) {
-			targetPath, _, err := memory.ResolveProjectMemoryInitTarget(workingDir)
-			if err != nil {
-				return "", err
-			}
-			existed := false
-			if _, statErr := os.Stat(targetPath); statErr == nil {
-				existed = true
-			}
-			content, err := memory.GenerateProjectMemory(filepath.Dir(targetPath))
-			if err != nil {
-				return "", err
-			}
-			verb := "Create"
-			if existed {
-				verb = "Update"
-			}
-			return fmt.Sprintf(`%s the project memory file at %s (AGENTS.md - the cross-CLI agent instructions standard).
-
-FIRST understand this repository - do NOT write the file from a generic template:
-1. Read the README and docs/ overview: what does this application do?
-2. Read build manifests (go.mod / package.json / Cargo.toml / ...) and map entrypoints (cmd/, main.*, src/) to major directories and their responsibilities.
-3. Read Makefile / CI workflows (.github/workflows, ...) to learn the REAL build, test, and lint commands.
-4. Skim a few representative source and test files to infer conventions (logging, error handling, i18n, testing style).
-
-THEN %s AGENTS.md with durable guidance for coding agents:
-- Project snapshot: what the app is, module path, stack
-- Validation: exact build/test/lint commands as verified in CI/Makefile
-- Architecture: major directories and what lives where
-- Coding conventions: rules this repo actually follows
-- Concise (~100-150 lines), durable guidance only - no one-off task plans
-
-Heuristically detected hints (VERIFY each against the repository; discard anything wrong or stale):
-
-%s`, verb, targetPath, verb, content), nil
-		},
-		OnWebUIURL: func() string { return webuiURL },
-		OnOpenURL:  openTUI2Browser,
+		OnInitProject:  hooks.InitProject(),
+		OnWebUIURL:     func() string { return webuiURL },
+		OnOpenURL:      openTUI2Browser,
 		OnShareStart: func() (tui2.ShareInvite, error) {
 			shareMu.Lock()
 			host := shareHost
@@ -1640,72 +1486,9 @@ Heuristically detected hints (VERIFY each against the repository; discard anythi
 			// rebind snapshots the branched session's own transcript.
 			rebindOpenTUITunnelSessionFromUI(sh, shareHost, backend.Session(), store, backend, cfg, workingDir)
 		},
-		OnSessionBranches: func() []tui2.BranchInfo {
-			return openTUIBranchList(backend, store)
-		},
-		OnSessionTags: func(id string, add, remove []string) ([]string, error) {
-			if store == nil {
-				return nil, fmt.Errorf("session store unavailable")
-			}
-			target, err := store.Load(id)
-			if err != nil {
-				return nil, err
-			}
-			if target == nil {
-				return nil, fmt.Errorf("session not found")
-			}
-			tags := append([]string(nil), target.Tags...)
-			if len(add) > 0 {
-				tags = append(tags, add...)
-			}
-			if len(remove) > 0 {
-				rm := make(map[string]bool, len(remove))
-				for _, r := range remove {
-					rm[strings.ToLower(strings.TrimPrefix(strings.TrimSpace(r), "#"))] = true
-				}
-				kept := tags[:0]
-				for _, t := range tags {
-					if !rm[strings.ToLower(strings.TrimPrefix(strings.TrimSpace(t), "#"))] {
-						kept = append(kept, t)
-					}
-				}
-				tags = kept
-			}
-			setter, ok := store.(interface {
-				SetTags(ses *session.Session, tags []string) error
-			})
-			if !ok {
-				return nil, fmt.Errorf("session store does not support tags")
-			}
-			if err := setter.SetTags(target, tags); err != nil {
-				return nil, err
-			}
-			if cur := backend.Session(); cur != nil && cur.ID == id {
-				cur.Tags = append([]string(nil), target.Tags...)
-			}
-			return append([]string(nil), target.Tags...), nil
-		},
-		OnSessionPin: func(id string, pinned bool) error {
-			if store == nil {
-				return fmt.Errorf("session store unavailable")
-			}
-			target, err := store.Load(id)
-			if err != nil {
-				return err
-			}
-			if target == nil {
-				return fmt.Errorf("session not found")
-			}
-			if err := store.SetPinned(target, pinned); err != nil {
-				return err
-			}
-			activeID, activeTitle := "", ""
-			if cur := backend.Session(); cur != nil {
-				activeID, activeTitle = cur.ID, cur.Title
-			}
-			sh.SetSessions(summaries(activeID, activeTitle), activeID)
-			return nil
-		},
+		OnSessionBranches:   hooks.Branches,
+		OnSessionTags:       hooks.SessionTags(),
+		OnSessionPin:        hooks.SessionPin(func(activeID, activeTitle string) { sh.SetSessions(summaries(activeID, activeTitle), activeID) }),
 		OnModelSwitch:       applyModelSwitch,
 		ConnectProvider:     connect.infos,
 		OnConnectSave:       connect.save,
@@ -1721,23 +1504,10 @@ Heuristically detected hints (VERIFY each against the repository; discard anythi
 		OnPCDone:   pc.doneHook(),
 		// DevEco Code takes a login instead of a key: the picker starts it (the
 		// page opens in the browser) and applies the switch once it is done.
-		OnVendorLogin: func(vendor string, onOpen func(url string, openErr error)) (string, error) {
-			if vendor != auth.ProviderDevEco {
-				return "", fmt.Errorf("vendor %q takes no login", vendor)
-			}
-			return devEcoLogin(context.Background(), onOpen)
-		},
+		OnVendorLogin: openTUIVendorLogin,
 		// ctrl+x in the picker drops ggcode's own login; the DevEco Code CLI's,
 		// when present, keeps working and the picker says so.
-		OnVendorLogout: func(vendor string) (bool, error) {
-			if vendor != auth.ProviderDevEco {
-				return false, fmt.Errorf("vendor %q takes no login", vendor)
-			}
-			if err := devEcoLogout(); err != nil {
-				return false, err
-			}
-			return auth.HasDevEcoLogin(), nil
-		},
+		OnVendorLogout: openTUIVendorLogout,
 		OnSessionDelete: func(id string) error {
 			if store == nil {
 				return fmt.Errorf("session store unavailable")
@@ -1780,50 +1550,15 @@ Heuristically detected hints (VERIFY each against the repository; discard anythi
 			}
 			sh.SetSessions(summaries(cur.ID, cur.Title), cur.ID)
 		},
-		MCPProvider: func() []tui2.MCPInfo { return openTUIMCPInfos(deps.mcpMgr) },
-		OnMCPAction: func(action, name string) error {
-			return openTUIMCPAction(deps.mcpMgr, workingDir, action, name)
-		},
-		MCPConfigProvider: func() []tui2.MCPServerConfigInfo {
-			out := make([]tui2.MCPServerConfigInfo, 0, len(cfg.MCPServers))
-			for _, c := range cfg.MCPServers {
-				out = append(out, tui2.MCPServerConfigInfo{
-					Name: c.Name, Type: c.Type, Command: c.Command, URL: c.URL,
-					Args: append([]string(nil), c.Args...), Env: c.Env, Headers: c.Headers,
-				})
-			}
-			return out
-		},
-		OnMCPSave: func(in tui2.MCPServerConfigInfo) error {
-			cfg.UpsertMCPServer(config.MCPServerConfig{
-				Name: in.Name, Type: in.Type, Command: in.Command, URL: in.URL,
-				Args: in.Args, Env: in.Env, Headers: in.Headers,
-			})
-			if err := cfg.SaveMCPServers(); err != nil {
-				return err
-			}
-			if deps.mcpMgr != nil {
-				deps.mcpMgr.Reload(context.Background(), cfg.MCPServers)
-			}
-			return nil
-		},
-		// MCP OAuth lives in the host like on desktop/daemon: the login blocks
-		// on the panel's goroutine (ctx-cancelled on close); reset and the
-		// confirm-gated uninstall are synchronous. The panel only ever sees
-		// the verification URL, the user code and token health - never a token.
-		OnMCPOAuthLogin: func(ctx context.Context, server string, prompt func(tui2.MCPOAuthPrompt)) error {
-			return openTUIMCPOAuthLogin(ctx, deps.mcpMgr, server, prompt)
-		},
-		OnMCPOAuthReset: func(server string) error {
-			return openTUIMCPOAuthReset(deps.mcpMgr, cfg, auth.DefaultStore(), server)
-		},
-		OnMCPDelete: func(server string) error {
-			return openTUIMCPDelete(context.Background(), deps.mcpMgr, cfg, auth.DefaultStore(), server)
-		},
-		MCPOAuthProvider: func(server string) tui2.MCPOAuthHealth {
-			return openTUIMCPOAuthHealth(auth.DefaultStore(), server)
-		},
-		IMProvider: func() []tui2.IMAdapterInfo { return openTUIIMInfos(cfg, deps.imMgr, workingDir, storeDir) },
+		MCPProvider:       mcpHooks.Provider,
+		OnMCPAction:       mcpHooks.Action,
+		MCPConfigProvider: mcpHooks.ConfigProvider,
+		OnMCPSave:         mcpHooks.Save,
+		OnMCPOAuthLogin:   mcpHooks.OAuthLogin,
+		OnMCPOAuthReset:   mcpHooks.OAuthReset,
+		OnMCPDelete:       mcpHooks.Delete,
+		MCPOAuthProvider:  mcpHooks.OAuthHealth,
+		IMProvider:        func() []tui2.IMAdapterInfo { return openTUIIMInfos(cfg, deps.imMgr, workingDir, storeDir) },
 		OnIMAction: func(action, name string) (int, error) {
 			return openTUIIMAction(cfg, deps.imMgr, action, name, workingDir)
 		},
@@ -1975,91 +1710,13 @@ Heuristically detected hints (VERIFY each against the repository; discard anythi
 		OnIMSignalDockerAvailable: signalDaemonDockerAvailableOpenTUI,
 		OnIMSignalDaemonInstall:   signalDaemonInstallOpenTUI,
 		PluginProvider:            func() []tui2.PluginInfo { return openTUIPluginInfos(deps.pluginMgr) },
-		TaskProvider: func() []tui2.TaskInfo {
-			if taskMgr == nil {
-				return nil
-			}
-			list := taskMgr.List()
-			out := make([]tui2.TaskInfo, 0, len(list))
-			for _, tk := range list {
-				out = append(out, tui2.TaskInfo{
-					ID: tk.ID, Subject: tk.Subject, Description: tk.Description,
-					ActiveForm: tk.ActiveForm, Status: string(tk.Status), Owner: tk.Owner,
-					BlockedBy: append([]string(nil), tk.BlockedBy...),
-				})
-			}
-			return out
-		},
-		OnTaskStatus: func(id, status string) error {
-			if taskMgr == nil {
-				return fmt.Errorf("task manager unavailable")
-			}
-			st := task.TaskStatus(status)
-			_, err := taskMgr.Update(id, task.UpdateOptions{Status: &st})
-			return err
-		},
-		CronProvider: func() []tui2.CronInfo {
-			if cronScheduler == nil {
-				return nil
-			}
-			jobs := cronScheduler.List()
-			out := make([]tui2.CronInfo, 0, len(jobs))
-			for _, j := range jobs {
-				out = append(out, tui2.CronInfo{
-					ID: j.ID, CronExpr: j.CronExpr, Prompt: j.Prompt, Recurring: j.Recurring,
-					QueueIfBusy: j.QueueIfBusy, Paused: j.Paused, NextFire: j.NextFire,
-					LastFire: j.LastFire, FireCount: j.FireCount, MissedCount: j.MissedCount,
-					PausedReason: j.PausedReason,
-				})
-			}
-			return out
-		},
-		OnCronCreate: func(schedule, prompt string, recurring, queueIfBusy bool) error {
-			if cronScheduler == nil {
-				return fmt.Errorf("cron scheduler unavailable")
-			}
-			_, err := cronScheduler.Create(schedule, prompt, recurring, queueIfBusy)
-			return err
-		},
-		OnCronUpdate: func(id, schedule, prompt string, queueIfBusy bool) error {
-			if cronScheduler == nil {
-				return fmt.Errorf("cron scheduler unavailable")
-			}
-			_, err := cronScheduler.Update(id, &schedule, &prompt, &queueIfBusy)
-			return err
-		},
-		OnCronValidate: func(schedule string) (string, error) {
-			next, err := cron.NextTime(schedule, time.Now())
-			if err != nil {
-				return "", err
-			}
-			second, _ := cron.NextTime(schedule, next)
-			if interval := second.Sub(next); interval > 0 && interval < time.Minute {
-				return "", fmt.Errorf("interval too short: %v (minimum 1 minute)", interval)
-			}
-			return next.Local().Format("2006-01-02 15:04:05 MST"), nil
-		},
-		OnCronAction: func(action, id string) error {
-			if cronScheduler == nil {
-				return fmt.Errorf("cron scheduler unavailable")
-			}
-			switch action {
-			case "pause":
-				return cronScheduler.Pause(id)
-			case "resume":
-				return cronScheduler.Resume(id)
-			case "delete":
-				found, err := cronScheduler.DeleteWithError(id)
-				if err != nil {
-					return err
-				}
-				if !found {
-					return fmt.Errorf("job not found: %s", id)
-				}
-				return nil
-			}
-			return fmt.Errorf("unknown cron action %q", action)
-		},
+		TaskProvider:              taskProvider,
+		OnTaskStatus:              taskStatus,
+		CronProvider:              cronHooks.Provider,
+		OnCronAction:              cronHooks.Action,
+		OnCronCreate:              cronHooks.Create,
+		OnCronUpdate:              cronHooks.Update,
+		OnCronValidate:            cronHooks.Validate,
 	})
 	if fleet, err := startFleet(sh, ag, cfg, store, workingDir, registry, &deps, deps.bypass); err != nil {
 		debug.Log("tui2", "fleet not started: %v", err)
