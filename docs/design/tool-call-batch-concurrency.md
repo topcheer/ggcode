@@ -103,7 +103,7 @@ finish fast/mid/slow: the notices come in that order, all before the first resul
 turn emits none), a command-cache hit is redacted and does not execute, the yield close releases
 exactly once. The serial
 "remaining calls never execute" expectations in `agent_test.go`, `halt_workdir_regression_test.go`,
-`zz_issue5520_test.go` and `regressions_tool_2_test.go` (section `regressions_tool_2_test.go` (section `regressions_tool_2_test.go` (section `from zz_issue5842_midtool_test.go`))) became "at most once", and the #5520
+`regressions_tool_3_test.go` (section `from zz_issue5520_test.go`) and `regressions_tool_2_test.go` (section `regressions_tool_2_test.go` (section `regressions_tool_2_test.go` (section `from zz_issue5842_midtool_test.go`))) became "at most once", and the #5520
 pin now checks that the sibling which ran with the halt keeps its real result.
 `internal/tui2/tool_finished_test.go`: a parked row stops spinning with a frozen duration and
 the pending placeholder, a finish notice without a start event renders nothing, the result
