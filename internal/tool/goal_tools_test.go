@@ -115,3 +115,32 @@ func TestGoalToolDescriptionsCarryTheRules(t *testing.T) {
 		t.Fatal("tool names")
 	}
 }
+
+// The 500-character limit is declared in the schemas (maxLength), not only
+// enforced at runtime: a model that learns the limit from a refused call
+// spends a round trip per attempt (owner report 2026-12-31: 790 -> 509 ->
+// 503 -> 489 over four calls).
+func TestGoalToolSchemasDeclareTheMaxLength(t *testing.T) {
+	tools := map[string]interface{ Parameters() json.RawMessage }{
+		"complete_goal":     &CompleteGoalTool{},
+		"wait_for_external": &WaitForExternalTool{},
+	}
+	for name, tool := range tools {
+		var schema struct {
+			Properties map[string]struct {
+				MaxLength *int `json:"maxLength"`
+			} `json:"properties"`
+		}
+		if err := json.Unmarshal(tool.Parameters(), &schema); err != nil {
+			t.Fatalf("%s: schema is not JSON: %v", name, err)
+		}
+		if len(schema.Properties) != 1 {
+			t.Fatalf("%s: one text argument expected: %+v", name, schema.Properties)
+		}
+		for field, prop := range schema.Properties {
+			if prop.MaxLength == nil || *prop.MaxLength != goalToolMaxLen {
+				t.Fatalf("%s.%s must declare maxLength %d in its schema: %+v", name, field, goalToolMaxLen, prop)
+			}
+		}
+	}
+}
