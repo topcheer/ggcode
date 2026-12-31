@@ -22,6 +22,26 @@ import (
 // seat's session store under it keeps writing briefly after the test (a
 // closed agent's last persist), and TempDir's cleanup raced it in the full
 // suite. Removal here is best effort.
+// scratchDir is a workspace directory whose removal tolerates a writer
+// that is still finishing: a seat closed at the end of the test may have a
+// goroutine landing its last file under <ws>/.ggcode (experience store,
+// trajectory learnings), and t.TempDir's single RemoveAll then fails the
+// test with "directory not empty". Removal is retried and never fails.
+func scratchDir(t *testing.T) string {
+	t.Helper()
+	dir, err := os.MkdirTemp("", "ggcode-room-im-ws-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		for i := 0; i < 40 && os.RemoveAll(dir) != nil; i++ {
+			time.Sleep(50 * time.Millisecond)
+		}
+		_ = os.RemoveAll(dir)
+	})
+	return dir
+}
+
 func writeRoomIMTestHome(t *testing.T) string {
 	t.Helper()
 	h, err := os.MkdirTemp("", "ggcode-room-im-home-")
@@ -101,7 +121,7 @@ func TestRoomAgentChatReachesTheAgentNotTheRoom(t *testing.T) {
 	t.Setenv("HOME", home)
 	t.Setenv("GGCODE_CONFIG", filepath.Join(home, ".ggcode", "ggcode.yaml"))
 	cfgFile := filepath.Join(home, ".ggcode", "ggcode.yaml")
-	hostWs, peerWs := t.TempDir(), t.TempDir()
+	hostWs, peerWs := scratchDir(t), scratchDir(t)
 	fleet := newTestFleet(t, hostWs)
 	sim := newCmdSim(t, 120, 30)
 	app := opentui.New(opentui.Options{Screen: sim, Mouse: true})

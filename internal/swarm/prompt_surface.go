@@ -71,19 +71,22 @@ type PersistedTeamDetail struct {
 // Used by the team_list tool so the leader can see a persisted (not yet
 // restored) team's members without restoring it first.
 func DescribeVisibleTeams(sessionID string) []PersistedTeamDetail {
-	// #5860 rewrite: session namespace on disk - the visible set is simply
-	// everything under swarm/teams/<sessionID>/.
-	if sessionID == "" {
+	return DescribeVisibleTeamsUnder(util.ConfigDir(), sessionID)
+}
+
+// DescribeVisibleTeamsUnder is DescribeVisibleTeams for a manager with its
+// own board root (Manager.BoardRoot: tests, seats): the visible set is
+// everything under <boardRoot>/swarm/teams/<sessionID>/ (#5860 rewrite:
+// the session namespace on disk is the teams directory). Scanning the
+// session namespace through describePersistedTeamsUnder used to append
+// swarm/teams once more and read a directory that never exists, so the
+// surface stayed empty however many teams the session owned (found by the
+// daemon-parity audit, 2026-12-31).
+func DescribeVisibleTeamsUnder(boardRoot, sessionID string) []PersistedTeamDetail {
+	if sessionID == "" || boardRoot == "" {
 		return nil // no teams dir yet — nothing to surface
 	}
-	root := util.ConfigDir()
-	// The session namespace IS the teams directory (<configDir>/swarm/teams/
-	// <sessionID>/<teamID>/manifest.json, sessionTeamsDir): scanning it
-	// through describePersistedTeamsUnder appended swarm/teams once more and
-	// read a directory that never exists, so the surface stayed empty however
-	// many teams the session owned (found by the daemon-parity audit,
-	// 2026-12-31).
-	return listPersistedTeamsIn(filepath.Join(root, "swarm", "teams", sessionID))
+	return listPersistedTeamsIn(filepath.Join(boardRoot, "swarm", "teams", sessionID))
 }
 
 // describePersistedTeamsUnder scans <root>/swarm/teams (test entry for

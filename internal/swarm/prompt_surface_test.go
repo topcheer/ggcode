@@ -36,6 +36,15 @@ func TestDescribeVisibleTeamsReadsTheSessionNamespace(t *testing.T) {
 	if summaries := SummarizeVisibleTeams("sess-a"); len(summaries) != 1 || summaries[0].TeamID != "team-1" {
 		t.Fatalf("SummarizeVisibleTeams: %+v", summaries)
 	}
+	// A manager with its own board root lists the teams under that root.
+	boardRoot := t.TempDir()
+	writeTeamManifest(t, filepath.Join(boardRoot, "swarm", "teams", "sess-c", "team-z"), "team-z", "seated")
+	if under := DescribeVisibleTeamsUnder(boardRoot, "sess-c"); len(under) != 1 || under[0].Name != "seated" {
+		t.Fatalf("DescribeVisibleTeamsUnder: %+v", under)
+	}
+	if DescribeVisibleTeamsUnder(boardRoot, "") != nil || DescribeVisibleTeamsUnder("", "sess-c") != nil {
+		t.Fatal("no session or no board root: nothing to surface")
+	}
 	// The test entry for arbitrary board roots keeps its contract.
 	root := t.TempDir()
 	writeTeamManifest(t, filepath.Join(root, "swarm", "teams", "team-x"), "team-x", "scanners")

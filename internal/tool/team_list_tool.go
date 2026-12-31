@@ -76,7 +76,7 @@ func (t TeamListTool) Execute(_ context.Context, input json.RawMessage) (Result,
 		}
 	}
 
-	persisted := swarm.DescribeVisibleTeams(t.Manager.SessionNamespace())
+	persisted := swarm.DescribeVisibleTeamsUnder(t.Manager.PersistedTeamsRoot(), t.Manager.SessionNamespace())
 	restorable := 0
 	for _, p := range persisted {
 		if liveIDs[p.TeamID] {
