@@ -694,7 +694,7 @@ func (s *JSONLStore) rewriteSlimmed(f *os.File, path, historyPath string, lines 
 	// rewrite) left the moved prefix in the history while the live file kept
 	// every record - full loads, search and the report scanner then saw those
 	// messages once more per failed attempt.
-	tmp, err := os.CreateTemp(filepath.Dir(historyPath), ".slim-history-*")
+	tmp, err := os.CreateTemp(filepath.Dir(historyPath), ".slim-history-*") // codeql[go/path-injection] historyPath is HistoryPath(id), validSessionID-guarded
 	if err != nil {
 		return 0, fmt.Errorf("creating history temp file: %w", err)
 	}
@@ -767,7 +767,7 @@ func appendFileTo(dst, src string) error {
 		return fmt.Errorf("opening history temp file: %w", err)
 	}
 	defer in.Close()
-	out, err := os.OpenFile(dst, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+	out, err := os.OpenFile(dst, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600) // codeql[go/path-injection] dst is the validated history path rewriteSlimmed passed in
 	if err != nil {
 		return fmt.Errorf("opening history file: %w", err)
 	}
