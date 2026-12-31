@@ -23,7 +23,7 @@ Slash commands are typed directly in the chat input within the TUI.
 | `/runreport all` | Cross-session aggregate scorecard (most recent 50 sessions): mean/min/max efficiency, worst-sessions leaderboard, most cross-session repeated tools, and global totals (tool calls, errors, wasted repeats, wasted context tax, overhead share) |
 | `/export-training` | Append the current session (redacted: secrets masked, images dropped, last 400 messages) as one JSONL training sample to `.ggcode/training-samples.jsonl` for RLVR/SFT corpus collection. Automatic post-run export with reward labels is available via `GGCODE_TRAINING_EXPORT=1`; manual exports carry outcome `manual` and reward 0 |
 | `/exit` | Exit ggcode |
-| `/restart` | Restart ggcode (preserves current session) |
+| `/restart` | Restart ggcode (preserves current session). The home agent can restart the process itself with the `restart` tool (reason required, shown in the transcript): the exec waits for its turn to end, a resume nudge continues the session 10-30 s after the restart, and a seat cannot restart the process |
 | `/update` | Check and install updates |
 
 ## Model & Provider
