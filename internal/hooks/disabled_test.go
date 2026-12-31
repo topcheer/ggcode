@@ -1,6 +1,7 @@
 package hooks
 
 import (
+	"os"
 	"path/filepath"
 	"testing"
 	"time"
@@ -67,5 +68,28 @@ func TestActiveHooksFiltersOnlyDisabled(t *testing.T) {
 	}
 	if out := activeHooks(nil); len(out) != 0 {
 		t.Fatalf("activeHooks(nil) = %+v", out)
+	}
+}
+
+// The agent runs pre_tool_use / post_tool_use / on_user_message hooks through
+// RunPreHooks / RunPostHooks / RunUserMessageHooks (the raw config list), not
+// through Dispatch: a disabled hook must be dropped on those paths too, or
+// /hooks disable would print "disabled" while the hook keeps blocking tools.
+func TestAgentSyncRunnersSkipDisabledHooks(t *testing.T) {
+	marker := filepath.Join(t.TempDir(), "marker.txt")
+	disabled := Hook{Match: "*", Command: hookCmd(t, "stderr-exit", 2, "should never run"), Disabled: true}
+	enabled := writeMarkerHook(t, marker)
+	runners := map[string]func([]Hook, HookEnv) HookResult{
+		"RunPreHooks": RunPreHooks, "RunPostHooks": RunPostHooks, "RunUserMessageHooks": RunUserMessageHooks,
+	}
+	for name, run := range runners {
+		os.Remove(marker)
+		res := run([]Hook{disabled, enabled}, HookEnv{ToolName: "write_file"})
+		if !res.Allowed {
+			t.Fatalf("%s: a disabled blocking hook must not block (output=%q)", name, res.Output)
+		}
+		if got := readMarker(t, marker); got != "fired" {
+			t.Fatalf("%s: the enabled hook must still run (marker=%q)", name, got)
+		}
 	}
 }

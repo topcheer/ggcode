@@ -352,19 +352,22 @@ func executeHTTPHook(h Hook, env HookEnv, payload HookPayload) HookResult {
 	return HookResult{Allowed: true, Output: string(body)}
 }
 
+// RunPreHooks / RunPostHooks / RunUserMessageHooks are the agent's sync hook
+// paths (agent_tool.go, run_stream_setup.go); they take the raw config list,
+// so a hook the user disabled must be dropped here too, not only in Dispatch.
 func RunPreHooks(hooks []Hook, env HookEnv) HookResult {
 	env.Event = EventPreToolUse
-	return runSync(hooks, env)
+	return runSync(activeHooks(hooks), env)
 }
 
 func RunPostHooks(hooks []Hook, env HookEnv) HookResult {
 	env.Event = EventPostToolUse
-	return runSync(hooks, env)
+	return runSync(activeHooks(hooks), env)
 }
 
 func RunUserMessageHooks(hooks []Hook, env HookEnv) HookResult {
 	env.Event = EventOnUserMessage
-	return runSync(hooks, env)
+	return runSync(activeHooks(hooks), env)
 }
 
 func RunAgentStopHooks(cfg HookConfig, env HookEnv) {
