@@ -915,9 +915,11 @@ func TestRoomViewTrLocalizesStrings(t *testing.T) {
 		"«thinking…»",
 		"«working»0:12alpha",
 		"«idle»«room·host»",
-		"«·3agents·◆1working·①2unread·⚠1approvals»",
+		// The header counts are composed per counter, each through Tr.
+		"«·3agents»«·◆1working»«·①2unread»«·⚠1approvals»",
 	)
-	for _, key := range []string{roomComposerPlaceholder, roomHeaderHint, roomStatusHint, roomThinkingPlaceholder} {
+	for _, key := range []string{roomComposerPlaceholder, roomHeaderHint, roomStatusHint, roomThinkingPlaceholder,
+		" · %d agents", " · ◆ %d working", " · ① %d unread", " · ⚠ %d approvals"} {
 		if !seen[key] {
 			t.Errorf("fixed string %q never went through Tr", key)
 		}
@@ -981,7 +983,10 @@ func TestRoomViewZhCatalogMatchesTheOldScreen(t *testing.T) {
 		roomMentionHint:         "Tab 切换 · Enter 补全 · Esc 关闭",
 		roomCloseArmNotice:      "再按 x 关闭 %s",
 		roomGuardTrippedText:    "guard: 需要人类输入 — /continue",
-		roomHeaderSummary:       " · %d 个代理 · ◆ %d 工作中 · ① %d 未读 · ⚠ %d 待审批",
+		" · %d agents":          " · %d 个代理",
+		" · ◆ %d working":       " · ◆ %d 工作中",
+		" · ① %d unread":        " · ① %d 未读",
+		" · ⚠ %d approvals":     " · ⚠ %d 待审批",
 	} {
 		if got := trUILang("zh", key); got != want {
 			t.Errorf("zh(%q) = %q, want %q", key, got, want)
@@ -1210,5 +1215,47 @@ func TestRoomViewAgentsListScrollsAndSeparatesBlocks(t *testing.T) {
 	}
 	if roomRowContaining(text, "room · host") >= 0 || v.top <= 2 {
 		t.Fatalf("the window must follow the selection: top=%d\n%s", v.top, text)
+	}
+}
+
+// A zero counter is not shown: the header carries the agent count and only
+// the counters that are not zero (owner report 2026-12-31: "◆ 1 working ·
+// ① 0 unread · ⚠ 0 approvals" on every seat header was noise).
+func TestRoomHeaderSummaryHidesZeroCounters(t *testing.T) {
+	v := &RoomView{}
+	v.snap = RoomSnapshot{Agents: make([]AgentRow, 3), Working: 1}
+	if got := v.headerSummary(); got != " · 3 agents · ◆ 1 working" {
+		t.Fatalf("zero unread/approvals must not be shown: %q", got)
+	}
+	v.snap = RoomSnapshot{Agents: make([]AgentRow, 2), Unread: 4, Approvals: 1}
+	if got := v.headerSummary(); got != " · 2 agents · ① 4 unread · ⚠ 1 approvals" {
+		t.Fatalf("non-zero counters are shown in order: %q", got)
+	}
+}
+
+// The empty-session guide names Room mode (owner report 2026-12-31: nothing
+// on the welcome block said it exists).
+func TestWelcomeHintsNameRoomMode(t *testing.T) {
+	sim := newSim(t, 84, 40)
+	app := opentui.New(opentui.Options{Screen: sim})
+	sh := New(Options{App: app, SessionName: "new", Backend: &fakeBackend{}, Language: "en"})
+	found := false
+	for _, l := range sh.welcomeLines(120) {
+		if strings.HasPrefix(l.text, "/room turns on a Room of agents") {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatal("the welcome block must carry the /room hint")
+	}
+	// Narrow panes fall back to the compact form, never dropping the hint.
+	found = false
+	for _, l := range sh.welcomeLines(60) {
+		if strings.HasPrefix(l.text, "/room") {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatal("the /room hint must survive a narrow pane")
 	}
 }
