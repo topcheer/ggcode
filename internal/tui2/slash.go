@@ -107,6 +107,8 @@ func (s *Shell) handleSlashCommand(text string) bool {
 		if !s.handleMCPAnswerSlash(arg) {
 			s.OpenMCP()
 		}
+	case "/lsp":
+		s.OpenLSP()
 	case "/im":
 		s.OpenIM()
 	case "/qq":

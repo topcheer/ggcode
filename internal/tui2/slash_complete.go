@@ -49,6 +49,7 @@ var slashCommandSpecs = []slashCommandSpec{
 	{"/sessions", "Browse and switch sessions"},
 	{"/search", "Search message text across all sessions"},
 	{"/mcp", "Open MCP servers panel; /mcp answers lists Esc-deferred server questions, /mcp answer <id> <text> answers one, /mcp discard <id> drops it"},
+	{"/lsp", "Show language server status and install missing servers"},
 	{"/im", "Open IM adapters panel"},
 	{"/pc", "Manage PrivateClaw relay sessions (create, invite QR, renew, close, bind)"},
 	{"/agents", "Live subagent and teammate streaming panel"},
