@@ -66,12 +66,31 @@ func NormalizeEnterpriseURL(raw string) (string, error) {
 	return parsed.Host, nil
 }
 
+// StartCopilotDeviceFlow starts the device flow against GitHub.com, or the
+// GitHub enterprise at enterpriseURL (https://github.<enterprise>/).
 func StartCopilotDeviceFlow(ctx context.Context, enterpriseURL string) (*CopilotDeviceFlow, error) {
-	return startCopilotDeviceFlow(ctx, http.DefaultClient, enterpriseURL)
+	return StartCopilotDeviceFlowWithClient(ctx, http.DefaultClient, enterpriseURL)
+}
+
+// StartCopilotDeviceFlowWithClient is StartCopilotDeviceFlow with the HTTP
+// client made explicit: the shipped entry point passes http.DefaultClient, and
+// a test server runs the same flow through its own client with the server's
+// host as the enterprise URL (the host a device flow talks to). The /connect
+// login in cmd/ggcode uses it to exercise the whole flow against httptest
+// (tui2-retirement S5#40).
+func StartCopilotDeviceFlowWithClient(ctx context.Context, client *http.Client, enterpriseURL string) (*CopilotDeviceFlow, error) {
+	return startCopilotDeviceFlow(ctx, client, enterpriseURL)
 }
 
 func PollCopilotDeviceFlow(ctx context.Context, flow *CopilotDeviceFlow) (*Info, error) {
-	return pollCopilotDeviceFlow(ctx, http.DefaultClient, flow)
+	return PollCopilotDeviceFlowWithClient(ctx, http.DefaultClient, flow)
+}
+
+// PollCopilotDeviceFlowWithClient is PollCopilotDeviceFlow with the HTTP client
+// made explicit: the second half of the seam StartCopilotDeviceFlowWithClient
+// opens.
+func PollCopilotDeviceFlowWithClient(ctx context.Context, client *http.Client, flow *CopilotDeviceFlow) (*Info, error) {
+	return pollCopilotDeviceFlow(ctx, client, flow)
 }
 
 func startCopilotDeviceFlow(ctx context.Context, client *http.Client, enterpriseURL string) (*CopilotDeviceFlow, error) {

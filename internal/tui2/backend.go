@@ -126,14 +126,45 @@ type SettingInfo struct {
 type ConnectInfo struct {
 	Vendor, VendorName, Endpoint, EndpointName string
 	Protocol, BaseURL, AuthType                string
-	KeyStatus                                  string // "key ready" | "vendor key" | "key missing" | "oauth" | "connected" | "not connected" (translated by the shell)
+	KeyStatus                                  string // "key ready" | "vendor key" | "key missing" | "oauth" | "connected" | "logged in" | "not logged in" (translated by the shell)
 	KeyEnvVar                                  string // environment variable NAME the key comes from, "" when none
 	Models                                     []string
 	ContextWindow, MaxTokens                   int
 	Active                                     bool // current vendor/endpoint selection
 	SupportsDiscovery                          bool
 	Deletable                                  bool // false for built-in / login-based vendors
+	// Login names the vendor login the row offers through OnConnectLogin ("" when
+	// the row takes a key or has no login of its own): "copilot" (the GitHub
+	// Copilot device flow) or "claude" (the Claude OAuth login), tui2-retirement
+	// S5#40 / S5#41. LoginAskURL says the login starts with an enterprise URL
+	// prompt (the Copilot "enterprise" endpoint) and LoginURL is the URL a
+	// stored login was made with. LoggedIn reports a stored token, so the row
+	// offers the logout too. Never a token value.
+	Login       string
+	LoginAskURL bool
+	LoginURL    string
+	LoggedIn    bool
 }
+
+// ConnectLoginPrompt is what the host shows the user while a vendor login
+// waits for them: the page to open (URL, "" until the flow has one), the
+// device-flow code to enter there (UserCode, "" for a plain browser login) and
+// the browser error when the host tried to open the page and could not (the
+// page then shows the URL as the way in).
+type ConnectLoginPrompt struct {
+	URL      string
+	UserCode string
+	OpenErr  error
+}
+
+// ConnectLoginFunc runs one vendor login of the /connect page (S5#40 /
+// S5#41: GitHub Copilot's device flow with an optional enterprise URL, the
+// Claude OAuth login). It is BLOCKING: the page calls it from a goroutine with
+// a ctx it cancels when the user backs out (esc), reports the code / URL back
+// through show while it waits, and a nil error means the token is stored where
+// the host resolves it. who is the account that signed in ("" when the login
+// does not say).
+type ConnectLoginFunc func(ctx context.Context, vendor, endpoint, enterpriseURL string, show func(ConnectLoginPrompt)) (who string, err error)
 
 // ConnectConfigInfo is one save from the /connect forms.
 type ConnectConfigInfo struct {
@@ -542,6 +573,9 @@ type HookInfo struct {
 	Method       string
 	Timeout      string
 	InjectOutput bool
+	// Disabled mirrors hooks.Hook.Disabled: the hook stays configured and
+	// hooks.Dispatch skips it (/hooks disable).
+	Disabled bool
 }
 
 // AutopilotGoalController is implemented by backends that can set the

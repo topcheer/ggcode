@@ -9,7 +9,7 @@ Slash commands are typed directly in the chat input within the TUI.
 | `/help` | Show available commands |
 | `/sessions` | List and resume sessions |
 | `/search <query>` | Search message content across all saved sessions |
-| `/resume` | Resume a specific session |
+| `/resume [id prefix | title]` | Resume a specific session: an id prefix or a title substring (case-insensitive) switches straight to the one session it names; several matches open the picker pre-filtered to the text, no match says so. Bare `/resume` opens the picker. The shell knows the 200 most recent sessions of the workspace. |
 | `/compact` | Compact conversation to save context. Summarizes the older part of the history with the `aux_model` when one is configured (else the main model), splitting payloads over ~12K tokens into up to 4 equal blocks summarized in parallel over the streaming transport; the debug log (`[ctx] Summarize:` / `summarizeParallel:` lines) carries per-phase and per-block timings. The `pre_compact` and `compaction` hooks fire with trigger `manual`, as for an automatic compaction. Long text blocks (pasted logs, injected archives) are capped in the summary payload; tool results already were. |
 | `/clear` | Start a new session (same as `/new`): fresh context, agent state and history. The old session stays on disk and in the sidebar. A view-only wipe is "Clear transcript (view only)" in the command palette; the model keeps its context there. |
 | `/context` | Show context window usage, breakdown, and provenance (external-source/injection-flagged) summary |
@@ -30,9 +30,9 @@ Slash commands are typed directly in the chat input within the TUI.
 
 | Command | Description |
 |---------|-------------|
-| `/model [name]` | Show or switch the current model. Also works while a run is in progress: the picker opens over the running turn and the switch applies from the model's next request. |
+| `/model [name]` | Show or switch the current model. Also works while a run is in progress: the picker opens over the running turn and the switch applies from the model's next request. An argument switches to the first matching model or pre-filters the picker; `ctrl+d` in the picker lists the highlighted model's endpoint (the `/connect` discovery) so a model the endpoint serves but the config does not list yet becomes selectable. |
 | `/provider [vendor] [endpoint]` | Show or switch LLM provider |
-| `/connect` | (default `tui2` interface; also `/providers`, `/endpoints`) Open the Connections page: vendors → endpoints with masked key status, edit / rotate / clear API keys, base URL, context window / max tokens, model list, discover models, add or delete vendors and endpoints. See [Providers](./providers.md). |
+| `/connect` | (default `tui2` interface; also `/providers`, `/endpoints`) Open the Connections page: vendors → endpoints with masked key status, edit / rotate / clear API keys, base URL, context window / max tokens, model list, discover models, add or delete vendors and endpoints, and the GitHub Copilot device login (with the enterprise URL) and Claude OAuth login / logout on their rows (`o` / `x`). See [Providers](./providers.md). |
 | `/impersonate [provider/model]` | Impersonate a provider/model for testing |
 | `/lang [en\|zh\|zh-TW\|ja\|ko\|es\|fr\|de\|ru\|pt\|vi]` | Switch interface language; the settings form applies the language on save too. Any simplified `zh*` code (the first-run wizard stores `zh-CN`) selects the Chinese catalog, `zh-hk` / `zh-mo` / `tw` select Traditional Chinese (`zh-TW`), `ja` / `ko` / `es` / `fr` / `de` / `ru` / `pt` / `vi` their own catalogs - each ships the full key set (`internal/tui2/i18n_*.go`, pinned by `TestCatalogKeyParity`). `es-es`/`spanish`, `fr-fr`/`french`, `de-de`/`german`, `ru-ru`/`russian`, `pt-br`/`pt-pt`/`portuguese`, `vi-vn`/`vietnamese` select their catalogs (`pt-br` and `pt-pt` share one Portuguese catalog); other codes are rejected. The persisted value is the canonical code. `/help` body prose, model output and provider errors follow the zh family only (all nine other languages read English help text). |
 | `/stream` | Toggle stream mode |
@@ -46,12 +46,12 @@ Slash commands are typed directly in the chat input within the TUI.
 | `/config` | Configuration management |
 | `/allow [tool]` | Permanently allow a tool (override permission policy) |
 | `/init` | Create `GGCODE.md` project memory file |
-| `/memory` | Manage project memory |
+| `/memory` | Manage auto memory. Bare `/memory` shows the loaded memory context; `/memory forget <key>` soft-deletes one entry (restorable via `/memory restore <key>` until the next GC), `/memory forgotten` lists them, `/memory clear` asks for confirmation and `/memory clear confirm` empties the store |
 | `/rules` | Manage ratchet rules (learned error patterns) |
 | `/undo` | Undo last file changes |
 | `/redo` | Redo previously undone file changes |
 | `/checkpoints` | Show available checkpoints |
-| `/hooks` | View configured lifecycle hooks and validation status |
+| `/hooks` | List and edit lifecycle hooks. Bare `/hooks` opens the panel (Enable/Disable action); `/hooks list` prints every hook with an index; `/hooks enable <n>`, `/hooks disable <n>`, `/hooks toggle <n>` set its `disabled` flag, `/hooks inject <n>` flips `inject_output`, `/hooks edit <n> <command>` replaces a command hook's command (validated first), `/hooks delete <n>` removes it. Changes are written to `ggcode.yaml` first and applied to the live agent second |
 | `/notify [mode <all\|long\|errors\|off> \| bell <on\|off> \| desktop <on\|off> \| min_duration <seconds>]` | Show or change notification settings (terminal bell / desktop notification on run completion, delayed ring while the agent waits for you); applies live, see [Notifications](#notifications-default-tui2-interface) |
 | `/cron [subcommand]` | Manage scheduled cron jobs (list, create, delete, pause, resume) |
 
@@ -59,10 +59,11 @@ Slash commands are typed directly in the chat input within the TUI.
 
 | Command | Description |
 |---------|-------------|
-| `/mcp` | Show MCP server status |
+| `/mcp` | Show MCP server status. `/mcp answers` lists the server questions deferred with Esc (pending answers); `/mcp answer <id> <text>` (or `/mcp answer --json <id> '{...}'` for a multi-request round) answers one and resumes the call; `/mcp discard <id>` drops it. See [MCP](./mcp.md) |
+| `/lsp` | Language server status per language detected in the workspace (ready / connecting / not installed / unavailable / failed, with the binary path and what detected the language). `i` or Enter installs a missing server (one install command runs at once; several, as for Python or C#, open a chooser), `r` re-probes after dropping the engine's probe cache, Esc closes. See [LSP Servers](./configuration.md#lsp-servers). |
 | `/im` | Show IM adapter status |
 | `/pc` | (also `/privateclaw`) Open the PrivateClaw sessions page: list relay sessions, create 1:1 or group sessions, show the invite QR, renew, close (confirm), bind the workspace to a session. See [PrivateClaw](./privateclaw.md). |
-| `/skills` | Manage skills. The agent can also search skills by keyword via the skill tool (prefix `?`, e.g. `"?deploy"`). |
+| `/skills` | Manage skills. `/skills` browses and inserts a skill prompt; `/skills list` prints every skill with its state; `/skills enable <name>` / `/skills disable <name>` switch a skill and persist the choice in `~/.ggcode/disabled_skills.json` (bundled skills cannot be disabled). The agent can also search skills by keyword via the skill tool (prefix `?`, e.g. `"?deploy"`). |
 | `/skill suggest` | List the skill suggestions recorded by the `skill_suggest` gate (a workflow that succeeded twice) |
 | `/skill accept <n> [confirm\|draft] [name]` | Preview suggestion `<n>` as a `SKILL.md` scaffold; `confirm` writes it to `.ggcode/skills/<name>/SKILL.md` and consumes the suggestion line, `draft` asks the agent to distil the suggestion into a skill draft instead |
 | `/plugins` | Manage plugins |

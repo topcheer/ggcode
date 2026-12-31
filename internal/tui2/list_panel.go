@@ -528,6 +528,11 @@ func (p *listPanelState) updateDetail() {
 	if p == nil || p.sel == nil {
 		return
 	}
+	// A selection move re-evaluates the footer labels too: an action that
+	// applies to one selection only (the /connect login / logout of a row
+	// that offers them, S5#40 / S5#41) must follow the selection, not wait
+	// for the next refresh.
+	p.syncActions()
 	item, ok := p.sel.SelectedItem()
 	if p.rightTitle != nil {
 		if ok && strings.TrimSpace(item.Label) != "" {
