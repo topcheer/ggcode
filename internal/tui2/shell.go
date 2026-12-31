@@ -339,6 +339,15 @@ type Options struct {
 	OnRestart         func(debug bool)
 	OnUpdateCheck     func() (string, error)
 	OnSkillsChanged   func()
+	// MCPAnswers is the Esc-deferred MCP question queue behind
+	// /mcp answers|answer|discard (#5699); nil keeps the "unavailable" reply.
+	MCPAnswers MCPAnswerQueue
+	// MemoryAdmin is the auto-memory store behind /memory clear|forget|restore|forgotten.
+	MemoryAdmin MemoryAdmin
+	// SkillSwitch persists /skills enable|disable across restarts.
+	SkillSwitch SkillSwitch
+	// HookEditor persists /hooks enable|disable|edit|delete and applies them live.
+	HookEditor        HookEditor
 	OnUpdateApply     func() (string, error)
 	OnUpdateReview    func() (UpdateReview, error)
 	MCPConfigProvider func() []MCPServerConfigInfo
@@ -383,7 +392,17 @@ type Options struct {
 	SettingsProvider      func() SettingsInput
 	OnSettingsSave        func(SettingsInput) error
 	PluginProvider        func() []PluginInfo
-	Theme                 *Theme
+	// LSPProvider reports the language servers the engine detected for a
+	// workspace - one row per language with its state, binary and install
+	// options (the /lsp panel, tui2-retirement S5#12). refresh drops the
+	// engine's probe cache first so a just-installed server is seen. Nil keeps
+	// /lsp to a transcript line.
+	LSPProvider func(workspace string, refresh bool) []LSPServerInfo
+	// OnLSPInstall runs one install option of a language server in the given
+	// workspace, off the UI goroutine - the host owns the engine: it runs the
+	// command and drops the probe cache - and returns the combined output.
+	OnLSPInstall func(workspace, languageID, optionID string) (string, error)
+	Theme        *Theme
 	// StatusLine enables the user-scripted status line (docs/guide/statusline.md):
 	// a command runs at run boundaries and its first stdout line renders as a
 	// persistent bar above the composer; OSC7501 emits the OSC 7501 program-status
@@ -737,6 +756,7 @@ type Shell struct {
 	qrDlg                  *widgets.Dialog
 	qrCopyBtn              *widgets.Button     // the open QR dialog's Copy URL button (label pinned per language)
 	qrSubtitle             *widgets.Text       // the open QR dialog's status line (setQRDialogSubtitle)
+	qrShare                bool                // the open QR dialog is the mobile share invite (CloseShareQR, S4#41)
 	imQRPending            string              // adapter whose QR is resolving off the UI goroutine ("" when idle)
 	imWechatLogin          *imWechatLoginState // a WeChat QR login polling while its dialog is up; nil when idle
 	imPairLastCode         string              // last pairing code the dialog showed: typed after Esc it is still recognised (#6168)
@@ -773,6 +793,8 @@ type Shell struct {
 	language            string
 	languageMu          sync.RWMutex
 	updatePanel         *listPanelState
+	updateHintFrom      string // release a startup update check found (current version); "" when none (S6#60)
+	updateHintTo        string // ... and its latest version: the sidebar's Update row names it until /update clears it
 	skillsList          []SkillInfo
 	toolsPanel          *listPanelState
 	toolsList           []ToolInfo
@@ -822,6 +844,7 @@ type Shell struct {
 	settingsForm        *settingsFormState
 	pluginsPanel        *listPanelState
 	hooksPanel          *listPanelState
+	lsp                 *lspPanelState // /lsp working set; outlives the dialog while an install runs
 
 	paletteOpen   bool
 	paletteDLG    *widgets.Dialog

@@ -1277,6 +1277,7 @@ func (b *AgentBackend) HookInfos() []HookInfo {
 				Event: event, Match: h.Match, MatchMode: h.MatchMode,
 				Type: string(h.HasType()), Command: h.Command, URL: h.URL,
 				Method: h.Method, Timeout: h.Timeout, InjectOutput: h.InjectOutput,
+				Disabled: h.Disabled,
 			})
 		}
 	}

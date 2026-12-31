@@ -130,8 +130,12 @@ func (s *Shell) OpenHooks() {
 				if action != "" {
 					desc += " \u00b7 " + compactOneLine(action, 58)
 				}
+				label := h.Event + " \u00b7 " + h.Type
+				if h.Disabled {
+					label += " \u00b7 " + s.trUI("disabled")
+				}
 				items = append(items, widgets.SelectItem{
-					ID: fmt.Sprintf("hook-%d", i), Label: h.Event + " \u00b7 " + h.Type, Description: desc,
+					ID: fmt.Sprintf("hook-%d", i), Label: label, Description: desc,
 				})
 			}
 			return items
@@ -170,6 +174,9 @@ func (s *Shell) OpenHooks() {
 			if h.InjectOutput {
 				lines = append(lines, "inject output: yes")
 			}
+			if h.Disabled {
+				lines = append(lines, s.trUI("disabled"))
+			}
 			return strings.Join(lines, "\n")
 		},
 		DetailMarkdown: func(pl *listPanelState, idx int) string {
@@ -192,6 +199,24 @@ func (s *Shell) OpenHooks() {
 				return s.trUI("no hooks configured · esc close")
 			}
 			return fmt.Sprintf("%d hooks \u00b7 esc close", n)
+		},
+		Actions: []listPanelAction{
+			{
+				// The panel is no longer read-only: the action flips the selected
+				// hook's enabled state (/hooks toggle <n>) and persists it.
+				Label: func(*listPanelState) string { return s.trUI("Enable") + " / " + s.trUI("Disable") },
+				OnClick: func(pl *listPanelState) {
+					item, ok := pl.selected()
+					if !ok {
+						return
+					}
+					var n int
+					if _, err := fmt.Sscanf(item.ID, "hook-%d", &n); err != nil {
+						return
+					}
+					s.toggleHookFromPanel(n)
+				},
+			},
 		},
 		OnClose: func() { s.hooksPanel = nil },
 	})

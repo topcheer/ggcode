@@ -29,6 +29,10 @@ type Hook struct {
 	Timeout      string            `yaml:"timeout" json:"timeout"`
 	Secret       string            `yaml:"secret" json:"secret"`
 	InjectOutput bool              `yaml:"inject_output" json:"inject_output"`
+	// Disabled keeps the hook in the config as a record while Dispatch skips
+	// it; the TUI's /hooks disable (internal/tui2 slash_hooks_admin.go) sets it
+	// so a hook can be switched off without losing its definition.
+	Disabled bool `yaml:"disabled" json:"disabled"`
 }
 
 func (h Hook) HasType() HookType {

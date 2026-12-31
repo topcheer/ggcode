@@ -3,6 +3,7 @@ package tui2
 import (
 	"encoding/json"
 	"fmt"
+	"sort"
 	"strconv"
 	"strings"
 
@@ -53,17 +54,115 @@ func parseTodoArgs(args string) ([]toolpkg.Todo, bool) {
 }
 
 // syncTodosFromTool applies a todo_write call's arguments to the live list
-// and re-budgets the sidebar. Other tools are ignored.
-func (s *Shell) syncTodosFromTool(name, args string) {
+// and re-budgets the sidebar. Other tools are ignored. It returns the change
+// summary of this call against the previous list ("" when nothing changed or the
+// arguments were not a todo document), which the call's tool row shows as its
+// headline (tui2 retirement S3#40: the legacy TUI's todo change summary).
+func (s *Shell) syncTodosFromTool(name, args string) string {
 	if strings.TrimSpace(name) != "todo_write" {
-		return
+		return ""
 	}
 	todos, ok := parseTodoArgs(args)
 	if !ok {
-		return
+		return ""
 	}
+	summary := s.summarizeTodoChanges(s.todoChanges(s.todos, todos))
 	s.todos = todos
 	s.refreshSidebarTodos()
+	return summary
+}
+
+// syncTodosOnEntry is syncTodosFromTool for a live tool row: the call's change
+// summary becomes the row's headline ("Todo 3/5 done" until a change is
+// known). A later event for the same arguments (done, result) reports no
+// change and keeps the headline the first complete parse produced.
+func (s *Shell) syncTodosOnEntry(e *Entry) {
+	if e == nil || e.Kind != EntryTool {
+		return
+	}
+	summary := s.syncTodosFromTool(e.Tool.Name, e.Tool.Args)
+	if summary == "" || e.Tool.Summary == summary {
+		return
+	}
+	e.Tool.Summary = summary
+	s.refreshEntry(e)
+}
+
+// todoChanges diffs a todo_write list against the previous one by item id, in
+// list order: new items started / completed / added, items whose status moved
+// (started / completed / updated), then removed items (sorted by id). Each
+// change is a localized sentence.
+func (s *Shell) todoChanges(prev, next []toolpkg.Todo) []string {
+	previous := make(map[string]toolpkg.Todo, len(prev))
+	for _, td := range prev {
+		previous[td.ID] = td
+	}
+	current := make(map[string]toolpkg.Todo, len(next))
+	changes := make([]string, 0, len(next))
+	for _, td := range next {
+		if _, dup := current[td.ID]; dup {
+			continue
+		}
+		current[td.ID] = td
+		p, existed := previous[td.ID]
+		status := todoStatus(td.Status)
+		switch {
+		case !existed && status == toolpkg.CheckActive:
+			changes = append(changes, fmt.Sprintf(s.trUI("Started %s"), todoLabel(td)))
+		case !existed && status == toolpkg.CheckDone:
+			changes = append(changes, fmt.Sprintf(s.trUI("Completed %s"), todoLabel(td)))
+		case !existed:
+			changes = append(changes, fmt.Sprintf(s.trUI("Added %s"), todoLabel(td)))
+		case todoStatus(p.Status) != status && status == toolpkg.CheckActive:
+			changes = append(changes, fmt.Sprintf(s.trUI("Started %s"), todoLabel(td)))
+		case todoStatus(p.Status) != status && status == toolpkg.CheckDone:
+			changes = append(changes, fmt.Sprintf(s.trUI("Completed %s"), todoLabel(td)))
+		case todoStatus(p.Status) != status:
+			changes = append(changes, fmt.Sprintf(s.trUI("Updated %s"), todoLabel(td)))
+		}
+	}
+	removed := make([]string, 0, len(previous))
+	for id := range previous {
+		if _, exists := current[id]; !exists {
+			removed = append(removed, id)
+		}
+	}
+	sort.Strings(removed)
+	for _, id := range removed {
+		changes = append(changes, fmt.Sprintf(s.trUI("Removed %s"), todoLabel(previous[id])))
+	}
+	return changes
+}
+
+// summarizeTodoChanges is the one-line form of the changes: one change reads
+// as itself, more are joined with "; " and capped at two plus "; N more".
+func (s *Shell) summarizeTodoChanges(changes []string) string {
+	if len(changes) == 0 {
+		return ""
+	}
+	if len(changes) == 1 {
+		return changes[0]
+	}
+	visible := changes
+	if len(visible) > 2 {
+		visible = visible[:2]
+	}
+	summary := strings.Join(visible, "; ")
+	if rest := len(changes) - len(visible); rest > 0 {
+		// The key carries its own separator ("; %d more", zh "；另有 %d 项").
+		summary += fmt.Sprintf(s.trUI("; %d more"), rest)
+	}
+	return summary
+}
+
+// todoLabel is an item's text in a change sentence: its content on one line
+// (capped like the legacy label), its id when the content is empty.
+func todoLabel(td toolpkg.Todo) string {
+	label := compactOneLine(td.Content, 48)
+	if strings.TrimSpace(label) == "" {
+		label = td.ID
+	}
+	return label
 }
 
 // replayTodosFromMessages restores the list from the last todo_write call of a
