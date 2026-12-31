@@ -383,7 +383,17 @@ type Options struct {
 	SettingsProvider      func() SettingsInput
 	OnSettingsSave        func(SettingsInput) error
 	PluginProvider        func() []PluginInfo
-	Theme                 *Theme
+	// LSPProvider reports the language servers the engine detected for a
+	// workspace - one row per language with its state, binary and install
+	// options (the /lsp panel, tui2-retirement S5#12). refresh drops the
+	// engine's probe cache first so a just-installed server is seen. Nil keeps
+	// /lsp to a transcript line.
+	LSPProvider func(workspace string, refresh bool) []LSPServerInfo
+	// OnLSPInstall runs one install option of a language server in the given
+	// workspace, off the UI goroutine - the host owns the engine: it runs the
+	// command and drops the probe cache - and returns the combined output.
+	OnLSPInstall func(workspace, languageID, optionID string) (string, error)
+	Theme        *Theme
 	// StatusLine enables the user-scripted status line (docs/guide/statusline.md):
 	// a command runs at run boundaries and its first stdout line renders as a
 	// persistent bar above the composer; OSC7501 emits the OSC 7501 program-status
@@ -825,6 +835,7 @@ type Shell struct {
 	settingsForm        *settingsFormState
 	pluginsPanel        *listPanelState
 	hooksPanel          *listPanelState
+	lsp                 *lspPanelState // /lsp working set; outlives the dialog while an install runs
 
 	paletteOpen   bool
 	paletteDLG    *widgets.Dialog

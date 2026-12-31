@@ -60,6 +60,7 @@ Slash commands are typed directly in the chat input within the TUI.
 | Command | Description |
 |---------|-------------|
 | `/mcp` | Show MCP server status |
+| `/lsp` | Language server status per language detected in the workspace (ready / connecting / not installed / unavailable / failed, with the binary path and what detected the language). `i` or Enter installs a missing server (one install command runs at once; several, as for Python or C#, open a chooser), `r` re-probes after dropping the engine's probe cache, Esc closes. See [LSP Servers](./configuration.md#lsp-servers). |
 | `/im` | Show IM adapter status |
 | `/pc` | (also `/privateclaw`) Open the PrivateClaw sessions page: list relay sessions, create 1:1 or group sessions, show the invite QR, renew, close (confirm), bind the workspace to a session. See [PrivateClaw](./privateclaw.md). |
 | `/skills` | Manage skills. The agent can also search skills by keyword via the skill tool (prefix `?`, e.g. `"?deploy"`). |

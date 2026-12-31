@@ -126,6 +126,20 @@ After every file edit (`edit_file`, `write_file`, `multi_edit`, `multi_file_writ
 
 This keeps the signal focused on what the agent's change actually caused. See [design doc](../design/diagnostic-baseline-diffing.md) for details.
 
+### Checking server status and installing from the TUI
+
+`/lsp` in the open TUI lists every language server the engine detected for the workspace: the language and its id, the state, the binary it resolved to (or the binary name it looked for) and the evidence that detected the language (`go.mod`, `.go`, `package.json`, ...). The states are:
+
+| State | Meaning |
+|-------|---------|
+| ready | the binary is on PATH, in the workspace's `.ggcode/tools`, a virtualenv or the npm global prefix; a live process shows `running (pid N)` |
+| connecting | a server process is up but still initializing (the warm-up some servers need before they answer) |
+| not installed | not found, but an install command exists - `i` (or Enter) runs it |
+| unavailable | not found and no automatic install on this platform; the detail pane says how to install it manually |
+| failed | a binary configured through `lsp_servers.<id>` is missing, or the live server process exited (it restarts on the next request) |
+
+A server with several install options (Python: pyright or pylsp, user or project virtualenv; C#: user or project tool manifest) opens a chooser on `i`; Enter runs the chosen command, Esc returns to the list. The command is the same one the engine would suggest (`go install golang.org/x/tools/gopls@latest`, `npm install -g typescript typescript-language-server`, `brew install llvm`, ...), it runs in the workspace and its output lands in the transcript as a `$` shell row. `r` re-probes after dropping the engine's ten-minute probe cache, so a server installed in another terminal shows up at once; while the panel is open, a server whose state changes is summarized in the transcript. The desktop app offers the same status and install on its Language Servers page.
+
 ## Plugins
 
 ggcode supports two plugin types:

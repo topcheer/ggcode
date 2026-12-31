@@ -47,6 +47,7 @@ const helpText = `# Keyboard shortcuts
 - **/sessions** — browse and switch sessions
 - **/search <query>** — search message text across all sessions
 - **/mcp** — MCP servers panel (reconnect / refresh / enable / disable)
+- **/lsp** — language server status per language (ready / not installed / unavailable / failed, binary path); i or Enter installs a missing server, r re-probes
 - **/im** — unified IM workbench: add / edit / delete adapters, bind / rebind, pairing code, mute, enable/disable
 - **/pc** — PrivateClaw relay sessions (also /privateclaw): list, new (label / group), invite QR, renew, close, bind this workspace
 - **/agents** — live subagents & teammates streaming output
