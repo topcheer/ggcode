@@ -182,7 +182,15 @@ func (s *Shell) handleSlashCommand(text string) bool {
 	case "/files":
 		s.OpenFiles()
 	case "/sessions", "/resume":
-		s.OpenSessions()
+		// /resume <arg> switches straight to the one session an id prefix or
+		// a title match names (several: the picker, pre-filtered); /sessions and
+		// a bare /resume open the picker (audit finding: the argument used to
+		// be dropped).
+		if cmd == "/resume" {
+			s.handleResumeSlash(arg)
+		} else {
+			s.OpenSessions()
+		}
 	case "/search":
 		s.OpenSessionSearch(arg)
 	case "/config":

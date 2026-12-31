@@ -737,6 +737,7 @@ type Shell struct {
 	qrDlg                  *widgets.Dialog
 	qrCopyBtn              *widgets.Button     // the open QR dialog's Copy URL button (label pinned per language)
 	qrSubtitle             *widgets.Text       // the open QR dialog's status line (setQRDialogSubtitle)
+	qrShare                bool                // the open QR dialog is the mobile share invite (CloseShareQR, S4#41)
 	imQRPending            string              // adapter whose QR is resolving off the UI goroutine ("" when idle)
 	imWechatLogin          *imWechatLoginState // a WeChat QR login polling while its dialog is up; nil when idle
 	imPairLastCode         string              // last pairing code the dialog showed: typed after Esc it is still recognised (#6168)
@@ -773,6 +774,8 @@ type Shell struct {
 	language            string
 	languageMu          sync.RWMutex
 	updatePanel         *listPanelState
+	updateHintFrom      string // release a startup update check found (current version); "" when none (S6#60)
+	updateHintTo        string // ... and its latest version: the sidebar's Update row names it until /update clears it
 	skillsList          []SkillInfo
 	toolsPanel          *listPanelState
 	toolsList           []ToolInfo
