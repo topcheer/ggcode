@@ -219,6 +219,17 @@ func (s *Shell) openModelPicker(query string) {
 				return true
 			}
 		}
+		// ctrl+d lists the models of the highlighted option's endpoint (the
+		// /connect discovery; audit finding: /model could only pick configured
+		// models). A chord like ctrl+x, not the bare "d" of /connect: the filter
+		// box has the focus here and a bare "d" is the first letter of
+		// "deepseek" - /connect fires its single keys only while its filter is
+		// unfocused (connectPanelKey).
+		if ev.Key == core.KeyRune && ev.Mods&core.ModCtrl != 0 && (ev.Rune == 'd' || ev.Rune == 'D') {
+			if s.discoverModelsFromPicker() {
+				return true
+			}
+		}
 		if origFilterKey != nil {
 			return origFilterKey(n, ev)
 		}
@@ -320,7 +331,74 @@ func (s *Shell) modelPickerHint(count int) string {
 		}
 		hint = strings.Replace(hint, " \u00b7 esc close", " \u00b7 "+action+" \u00b7 esc close", 1)
 	}
+	if s.opts.OnConnectDiscover != nil && count > 0 {
+		hint = strings.Replace(hint, " \u00b7 esc close", " \u00b7 "+s.trUI("ctrl+d discover")+" \u00b7 esc close", 1)
+	}
 	return hint
+}
+
+// discoverModelsFromPicker runs the /connect discovery for the highlighted
+// option's endpoint through the same host hooks (OnConnectDiscover resolves on
+// the UI goroutine, the listing runs off it, OnConnectDiscovered persists - the
+// host then refreshes the options, which re-filters the open picker). The
+// filter is cleared so the freshly listed models are visible whatever the
+// query was. It reports whether the key was consumed (true even when nothing
+// can run: the toast says why).
+func (s *Shell) discoverModelsFromPicker() bool {
+	if s.opts.OnConnectDiscover == nil {
+		s.toast(s.trUI("Model discovery is unavailable in this session"), s.theme.Warning)
+		return true
+	}
+	opt, ok := s.highlightedModelOption()
+	if !ok {
+		return true
+	}
+	label := opt.Vendor
+	if ep := modelOptionEndpointName(opt); ep != "" {
+		label += " / " + ep
+	}
+	if s.connectDiscoverBusy {
+		s.toast(s.trUI("Discovery already in progress"), s.theme.Warning)
+		return true
+	}
+	fail := func(err error) {
+		s.toast(fmt.Sprintf(s.trUI("Discovery failed: %s"), s.connectSafeError("discover", opt.Vendor, opt.Endpoint, err)), s.theme.Danger)
+		s.SetStatus(s.trUI("Discovery failed") + " \u00b7 " + label)
+	}
+	if s.modelIn != nil {
+		s.modelIn.SetValue("")
+	}
+	list, err := s.opts.OnConnectDiscover(opt.Vendor, opt.Endpoint)
+	if err != nil {
+		fail(err)
+		return true
+	}
+	s.connectDiscoverBusy = true
+	s.SetStatus(s.trUI("Discovering models") + " \u00b7 " + label)
+	safego.Go("tui2-model-discover", func() {
+		models, err := list()
+		s.ui(func() {
+			s.connectDiscoverBusy = false
+			if err != nil {
+				fail(err)
+				return
+			}
+			if s.opts.OnConnectDiscovered != nil {
+				if err := s.opts.OnConnectDiscovered(opt.Vendor, opt.Endpoint, models); err != nil {
+					fail(err)
+					return
+				}
+			}
+			s.toast(fmt.Sprintf(s.trUI("Discovered %d models"), len(models))+" \u00b7 "+label, s.theme.Success)
+			s.SetStatus(fmt.Sprintf(s.trUI("Discovered %d models"), len(models)) + " \u00b7 " + label)
+			// The host's persist normally refreshes the options (SetModelOptions
+			// re-filters); without it the cleared filter is applied here.
+			if s.modelOpen && s.modelIn != nil && s.modelSel != nil {
+				s.filterModels(s.modelIn.Value())
+			}
+		})
+	})
+	return true
 }
 
 // updateModelPickerHint refreshes the footer after the cursor moved.

@@ -95,6 +95,13 @@ func (s *Shell) handleLifecycleSlash(cmd, arg string) {
 				s.SetStatus("Update check failed")
 				return
 			}
+			// The sidebar hint follows the review: a release that is gone clears
+			// it, a newer finding refreshes it (S6#60).
+			if review.HasUpdate {
+				s.SetUpdateHint(review.CurrentVersion, review.LatestVersion)
+			} else {
+				s.SetUpdateHint("", "")
+			}
 			s.OpenUpdateReview(review)
 			return
 		}
@@ -129,6 +136,7 @@ func (s *Shell) handleLifecycleSlash(cmd, arg string) {
 			return
 		}
 		s.appendEntry(&Entry{Kind: EntrySystem, Text: result}, true)
+		s.SetUpdateHint("", "")
 		s.SetStatus("Update prepared")
 	}
 }
@@ -230,7 +238,7 @@ func (s *Shell) startShareAsync(cb func(ShareInvite, error)) {
 				if s.sharePanel != nil && s.sharePanel.dlg != nil {
 					s.sharePanel.dlg.Close()
 				}
-				s.OpenQRDialog("Mobile share QR", invite.URL, invite.QRCode, "Scan with GGCode Mobile")
+				s.OpenQRDialog(shareQRTitle, invite.URL, invite.QRCode, "Scan with GGCode Mobile")
 			}
 		})
 	})

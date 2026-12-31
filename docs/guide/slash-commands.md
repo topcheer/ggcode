@@ -9,7 +9,7 @@ Slash commands are typed directly in the chat input within the TUI.
 | `/help` | Show available commands |
 | `/sessions` | List and resume sessions |
 | `/search <query>` | Search message content across all saved sessions |
-| `/resume` | Resume a specific session |
+| `/resume [id prefix | title]` | Resume a specific session: an id prefix or a title substring (case-insensitive) switches straight to the one session it names; several matches open the picker pre-filtered to the text, no match says so. Bare `/resume` opens the picker. The shell knows the 200 most recent sessions of the workspace. |
 | `/compact` | Compact conversation to save context. Summarizes the older part of the history with the `aux_model` when one is configured (else the main model), splitting payloads over ~12K tokens into up to 4 equal blocks summarized in parallel over the streaming transport; the debug log (`[ctx] Summarize:` / `summarizeParallel:` lines) carries per-phase and per-block timings. The `pre_compact` and `compaction` hooks fire with trigger `manual`, as for an automatic compaction. Long text blocks (pasted logs, injected archives) are capped in the summary payload; tool results already were. |
 | `/clear` | Start a new session (same as `/new`): fresh context, agent state and history. The old session stays on disk and in the sidebar. A view-only wipe is "Clear transcript (view only)" in the command palette; the model keeps its context there. |
 | `/context` | Show context window usage, breakdown, and provenance (external-source/injection-flagged) summary |
@@ -30,7 +30,7 @@ Slash commands are typed directly in the chat input within the TUI.
 
 | Command | Description |
 |---------|-------------|
-| `/model [name]` | Show or switch the current model. Also works while a run is in progress: the picker opens over the running turn and the switch applies from the model's next request. |
+| `/model [name]` | Show or switch the current model. Also works while a run is in progress: the picker opens over the running turn and the switch applies from the model's next request. An argument switches to the first matching model or pre-filters the picker; `ctrl+d` in the picker lists the highlighted model's endpoint (the `/connect` discovery) so a model the endpoint serves but the config does not list yet becomes selectable. |
 | `/provider [vendor] [endpoint]` | Show or switch LLM provider |
 | `/connect` | (default `tui2` interface; also `/providers`, `/endpoints`) Open the Connections page: vendors → endpoints with masked key status, edit / rotate / clear API keys, base URL, context window / max tokens, model list, discover models, add or delete vendors and endpoints, and the GitHub Copilot device login (with the enterprise URL) and Claude OAuth login / logout on their rows (`o` / `x`). See [Providers](./providers.md). |
 | `/impersonate [provider/model]` | Impersonate a provider/model for testing |
