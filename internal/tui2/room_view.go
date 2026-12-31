@@ -73,10 +73,13 @@ const (
 	// keys, so nothing translated; the Board and the fleet notices were
 	// hardcoded).
 	roomComposerPlaceholder = "Post to the Room (@agent names one; otherwise the room host takes it)…"
-	roomHeaderSummary       = " · %d agents · ◆ %d working · ① %d unread · ⚠ %d approvals"
-	roomHeaderHint          = "Tab agent · enter open · Alt+B board"
-	roomStatusHint          = "Tab agent · enter open · x close · c catch up · Alt+B board · Ctrl+P commands · Shift+Enter newline"
-	roomMentionHint         = "Tab switch · Enter complete · Esc close"
+	// roomHeaderSummary is the former all-in-one header (kept for the test
+	// catalogs); headerSummary composes the per-counter segments below so a
+	// zero counter is not shown.
+	roomHeaderSummary = " · %d agents · ◆ %d working · ① %d unread · ⚠ %d approvals"
+	roomHeaderHint    = "Tab agent · enter open · Alt+B board"
+	roomStatusHint    = "Tab agent · enter open · x close · c catch up · Alt+B board · Ctrl+P commands · Shift+Enter newline"
+	roomMentionHint   = "Tab switch · Enter complete · Esc close"
 	// roomCloseDoneNotice names the agent the second x closed (the block is
 	// gone from the list, so the strip says which one it was).
 	roomCloseDoneNotice     = "Closed %s"
@@ -448,11 +451,23 @@ func roomDisplayName(name string) string {
 	return name
 }
 
-// headerSummary is the counts after the title: " · N agents · ◆ working ·
-// ① unread · ⚠ approvals".
+// headerSummary is the counts after the title: " · N agents", then only the
+// counters that are not zero - " · ◆ N working", " · ① N unread", " · ⚠ N
+// approvals". A zero counter says nothing (owner report 2026-12-31: every
+// seat header carried "◆ 1 working · ① 0 unread · ⚠ 0 approvals").
 func (v *RoomView) headerSummary() string {
 	s := v.snap
-	return v.trf(roomHeaderSummary, len(s.Agents), s.Working, s.Unread, s.Approvals)
+	out := v.trf(" · %d agents", len(s.Agents))
+	if s.Working > 0 {
+		out += v.trf(" · ◆ %d working", s.Working)
+	}
+	if s.Unread > 0 {
+		out += v.trf(" · ① %d unread", s.Unread)
+	}
+	if s.Approvals > 0 {
+		out += v.trf(" · ⚠ %d approvals", s.Approvals)
+	}
+	return out
 }
 
 // --- Main row: stream + AGENTS sidebar -----------------------------------------

@@ -33,6 +33,10 @@ var welcomeHints = []welcomeHintLines{
 	{"Enter send \u00b7 Ctrl+J newline \u00b7 Ctrl+P palette \u00b7 Ctrl+B sidebar", "Enter send \u00b7 Ctrl+J newline \u00b7 Ctrl+P palette", "Enter send \u00b7 Ctrl+P palette"},
 	{"@ file \u00b7 $ shell \u00b7 # LAN chat \u00b7 / command \u00b7 Shift+Tab mode", "@ file \u00b7 $ shell \u00b7 # chat \u00b7 Shift+Tab mode", "@ file \u00b7 $ shell \u00b7 # chat"},
 	{"Ctrl+F find \u00b7 Alt+I latest image \u00b7 Ctrl+Shift+C copy", "Ctrl+F find \u00b7 Ctrl+Shift+C copy", "Ctrl+F find"},
+	// Room mode is the one surface a new user cannot discover from the
+	// other hints (owner report 2026-12-31: the empty-session guide never
+	// said it exists).
+	{"/room turns on a Room of agents \u00b7 /agent <name> adds a seat \u00b7 Alt+B board", "/room: a Room of agents \u00b7 /agent <name> adds a seat", "/room: a Room of agents"},
 }
 
 // fits reports whether the translated text fits a pane of the width.
