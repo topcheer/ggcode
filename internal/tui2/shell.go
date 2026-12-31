@@ -258,6 +258,14 @@ type Options struct {
 	OnConnectDelete     func(kind, vendor, endpoint string) error // kind "vendor" | "endpoint"
 	OnConnectDiscover   func(vendor, endpoint string) (list func() ([]string, error), err error)
 	OnConnectDiscovered func(vendor, endpoint string, models []string) error
+	// Vendor logins of the page (tui2-retirement S5#40 / S5#41): OnConnectLogin
+	// is BLOCKING like OnMCPOAuthLogin - the page runs it from a goroutine with
+	// a ctx it cancels on esc, and the host reports the device code / URL
+	// through the prompt callback while it waits; a nil error means the token
+	// is stored where the host resolves it. OnConnectLogout drops that token
+	// (synchronous).
+	OnConnectLogin  ConnectLoginFunc
+	OnConnectLogout func(vendor, endpoint string) error
 	// /pc page (A9, S4#16 F8): PCProvider runs on the UI goroutine and reads
 	// memory only (the IM snapshot + the adapter's session list); PCInfo carries
 	// no session key and no invite payload. OnPCInvite resolves a session's
@@ -887,11 +895,16 @@ type Shell struct {
 	modelDropdown *widgets.Dropdown
 	// connectPanel is the open /connect list panel (U5 F3); connectForm is its
 	// open edit dialog; connectConfirm its delete confirmation;
-	// connectDiscoverBusy keeps one discovery running at a time.
+	// connectDiscoverBusy keeps one discovery running at a time. connectLogin is
+	// the page's pending vendor login (S5#40 / S5#41: its dialog shows the
+	// device code / URL and esc cancels it) and connectLoginURL the enterprise
+	// URL prompt a Copilot enterprise login starts with.
 	connectPanel        *listPanelState
 	connectForm         *connectFormState
 	connectConfirm      *widgets.Dialog
 	connectDiscoverBusy bool
+	connectLogin        *connectLoginFlow
+	connectLoginURL     *connectLoginURLForm
 	// pcPanel is the open /pc list panel (A9), pcForm its new-session dialog,
 	// pcConfirm its close / unbind confirmation; pcBusy keeps one relay
 	// operation running at a time (CloseSession cannot be cancelled and a dead

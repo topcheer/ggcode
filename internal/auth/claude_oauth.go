@@ -229,7 +229,31 @@ func WaitForClaudeAuthCode(ctx context.Context, flow *ClaudeOAuthFlow) (string, 
 	}
 }
 
+// ClaudeTokenEndpoint is where an authorization code is exchanged: the token
+// URL and the client that reaches it. The zero value is the shipped endpoint
+// (the Claude token URL over http.DefaultClient); a test server passes its own
+// URL and client, so the whole login runs against httptest
+// (tui2-retirement S5#41).
+type ClaudeTokenEndpoint struct {
+	URL    string
+	Client *http.Client
+}
+
 func ExchangeClaudeCodeForTokens(ctx context.Context, code, codeVerifier string, isManual bool, port int) (*ClaudeTokenResponse, error) {
+	return ExchangeClaudeCodeForTokensAt(ctx, ClaudeTokenEndpoint{}, code, codeVerifier, isManual, port)
+}
+
+// ExchangeClaudeCodeForTokensAt is ExchangeClaudeCodeForTokens against an
+// explicit token endpoint; the zero endpoint is the shipped one.
+func ExchangeClaudeCodeForTokensAt(ctx context.Context, ep ClaudeTokenEndpoint, code, codeVerifier string, isManual bool, port int) (*ClaudeTokenResponse, error) {
+	tokenURL := strings.TrimSpace(ep.URL)
+	if tokenURL == "" {
+		tokenURL = claudeOAuthTokenURL
+	}
+	client := ep.Client
+	if client == nil {
+		client = http.DefaultClient
+	}
 	redirectURI := fmt.Sprintf("http://localhost:%d%s", port, claudeOAuthCallbackPath)
 	if isManual {
 		redirectURI = claudeOAuthManualRedirect
@@ -248,13 +272,13 @@ func ExchangeClaudeCodeForTokens(ctx context.Context, code, codeVerifier string,
 		return nil, err
 	}
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, claudeOAuthTokenURL, strings.NewReader(string(bodyBytes)))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, tokenURL, strings.NewReader(string(bodyBytes)))
 	if err != nil {
 		return nil, err
 	}
 	req.Header.Set("Content-Type", "application/json")
 
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := client.Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("exchanging code for tokens: %w", err)
 	}
