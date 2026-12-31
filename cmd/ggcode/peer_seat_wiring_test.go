@@ -9,6 +9,7 @@ import (
 	"github.com/topcheer/ggcode/internal/agentruntime"
 	"github.com/topcheer/ggcode/internal/config"
 	"github.com/topcheer/ggcode/internal/im"
+	"github.com/topcheer/ggcode/internal/lanchat"
 	"github.com/topcheer/ggcode/internal/peers"
 	"github.com/topcheer/ggcode/internal/provider"
 	"github.com/topcheer/ggcode/internal/session"
@@ -245,5 +246,42 @@ func TestWireSeatToolsConnectsTheHostDependentTools(t *testing.T) {
 	}
 	if s.seatEtunnelInfo().Active {
 		t.Fatal("no etunnel is active in the test")
+	}
+}
+
+// /nick in a seat changes the seat's own LAN identity through the seat's
+// wiring, never the process identity; the Room host has none of its own.
+func TestWireSeatHostOptionsLetsTheSeatChangeItsOwnLANIdentity(t *testing.T) {
+	s, _ := newWiringTestSeat(t)
+	hub := lanchat.NewHub("node-me", "tui", "http://node-me", "test-key", lanchat.NewStore(t.TempDir()), lanchat.WorkspaceMeta{})
+	t.Cleanup(hub.Close)
+	hub.SetHomeAgentName("home")
+	hub.SetFleetRoster([]lanchat.AgentInfo{{Name: "worker", Role: "main"}})
+	s.host.deps.lanchat = hub
+	procNick, procRole := hub.HumanNick(), hub.Role()
+	var opts tui2.Options
+	s.wireSeatHostOptions(&opts, seatHostDeps{})
+	if opts.OnNickChange == nil {
+		t.Fatal("a seat must be able to change its own LAN identity")
+	}
+	out, err := opts.OnNickChange("")
+	if err != nil || !strings.Contains(out, "Current: worker (role: main") {
+		t.Fatalf("current: %q %v", out, err)
+	}
+	out, err = opts.OnNickChange("boss@reviewer")
+	if err != nil || !strings.Contains(out, "Set: boss (role: reviewer") {
+		t.Fatalf("set: %q %v", out, err)
+	}
+	if id, ok := hub.SeatIdentityOf("worker"); !ok || id.Nick != "boss" || id.Role != "reviewer" {
+		t.Fatalf("the seat's identity: %+v %v", id, ok)
+	}
+	if hub.HumanNick() != procNick || hub.Role() != procRole {
+		t.Fatalf("the process identity must not move for a seat: %q %q", hub.HumanNick(), hub.Role())
+	}
+	s.spec = peers.AgentSpec{Name: "room", Role: peers.RoleRoom}
+	var roomOpts tui2.Options
+	s.wireSeatHostOptions(&roomOpts, seatHostDeps{})
+	if roomOpts.OnNickChange != nil {
+		t.Fatal("the Room host has no identity of its own to change")
 	}
 }

@@ -11,7 +11,6 @@ import (
 	"path/filepath"
 	"runtime"
 	"sort"
-	"strconv"
 
 	"github.com/topcheer/go-opentui/core"
 	"strings"
@@ -158,6 +157,10 @@ type tui2RuntimeDeps struct {
 	cronScheduler       *cron.Scheduler
 	pluginMgr           *plugin.Manager
 	lanchat             *lanchat.Hub
+	// lanChatSink is the home shell's LAN chat sink. A seat's sink prefers it
+	// for approvals so both surfaces dispatch through the same Room relay and
+	// receipt path (seat LAN surface audit 2026-12-31, G3).
+	lanChatSink         *tui2LanChatSink
 	configPath          string
 	openSessionsOnStart bool
 	core                *agentruntime.InteractiveRuntimeCore
@@ -568,7 +571,7 @@ func runOpenTUI(
 			return session.ProbeLockHolderPID(storeDir, sessionID)
 		})
 	}
-	continuity := activateTUISession(ag, backend, store, ses, deps.imMgr, deps.lanchat, cfg, deps.subMgr, cronScheduler)
+	continuity := activateTUIHomeSession(ag, backend, store, ses, deps.imMgr, deps.lanchat, cfg, deps.subMgr, cronScheduler)
 	restoreOpenTUITaskBoard(taskMgr, ses)
 	startupResumeNote := reconcileOpenTUIResume(resumeNotes, ses, workingDir)
 	applySessionProvider(ag, cfg, ses, deps.lanchat)
@@ -778,6 +781,7 @@ func runOpenTUI(
 		}
 	}
 	lanSink := newTUI2LanChatSink(deps.lanchat)
+	deps.lanChatSink = lanSink
 	// The home shell is the first frame of the main-agent fleet: the Room view
 	// and the other agent panels mount on the same App (cmd/ggcode/fleet_ui.go).
 	homeFrame := core.NewNode("tui2.frame.home")
@@ -920,7 +924,7 @@ func runOpenTUI(
 				return fmt.Errorf("loading session: %w", err)
 			}
 			session.SlimInBackground(store, id)
-			notices := activateTUISession(ag, backend, store, loaded, deps.imMgr, deps.lanchat, cfg, deps.subMgr, cronScheduler)
+			notices := activateTUIHomeSession(ag, backend, store, loaded, deps.imMgr, deps.lanchat, cfg, deps.subMgr, cronScheduler)
 			// Reload the transcript BEFORE the activation hooks: the share rebind
 			// they run snapshots the transcript tail as the new session's History
 			// (#6233 review round 2 - it must never be the previous session's rows).
@@ -944,7 +948,7 @@ func runOpenTUI(
 					debug.Log("tui2", "save new session: %v", err)
 				}
 			}
-			activateTUISession(ag, backend, store, ns, deps.imMgr, deps.lanchat, cfg, deps.subMgr, cronScheduler)
+			activateTUIHomeSession(ag, backend, store, ns, deps.imMgr, deps.lanchat, cfg, deps.subMgr, cronScheduler)
 			imEmitter.SetSession(ns.ID)
 			// Transcript first, then the activation hooks (see OnSessionSelect).
 			sh.SetMessages(nil)
@@ -1026,7 +1030,7 @@ func runOpenTUI(
 		OnBugReport:    hooks.BugReport(),
 		OnCommitPrompt: hooks.CommitPrompt(),
 		OnLanChatReport: func() string {
-			return openTUILanChatReport(deps.lanchat, "")
+			return openTUILanChatReport(deps.lanchat, "", "")
 		},
 		OnGuidance: func(arg string) string {
 			stats := ag.RuntimeStats()
@@ -1058,69 +1062,8 @@ func runOpenTUI(
 		},
 		OnReviewPrompt: hooks.ReviewPrompt(),
 		OnReflect:      hooks.Reflect(),
-		OnNotifyChange: func(arg string) (string, error) {
-			fields := strings.Fields(arg)
-			if len(fields) == 0 {
-				n := cfg.Notifications
-				bell := "off"
-				if n.ShouldBell() {
-					bell = "on"
-				}
-				desktop := "off"
-				if n.Desktop {
-					desktop = "on"
-				}
-				return fmt.Sprintf("Notification settings:\n  mode: %s\n  bell: %s\n  desktop: %s\n  min_duration_sec: %d\n\nUsage: /notify mode <all|long|errors|off> | bell <on|off> | desktop <on|off> | min_duration <seconds>", n.EffectiveMode(), bell, desktop, n.EffectiveMinDuration()), nil
-			}
-			changed := false
-			for i := 0; i < len(fields); i++ {
-				switch fields[i] {
-				case "mode":
-					if i+1 >= len(fields) {
-						return "", fmt.Errorf("usage: /notify mode <all|long|errors|off>")
-					}
-					val := fields[i+1]
-					if val != "all" && val != "long" && val != "errors" && val != "off" {
-						return "", fmt.Errorf("invalid notification mode %q", val)
-					}
-					cfg.Notifications.Mode = val
-					changed = true
-					i++
-				case "bell", "desktop":
-					if i+1 >= len(fields) {
-						return "", fmt.Errorf("usage: /notify %s <on|off>", fields[i])
-					}
-					on := strings.EqualFold(fields[i+1], "on") || strings.EqualFold(fields[i+1], "true")
-					if fields[i] == "bell" {
-						cfg.Notifications.Bell = &on
-					} else {
-						cfg.Notifications.Desktop = on
-					}
-					changed = true
-					i++
-				case "min_duration":
-					if i+1 >= len(fields) {
-						return "", fmt.Errorf("usage: /notify min_duration <seconds>")
-					}
-					sec, err := strconv.Atoi(fields[i+1])
-					if err != nil || sec < 0 {
-						return "", fmt.Errorf("invalid seconds value %q", fields[i+1])
-					}
-					cfg.Notifications.MinDuration = sec
-					changed = true
-					i++
-				default:
-					return "", fmt.Errorf("unknown notification setting %q", fields[i])
-				}
-			}
-			if changed {
-				if err := cfg.Save(); err != nil {
-					return "", err
-				}
-			}
-			return "Notification settings updated.", nil
-		},
-		OnTmuxCommand: func(arg string) (string, error) { return openTUITmuxCommand(workingDir, arg) },
+		OnNotifyChange: func(arg string) (string, error) { return openTUINotifyChange(cfg, arg) },
+		OnTmuxCommand:  func(arg string) (string, error) { return openTUITmuxCommand(workingDir, arg) },
 		OnImpersonateReport: func() string {
 			info := backend.Info()
 			return fmt.Sprintf("## Current identity\n\nProvider: %s\nModel: %s\nMode: %s\nSession: %s\n\n## Version\n\n%s\n\n## Custom headers\n\nNo custom impersonation headers are active in tui2. Use the model picker to test another provider/model without changing the saved default.", info.Vendor, info.Model, info.Mode, info.SessionID, version.Display())
@@ -1515,6 +1458,10 @@ func runOpenTUI(
 						branchID = cur.ID
 					}
 				}
+				// The branch activated through the shared openTUIBranchSession:
+				// the process-level owner/port file follow it here, as every
+				// other home activation does (seat lifecycle audit G12).
+				bindTUI2ProcessSession(branchID)
 				rebindOpenTUISwarm(swarmMgr, branchID)
 				sh.ResetAgents()
 				// The share rebind waits for OnSessionBranchLoaded: the shell has
@@ -1535,6 +1482,8 @@ func runOpenTUI(
 		ConnectProvider:     connect.infos,
 		OnConnectSave:       connect.save,
 		OnConnectDelete:     connect.remove,
+		OnConnectLogin:      connect.login,
+		OnConnectLogout:     connect.logout,
 		OnConnectDiscover:   connect.discover,
 		OnConnectDiscovered: connect.discovered,
 		// /pc (A9, S4#16 F8): rows and the invite URI resolve on the UI
@@ -1567,7 +1516,7 @@ func runOpenTUI(
 				if err := locks.switchTo(ns.ID); err != nil {
 					debug.Log("tui2", "lock replacement session: %v", err)
 				}
-				activateTUISession(ag, backend, store, ns, deps.imMgr, deps.lanchat, cfg, deps.subMgr, cronScheduler)
+				activateTUIHomeSession(ag, backend, store, ns, deps.imMgr, deps.lanchat, cfg, deps.subMgr, cronScheduler)
 				// Transcript first, then the activation hooks (see OnSessionSelect).
 				sh.SetMessages(nil)
 				afterActivate(ns)
@@ -2241,6 +2190,33 @@ func restoreSessionPermissionMode(backend *tui2.AgentBackend, ses *session.Sessi
 	}
 }
 
+// activateTUIHomeSession is activateTUISession for the process's own (home)
+// shell: on top of the switch it binds the process-level state that is keyed
+// by the HOME session - the persistent-teams prompt owner and the WebUI port
+// file (bindTUI2ProcessSession). A Room seat activates through
+// activateTUISession with neither: its activations used to move the owner
+// session the home prompt reads (so home's next rebuild listed the seat's
+// teams) and to write ~/.ggcode/run/<seatSession>.json carrying the HOME
+// workspace, of which removeTUI2PortFile removed only the last one (seat
+// lifecycle audit G12, 2026-12-31).
+func activateTUIHomeSession(ag *agent.Agent, backend *tui2.AgentBackend, store session.Store, ses *session.Session, imMgr *im.Manager, lanchatHub *lanchat.Hub, cfg *config.Config, subMgr *subagent.Manager, cronScheduler *cron.Scheduler) []string {
+	notices := activateTUISession(ag, backend, store, ses, imMgr, lanchatHub, cfg, subMgr, cronScheduler)
+	bindTUI2ProcessSession(ses.ID)
+	return notices
+}
+
+// bindTUI2ProcessSession records sessionID as the session the process answers
+// for: the persistent-teams prompt surface filters by it (daemon parity,
+// daemon.go SetProcessOwnerSession) and the WebUI port file is named by it.
+// An empty id keeps the current owner (NewSession mints one, so it is never
+// cleared here).
+func bindTUI2ProcessSession(sessionID string) {
+	if id := strings.TrimSpace(sessionID); id != "" {
+		swarm.SetProcessOwnerSession(id)
+	}
+	writeTUI2PortFile(sessionID)
+}
+
 func activateTUISession(ag *agent.Agent, backend *tui2.AgentBackend, store session.Store, ses *session.Session, imMgr *im.Manager, lanchatHub *lanchat.Hub, cfg *config.Config, subMgr *subagent.Manager, cronScheduler *cron.Scheduler) []string {
 	if ag == nil || ses == nil {
 		return nil
@@ -2260,15 +2236,9 @@ func activateTUISession(ag *agent.Agent, backend *tui2.AgentBackend, store sessi
 	}
 	ag.Clear()
 	ag.SetSessionID(ses.ID)
-	// Daemon parity (daemon.go SetProcessOwnerSession): the persistent-teams
-	// prompt surface filters by the process-level owner session, and root.go
-	// recorded ag.SessionID() - "" at that time - so the "## Persistent Teams"
-	// section stayed empty in the TUI. Bind the real id on every activation
-	// path (startup resume, sidebar switch, /new, branch, delete-replacement);
-	// the next system-prompt rebuild reads it, exactly as the daemon's does.
-	if id := strings.TrimSpace(ses.ID); id != "" {
-		swarm.SetProcessOwnerSession(id)
-	}
+	// The process-level swarm owner session and the WebUI port file are NOT
+	// bound here: both are the home shell's (activateTUIHomeSession), and a
+	// Room seat activates through this function (seat lifecycle audit G12).
 	var instrSink agent.KeyedInstructionSink
 	if store != nil {
 		if is, ok := store.(session.InstructionStore); ok {
@@ -2297,7 +2267,6 @@ func activateTUISession(ag *agent.Agent, backend *tui2.AgentBackend, store sessi
 	if lanchatHub != nil && strings.TrimSpace(ses.ID) != "" {
 		lanchatHub.SetSessionID(filepath.Join(config.ConfigDir(), "lanchat"), ses.ID)
 	}
-	writeTUI2PortFile(ses.ID)
 	rebindOpenTUICron(cronScheduler, ses.ID, workspace)
 	return notices
 }

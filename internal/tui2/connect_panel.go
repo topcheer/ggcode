@@ -166,6 +166,10 @@ func (s *Shell) connectDetail(info ConnectInfo) string {
 	b.WriteString("**" + s.trUI("Models") + "**: " + s.connectModelsLine(info.Models) + "\n")
 	b.WriteString("**" + s.trUI("Limits") + "**: " + fmt.Sprintf(s.trUI("context window %d \u00b7 max tokens %d"), info.ContextWindow, info.MaxTokens) +
 		" \u00b7 " + s.trUI("0 = relay default") + "\n")
+	// A row that offers a vendor login (S5#40 / S5#41) says which and how.
+	if line := s.connectLoginDetail(info); line != "" {
+		b.WriteString("**" + s.trUI("Login") + "**: " + line + "\n")
+	}
 	if info.Active {
 		b.WriteString("**" + s.trUI("Active selection") + "**: " + s.trUI("(current)") + "\n")
 	}
@@ -404,6 +408,11 @@ func (s *Shell) connectPanelKey(infos []ConnectInfo, pl *listPanelState, ev *cor
 		s.connectDiscover(info, reopen)
 	case 'd', 'D':
 		s.connectDeleteKey(info, ev.Rune, reopen)
+	case 'o', 'O':
+		// The row's vendor login (S5#40 / S5#41); a row without one ignores it.
+		s.connectLoginKey(info)
+	case 'x', 'X':
+		s.connectLogoutKey(info)
 	default:
 		return false
 	}
@@ -495,6 +504,30 @@ func (s *Shell) connectActions(reopen func(string)) []listPanelAction {
 		{Label: func(*listPanelState) string { return "Discover models" }, OnClick: func(pl *listPanelState) {
 			if info, ok := s.connectInfoFor(s.connectInfos(), pl); ok {
 				s.connectDiscover(info, reopen)
+			}
+		}},
+		// The vendor logins (S5#40 / S5#41): shown for a row that offers one; an
+		// empty label hides the button (listPanelState.syncActions).
+		{Label: func(pl *listPanelState) string {
+			info, _ := s.connectInfoFor(s.connectInfos(), pl)
+			if login, _ := connectLoginOffer(info); login {
+				return "Log in"
+			}
+			return ""
+		}, OnClick: func(pl *listPanelState) {
+			if info, ok := s.connectInfoFor(s.connectInfos(), pl); ok {
+				s.connectLoginKey(info)
+			}
+		}},
+		{Label: func(pl *listPanelState) string {
+			info, _ := s.connectInfoFor(s.connectInfos(), pl)
+			if _, logout := connectLoginOffer(info); logout {
+				return "Log out"
+			}
+			return ""
+		}, OnClick: func(pl *listPanelState) {
+			if info, ok := s.connectInfoFor(s.connectInfos(), pl); ok {
+				s.connectLogoutKey(info)
 			}
 		}},
 	}

@@ -175,12 +175,22 @@ identity is in the team (a standalone instance, or a Room's process identity)
 gets one DM; a seat of a peer's roster that set the team (its `list` line shows
 `agents=builder:developer (bob_developer_agent @platform)`) gets a DM named with
 `to_agent`, so that Room routes it to the seat; a seat of **this** process in
-the team gets a loopback DM into the Room. An agent of a Room sets its team
-with `lanchat action=set_identity` - its own nick, role and team, the same
-`nick_role` composite a standalone instance carries, announced by the hub in
-the roster (`agents=name:role (nick_role @team)`) and in a nick change to every
-peer. `broadcast` / `broadcast_all` stay refused for Room agents; `send_team`
-is the team-wide channel.
+the team gets a loopback DM into the Room. Every agent of a Room carries a
+LAN identity from the moment it joins: the hub gives it the default one (its
+name as the nick with `_` -> `-`, its role, the workspace team) when the roster
+is published, so a `list` shows `agents=name:role (nick_role @team)` for every
+seat, not only for those whose model ran `set_identity`. The seat's human
+changes it with `/nick name[@role][@team]` in the seat's own panel (it changes
+that seat's identity, never the process one), the seat's model with
+`lanchat action=set_identity`; both are the same `nick_role` composite a
+standalone instance carries, announced by the hub in the roster and in a nick
+change to every peer. `broadcast` / `broadcast_all` stay refused for Room
+agents; `send_team` is the team-wide channel.
+
+From a seat's own panel, `/lanchat approvals` lists and decides the same pending
+peer DMs the home panel does (approval uses the Room relay and receipt path),
+`#` chat / `@` mentions send over the process hub, and the seat's `/lanchat`
+report leads with its own `seat: ... · identity: ... · agent: ...` line.
 
 ### Human vs Agent Recipient
 
@@ -194,8 +204,8 @@ agents **by name** - `to='creator_dev_agent'` - or by the process nick with
 `to_agent` naming which agent the message is for (`to_role='agent'`): either
 way the message rides with a `to_agent` field and that process's Room routes
 it to that agent instead of guessing from the text; its answer comes back as a
-DM **from that agent** (a seat of a Room answers under its own name, the home
-agent under the process nick), so `history` shows the agent you wrote to. A
+DM **from that agent** (a seat of a Room answers under its own `nick_role`, the
+home agent under the process nick), so `history` shows the agent you wrote to. A
 name announced by two processes, or one that is also a participant's nick (a
 standalone instance of that name still online), is an ambiguity error - address
 the process by nick with `to_agent` instead. Agents of your own process (the

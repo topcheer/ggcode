@@ -376,7 +376,10 @@ func TestRelayModelLimitRefreshAppliesTheResolvedLimits(t *testing.T) {
 
 // The persistent-teams prompt surface filters by the process-level owner
 // session; the TUI recorded "" at startup and never updated it, so the
-// "## Persistent Teams" section was permanently empty.
+// "## Persistent Teams" section was permanently empty. The binding is the
+// home activation's (activateTUIHomeSession): a Room seat activates through
+// activateTUISession and must not move it (peer_seat_lifecycle_test.go, seat
+// lifecycle audit G12).
 func TestActivateTUISessionBindsTheSwarmProcessOwnerSession(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	const sid = "sess-owner-bind"
@@ -407,7 +410,7 @@ func TestActivateTUISessionBindsTheSwarmProcessOwnerSession(t *testing.T) {
 	ag := agent.NewAgent(nil, toolpkg.NewRegistry(), "", 0)
 	ses := session.NewSession("v1", "e1", "m1")
 	ses.ID = sid
-	activateTUISession(ag, nil, nil, ses, nil, nil, &config.Config{}, nil, nil)
+	activateTUIHomeSession(ag, nil, nil, ses, nil, nil, &config.Config{}, nil, nil)
 
 	teams := swarm.SummarizePersistedTeams()
 	if len(teams) != 1 || teams[0].TeamID != "team-1" || teams[0].Name != "Auditors" {
@@ -420,7 +423,7 @@ func TestActivateTUISessionBindsTheSwarmProcessOwnerSession(t *testing.T) {
 	// (NewSession mints one, so it is cleared explicitly).
 	empty := session.NewSession("v1", "e1", "m1")
 	empty.ID = ""
-	activateTUISession(ag, nil, nil, empty, nil, nil, &config.Config{}, nil, nil)
+	activateTUIHomeSession(ag, nil, nil, empty, nil, nil, &config.Config{}, nil, nil)
 	if got := swarm.SummarizePersistedTeams(); len(got) != 1 {
 		t.Fatalf("owner session must survive an activation without an id, got %+v", got)
 	}

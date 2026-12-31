@@ -16,6 +16,10 @@ import (
 	"github.com/topcheer/ggcode/internal/tool"
 )
 
+// BuildInteractiveSystemPrompt assembles the system prompt head for the
+// process's own (home) shell: the persistent-teams section follows the
+// process-level swarm owner session (swarm.SummarizePersistedTeams), which
+// the home activation records on every session switch.
 func BuildInteractiveSystemPrompt(
 	cfg *config.Config,
 	workingDir string,
@@ -27,12 +31,37 @@ func BuildInteractiveSystemPrompt(
 	gitStatus string,
 	remoteAgentsInfo string,
 ) string {
+	return BuildInteractiveSystemPromptForSession(cfg, workingDir, mode, registry, commandMgr, globalAutoMem, projectAutoMem, gitStatus, remoteAgentsInfo, "")
+}
+
+// BuildInteractiveSystemPromptForSession is BuildInteractiveSystemPrompt with
+// the persistent-teams owner session stated explicitly (seat lifecycle audit
+// G12, 2026-12-31): the "## Persistent Teams" section lists the teams
+// persisted under ownerSession instead of under the process-level owner. A
+// Room seat passes its own session id here, because a seat's activations
+// must not move the process owner the home shell's prompt reads - before
+// this, every seat spawn or switch re-pointed that owner and home's next
+// prompt rebuild listed the SEAT's teams, while a seat's own prompt (built
+// before its activation) listed whichever session anyone activated last.
+// An empty ownerSession keeps the process-global path (the home shell).
+func BuildInteractiveSystemPromptForSession(
+	cfg *config.Config,
+	workingDir string,
+	mode permission.PermissionMode,
+	registry *tool.Registry,
+	commandMgr *commands.Manager,
+	globalAutoMem *memory.AutoMemory,
+	projectAutoMem *memory.AutoMemory,
+	gitStatus string,
+	remoteAgentsInfo string,
+	ownerSession string,
+) string {
 	snap, hasSnap := globalSectionSnapshotFor(workingDir)
 	var snapPtr *sectionSnapshot
 	if hasSnap {
 		snapPtr = &snap
 	}
-	return buildInteractiveSystemPrompt(cfg, workingDir, mode, registry, commandMgr, globalAutoMem, projectAutoMem, gitStatus, remoteAgentsInfo, snapPtr)
+	return buildInteractiveSystemPrompt(cfg, workingDir, mode, registry, commandMgr, globalAutoMem, projectAutoMem, gitStatus, remoteAgentsInfo, ownerSession, snapPtr)
 }
 
 // buildInteractiveSystemPrompt assembles the head from a section snapshot
@@ -45,6 +74,7 @@ func buildInteractiveSystemPrompt(
 	projectAutoMem *memory.AutoMemory,
 	gitStatus string,
 	remoteAgentsInfo string,
+	ownerSession string,
 	snap *sectionSnapshot,
 ) string {
 	toolNames := sortedToolNames(registry)
@@ -182,7 +212,7 @@ func buildInteractiveSystemPrompt(
 	}
 
 	if registryOffers(registry, "team_restore") {
-		if teamsHint := buildPersistentTeamsHint(); teamsHint != "" {
+		if teamsHint := buildPersistentTeamsHint(ownerSession); teamsHint != "" {
 			prompt += "\n\n" + teamsHint
 		}
 	}
@@ -225,9 +255,16 @@ func buildNamedAgentHint(workingDir string) string {
 // system prompt so a fresh (or restarted) instance knows they exist BEFORE
 // the user mentions them - the "user mentions it, agent pulls it up" loop
 // (#5829 follow-up; previously the teams were invisible until one already
-// knew the tool name).
-func buildPersistentTeamsHint() string {
-	teams := swarm.SummarizePersistedTeams()
+// knew the tool name). An empty ownerSession reads the process-level owner
+// session (the home shell); an explicit one reads that session's namespace
+// (a Room seat, G12).
+func buildPersistentTeamsHint(ownerSession string) string {
+	var teams []swarm.PersistedTeamInfo
+	if ownerSession != "" {
+		teams = swarm.SummarizeVisibleTeams(ownerSession)
+	} else {
+		teams = swarm.SummarizePersistedTeams()
+	}
 	if len(teams) == 0 {
 		return ""
 	}

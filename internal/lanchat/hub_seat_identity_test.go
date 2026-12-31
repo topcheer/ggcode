@@ -84,8 +84,10 @@ func TestSetSeatIdentityPublishesAndAnnounces(t *testing.T) {
 	if agents[0].Nick != "alice_developer_agent" || agents[0].Team != "infra" || agents[0].Name != "alice_seat" {
 		t.Fatalf("the roster entry must carry the identity, got %+v", agents[0])
 	}
-	if agents[1].Nick != "" || agents[1].Team != "" {
-		t.Fatalf("a seat that set nothing carries no identity: %+v", agents[1])
+	// A seat that set nothing carries the default the roster publish gave
+	// it (its name as nick, its roster role, the workspace team).
+	if agents[1].Nick != "bob-seat_worker_agent" || agents[1].Team != DefaultTeamFor("") {
+		t.Fatalf("a seat that set nothing carries its default identity: %+v", agents[1])
 	}
 	// The peer's roster for this node shows the identity.
 	waitFor(t, "the peer's roster to carry the identity", func() bool {
@@ -136,7 +138,7 @@ func TestSetSeatIdentityPublishesAndAnnounces(t *testing.T) {
 func TestSetSeatIdentityRejectsUnknownSeatAndUnderscores(t *testing.T) {
 	hub := NewHub("node-me", "tui", "http://node-me", "test-key", NewStore(t.TempDir()), WorkspaceMeta{})
 	t.Cleanup(hub.Close)
-	hub.SetFleetRoster([]AgentInfo{{Name: "alice_seat", Role: "main"}})
+	hub.SetFleetRoster([]AgentInfo{{Name: "alice_seat", Role: "main"}, {Name: "bare_seat", Role: ""}})
 	if _, err := hub.SetSeatIdentity("nobody", "n", "developer", ""); err == nil {
 		t.Fatal("an unknown seat must be refused")
 	}
@@ -149,13 +151,17 @@ func TestSetSeatIdentityRejectsUnknownSeatAndUnderscores(t *testing.T) {
 	if _, err := hub.SetSeatIdentity("alice_seat", "alice", "developer", "in_fra"); err == nil {
 		t.Fatal("a team with '_' must be refused")
 	}
-	// Defaults: the seat's name and the default role.
+	// Empty parts keep the current identity - the default the roster publish
+	// gave the seat (its name, its roster role, the workspace team).
 	id, err := hub.SetSeatIdentity("alice_seat", "", "", "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if id.Nick != "alice-seat" || id.Role != DefaultRole || id.Team != "" {
+	if id.Nick != "alice-seat" || id.Role != "main" || id.Team != DefaultTeamFor("") {
 		t.Fatalf("defaults = %+v", id)
+	}
+	if id, err := hub.SetSeatIdentity("bare_seat", "", "", ""); err != nil || id.Role != DefaultRole {
+		t.Fatalf("a seat with no roster role gets the default role: %+v %v", id, err)
 	}
 	// A seat that left the roster loses its identity.
 	hub.SetFleetRoster([]AgentInfo{{Name: "bob_seat", Role: "main"}})
@@ -217,10 +223,14 @@ func TestSeatIdentitySendCarriesCompositeNick(t *testing.T) {
 	if look.NodeID != "node-me" || look.Agent != "alice_seat" || look.Holders != 1 {
 		t.Fatalf("LookupRosterAgent by nick = %+v", look)
 	}
-	// A seat without an identity keeps sending under its bare name.
+	// A seat whose model never ran set_identity sends under the default
+	// identity the roster publish gave it (its name, "_" -> "-").
 	msg, err = hub.SendAsAgentIdentityMsg(context.Background(), "bob_seat", DirectTarget{NodeID: "node-me", Role: RoleAgent, Agent: "alice_seat"}, "plain")
-	if err != nil || msg.FromNick != "bob_seat" {
-		t.Fatalf("a seat without identity sends under its name: %+v %v", msg, err)
+	if err != nil || msg.FromNick != "bob-seat_main_agent" {
+		t.Fatalf("a seat without a set identity sends under its default one: %+v %v", msg, err)
+	}
+	if name := hub.LocalSeatNameByNick("bob-seat_main_agent"); name != "bob_seat" {
+		t.Fatalf("the default nick resolves to the seat: %q", name)
 	}
 }
 

@@ -234,9 +234,10 @@ func (l *fleetLAN) publishRoster() {
 	for _, a := range roster {
 		agents = append(agents, lanchat.AgentInfo{Name: a.Name, Role: a.Role, Status: a.Status, Model: a.Model, Workspace: a.Workspace})
 	}
-	l.hub.SetFleetRoster(agents)
-	// The owner of the process identity (a DM that named no agent is its).
+	// The owner of the process identity (a DM that named no agent is its) is
+	// named before the roster so the roster's default seat identities skip it.
 	l.hub.SetHomeAgentName(l.fleet.HomeAgentName())
+	l.hub.SetFleetRoster(agents)
 }
 
 // remoteHook is the room function the LAN wiring consults (nil without a

@@ -46,6 +46,10 @@ type Hub struct {
 	// empty").
 	persistWG sync.WaitGroup
 
+	// bootMs and presenceSeq stamp every self-presence (see Participant.PresenceBoot).
+	bootMs      int64
+	presenceSeq atomic.Uint64
+
 	nodeID    string
 	humanNick string
 	agentNick string
@@ -273,7 +277,33 @@ func NewHub(nodeID, mode, endpoint, apiKey string, store *Store, ws WorkspaceMet
 		seenMsgIDs:             make(map[string]bool),
 		recentAgentMsgs:        make(map[string]Message),
 		httpClient:             lanchatHTTPClient(2 * time.Second),
+		bootMs:                 time.Now().UnixMilli(),
 	}
+}
+
+// selfPresence is the participant this hub announces on the wire, stamped
+// with its boot time and a per-send sequence so a receiver can drop a
+// presence that is older than one it already applied.
+func (h *Hub) selfPresence() Participant {
+	p := h.SelfParticipant()
+	p.PresenceBoot, p.PresenceSeq = h.bootMs, h.presenceSeq.Add(1)
+	return p
+}
+
+// stalePresence reports whether incoming is older than the presence the hub
+// already holds for that node: an earlier boot (the peer restarted since -
+// no, a LATER boot is the restart: an earlier boot is the previous life
+// still in flight), or the same boot with a lower sequence. A presence
+// without stamps (an older sender), or a held entry without them, never
+// counts as stale.
+func stalePresence(incoming Participant, held *Participant) bool {
+	if held == nil || incoming.PresenceBoot == 0 || incoming.PresenceSeq == 0 || held.PresenceBoot == 0 {
+		return false
+	}
+	if incoming.PresenceBoot != held.PresenceBoot {
+		return incoming.PresenceBoot < held.PresenceBoot
+	}
+	return incoming.PresenceSeq < held.PresenceSeq
 }
 
 // lanchatHTTPClient builds the hub's HTTP client: a short overall timeout on
@@ -496,6 +526,9 @@ func (h *Hub) SetFleetRoster(agents []AgentInfo) {
 	h.mu.Lock()
 	// A seat's own identity (SetSeatIdentity) outlives a roster re-publish.
 	clean = h.applySeatIdentitiesLocked(clean)
+	// A seat that never ran set_identity gets the default one, so every
+	// agent of the roster sends as nick_role and shows it in every list.
+	clean = h.ensureSeatIdentitiesLocked(clean)
 	if rosterEqual(h.agents, clean) {
 		h.mu.Unlock()
 		return
@@ -1027,6 +1060,10 @@ func (h *Hub) resolveNickConflict() {
 
 func (h *Hub) HandlePresence(p Participant) {
 	h.mu.Lock()
+	if stalePresence(p, h.peers[p.NodeID]) {
+		h.mu.Unlock()
+		return
+	}
 	existing, ok := h.peers[p.NodeID]
 	needCallback := false
 	if !ok {
@@ -1035,6 +1072,7 @@ func (h *Hub) HandlePresence(p Participant) {
 		cp.Agents = sanitizeRoster(p.Agents)
 		cp.Online = true
 		cp.LastSeen = time.Now().Unix()
+		cp.PresenceBoot, cp.PresenceSeq = p.PresenceBoot, p.PresenceSeq
 		if cp.HumanNick != "" && h.shouldNotifyJoin(cp.HumanNick) {
 			cp.notifiedJoin = true
 			needCallback = true
@@ -1095,6 +1133,7 @@ func (h *Hub) HandlePresence(p Participant) {
 		// The roster is a snapshot of the peer's fleet: an empty list means
 		// it has no agents any more (the fleet closed), so it replaces.
 		existing.Agents = sanitizeRoster(p.Agents)
+		existing.PresenceBoot, existing.PresenceSeq = p.PresenceBoot, p.PresenceSeq
 
 		if existing.HumanNick != "" && !existing.notifiedJoin && h.shouldNotifyJoin(existing.HumanNick) {
 			needCallback = true
@@ -1116,7 +1155,7 @@ func (h *Hub) HandlePresence(p Participant) {
 }
 
 func (h *Hub) sendPresence(peer Participant) {
-	self := h.SelfParticipant()
+	self := h.selfPresence()
 	url := strings.TrimRight(peer.Endpoint, "/") + "/lanchat/presence"
 
 	data, err := json.Marshal(self)
@@ -1146,7 +1185,12 @@ func (h *Hub) sendPresence(peer Participant) {
 		var cb func(Participant)
 		var participant Participant
 		h.mu.Lock()
+		if stalePresence(peerInfo, h.peers[peerInfo.NodeID]) {
+			h.mu.Unlock()
+			return
+		}
 		if existing, ok := h.peers[peerInfo.NodeID]; ok {
+			existing.PresenceBoot, existing.PresenceSeq = peerInfo.PresenceBoot, peerInfo.PresenceSeq
 
 			if peerInfo.HumanNick != "" {
 				existing.HumanNick = peerInfo.HumanNick
@@ -1863,7 +1907,7 @@ func (h *Hub) HandleNickChange(change NickChange) {
 }
 
 func (h *Hub) HandleParticipantQuery() Participant {
-	return h.SelfParticipant()
+	return h.selfPresence()
 }
 
 func (h *Hub) ApproveMessage(messageID string) (*Message, error) {
@@ -2462,7 +2506,7 @@ func (h *Hub) RefreshNetwork() {
 	if transport == nil {
 		return
 	}
-	payload, err := json.Marshal(h.SelfParticipant())
+	payload, err := json.Marshal(h.selfPresence())
 	if err != nil {
 		return
 	}

@@ -10,6 +10,7 @@ import (
 	"go/printer"
 	"go/token"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -20,6 +21,7 @@ import (
 	"github.com/topcheer/ggcode/internal/permission"
 	"github.com/topcheer/ggcode/internal/provider"
 	"github.com/topcheer/ggcode/internal/subagent"
+	"github.com/topcheer/ggcode/internal/swarm"
 	"github.com/topcheer/ggcode/internal/tool"
 	"github.com/topcheer/ggcode/internal/tunnel"
 )
@@ -195,6 +197,66 @@ func (t hintProbeTool) Description() string         { return t.name }
 func (t hintProbeTool) Parameters() json.RawMessage { return json.RawMessage(`{"type":"object"}`) }
 func (t hintProbeTool) Execute(context.Context, json.RawMessage) (tool.Result, error) {
 	return tool.Result{}, nil
+}
+
+// The persistent-teams hint names the owner session's own teams: the
+// process-level owner for the home shell (BuildInteractiveSystemPrompt), the
+// session stated explicitly for a Room seat (BuildInteractiveSystemPromptForSession)
+// whose activations must not move the process owner (seat lifecycle audit G12).
+func TestPersistentTeamsHintFollowsTheExplicitOwnerSession(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("GGCODE_CONFIG", "")
+	t.Cleanup(func() { swarm.SetProcessOwnerSession("") })
+	write := func(sessionID, teamID, name string) {
+		t.Helper()
+		dir := filepath.Join(home, ".ggcode", "swarm", "teams", sessionID, teamID)
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		data, _ := json.Marshal(map[string]any{
+			"teamID": teamID, "name": name, "leaderID": "leader-1",
+			"createdAt": time.Now().UTC().Format(time.RFC3339), "updatedAt": time.Now().UTC().Format(time.RFC3339),
+			"teammates": []map[string]any{{"id": "tm-1", "name": "alice", "role": "reviewer"}},
+		})
+		if err := os.WriteFile(filepath.Join(dir, "manifest.json"), data, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("home-sess", "team-home", "Home team")
+	write("seat-sess", "team-seat", "Seat team")
+	swarm.SetProcessOwnerSession("home-sess")
+
+	registry := tool.NewRegistry()
+	if err := registry.Register(hintProbeTool{name: "team_restore"}); err != nil {
+		t.Fatal(err)
+	}
+	build := func(owner string) string {
+		t.Helper()
+		return BuildInteractiveSystemPromptForSession(&config.Config{}, t.TempDir(), permission.SupervisedMode, registry, nil, nil, nil, "", "", owner)
+	}
+	// No explicit owner: the process-level one, exactly as before.
+	if got := build(""); !strings.Contains(got, "Home team") || strings.Contains(got, "Seat team") {
+		t.Fatalf("the process owner's team must be listed, got %q", teamsSection(got))
+	}
+	// The seat's own session: its teams, and the process owner is untouched.
+	if got := build("seat-sess"); !strings.Contains(got, "Seat team") || strings.Contains(got, "Home team") {
+		t.Fatalf("the explicit owner's team must be listed, got %q", teamsSection(got))
+	}
+	if got := build(""); !strings.Contains(got, "Home team") {
+		t.Fatal("an explicit build must not move the process owner session")
+	}
+	if teams := swarm.SummarizePersistedTeams(); len(teams) != 1 || teams[0].Name != "Home team" {
+		t.Fatalf("process owner surface = %+v, want Home team", teams)
+	}
+}
+
+func teamsSection(prompt string) string {
+	i := strings.Index(prompt, "## Persistent Teams")
+	if i < 0 {
+		return ""
+	}
+	return prompt[i:]
 }
 
 func TestUsageCostUSDNeedsAMeteredRate(t *testing.T) {

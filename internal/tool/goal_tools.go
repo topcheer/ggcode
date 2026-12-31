@@ -8,7 +8,10 @@ import (
 )
 
 // goalToolMaxLen bounds the one-line text the completion / waiting tools carry
-// into the transcript: a sentence, not a report.
+// into the transcript: a sentence, not a report. It is enforced at runtime
+// AND declared in the tool schemas (maxLength): a limit the model only learns
+// from a refused call costs a round trip per attempt (an agent trimmed its
+// summary 790 -> 509 -> 503 -> 489 over four calls, owner report 2026-12-31).
 const goalToolMaxLen = 500
 
 // CompleteGoalTool lets the model end its own autopilot session with a tool
@@ -37,7 +40,8 @@ func (t *CompleteGoalTool) Parameters() json.RawMessage {
 		"properties": {
 			"summary": {
 				"type": "string",
-				"description": "One or two sentences: what was achieved and what shows it is done (tests run, PR merged, checks green)."
+				"maxLength": 500,
+				"description": "One or two sentences, at most 500 characters (a longer call is refused): what was achieved and what shows it is done (tests run, PR merged, checks green)."
 			}
 		},
 		"required": ["summary"]
@@ -88,7 +92,8 @@ func (t *WaitForExternalTool) Parameters() json.RawMessage {
 		"properties": {
 			"reason": {
 				"type": "string",
-				"description": "One line: what external state the goal is waiting for (e.g. \"Waiting for PR review\", \"Waiting for CI run to finish\")."
+				"maxLength": 500,
+				"description": "One line, at most 500 characters: what external state the goal is waiting for (e.g. \"Waiting for PR review\", \"Waiting for CI run to finish\")."
 			}
 		},
 		"required": ["reason"]
@@ -127,7 +132,7 @@ func goalToolArgument(toolName string, input json.RawMessage, field string) (tex
 	case text == "":
 		return "", fmt.Sprintf("%s: %s is required - one line saying what this is about.", toolName, field)
 	case len([]rune(text)) > goalToolMaxLen:
-		return "", fmt.Sprintf("%s: %s is %d characters; keep it to one or two sentences, %d at most.", toolName, field, len([]rune(text)), goalToolMaxLen)
+		return "", fmt.Sprintf("%s: %s is %d characters; keep it to one or two sentences, %d at most - shorten it to the essentials and call again.", toolName, field, len([]rune(text)), goalToolMaxLen)
 	}
 	return text, ""
 }

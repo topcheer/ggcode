@@ -1678,6 +1678,15 @@ var processCommands = map[string]bool{
 	"/webui": true, "/share": true, "/unshare": true, "/tunnel": true,
 	"/et": true, "/etunnel": true, "/im": true, "/restart": true,
 	"/update": true, "/mobile": true,
+	// Process pages a seat cannot run itself (seat audit G5, G6, G8): the
+	// profile and workspace pickers restart the process exactly like /restart
+	// (home's hooks are ExecRestart), the live stream mirrors home's transcript
+	// through the process stream manager, and the PrivateClaw bridge is the
+	// process's one adapter (a second /pc host per seat would stop it for
+	// everyone when the seat closed). Forwarded, the line carries its argument
+	// like /restart's.
+	"/profiles": true, "/workspaces": true, "/ws": true, "/stream": true,
+	"/pc": true, "/privateclaw": true,
 }
 
 // isProcessCommand reports whether text is one of those process commands.
@@ -1699,6 +1708,20 @@ func (ui *fleetUI) runOnHome(from, text string) bool {
 	if sh == nil {
 		ui.notice(ui.trf("Cannot run %s: the home agent is unavailable", strings.Fields(text)[0]))
 		return true
+	}
+	// A seat panel cannot see the home transcript where the answer lands
+	// (G11). Mirror the answer back into that seat as a system row. The Room's
+	// own console mirror is a separate subscriber and stays untouched.
+	if from != "" && from != "room" && from != homeAgentName {
+		ui.mu.Lock()
+		seat := ui.panels[from]
+		ui.mu.Unlock()
+		if seat != nil {
+			remove := sh.AddConsoleMirror("seat-answer:"+from, func(text string) {
+				seat.AppendSystemNote(text)
+			})
+			time.AfterFunc(remoteEchoWindow, remove)
+		}
 	}
 	sh.SubmitExternalFrom(from, text)
 	// The submit is posted to the UI loop, so the check runs behind it.
