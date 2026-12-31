@@ -73,7 +73,10 @@ type Hub struct {
 	// homeAgent is the roster name of the agent that owns the process identity
 	// (the home agent): a DM addressed to this process's agent role without a
 	// ToAgent is its (SetHomeAgentName, "" without a fleet).
-	homeAgent            string
+	homeAgent string
+	// seatIdentity is each seat's LAN identity (nick/role/team) by lower-case
+	// roster name; the roster entries carry it (AgentInfo.Nick/Team).
+	seatIdentity         map[string]SeatIdentity
 	consecRateLimitFails int
 	healthProber         HealthProber
 	probeCancel          context.CancelFunc
@@ -480,9 +483,13 @@ func (h *Hub) SetFleetRoster(agents []AgentInfo) {
 		a.Status = sanitizePeerMeta(a.Status, peerMetaMaxRunes)
 		a.Model = sanitizePeerMeta(a.Model, peerMetaMaxRunes)
 		a.Workspace = sanitizePeerMeta(a.Workspace, peerPathMaxRunes)
+		a.Nick = sanitizePeerMeta(a.Nick, peerMetaMaxRunes)
+		a.Team = sanitizePeerMeta(a.Team, peerMetaMaxRunes)
 		clean = append(clean, a)
 	}
 	h.mu.Lock()
+	// A seat's own identity (SetSeatIdentity) outlives a roster re-publish.
+	clean = h.applySeatIdentitiesLocked(clean)
 	if rosterEqual(h.agents, clean) {
 		h.mu.Unlock()
 		return
@@ -525,6 +532,8 @@ func sanitizeRoster(agents []AgentInfo) []AgentInfo {
 		a.Status = sanitizePeerMeta(a.Status, peerMetaMaxRunes)
 		a.Model = sanitizePeerMeta(a.Model, peerMetaMaxRunes)
 		a.Workspace = sanitizePeerMeta(a.Workspace, peerPathMaxRunes)
+		a.Nick = sanitizePeerMeta(a.Nick, peerMetaMaxRunes)
+		a.Team = sanitizePeerMeta(a.Team, peerMetaMaxRunes)
 		out = append(out, a)
 	}
 	return out
@@ -1241,7 +1250,13 @@ func (h *Hub) SendAsAgentIdentityMsg(ctx context.Context, identity string, targe
 	if identity == "" {
 		identity = h.nickOf(RoleAgent) // the process identity (the home agent's)
 	}
-	msg, err := h.directMsgAs(ctx, sender{role: RoleAgent, nick: identity}, target, content)
+	// A seat that ran set_identity goes out under its nick_role agent nick -
+	// the shape a standalone agent's messages have - not its bare name.
+	nick := identity
+	if !strings.EqualFold(identity, h.AgentNick()) {
+		nick = h.seatLANNick(identity)
+	}
+	msg, err := h.directMsgAs(ctx, sender{role: RoleAgent, nick: nick}, target, content)
 	if err == nil {
 		h.mu.RLock()
 		cb := h.onAgentSent
@@ -1577,24 +1592,26 @@ func (h *Hub) broadcastNickChange(newNick, newRole, newTeam string) {
 	}
 	h.mu.RUnlock()
 
-	data, _ := json.Marshal(change)
 	for _, peer := range peers {
-		safego.Go("lanchat.nickChangePeer", func() {
-			url := strings.TrimRight(peer.Endpoint, "/") + "/lanchat/nick"
-
-			req, err := http.NewRequest(http.MethodPost, url, bytes.NewReader(data))
-			if err != nil {
-				return
-			}
-			req.Header.Set("Content-Type", "application/json")
-			req.Header.Set("X-API-Key", h.APIKey())
-			resp, err := h.httpClient.Do(req)
-			if err != nil {
-				return
-			}
-			resp.Body.Close()
-		})
+		safego.Go("lanchat.nickChangePeer", func() { h.postNickChange(peer, change) })
 	}
+}
+
+// postNickChange delivers one identity change to one peer over /lanchat/nick.
+func (h *Hub) postNickChange(peer Participant, change NickChange) {
+	url := strings.TrimRight(peer.Endpoint, "/") + "/lanchat/nick"
+	data, _ := json.Marshal(change)
+	req, err := http.NewRequest(http.MethodPost, url, bytes.NewReader(data))
+	if err != nil {
+		return
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-API-Key", h.APIKey())
+	resp, err := h.httpClient.Do(req)
+	if err != nil {
+		return
+	}
+	resp.Body.Close()
 }
 
 func (h *Hub) persistMessage(msg Message) {
@@ -1776,6 +1793,30 @@ func (h *Hub) HandleReceipt(r Receipt) {
 func (h *Hub) HandleNickChange(change NickChange) {
 	h.mu.Lock()
 	oldNick := ""
+	if seat := strings.TrimSpace(change.Agent); seat != "" {
+		// A seat of the peer changed its LAN identity: that roster entry
+		// carries it, and the rename renders like any other.
+		if peer, ok := h.peers[change.NodeID]; ok {
+			// Copy-on-write: a reader may hold the roster it copied out.
+			agents := append([]AgentInfo(nil), peer.Agents...)
+			for i := range agents {
+				if strings.EqualFold(agents[i].Name, seat) {
+					oldNick = agents[i].Nick
+					if change.AgentNick != "" {
+						agents[i].Nick = sanitizePeerMeta(change.AgentNick, peerMetaMaxRunes)
+					}
+					agents[i].Team = sanitizePeerMeta(change.Team, peerMetaMaxRunes)
+				}
+			}
+			peer.Agents = agents
+		}
+		cb := h.onNickChange
+		h.mu.Unlock()
+		if cb != nil {
+			safego.Go("lanchat.nickChangeCb", func() { cb(change.NodeID, oldNick, change.AgentNick) })
+		}
+		return
+	}
 	if peer, ok := h.peers[change.NodeID]; ok {
 		oldNick = peer.HumanNick
 		if change.HumanNick != "" {
@@ -2120,7 +2161,7 @@ func (h *Hub) LocalRosterAgent(name string) (AgentInfo, bool) {
 	h.mu.RLock()
 	defer h.mu.RUnlock()
 	for _, a := range h.agents {
-		if strings.ToLower(a.Name) == lower {
+		if strings.ToLower(a.Name) == lower || strings.ToLower(a.Nick) == lower {
 			return a, true
 		}
 	}
@@ -2155,7 +2196,7 @@ func (h *Hub) LookupRosterAgent(name string) RosterAgentLookup {
 			continue
 		}
 		for _, a := range p.Agents {
-			if strings.ToLower(a.Name) == lower {
+			if strings.ToLower(a.Name) == lower || strings.ToLower(a.Nick) == lower {
 				out.Holders++
 				// Deterministic across map order: the smallest node id.
 				if out.NodeID == "" || p.NodeID < out.NodeID {
@@ -2184,7 +2225,7 @@ func (h *Hub) RosterAgentName(nodeID, identity string) string {
 		return ""
 	}
 	for _, a := range p.Agents {
-		if strings.ToLower(a.Name) == lower {
+		if strings.ToLower(a.Name) == lower || strings.ToLower(a.Nick) == lower {
 			return a.Name
 		}
 	}

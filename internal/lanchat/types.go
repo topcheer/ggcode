@@ -44,6 +44,12 @@ type AgentInfo struct {
 	Status    string `json:"status,omitempty"`
 	Model     string `json:"model,omitempty"`
 	Workspace string `json:"workspace,omitempty"`
+	// Nick and Team are the seat's LAN identity once it ran set_identity:
+	// the nick_role agent nick its messages carry as FromNick, and the team
+	// send_team fans out over - the same meaning a standalone instance's
+	// nick and team have.
+	Nick string `json:"nick,omitempty"`
+	Team string `json:"team,omitempty"`
 }
 
 type Participant struct {
@@ -141,6 +147,9 @@ type NickChange struct {
 	Role      string `json:"role"`
 	Team      string `json:"team"`
 	Timestamp int64  `json:"timestamp"`
+	// Agent names the seat of the process whose identity changed (a Room
+	// agent's set_identity); empty for the process identity itself.
+	Agent string `json:"agent,omitempty"`
 }
 
 const maxHistoryPerSession = 100

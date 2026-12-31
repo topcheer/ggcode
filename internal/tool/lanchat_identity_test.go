@@ -134,3 +134,147 @@ func TestLanChatSendAgentNameAmbiguityIsRefused(t *testing.T) {
 		}
 	}
 }
+
+// TestLanChatSeatSetIdentityAnnouncesLANIdentity: set_identity from a seat's
+// tool is the seat's own nick/role/team (the standalone meaning), announced
+// in the roster the peer receives, and its DMs then carry nick_role.
+func TestLanChatSeatSetIdentityAnnouncesLANIdentity(t *testing.T) {
+	tool, hub, receiver, got, mu := identityPair(t, "alice_seat")
+	hub.SetFleetRoster([]lanchat.AgentInfo{{Name: "alice_seat", Role: "main"}, {Name: "bob_seat", Role: "worker"}})
+	res, err := tool.Execute(context.Background(), json.RawMessage(`{"action":"set_identity","nick":"alice","role":"developer","team":"infra"}`))
+	if err != nil || res.IsError {
+		t.Fatalf("set_identity failed: %v %s", err, res.Content)
+	}
+	if !strings.Contains(res.Content, "Identity updated for alice_seat") || !strings.Contains(res.Content, "alice_developer_agent") || !strings.Contains(res.Content, "announced") {
+		t.Fatalf("the report must name the seat, its LAN nick and the announcement: %s", res.Content)
+	}
+	id, ok := hub.SeatIdentityOf("alice_seat")
+	if !ok || id.Nick != "alice" || id.Role != "developer" || id.Team != "infra" {
+		t.Fatalf("seat identity = %+v %v", id, ok)
+	}
+	// The peer's list line shows the identity, and a DM goes out under it.
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		if p := participantByNode(receiver, "node-self"); p != nil && len(p.Agents) == 2 && p.Agents[0].Nick == "alice_developer_agent" && p.Agents[0].Team == "infra" {
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	if p := participantByNode(receiver, "node-self"); p == nil || len(p.Agents) == 2 && p.Agents[0].Nick != "alice_developer_agent" {
+		t.Fatalf("the peer must receive the roster with the identity: %+v", p)
+	}
+	res, err = tool.Execute(context.Background(), json.RawMessage(`{"action":"send","to":"builder","message":"infra standup?"}`))
+	if err != nil || res.IsError {
+		t.Fatalf("send failed: %v %s", err, res.Content)
+	}
+	m := waitApproved(t, mu, got, 1)[0]
+	if m.FromNick != "alice_developer_agent" || m.ToAgent != "builder" || !m.Verified {
+		t.Fatalf("the DM must carry the seat's nick_role agent nick: %+v", m)
+	}
+	// The peer's roster resolves the LAN nick back to the seat for a reply.
+	if name := receiver.RosterAgentName("node-self", "alice_developer_agent"); name != "alice_seat" {
+		t.Fatalf("RosterAgentName by LAN nick = %q", name)
+	}
+	// A bad nick is refused with the rule, not half-applied.
+	res, _ = tool.Execute(context.Background(), json.RawMessage(`{"action":"set_identity","nick":"al_ice"}`))
+	if !res.IsError || !strings.Contains(res.Content, "'_'") {
+		t.Fatalf("a nick with '_' must be refused: %+v", res)
+	}
+	if id, _ := hub.SeatIdentityOf("alice_seat"); id.Nick != "alice" {
+		t.Fatalf("a refused change must not apply: %+v", id)
+	}
+}
+
+func participantByNode(h *lanchat.Hub, nodeID string) *lanchat.Participant {
+	for _, p := range h.Participants() {
+		if p.NodeID == nodeID {
+			cp := p
+			return &cp
+		}
+	}
+	return nil
+}
+
+// TestLanChatSendTeamAsSeatReachesLocalAndRemoteSeats: send_team from a seat
+// reaches every member of its team - the standalone instance in it, the
+// seat of another Room's roster in it (to_agent names it), and the seat of
+// this process in it (loopback) - and nobody else.
+func TestLanChatSendTeamAsSeatReachesLocalAndRemoteSeats(t *testing.T) {
+	tool, hub, _, got, mu := identityPair(t, "alice_seat")
+	hub.SetFleetRoster([]lanchat.AgentInfo{{Name: "alice_seat", Role: "main"}, {Name: "bob_seat", Role: "main"}, {Name: "carol_seat", Role: "main"}})
+	for seat, id := range map[string][2]string{"alice_seat": {"alice", "infra"}, "bob_seat": {"bob", "infra"}, "carol_seat": {"carol", "web"}} {
+		if _, err := hub.SetSeatIdentity(seat, id[0], "developer", id[1]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// The peer's roster: one seat in infra, one in web; a standalone instance in infra.
+	hub.HandlePresence(lanchat.Participant{NodeID: "node-box", HumanNick: "box_dev", AgentNick: "box_dev_agent", Endpoint: endpointOf(hub, "node-box"), Online: true,
+		Agents: []lanchat.AgentInfo{{Name: "builder", Role: "developer", Team: "infra"}, {Name: "other", Role: "developer", Team: "web"}}})
+	soloGot, soloMu := standalonePeer(t, hub, "node-solo", "infra")
+	var local []lanchat.Message
+	hub.SetOnAutoApprove(func(m lanchat.Message) { mu.Lock(); local = append(local, m); mu.Unlock() })
+
+	res, err := tool.Execute(context.Background(), json.RawMessage(`{"action":"send_team","team":"infra","message":"standup in 5"}`))
+	if err != nil || res.IsError {
+		t.Fatalf("send_team failed: %v %s", err, res.Content)
+	}
+	if !strings.Contains(res.Content, "to 3/3 members of team \"infra\"") || !strings.Contains(res.Content, "bob_seat") || !strings.Contains(res.Content, "builder") || !strings.Contains(res.Content, "solo") {
+		t.Fatalf("the report must name the three members: %s", res.Content)
+	}
+	// Remote: the peer's roster seat (to_agent) and the standalone instance
+	// (its own receiver: a hub takes only the messages addressed to it).
+	remote := waitApproved(t, mu, got, 1)
+	if m := remote[0]; m.ToNodeID != "node-box" || m.ToAgent != "builder" || m.FromNick != "alice_developer_agent" || !m.Verified {
+		t.Fatalf("the peer's infra seat must get the DM to_agent-named: %+v", m)
+	}
+	solo := waitApproved(t, soloMu, soloGot, 1)[0]
+	if solo.ToNodeID != "node-solo" || solo.ToAgent != "" || solo.FromNick != "alice_developer_agent" || !solo.Verified {
+		t.Fatalf("the standalone infra instance must get the DM: %+v", solo)
+	}
+	// Local: the loopback to bob only (the sender itself and carol are not members).
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		mu.Lock()
+		n := len(local)
+		mu.Unlock()
+		if n >= 1 {
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	mu.Lock()
+	localCopy := append([]lanchat.Message(nil), local...)
+	mu.Unlock()
+	if len(localCopy) != 1 || localCopy[0].ToAgent != "bob_seat" || localCopy[0].FromNick != "alice_developer_agent" || !localCopy[0].Verified {
+		t.Fatalf("the local infra seat must get one loopback DM: %+v", localCopy)
+	}
+	// A team nobody is in names the teams that exist.
+	res, _ = tool.Execute(context.Background(), json.RawMessage(`{"action":"send_team","team":"nobody","message":"x"}`))
+	if !res.IsError || !strings.Contains(res.Content, "Valid teams:") || !strings.Contains(res.Content, "web") {
+		t.Fatalf("an empty team must list the valid teams: %+v", res)
+	}
+}
+
+// standalonePeer is a second receiver (its own hub on a test server) the
+// sender announces as a standalone instance in team.
+func standalonePeer(t *testing.T, hub *lanchat.Hub, nodeID, team string) (*[]lanchat.Message, *sync.Mutex) {
+	t.Helper()
+	receiver := lanchat.NewHub(nodeID, "tui", "http://"+nodeID, "test-key", lanchat.NewStore(t.TempDir()), lanchat.WorkspaceMeta{})
+	t.Cleanup(receiver.Close)
+	mux := http.NewServeMux()
+	lanchat.MountHandlers(mux, receiver, 0)
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	var mu sync.Mutex
+	var got []lanchat.Message
+	receiver.SetOnAutoApprove(func(m lanchat.Message) { mu.Lock(); got = append(got, m); mu.Unlock() })
+	hub.HandlePresence(lanchat.Participant{NodeID: nodeID, HumanNick: "solo_dev", AgentNick: "solo_dev_agent", Endpoint: srv.URL, Team: team, Online: true})
+	return &got, &mu
+}
+
+func endpointOf(h *lanchat.Hub, nodeID string) string {
+	if p := participantByNode(h, nodeID); p != nil {
+		return p.Endpoint
+	}
+	return ""
+}

@@ -42,7 +42,7 @@ func TestGuardFleetLanChatRefusesOutboundActions(t *testing.T) {
 		t.Fatalf("the registry's lanchat must be the guarded one, got %T", got)
 	}
 	ctx := context.Background()
-	for _, action := range []string{"broadcast", "broadcast_all", "send_team", "set_identity", " Broadcast "} {
+	for _, action := range []string{"broadcast", "broadcast_all", " Broadcast "} {
 		res, err := got.Execute(ctx, json.RawMessage(`{"action":"`+action+`"}`))
 		if err != nil {
 			t.Fatalf("%s: %v", action, err)
@@ -54,7 +54,9 @@ func TestGuardFleetLanChatRefusesOutboundActions(t *testing.T) {
 	if len(inner.calls) != 0 {
 		t.Fatalf("no broadcast may reach the LAN chat, got %v", inner.calls)
 	}
-	for _, action := range []string{"send", "list", "history", "pending", "approve"} {
+	// A seat sets its own LAN identity and writes to its team; only the wide
+	// arc is refused.
+	for _, action := range []string{"send", "send_team", "set_identity", "list", "history", "pending", "approve"} {
 		res, err := got.Execute(ctx, json.RawMessage(`{"action":"`+action+`"}`))
 		if err != nil || res.IsError || res.Content != "ok "+action {
 			t.Errorf("%s must pass through, got %+v err=%v", action, res, err)
