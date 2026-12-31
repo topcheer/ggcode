@@ -821,48 +821,54 @@ func TestWaitForClaudeAuthCode_Cancelled(t *testing.T) {
 // closed error. Folds the former TestStoreDelete_NoFile,
 // TestClaudeOAuthFlow_Close_Nil and TestClaudeOAuthFlow_Close_NoServer.
 func TestNilNoFileGuards(t *testing.T) {
-	t.Run("StoreDelete_NoFile", func(t *testing.T) {
-		path := filepath.Join(t.TempDir(), "nonexistent", "test.json")
-		store := NewStore(path)
-		if err := store.Delete("anything"); err != nil {
-			t.Fatalf("Delete on a missing store must succeed, got %v", err)
-		}
-		data, err := os.ReadFile(path)
-		if err != nil {
-			t.Fatalf("Delete must leave the store file behind: %v", err)
-		}
-		var all map[string]Info
-		if err := json.Unmarshal(data, &all); err != nil {
-			t.Fatalf("store is not JSON (%s): %v", data, err)
-		}
-		if len(all) != 0 {
-			t.Fatalf("expected an empty store, got %v", all)
-		}
-		if ok, _ := store.HasUsableToken("anything"); ok {
-			t.Fatal("a provider that was never saved must not be usable")
-		}
-	})
-
-	t.Run("ClaudeOAuthFlow_Close_NilNoPanic", func(t *testing.T) {
-		var flow *ClaudeOAuthFlow
-		flow.Close()
-	})
-
-	t.Run("ClaudeOAuthFlow_Close_NoServer", func(t *testing.T) {
-		flow := &ClaudeOAuthFlow{callbackCh: make(chan claudeCallbackResult, 1)}
-		flow.Close()
-		select {
-		case res := <-flow.callbackCh:
-			if res.Error == nil || res.Error.Error() != "oauth flow closed" {
-				t.Fatalf("Close must wake the waiter with the closed error, got %+v", res)
+	tests := []struct {
+		name string
+		fn   func(t *testing.T, name string)
+	}{
+		{name: "StoreDelete_NoFile", fn: func(t *testing.T, name string) {
+			path := filepath.Join(t.TempDir(), "nonexistent", "test.json")
+			store := NewStore(path)
+			if err := store.Delete("anything"); err != nil {
+				t.Fatalf("%s: Delete on a missing store must succeed, got %v", name, err)
 			}
-			if res.Code != "" || res.IsAutomatic {
-				t.Fatalf("Close must not fabricate a code, got %+v", res)
+			data, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatalf("%s: Delete must leave the store file behind: %v", name, err)
 			}
-		default:
-			t.Fatal("Close must deliver the closed error even without a server")
-		}
-	})
+			var all map[string]Info
+			if err := json.Unmarshal(data, &all); err != nil {
+				t.Fatalf("%s: store is not JSON (%s): %v", name, data, err)
+			}
+			if len(all) != 0 {
+				t.Errorf("%s: expected an empty store, got %v", name, all)
+			}
+			if ok, _ := store.HasUsableToken("anything"); ok {
+				t.Errorf("%s: a provider that was never saved must not be usable", name)
+			}
+		}},
+		{name: "ClaudeOAuthFlow_Close_NilNoPanic", fn: func(_ *testing.T, _ string) {
+			var flow *ClaudeOAuthFlow
+			flow.Close()
+		}},
+		{name: "ClaudeOAuthFlow_Close_NoServer", fn: func(t *testing.T, name string) {
+			flow := &ClaudeOAuthFlow{callbackCh: make(chan claudeCallbackResult, 1)}
+			flow.Close()
+			select {
+			case res := <-flow.callbackCh:
+				if res.Error == nil || res.Error.Error() != "oauth flow closed" {
+					t.Errorf("%s: Close must wake the waiter with the closed error, got %+v", name, res)
+				}
+				if res.Code != "" || res.IsAutomatic {
+					t.Errorf("%s: Close must not fabricate a code, got %+v", name, res)
+				}
+			default:
+				t.Errorf("%s: Close must deliver the closed error even without a server", name)
+			}
+		}},
+	}
+	for _, tt := range tests {
+		tt.fn(t, tt.name)
+	}
 }
 
 func TestStartClaudeOAuthFlow_Success(t *testing.T) {

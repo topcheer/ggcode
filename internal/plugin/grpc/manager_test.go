@@ -68,27 +68,34 @@ func TestGRPCAdapter_DefaultParameters(t *testing.T) {
 // keeps it usable: Status stays empty and a second Shutdown is fine. Folds the
 // former TestManager_New and TestManager_ShutdownEmpty.
 func TestManagerWithoutPlugins(t *testing.T) {
-	t.Run("New", func(t *testing.T) {
-		m := NewManager("/tmp/test")
-		if m == nil {
-			t.Fatal("NewManager returned nil")
-		}
-		if got := len(m.Status()); got != 0 {
-			t.Errorf("expected 0 plugins, got %d", got)
-		}
-	})
-
-	t.Run("ShutdownEmpty", func(t *testing.T) {
-		m := NewManager("/tmp/test")
-		m.Shutdown()
-		if got := len(m.Status()); got != 0 {
-			t.Errorf("expected 0 plugins after Shutdown, got %d", got)
-		}
-		m.Shutdown() // idempotent on an empty manager
-		if got := len(m.Status()); got != 0 {
-			t.Errorf("expected 0 plugins after a second Shutdown, got %d", got)
-		}
-	})
+	tests := []struct {
+		name string
+		fn   func(t *testing.T, name string)
+	}{
+		{name: "New", fn: func(t *testing.T, name string) {
+			m := NewManager("/tmp/test")
+			if m == nil {
+				t.Fatalf("%s: NewManager returned nil", name)
+			}
+			if got := len(m.Status()); got != 0 {
+				t.Errorf("%s: expected 0 plugins, got %d", name, got)
+			}
+		}},
+		{name: "ShutdownEmpty", fn: func(t *testing.T, name string) {
+			m := NewManager("/tmp/test")
+			m.Shutdown()
+			if got := len(m.Status()); got != 0 {
+				t.Errorf("%s: expected 0 plugins after Shutdown, got %d", name, got)
+			}
+			m.Shutdown() // idempotent on an empty manager
+			if got := len(m.Status()); got != 0 {
+				t.Errorf("%s: expected 0 plugins after a second Shutdown, got %d", name, got)
+			}
+		}},
+	}
+	for _, tt := range tests {
+		tt.fn(t, tt.name)
+	}
 }
 
 func TestEnvSlice(t *testing.T) {

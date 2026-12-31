@@ -88,21 +88,20 @@ func TestActiveEndpointConfig(t *testing.T) {
 		{"Selected", withVendor("anthropic", "default"), "https://api.anthropic.com"},
 	}
 	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			got := tt.cfg.ActiveEndpointConfig()
-			if tt.wantURL == "" {
-				if got != nil {
-					t.Fatalf("expected nil endpoint config, got %+v", got)
-				}
-				return
+		got := tt.cfg.ActiveEndpointConfig()
+		if tt.wantURL == "" {
+			if got != nil {
+				t.Errorf("%s: expected nil endpoint config, got %+v", tt.name, got)
 			}
-			if got == nil {
-				t.Fatal("expected the selected endpoint config, got nil")
-			}
-			if got.BaseURL != tt.wantURL {
-				t.Fatalf("BaseURL = %q, want %q", got.BaseURL, tt.wantURL)
-			}
-		})
+			continue
+		}
+		if got == nil {
+			t.Errorf("%s: expected the selected endpoint config, got nil", tt.name)
+			continue
+		}
+		if got.BaseURL != tt.wantURL {
+			t.Errorf("%s: BaseURL = %q, want %q", tt.name, got.BaseURL, tt.wantURL)
+		}
 	}
 }
 
@@ -243,28 +242,27 @@ func TestSetIMAdapterExtraValidation(t *testing.T) {
 		{"UnknownAdapter", false, "nonexistent", "key", `IM adapter "nonexistent" not found`},
 	}
 	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			var cfg *Config
-			if !tt.nilCfg {
-				cfg = newCfg()
-			}
-			err := cfg.SetIMAdapterExtra(tt.adapter, tt.key, "value")
-			if err == nil {
-				t.Fatalf("expected error %q, got nil", tt.wantErr)
-			}
-			if err.Error() != tt.wantErr {
-				t.Fatalf("error = %q, want %q", err.Error(), tt.wantErr)
-			}
-			if tt.nilCfg {
-				return
-			}
-			if _, ok := cfg.IM.Adapters["nonexistent"]; ok {
-				t.Error("refused call must not create the adapter")
-			}
-			if extra := cfg.IM.Adapters["slack"].Extra; len(extra) != 0 {
-				t.Errorf("refused call must not write into Extra, got %v", extra)
-			}
-		})
+		var cfg *Config
+		if !tt.nilCfg {
+			cfg = newCfg()
+		}
+		err := cfg.SetIMAdapterExtra(tt.adapter, tt.key, "value")
+		if err == nil {
+			t.Errorf("%s: expected error %q, got nil", tt.name, tt.wantErr)
+			continue
+		}
+		if err.Error() != tt.wantErr {
+			t.Errorf("%s: error = %q, want %q", tt.name, err.Error(), tt.wantErr)
+		}
+		if tt.nilCfg {
+			continue
+		}
+		if _, ok := cfg.IM.Adapters["nonexistent"]; ok {
+			t.Errorf("%s: refused call must not create the adapter", tt.name)
+		}
+		if extra := cfg.IM.Adapters["slack"].Extra; len(extra) != 0 {
+			t.Errorf("%s: refused call must not write into Extra, got %v", tt.name, extra)
+		}
 	}
 }
 

@@ -3,14 +3,32 @@ package agentruntime
 import (
 	"context"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/topcheer/ggcode/internal/vcs"
 )
 
 // lastLoggedRepoHead suppresses repeated repo-head log lines when the
-// periodic collector refreshes without a change (ring-noise control).
-var lastLoggedRepoHead string
+// periodic collector refreshes without a change (ring-noise control). The
+// collector and the prompt builders render from several goroutines, so it is
+// guarded by its own mutex rather than read and written in the open.
+var (
+	lastLoggedRepoHeadMu sync.Mutex
+	lastLoggedRepoHead   string
+)
+
+// noteRepoHeadLogged reports whether ref is a change from the last logged
+// head and records it; only the first caller to present a new ref gets true.
+func noteRepoHeadLogged(ref string) bool {
+	lastLoggedRepoHeadMu.Lock()
+	defer lastLoggedRepoHeadMu.Unlock()
+	if ref == lastLoggedRepoHead {
+		return false
+	}
+	lastLoggedRepoHead = ref
+	return true
+}
 
 const repoHeadSectionTimeout = 2 * time.Second
 

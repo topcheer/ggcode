@@ -369,7 +369,7 @@ func TestManagerNoopPaths(t *testing.T) {
 	tests := []struct {
 		name  string
 		call  func(mgr *Manager)
-		check func(t *testing.T, mgr *Manager)
+		check func(t *testing.T, name string, mgr *Manager)
 	}{
 		{name: "CompleteNonexistent", call: func(mgr *Manager) { mgr.Complete("nonexistent", "result", nil) }},
 		{name: "UpdateProgressNonexistent", call: func(mgr *Manager) { mgr.UpdateProgress("nonexistent", "progress") }},
@@ -382,49 +382,48 @@ func TestManagerNoopPaths(t *testing.T) {
 				mgr.Shutdown()
 				mgr.Shutdown()
 			},
-			check: func(t *testing.T, mgr *Manager) {
+			check: func(t *testing.T, name string, mgr *Manager) {
 				if err := mgr.RootContext().Err(); err == nil {
-					t.Error("root context must stay cancelled after the second Shutdown")
+					t.Errorf("%s: root context must stay cancelled after the second Shutdown", name)
 				}
 			},
 		},
 	}
 	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			mgr := NewManager(config.SubAgentConfig{})
+		mgr := NewManager(config.SubAgentConfig{})
 
-			var mu sync.Mutex
-			callbacks := 0
-			count := func() {
-				mu.Lock()
-				callbacks++
-				mu.Unlock()
-			}
-			mgr.SetOnComplete(func(*SubAgent) { count() })
-			mgr.SetOnUpdate(func(*SubAgent) { count() })
-
-			tt.call(mgr)
-
-			// A stream callback installed afterwards must not receive anything
-			// the call queued, and no agent may have appeared.
-			mgr.SetOnStreamText(func(string, string) { count() })
-			mgr.FlushStreamBatch()
-
-			if n := len(mgr.List()); n != 0 {
-				t.Errorf("expected no agents, got %d", n)
-			}
-			if _, ok := mgr.Snapshot("nonexistent"); ok {
-				t.Error("expected false for nonexistent agent")
-			}
+		var mu sync.Mutex
+		callbacks := 0
+		count := func() {
 			mu.Lock()
-			defer mu.Unlock()
-			if callbacks != 0 {
-				t.Errorf("expected 0 callbacks, got %d", callbacks)
-			}
-			if tt.check != nil {
-				tt.check(t, mgr)
-			}
-		})
+			callbacks++
+			mu.Unlock()
+		}
+		mgr.SetOnComplete(func(*SubAgent) { count() })
+		mgr.SetOnUpdate(func(*SubAgent) { count() })
+
+		tt.call(mgr)
+
+		// A stream callback installed afterwards must not receive anything
+		// the call queued, and no agent may have appeared.
+		mgr.SetOnStreamText(func(string, string) { count() })
+		mgr.FlushStreamBatch()
+
+		if n := len(mgr.List()); n != 0 {
+			t.Errorf("%s: expected no agents, got %d", tt.name, n)
+		}
+		if _, ok := mgr.Snapshot("nonexistent"); ok {
+			t.Errorf("%s: expected false for nonexistent agent", tt.name)
+		}
+		mu.Lock()
+		got := callbacks
+		mu.Unlock()
+		if got != 0 {
+			t.Errorf("%s: expected 0 callbacks, got %d", tt.name, got)
+		}
+		if tt.check != nil {
+			tt.check(t, tt.name, mgr)
+		}
 	}
 }
 

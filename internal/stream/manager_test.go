@@ -124,28 +124,36 @@ func TestManagerStartStop(t *testing.T) {
 // yet (before Start) or a stopped one (after Stop / a failed Start) the frame
 // is dropped before any rendering, so nothing reaches the encoder's stdin.
 func TestCaptureAndEncodeFrameUnavailableEncoder(t *testing.T) {
-	t.Run("NilEncoderNoPanic", func(t *testing.T) {
-		mgr := NewManager(StreamConfig{Width: 100, Height: 100})
-		mgr.captureAndEncodeFrame("hello world")
-	})
-	t.Run("NotRunningEncoderWritesNothing", func(t *testing.T) {
-		mgr := NewManager(StreamConfig{Width: 100, Height: 100})
-		mgr.encoder = NewEncoder(100, 100, 26, 15, "")
-		var written int
-		mgr.encoder.stdin = &nopWriteCloser{Writer: writerFunc(func(p []byte) (int, error) {
-			written += len(p)
-			return len(p), nil
-		})}
+	tests := []struct {
+		name string
+		fn   func(t *testing.T, name string)
+	}{
+		{name: "NilEncoderNoPanic", fn: func(_ *testing.T, _ string) {
+			mgr := NewManager(StreamConfig{Width: 100, Height: 100})
+			mgr.captureAndEncodeFrame("hello world")
+		}},
+		{name: "NotRunningEncoderWritesNothing", fn: func(t *testing.T, name string) {
+			mgr := NewManager(StreamConfig{Width: 100, Height: 100})
+			mgr.encoder = NewEncoder(100, 100, 26, 15, "")
+			var written int
+			mgr.encoder.stdin = &nopWriteCloser{Writer: writerFunc(func(p []byte) (int, error) {
+				written += len(p)
+				return len(p), nil
+			})}
 
-		mgr.captureAndEncodeFrame("hello world")
+			mgr.captureAndEncodeFrame("hello world")
 
-		if written != 0 {
-			t.Fatalf("a not-running encoder received %d frame bytes, want none", written)
-		}
-		if mgr.encoder.IsRunning() {
-			t.Fatal("encoder must still be stopped")
-		}
-	})
+			if written != 0 {
+				t.Errorf("%s: a not-running encoder received %d frame bytes, want none", name, written)
+			}
+			if mgr.encoder.IsRunning() {
+				t.Errorf("%s: encoder must still be stopped", name)
+			}
+		}},
+	}
+	for _, tt := range tests {
+		tt.fn(t, tt.name)
+	}
 }
 
 func TestManagerStartAlreadyRunning(t *testing.T) {

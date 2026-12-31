@@ -10,6 +10,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/topcheer/ggcode/internal/config"
@@ -1426,7 +1427,19 @@ func (m *Manager) snapshotLocked() StatusSnapshot {
 	return snapshot
 }
 
-var approvalPruneInterval = time.Minute
+// approvalPruneIntervalNs is how often the approval pruner runs. Every
+// manager's pruner reads it when it starts (from whatever goroutine registers
+// the first approval) while the #603 tests shorten it, so it is an atomic
+// rather than a plain var.
+var approvalPruneIntervalNs atomic.Int64
+
+func init() { approvalPruneIntervalNs.Store(int64(time.Minute)) }
+
+func approvalPruneInterval() time.Duration {
+	return time.Duration(approvalPruneIntervalNs.Load())
+}
+
+func setApprovalPruneInterval(d time.Duration) { approvalPruneIntervalNs.Store(int64(d)) }
 
 func (m *Manager) pruneApprovalsLocked() {
 	if len(m.approvals) == 0 {
@@ -1451,7 +1464,7 @@ func (m *Manager) startApprovalPrunerLocked() {
 	}
 	m.approvalPrunerActive = true
 	safego.Go("im.approval-pruner", func() {
-		ticker := time.NewTicker(approvalPruneInterval)
+		ticker := time.NewTicker(approvalPruneInterval())
 		defer ticker.Stop()
 		for range ticker.C {
 			m.mu.Lock()

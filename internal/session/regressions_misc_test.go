@@ -295,7 +295,7 @@ func TestIssue4357OrphanRemoveFailureNotSwallowedNoInfiniteRescan(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	changed, err := store.repairIndex(idx)
+	changed, err := store.repairIndex(idx, store.fullLoad)
 	if err != nil {
 		t.Fatalf("repairIndex must not fail on orphan remove failure: %v", err)
 	}
@@ -324,7 +324,7 @@ func TestIssue4357OrphanRemoveSuccessStillRepairs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	changed, err := store.repairIndex(idx)
+	changed, err := store.repairIndex(idx, store.fullLoad)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -361,7 +361,7 @@ func TestIssue4357InteractedOrphanKept(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	changed, err := store.repairIndex(idx)
+	changed, err := store.repairIndex(idx, store.fullLoad)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -199,39 +199,46 @@ func TestQueueIfBusyPassedThrough(t *testing.T) {
 // observable), and an engine over an empty store starts, polls silently and
 // stops - with no prompt ever emitted and a second Stop harmless.
 func TestEngineNilAndEmptyStoreSafe(t *testing.T) {
-	t.Run("NilEngineNoPanic", func(t *testing.T) {
-		var e *Engine
-		e.Poll()
-		e.Observe("k", "v")
-		e.Start()
-		e.Stop()
-		e.Stop() // double stop
-		if e.Started() {
-			t.Fatal("Started() on a nil engine must be false")
-		}
-	})
-
-	t.Run("EmptyStoreRunsSilently", func(t *testing.T) {
-		_, e, prompts := newTestEngine(t)
-		t.Cleanup(e.Stop) // idempotent; keeps the poll loop from outliving a failed subtest
-		e.Poll()
-		if e.Started() {
-			t.Fatal("Started() before Start must be false")
-		}
-		e.Start()
-		if !e.Started() {
-			t.Fatal("Started() after Start must be true")
-		}
-		time.Sleep(50 * time.Millisecond)
-		e.Stop()
-		e.Stop()
-		if e.Started() {
-			t.Fatal("Started() after Stop must be false")
-		}
-		if len(*prompts) != 0 {
-			t.Fatalf("empty store emitted %d prompt(s): %v", len(*prompts), *prompts)
-		}
-	})
+	tests := []struct {
+		name string
+		fn   func(t *testing.T, name string)
+	}{
+		{name: "NilEngineNoPanic", fn: func(t *testing.T, name string) {
+			var e *Engine
+			e.Poll()
+			e.Observe("k", "v")
+			e.Start()
+			e.Stop()
+			e.Stop() // double stop
+			if e.Started() {
+				t.Errorf("%s: Started() on a nil engine must be false", name)
+			}
+		}},
+		{name: "EmptyStoreRunsSilently", fn: func(t *testing.T, name string) {
+			_, e, prompts := newTestEngine(t)
+			t.Cleanup(e.Stop) // idempotent; keeps the poll loop from outliving a failed case
+			e.Poll()
+			if e.Started() {
+				t.Errorf("%s: Started() before Start must be false", name)
+			}
+			e.Start()
+			if !e.Started() {
+				t.Fatalf("%s: Started() after Start must be true", name)
+			}
+			time.Sleep(50 * time.Millisecond)
+			e.Stop()
+			e.Stop()
+			if e.Started() {
+				t.Errorf("%s: Started() after Stop must be false", name)
+			}
+			if len(*prompts) != 0 {
+				t.Errorf("%s: empty store emitted %d prompt(s): %v", name, len(*prompts), *prompts)
+			}
+		}},
+	}
+	for _, tt := range tests {
+		tt.fn(t, tt.name)
+	}
 }
 
 // D5 follow-up: a host defers Stop and also calls it explicitly when its

@@ -175,6 +175,8 @@ type JSONLStore struct {
 
 	lastIndexUpdate map[string]time.Time
 
+	// fullLoad is the store-wide load default (SetFullLoad); guarded by s.mu and
+	// handed to loadSession explicitly - loadSession itself never reads it.
 	fullLoad bool
 
 	// migrationCheckedMu guards migrationChecked: the per-file-version memory
@@ -611,10 +613,11 @@ func NewDefaultStore(opts ...StoreOption) (*JSONLStore, error) {
 func (s *JSONLStore) LoadWithOptions(id string, fullLoad bool) (*Session, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	prev := s.fullLoad
-	s.fullLoad = fullLoad
-	defer func() { s.fullLoad = prev }()
-	return s.loadSession(id)
+	// The flag is passed down rather than parked on s.fullLoad: repairIndex
+	// runs loadSession with s.mu released (List -> repairIndexOutsideLock,
+	// which the slim migration and the index maintenance reach from their own
+	// goroutines), so a store-wide toggle written here raced those readers.
+	return s.loadSession(id, fullLoad)
 }
 
 func (s *JSONLStore) SetFullLoad(full bool) {
@@ -652,7 +655,7 @@ func (s *JSONLStore) loadIndexImpl(canRepair bool) ([]indexEntry, error) {
 
 			return nil, nil
 		}
-		repaired, repairErr := s.repairIndex(nil)
+		repaired, repairErr := s.repairIndex(nil, s.fullLoad)
 		if repairErr != nil {
 			debug.Log("session", "loadIndex: repairIndex failed: %v", repairErr)
 			return nil, nil
@@ -1008,7 +1011,7 @@ func (s *JSONLStore) Save(ses *Session) error {
 func (s *JSONLStore) Load(id string) (*Session, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.loadSession(id)
+	return s.loadSession(id, s.fullLoad)
 }
 
 type localLightweightEntry struct {
@@ -1139,7 +1142,10 @@ func appendPostCheckpointExtras(ses *Session, entries []localLightweightEntry, s
 	}
 }
 
-func (s *JSONLStore) loadSession(id string) (*Session, error) {
+// loadSession reads one session file. fullLoad is the caller's decision (the
+// store default from s.fullLoad, or a LoadWithOptions override) so the lock-free
+// repair path never touches the guarded field.
+func (s *JSONLStore) loadSession(id string, fullLoad bool) (*Session, error) {
 	path := s.sessionPath(id)
 
 	// B4 of the load-pass budget: name WHO loads, not only how often. The
@@ -1281,7 +1287,7 @@ func (s *JSONLStore) loadSession(id string) (*Session, error) {
 
 	var msgCutoff int64
 	var totalMsgCount int
-	if !s.fullLoad {
+	if !fullLoad {
 		var anchor time.Time
 		msgCutoff, totalMsgCount, anchor = messageCutoffFromOffsets(offsets)
 		if loadWindowHook != nil {
@@ -1367,7 +1373,7 @@ func (s *JSONLStore) loadSession(id string) (*Session, error) {
 	// purpose - history records are never rewritten, so counting them would
 	// re-trigger the backfill scan on every load for nothing.
 	ses.ArchivedMessages = archivedBefore
-	if s.fullLoad {
+	if fullLoad {
 		hist, err := s.readHistoryRecords(id)
 		if err != nil {
 			debug.Log("session", "loadSession %s: reading archived history: %v", id, err)
@@ -1594,8 +1600,10 @@ func (s *JSONLStore) loadSession(id string) (*Session, error) {
 }
 
 func (s *JSONLStore) repairIndexOutsideLock(idx []indexEntry) ([]indexEntry, error) {
+	// Snapshot the load mode under the lock: the repair below runs without it.
+	fullLoad := s.fullLoad
 	s.mu.Unlock()
-	changed, err := s.repairIndex(idx)
+	changed, err := s.repairIndex(idx, fullLoad)
 	s.mu.Lock()
 	if err != nil {
 		return idx, err
@@ -1723,7 +1731,7 @@ func (s *JSONLStore) runMaintenance() {
 	if err != nil {
 		return
 	}
-	changed, err := s.repairIndex(idx)
+	changed, err := s.repairIndex(idx, s.fullLoad)
 	if err != nil {
 		return
 	}
@@ -1876,10 +1884,13 @@ func (s *JSONLStore) RepairIndex() (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	return s.repairIndex(idx)
+	return s.repairIndex(idx, s.fullLoad)
 }
 
-func (s *JSONLStore) repairIndex(idx []indexEntry) (bool, error) {
+// repairIndex rebuilds index entries from the session files on disk. Callers
+// hold s.mu except repairIndexOutsideLock, which passes the load mode it
+// captured; fullLoad must come from the caller, never from s.fullLoad here.
+func (s *JSONLStore) repairIndex(idx []indexEntry, fullLoad bool) (bool, error) {
 	unlock, lockErr := lockIndexFile(s.indexPath())
 	if lockErr != nil {
 
@@ -1925,7 +1936,7 @@ func (s *JSONLStore) repairIndex(idx []indexEntry) (bool, error) {
 			}
 		}
 		if !found {
-			ses, loadErr := s.loadSession(id)
+			ses, loadErr := s.loadSession(id, fullLoad)
 			if loadErr == nil {
 
 				interacted, hasErr := s.HasUserInteractionOnDisk(id)

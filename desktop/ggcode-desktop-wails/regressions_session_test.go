@@ -22,24 +22,32 @@ import (
 // The frontend can call these before the chat bridge exists (or after it is
 // torn down): with a nil chat nothing is dereferenced and nothing is emitted.
 func TestAppNilChatNoPanic(t *testing.T) {
-	// issue 530: DeleteSession with no chat bridge must still reach the store
-	// (an unknown id is a clean no-op) and must not emit session:changed.
-	t.Run("DeleteSessionNilChatNoPanic", func(t *testing.T) {
-		app := &App{streamEvents: make(chan uiEvent, 4)}
+	tests := []struct {
+		name string
+		fn   func(t *testing.T, name string)
+	}{
+		// issue 530: DeleteSession with no chat bridge must still reach the store
+		// (an unknown id is a clean no-op) and must not emit session:changed.
+		{name: "DeleteSessionNilChatNoPanic", fn: func(t *testing.T, name string) {
+			app := &App{streamEvents: make(chan uiEvent, 4)}
 
-		if err := app.DeleteSession("zz-530-nonexistent-session"); err != nil {
-			t.Fatalf("DeleteSession of an unknown session with nil chat: %v", err)
-		}
-		if n := len(app.streamEvents); n != 0 {
-			t.Fatalf("nil chat emitted %d UI event(s) for an unknown session, want none", n)
-		}
-	})
-	// issue 699: a stale ask_user answer arriving after teardown is dropped.
-	t.Run("Issue699RespondAskUserNilChatNoPanic", func(t *testing.T) {
-		a := NewApp()
+			if err := app.DeleteSession("zz-530-nonexistent-session"); err != nil {
+				t.Errorf("%s: DeleteSession of an unknown session with nil chat: %v", name, err)
+			}
+			if n := len(app.streamEvents); n != 0 {
+				t.Errorf("%s: nil chat emitted %d UI event(s) for an unknown session, want none", name, n)
+			}
+		}},
+		// issue 699: a stale ask_user answer arriving after teardown is dropped.
+		{name: "Issue699RespondAskUserNilChatNoPanic", fn: func(_ *testing.T, _ string) {
+			a := NewApp()
 
-		a.RespondAskUser("req-1", `{"status":"submitted","answers":[]}`)
-	})
+			a.RespondAskUser("req-1", `{"status":"submitted","answers":[]}`)
+		}},
+	}
+	for _, tt := range tests {
+		tt.fn(t, tt.name)
+	}
 }
 
 func TestStartShareRefreshFailureClearsStaleTunnelState(t *testing.T) {

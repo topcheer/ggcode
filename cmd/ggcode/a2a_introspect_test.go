@@ -255,36 +255,44 @@ func TestA2AIntrospectorWiring(t *testing.T) {
 		return a2a.NewServer(a2a.ServerConfig{}, a2a.NewTaskHandler(t.TempDir(), nil, nil))
 	}
 
-	t.Run("NilServerNoPanic", func(t *testing.T) {
-		wireOpenTUIA2AIntrospector(nil, openTUIA2ADeps{})
-		wireDaemonA2AIntrospector(nil, nil)
-	})
-	t.Run("OpenTUILiveServerServesAllFaces", func(t *testing.T) {
-		srv := newServer(t)
-		if out, _ := postRuntimeSnapshot(t, srv); out.Error == nil || out.Error.Code != -32002 {
-			t.Fatalf("runtime/snapshot before wiring = %+v, want the -32002 source-unavailable error", out.Error)
-		}
-		wireOpenTUIA2AIntrospector(srv, openTUIA2ADeps{})
-		out, snap := postRuntimeSnapshot(t, srv)
-		if out.Error != nil {
-			t.Fatalf("runtime/snapshot after wiring: %+v", out.Error)
-		}
-		if snap.Children == nil || snap.Plan == nil || snap.Inflight != nil {
-			t.Fatalf("empty-seat TUI2 seat through the server = children %+v plan %+v inflight %+v, want the openTUI sources (children + plan present, no inflight)", snap.Children, snap.Plan, snap.Inflight)
-		}
-	})
-	t.Run("DaemonLiveServerServesChildrenAndInflightOnly", func(t *testing.T) {
-		srv := newServer(t)
-		wireDaemonA2AIntrospector(srv, nil)
-		out, snap := postRuntimeSnapshot(t, srv)
-		if out.Error != nil {
-			t.Fatalf("runtime/snapshot after daemon wiring: %+v", out.Error)
-		}
-		if snap.Children == nil || snap.Inflight != nil {
-			t.Fatalf("empty daemon seat through the server = children %+v inflight %+v, want children present and no inflight", snap.Children, snap.Inflight)
-		}
-		if snap.Plan != nil {
-			t.Fatalf("daemon must not offer a plan face: %+v", snap.Plan)
-		}
-	})
+	tests := []struct {
+		name string
+		fn   func(t *testing.T, name string)
+	}{
+		{name: "NilServerNoPanic", fn: func(_ *testing.T, _ string) {
+			wireOpenTUIA2AIntrospector(nil, openTUIA2ADeps{})
+			wireDaemonA2AIntrospector(nil, nil)
+		}},
+		{name: "OpenTUILiveServerServesAllFaces", fn: func(t *testing.T, name string) {
+			srv := newServer(t)
+			if out, _ := postRuntimeSnapshot(t, srv); out.Error == nil || out.Error.Code != -32002 {
+				t.Fatalf("%s: runtime/snapshot before wiring = %+v, want the -32002 source-unavailable error", name, out.Error)
+			}
+			wireOpenTUIA2AIntrospector(srv, openTUIA2ADeps{})
+			out, snap := postRuntimeSnapshot(t, srv)
+			if out.Error != nil {
+				t.Fatalf("%s: runtime/snapshot after wiring: %+v", name, out.Error)
+			}
+			if snap.Children == nil || snap.Plan == nil || snap.Inflight != nil {
+				t.Fatalf("%s: empty-seat TUI2 seat through the server = children %+v plan %+v inflight %+v, want the openTUI sources (children + plan present, no inflight)", name, snap.Children, snap.Plan, snap.Inflight)
+			}
+		}},
+		{name: "DaemonLiveServerServesChildrenAndInflightOnly", fn: func(t *testing.T, name string) {
+			srv := newServer(t)
+			wireDaemonA2AIntrospector(srv, nil)
+			out, snap := postRuntimeSnapshot(t, srv)
+			if out.Error != nil {
+				t.Fatalf("%s: runtime/snapshot after daemon wiring: %+v", name, out.Error)
+			}
+			if snap.Children == nil || snap.Inflight != nil {
+				t.Fatalf("%s: empty daemon seat through the server = children %+v inflight %+v, want children present and no inflight", name, snap.Children, snap.Inflight)
+			}
+			if snap.Plan != nil {
+				t.Fatalf("%s: daemon must not offer a plan face: %+v", name, snap.Plan)
+			}
+		}},
+	}
+	for _, tt := range tests {
+		tt.fn(t, tt.name)
+	}
 }

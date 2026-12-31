@@ -16,7 +16,8 @@ import (
 // lock-clean. The failures these guard against only surface under -race; the
 // trailing assertions pin that the writers really ran.
 func TestConcurrentAccess(t *testing.T) {
-	t.Run("Team_TeammatesMapConcurrentAccess", func(t *testing.T) {
+	// Team_TeammatesMapConcurrentAccess
+	{
 		team := &Team{
 			ID:        "team-1",
 			Name:      "concurrent-test",
@@ -79,11 +80,12 @@ func TestConcurrentAccess(t *testing.T) {
 		remaining := len(team.Teammates)
 		team.mu.RUnlock()
 		if remaining != 0 {
-			t.Errorf("expected every concurrently added teammate to be removed, %d left", remaining)
+			t.Errorf("Team_TeammatesMapConcurrentAccess: expected every concurrently added teammate to be removed, %d left", remaining)
 		}
-	})
+	}
 
-	t.Run("TeammateSnapshot_ConcurrentWithSpawnTeammate", func(t *testing.T) {
+	// TeammateSnapshot_ConcurrentWithSpawnTeammate
+	{
 		m, _ := testManager(t)
 		defer m.Shutdown()
 
@@ -127,11 +129,11 @@ func TestConcurrentAccess(t *testing.T) {
 		close(errCh)
 
 		for err := range errCh {
-			t.Errorf("concurrent spawn error: %v", err)
+			t.Errorf("TeammateSnapshot_ConcurrentWithSpawnTeammate: concurrent spawn error: %v", err)
 		}
 		snap, ok := m.GetTeam(teamID)
 		if !ok || len(snap.Teammates) != 10 {
-			t.Errorf("expected 10 concurrently spawned teammates, got %d (ok=%v)", len(snap.Teammates), ok)
+			t.Errorf("TeammateSnapshot_ConcurrentWithSpawnTeammate: expected 10 concurrently spawned teammates, got %d (ok=%v)", len(snap.Teammates), ok)
 		}
-	})
+	}
 }

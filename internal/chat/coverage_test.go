@@ -206,19 +206,18 @@ func TestToolIconStyleByStatus(t *testing.T) {
 		{"UnknownStatus", ToolStatus(99), ""},
 	}
 	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			icon := s.ToolIcon(tt.status)
-			if icon == "" {
-				t.Fatalf("expected a non-empty icon for %v", tt.status)
-			}
-			want := icon
-			if tt.color != "" {
-				want = lipgloss.NewStyle().Foreground(lipgloss.Color(tt.color)).Render(icon)
-			}
-			if got := s.ToolIconStyle(tt.status); got != want {
-				t.Fatalf("ToolIconStyle(%v) = %q, want %q", tt.status, got, want)
-			}
-		})
+		icon := s.ToolIcon(tt.status)
+		if icon == "" {
+			t.Errorf("%s: expected a non-empty icon for %v", tt.name, tt.status)
+			continue
+		}
+		want := icon
+		if tt.color != "" {
+			want = lipgloss.NewStyle().Foreground(lipgloss.Color(tt.color)).Render(icon)
+		}
+		if got := s.ToolIconStyle(tt.status); got != want {
+			t.Errorf("%s: ToolIconStyle(%v) = %q, want %q", tt.name, tt.status, got, want)
+		}
 	}
 }
 

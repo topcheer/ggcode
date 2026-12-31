@@ -288,7 +288,12 @@ func TestResolveDebugDirReturnsUserPrivateDir(t *testing.T) {
 		}
 	}
 
-	if strings.HasPrefix(dir, os.TempDir()) {
+	// The UID-scoped fallback is only used when the home default is unusable.
+	// A HOME that itself lives under the temp root (an outer runner exporting
+	// HOME=$(mktemp -d)) puts the home default under os.TempDir() too, and
+	// that path carries no UID by design - so only a non-default dir is held
+	// to the fallback contract.
+	if dir != expectedDefault && strings.HasPrefix(dir, os.TempDir()) {
 		uid := "0"
 		if u, err := user.Current(); err == nil {
 			uid = u.Uid
