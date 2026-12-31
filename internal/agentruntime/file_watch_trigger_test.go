@@ -116,24 +116,32 @@ func TestFileWatchTrigger_NoChangeNoFire(t *testing.T) {
 // Nothing is observable for the nil receiver (pure nil-guard); the empty
 // trigger must at least record Stop without ever polling anything.
 func TestFileWatchTrigger_NilAndEmptySafe(t *testing.T) {
-	t.Run("NilReceiverNoPanic", func(t *testing.T) {
-		var nilTrig *FileWatchTrigger
-		nilTrig.Start()
-		nilTrig.Stop()
-	})
-	t.Run("EmptyNoWatchStartStop", func(t *testing.T) {
-		empty := NewFileWatchTrigger(nil, t.TempDir(), nil)
-		empty.Start()
-		empty.Stop()
-		empty.mu.Lock()
-		defer empty.mu.Unlock()
-		if !empty.stopped {
-			t.Error("Stop must mark the empty trigger as stopped")
-		}
-		if len(empty.snapshots) != 0 {
-			t.Errorf("expected no snapshots without watches, got %d", len(empty.snapshots))
-		}
-	})
+	tests := []struct {
+		name string
+		fn   func(t *testing.T, name string)
+	}{
+		{name: "NilReceiverNoPanic", fn: func(_ *testing.T, _ string) {
+			var nilTrig *FileWatchTrigger
+			nilTrig.Start()
+			nilTrig.Stop()
+		}},
+		{name: "EmptyNoWatchStartStop", fn: func(t *testing.T, name string) {
+			empty := NewFileWatchTrigger(nil, t.TempDir(), nil)
+			empty.Start()
+			empty.Stop()
+			empty.mu.Lock()
+			defer empty.mu.Unlock()
+			if !empty.stopped {
+				t.Errorf("%s: Stop must mark the empty trigger as stopped", name)
+			}
+			if len(empty.snapshots) != 0 {
+				t.Errorf("%s: expected no snapshots without watches, got %d", name, len(empty.snapshots))
+			}
+		}},
+	}
+	for _, tt := range tests {
+		tt.fn(t, tt.name)
+	}
 }
 
 func TestFileWatchTrigger_QueueIfBusyPassedThrough(t *testing.T) {

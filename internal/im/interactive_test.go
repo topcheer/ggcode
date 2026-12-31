@@ -185,17 +185,17 @@ func TestInteractiveCallbackIgnoredWhenUnhandled(t *testing.T) {
 	dropped := InteractiveCallback{MessageID: "msg_x", Values: []string{"1"}, Adapter: "tg"}
 	cases := []struct {
 		name string
-		run  func(t *testing.T, mgr *Manager)
+		run  func(t *testing.T, name string, mgr *Manager)
 	}{
-		{name: "NoHandlerRegisteredNoPanic", run: func(_ *testing.T, mgr *Manager) {
+		{name: "NoHandlerRegisteredNoPanic", run: func(_ *testing.T, _ string, mgr *Manager) {
 			mgr.HandleInteractiveCallback(dropped)
 		}},
-		{name: "DaemonBridgeWithoutPendingAsk", run: func(t *testing.T, mgr *Manager) {
+		{name: "DaemonBridgeWithoutPendingAsk", run: func(t *testing.T, name string, mgr *Manager) {
 			bridge := NewDaemonBridge(mgr, nil, NewIMEmitter(mgr, "en", "/ws"), nil, nil)
 			bridge.mu.Lock()
 			if bridge.pendingAsk != nil {
 				bridge.mu.Unlock()
-				t.Fatal("precondition: no pending ask before the callback")
+				t.Fatalf("%s: precondition: no pending ask before the callback", name)
 			}
 			bridge.mu.Unlock()
 
@@ -204,17 +204,15 @@ func TestInteractiveCallbackIgnoredWhenUnhandled(t *testing.T) {
 			bridge.mu.Lock()
 			defer bridge.mu.Unlock()
 			if bridge.pendingAsk != nil {
-				t.Fatal("callback without a pending ask installed one")
+				t.Errorf("%s: callback without a pending ask installed one", name)
 			}
 			if len(bridge.interactiveMsgIDs) != 0 {
-				t.Fatalf("callback without a pending ask touched interactiveMsgIDs: %v", bridge.interactiveMsgIDs)
+				t.Errorf("%s: callback without a pending ask touched interactiveMsgIDs: %v", name, bridge.interactiveMsgIDs)
 			}
 		}},
 	}
 	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			tc.run(t, NewManager())
-		})
+		tc.run(t, tc.name, NewManager())
 	}
 }
 

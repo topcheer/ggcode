@@ -53,24 +53,24 @@ func TestOAuthHandler_Close(t *testing.T) {
 		{name: "PendingStateIsCleared", withState: true},
 	}
 	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			h := NewOAuthHandler("test", "https://example.com", nil)
-			if tc.withState {
-				h.state = &oauthState{state: "pending"}
-			}
+		h := NewOAuthHandler("test", "https://example.com", nil)
+		if tc.withState {
+			h.state = &oauthState{state: "pending"}
+		}
 
-			h.Close()
-			h.Close() // must be idempotent
+		h.Close()
+		h.Close() // must be idempotent
 
-			h.mu.Lock()
-			defer h.mu.Unlock()
-			if h.callbackSrv != nil || h.callbackCh != nil {
-				t.Fatalf("Close left callbackSrv=%v callbackCh=%v, want both nil", h.callbackSrv, h.callbackCh)
-			}
-			if tc.withState && (h.state == nil || h.state.state != "") {
-				t.Fatalf("Close must clear the pending OAuth state, got %+v", h.state)
-			}
-		})
+		h.mu.Lock()
+		srv, ch, st := h.callbackSrv, h.callbackCh, h.state
+		stateKept := st != nil && st.state != ""
+		h.mu.Unlock()
+		if srv != nil || ch != nil {
+			t.Errorf("%s: Close left callbackSrv=%v callbackCh=%v, want both nil", tc.name, srv, ch)
+		}
+		if tc.withState && stateKept {
+			t.Errorf("%s: Close must clear the pending OAuth state, got %+v", tc.name, st)
+		}
 	}
 }
 

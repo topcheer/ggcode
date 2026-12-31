@@ -74,57 +74,51 @@ func TestOnCompletionMode(t *testing.T) {
 // summary. The per-mode policy itself is pinned with a recording emitter in
 // TestNotifierCompletionHonoursMode and TestNotifierInputNeeded (emitter_test.go).
 func TestDefaultEmitterEntryPoints(t *testing.T) {
-	t.Run("OnCompletion", func(t *testing.T) {
-		bells := captureStdoutBells(t)
-		cases := []struct {
-			name        string
-			cfg         config.NotificationConfig
-			wantSuccess int
-			wantFailure int
-		}{
-			{name: "default mode is long and rings for a long run", cfg: config.NotificationConfig{}, wantSuccess: 1, wantFailure: 1},
-			{name: "off never rings", cfg: config.NotificationConfig{Mode: "off"}},
-			{name: "all always rings", cfg: config.NotificationConfig{Mode: "all", Bell: bellPtr(true), Desktop: true}, wantSuccess: 1, wantFailure: 1},
-			{name: "errors rings only on failure", cfg: config.NotificationConfig{Mode: "errors", Desktop: true}, wantFailure: 1},
-			{name: "bell off silences the bell", cfg: config.NotificationConfig{Mode: "long", Bell: bellPtr(false), Desktop: false}},
-			{name: "unknown mode falls back to long", cfg: config.NotificationConfig{Mode: "unknown", Bell: bellPtr(true)}, wantSuccess: 1, wantFailure: 1},
-		}
-		for _, tc := range cases {
-			t.Run(tc.name, func(t *testing.T) {
-				if got := bells.ring(func() { OnCompletion(tc.cfg, 5*time.Second, false, "test") }); got != tc.wantSuccess {
-					t.Errorf("success: %d bell(s), want %d", got, tc.wantSuccess)
-				}
-				if got := bells.ring(func() { OnCompletion(tc.cfg, 5*time.Second, true, "test") }); got != tc.wantFailure {
-					t.Errorf("failure: %d bell(s), want %d", got, tc.wantFailure)
-				}
-			})
-		}
-	})
+	bells := captureStdoutBells(t)
 
-	t.Run("OnInputNeeded", func(t *testing.T) {
-		bells := captureStdoutBells(t)
-		cases := []struct {
-			name     string
-			cfg      config.NotificationConfig
-			wantBell int // per call, the same for a filled and an empty summary
-		}{
-			{name: "default mode rings", cfg: config.NotificationConfig{}, wantBell: 1},
-			{name: "off stays silent", cfg: config.NotificationConfig{Mode: "off"}},
-			{name: "all rings", cfg: config.NotificationConfig{Mode: "all", Bell: bellPtr(true), Desktop: true}, wantBell: 1},
-			{name: "errors rings", cfg: config.NotificationConfig{Mode: "errors", Desktop: true}, wantBell: 1},
-			{name: "bell off silences the bell", cfg: config.NotificationConfig{Mode: "long", Bell: bellPtr(false), Desktop: false}},
-			{name: "unknown mode falls back to long and rings", cfg: config.NotificationConfig{Mode: "unknown", Bell: bellPtr(true)}, wantBell: 1},
+	// OnCompletion
+	completionCases := []struct {
+		name        string
+		cfg         config.NotificationConfig
+		wantSuccess int
+		wantFailure int
+	}{
+		{name: "default mode is long and rings for a long run", cfg: config.NotificationConfig{}, wantSuccess: 1, wantFailure: 1},
+		{name: "off never rings", cfg: config.NotificationConfig{Mode: "off"}},
+		{name: "all always rings", cfg: config.NotificationConfig{Mode: "all", Bell: bellPtr(true), Desktop: true}, wantSuccess: 1, wantFailure: 1},
+		{name: "errors rings only on failure", cfg: config.NotificationConfig{Mode: "errors", Desktop: true}, wantFailure: 1},
+		{name: "bell off silences the bell", cfg: config.NotificationConfig{Mode: "long", Bell: bellPtr(false), Desktop: false}},
+		{name: "unknown mode falls back to long", cfg: config.NotificationConfig{Mode: "unknown", Bell: bellPtr(true)}, wantSuccess: 1, wantFailure: 1},
+	}
+	for _, tc := range completionCases {
+		if got := bells.ring(func() { OnCompletion(tc.cfg, 5*time.Second, false, "test") }); got != tc.wantSuccess {
+			t.Errorf("OnCompletion/%s: success: %d bell(s), want %d", tc.name, got, tc.wantSuccess)
 		}
-		for _, tc := range cases {
-			t.Run(tc.name, func(t *testing.T) {
-				for _, summary := range []string{"test", ""} {
-					if got := bells.ring(func() { OnInputNeeded(tc.cfg, summary) }); got != tc.wantBell {
-						t.Errorf("summary %q: %d bell(s), want %d", summary, got, tc.wantBell)
-					}
-				}
-			})
+		if got := bells.ring(func() { OnCompletion(tc.cfg, 5*time.Second, true, "test") }); got != tc.wantFailure {
+			t.Errorf("OnCompletion/%s: failure: %d bell(s), want %d", tc.name, got, tc.wantFailure)
 		}
-	})
+	}
+
+	// OnInputNeeded
+	inputCases := []struct {
+		name     string
+		cfg      config.NotificationConfig
+		wantBell int // per call, the same for a filled and an empty summary
+	}{
+		{name: "default mode rings", cfg: config.NotificationConfig{}, wantBell: 1},
+		{name: "off stays silent", cfg: config.NotificationConfig{Mode: "off"}},
+		{name: "all rings", cfg: config.NotificationConfig{Mode: "all", Bell: bellPtr(true), Desktop: true}, wantBell: 1},
+		{name: "errors rings", cfg: config.NotificationConfig{Mode: "errors", Desktop: true}, wantBell: 1},
+		{name: "bell off silences the bell", cfg: config.NotificationConfig{Mode: "long", Bell: bellPtr(false), Desktop: false}},
+		{name: "unknown mode falls back to long and rings", cfg: config.NotificationConfig{Mode: "unknown", Bell: bellPtr(true)}, wantBell: 1},
+	}
+	for _, tc := range inputCases {
+		for _, summary := range []string{"test", ""} {
+			if got := bells.ring(func() { OnInputNeeded(tc.cfg, summary) }); got != tc.wantBell {
+				t.Errorf("OnInputNeeded/%s: summary %q: %d bell(s), want %d", tc.name, summary, got, tc.wantBell)
+			}
+		}
+	}
 }
 
 // stdoutBells captures os.Stdout so the BEL bytes of the production emitter

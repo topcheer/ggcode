@@ -18,65 +18,72 @@ import (
 // is the primary assertion of that row; every send must still succeed and the
 // counter must stay within the rounds fired.
 func TestIssue3326_RecordByMessage(t *testing.T) {
-	t.Run("MatchesBinding", func(t *testing.T) {
-		m := NewManager()
-		m.currentBindings["a"] = &ChannelBinding{
-			Workspace: "ws1", Adapter: "qq", ChannelID: "c1",
-			LastInboundMessageID: "msg-7", PassiveReplyCount: 4,
-		}
-		if err := m.RecordPassiveReplyByMessage("msg-7", time.Now()); err != nil {
-			t.Fatalf("record failed: %v", err)
-		}
-		if got := m.currentBindings["a"].PassiveReplyCount; got != 5 {
-			t.Fatalf("count=%d, want 5", got)
-		}
-		if err := m.RecordPassiveReplyByMessage("no-such-msg", time.Now()); err != ErrNoChannelBound {
-			t.Fatalf("missing message must return ErrNoChannelBound, got %v", err)
-		}
-	})
-
-	t.Run("EchoRecordRacesWatcherDelete", func(t *testing.T) {
-		m := NewManager()
-		m.currentBindings["a"] = &ChannelBinding{
-			Workspace: "ws1", Adapter: "qq", ChannelID: "c1",
-			LastInboundMessageID: "msg-7", PassiveReplyCount: 0,
-		}
-		adapter, _ := newQQSendTestAdapter(t)
-		adapter.manager = m
-
-		var wg sync.WaitGroup
-		const rounds = 50
-		wg.Add(2)
-		go func() {
-			defer wg.Done()
-			for i := 0; i < rounds; i++ {
-				if err := adapter.sendReplyText(context.Background(), "group-1", "msg-7", "echo"); err != nil {
-					t.Errorf("round %d: sendReplyText: %v", i, err)
-					return
-				}
+	tests := []struct {
+		name string
+		fn   func(t *testing.T, name string)
+	}{
+		{name: "MatchesBinding", fn: func(t *testing.T, name string) {
+			m := NewManager()
+			m.currentBindings["a"] = &ChannelBinding{
+				Workspace: "ws1", Adapter: "qq", ChannelID: "c1",
+				LastInboundMessageID: "msg-7", PassiveReplyCount: 4,
 			}
-		}()
-		go func() {
-			defer wg.Done()
-			for i := 0; i < rounds; i++ {
-				m.mu.Lock()
-				delete(m.currentBindings, "a")
-				m.currentBindings["a"] = &ChannelBinding{
-					Workspace: "ws1", Adapter: "qq", ChannelID: "c1",
-					LastInboundMessageID: "msg-7",
-				}
-				m.mu.Unlock()
+			if err := m.RecordPassiveReplyByMessage("msg-7", time.Now()); err != nil {
+				t.Fatalf("%s: record failed: %v", name, err)
 			}
-		}()
-		wg.Wait()
+			if got := m.currentBindings["a"].PassiveReplyCount; got != 5 {
+				t.Errorf("%s: count=%d, want 5", name, got)
+			}
+			if err := m.RecordPassiveReplyByMessage("no-such-msg", time.Now()); err != ErrNoChannelBound {
+				t.Errorf("%s: missing message must return ErrNoChannelBound, got %v", name, err)
+			}
+		}},
+		{name: "EchoRecordRacesWatcherDelete", fn: func(t *testing.T, name string) {
+			m := NewManager()
+			m.currentBindings["a"] = &ChannelBinding{
+				Workspace: "ws1", Adapter: "qq", ChannelID: "c1",
+				LastInboundMessageID: "msg-7", PassiveReplyCount: 0,
+			}
+			adapter, _ := newQQSendTestAdapter(t)
+			adapter.manager = m
 
-		m.mu.Lock()
-		got := m.currentBindings["a"].PassiveReplyCount
-		m.mu.Unlock()
-		if got < 0 || got > rounds {
-			t.Fatalf("PassiveReplyCount=%d after %d rounds, want a value in [0,%d]", got, rounds, rounds)
-		}
-	})
+			var wg sync.WaitGroup
+			const rounds = 50
+			wg.Add(2)
+			go func() {
+				defer wg.Done()
+				for i := 0; i < rounds; i++ {
+					if err := adapter.sendReplyText(context.Background(), "group-1", "msg-7", "echo"); err != nil {
+						t.Errorf("%s: round %d: sendReplyText: %v", name, i, err)
+						return
+					}
+				}
+			}()
+			go func() {
+				defer wg.Done()
+				for i := 0; i < rounds; i++ {
+					m.mu.Lock()
+					delete(m.currentBindings, "a")
+					m.currentBindings["a"] = &ChannelBinding{
+						Workspace: "ws1", Adapter: "qq", ChannelID: "c1",
+						LastInboundMessageID: "msg-7",
+					}
+					m.mu.Unlock()
+				}
+			}()
+			wg.Wait()
+
+			m.mu.Lock()
+			got := m.currentBindings["a"].PassiveReplyCount
+			m.mu.Unlock()
+			if got < 0 || got > rounds {
+				t.Errorf("%s: PassiveReplyCount=%d after %d rounds, want a value in [0,%d]", name, got, rounds, rounds)
+			}
+		}},
+	}
+	for _, tt := range tests {
+		tt.fn(t, tt.name)
+	}
 }
 
 // ---- from zz_issue757_feishu_split_test.go ----
