@@ -15,9 +15,11 @@ import (
 // LAN relay of the Room (peer-agents design §3.7, tasks.md #22, revised:
 // addressed only; seat identities: every agent of the Room is addressable).
 //
-// The LAN identity belongs to the process (one nick_role in the hub, the home
-// agent's), and so does the Room: no Room post is broadcast. With a fleet, the
-// Room is what an ADDRESSED LAN message talks to - the hub's two approval paths
+// The LAN identity of the process (one nick_role in the hub) is the home
+// agent's; every other seat sets its own with set_identity (nick/role/team, the
+// standalone meaning) and the hub announces it in the roster. No Room post is
+// broadcast. With a fleet, the Room is what an ADDRESSED LAN message talks
+// to - the hub's two approval paths
 // (a human's DM to our agent after approval, another process's agent once
 // verified) deliver into the Room as a post of the remote member ("nick/role"
 // for a human, "nick/agent" for another process's agent) and the Room routes
@@ -105,21 +107,25 @@ func seatLANIdentity(spec peers.AgentSpec) string {
 // The Room is what the LAN chat talks to (above): the process relays it.
 // Every agent of the Room still has its own LAN identity (its name, published
 // in the roster) and DMs under it: a seat writes to a peer, or to a seat of
-// this process, as itself, and is answered as itself. What stays refused is
-// the wide arc - one woken home agent once broadcast to the LAN twice and
-// DM'ed every peer, and every ggcode instance in the office got the spam:
-// broadcast, broadcast_all, send_team and set_identity are refused for fleet
-// members (the Room host included; list, history, receipt, pending, approve,
-// reject and send stay). GGCODE_FLEET_LANCHAT=1 lifts the guard for a process
-// whose human wants its agents on the LAN unchecked. The seat builder
-// registers the tool and registerPeersTools wraps it here.
+// this process, as itself, and is answered as itself. A seat runs
+// set_identity for its own nick/role/team (announced by the hub, shown in the
+// roster) and send_team reaches its team in every process - standalone
+// instances in it, and the seats of any Room (this one's included) that set
+// it. What stays refused is the wide arc - one woken home agent once
+// broadcast to the LAN twice and DM'ed every peer, and every ggcode instance
+// in the office got the spam: broadcast and broadcast_all are refused for
+// fleet members (the Room host included; list, history, receipt, pending,
+// approve, reject, send, send_team and set_identity stay).
+// GGCODE_FLEET_LANCHAT=1 lifts the guard for a process whose human wants its
+// agents on the LAN unchecked. The seat builder registers the tool and
+// registerPeersTools wraps it here.
 
 var fleetLANChatBlocked = map[string]bool{
-	"broadcast": true, "broadcast_all": true, "send_team": true, "set_identity": true,
+	"broadcast": true, "broadcast_all": true,
 }
 
 const fleetLANChatRefused = "refused: agents in a Room do not broadcast on the LAN chat - one Room reaching every instance is the spam the guard exists for. " +
-	"Use action='send' to one recipient (a DM goes out under your own identity), or ask the human to relay, or to start the process with GGCODE_FLEET_LANCHAT=1."
+	"Use action='send' to one recipient (a DM goes out under your own identity), action='send_team' for the team you set with set_identity, or ask the human to relay, or to start the process with GGCODE_FLEET_LANCHAT=1."
 
 // fleetLANChatAllowed reports whether the human lifted the guard for this
 // process (GGCODE_FLEET_LANCHAT=1 or true).
@@ -186,6 +192,8 @@ func (l *fleetLAN) room(msg lanchat.Message) bool {
 		from := msg.FromNick
 		if strings.EqualFold(from, l.hub.AgentNick()) {
 			from = l.hub.HomeAgentName() // the process identity is the home agent's
+		} else if seat := l.hub.LocalSeatNameByNick(from); seat != "" {
+			from = seat // a seat's set identity: its nick_role names it back
 		}
 		if to == "" {
 			to = l.hub.HomeAgentName() // addressed the process identity: its owner

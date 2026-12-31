@@ -294,7 +294,7 @@ func (t LanChatTool) Description() string {
 		"ANTINOISE RULES:\n" +
 		"- Prefer targeted DMs (action='send') over broadcasts. Only broadcast when the user explicitly asks.\n" +
 		"- Do NOT send acknowledgments (\"got it\", \"thanks\"). Do the work silently.\n" +
-		"- Check action='list' for agent=idle|busy before messaging. Don't message busy agents unless urgent. A peer running a Room shows its agents as agents=name:role,... on its list line; address one of them by its agent NAME (to='creator_dev_agent') or by the process nick with to_agent - either reaches that agent; its answer comes back as a DM from the agent itself. Agents of your own process (same Room) are addressed the same way; the message enters the Room as a post to that agent.\n" +
+		"- Check action='list' for agent=idle|busy before messaging. Don't message busy agents unless urgent. A peer running a Room shows its agents as agents=name:role,... on its list line; address one of them by its agent NAME (to='creator_dev_agent'), or by the LAN nick it set (agents=creator_dev_agent:main (alice_developer_agent @infra) - to='alice_developer_agent'), or by the process nick with to_agent - either reaches that agent; its answer comes back as a DM from the agent itself. A seat that ran set_identity (its own nick/role/team, like a standalone instance) is in that team for send_team from every process; broadcast stays refused for Room agents. Agents of your own process (same Room) are addressed the same way; the message enters the Room as a post to that agent.\n" +
 		"- One message per task. No follow-up pings - check action='list' or wait.\n\n" +
 		"Actions: list, send (DM), broadcast (your team), broadcast_all (everyone), send_team, history, receipt (query per-recipient delivery), pending, approve, reject, set_identity. " +
 		"Nick format: <name>_<role>. Prefer addressing DMs by nick (survives peer restarts); use node_id only to break ties between identical nicks."
@@ -319,7 +319,7 @@ func (t LanChatTool) Parameters() json.RawMessage {
 			},
 			"nick": {
 				"type": "string",
-				"description": "New nickname for set_identity (e.g. 'alice', 'bob'). Combined with role to form the composite nick 'nick_role'. Optional - only provided fields are changed."
+				"description": "New nickname for set_identity (e.g. 'alice', 'bob'; no '_'). Combined with role to form the composite nick 'nick_role' - the same for a Room seat, whose messages then carry nick_role as their from nick and whose roster entry shows it. Optional - only provided fields are changed."
 			},
 			"role": {
 				"type": "string",
@@ -327,7 +327,7 @@ func (t LanChatTool) Parameters() json.RawMessage {
 			},
 			"team": {
 				"type": "string",
-				"description": "Team name. Required for 'send_team'. Also used as an optional filter for 'list' to show only members of a specific team. For 'set_identity', changes your team membership. Ignored by send/broadcast/broadcast_all."
+				"description": "Team name. Required for 'send_team': the message reaches every member - standalone instances in the team, and the seats (of any Room, this process's included) that set this team. Also used as an optional filter for 'list' to show only members of a specific team. For 'set_identity', changes your team membership. Ignored by send/broadcast/broadcast_all."
 			},
 			"to_role": {
 				"type": "string",
@@ -975,11 +975,20 @@ func formatRosterDetail(p lanchat.Participant) string {
 	if len(p.Agents) > 0 {
 		agents := make([]string, 0, len(p.Agents))
 		for _, a := range p.Agents {
+			entry := a.Name
 			if a.Role != "" {
-				agents = append(agents, a.Name+":"+a.Role)
-			} else {
-				agents = append(agents, a.Name)
+				entry += ":" + a.Role
 			}
+			// A seat that ran set_identity shows its LAN nick and team: the
+			// same nick_role a standalone agent carries.
+			if a.Nick != "" {
+				entry += " (" + a.Nick
+				if a.Team != "" {
+					entry += " @" + a.Team
+				}
+				entry += ")"
+			}
+			agents = append(agents, entry)
 		}
 		fields = append(fields, "agents="+strings.Join(agents, ","))
 	}
@@ -1642,6 +1651,83 @@ func (t LanChatTool) doBroadcastAll(ctx context.Context, content string, asAgent
 	return Result{Content: result}, nil
 }
 
+// teamTarget is one recipient of a send_team: a participant whose process
+// identity is in the team (a standalone instance, or a Room's process
+// identity), a seat of a peer's roster in the team (ToAgent names it, so
+// that Room routes it), or a seat of THIS process in the team (a loopback
+// DM, no HTTP).
+type teamTarget struct {
+	target  lanchat.DirectTarget
+	display string
+	local   bool
+}
+
+// teamTargets lists who a message to team reaches, and every team seen on
+// the way (for the "no member" error): every online participant carrying
+// the team, every agent of an online peer's roster carrying it, and every
+// seat of this process carrying it except the sender itself.
+func (t LanChatTool) teamTargets(team string) (targets []teamTarget, teams []string) {
+	selfNodeID := t.Hub.NodeID()
+	seen := map[string]bool{}
+	teamsSeen := map[string]bool{}
+	add := func(tt teamTarget) {
+		key := tt.target.NodeID + "|" + tt.target.Agent
+		if seen[key] {
+			return
+		}
+		seen[key] = true
+		targets = append(targets, tt)
+	}
+	seatLabel := func(a lanchat.AgentInfo) string {
+		if a.Nick != "" {
+			return a.Nick + " (" + a.Name + ")"
+		}
+		return a.Name
+	}
+	for _, p := range t.Hub.Participants() {
+		if p.Team != "" {
+			teamsSeen[p.Team] = true
+		}
+		for _, a := range p.Agents {
+			if a.Team != "" {
+				teamsSeen[a.Team] = true
+			}
+		}
+		if p.NodeID == selfNodeID || !p.Online {
+			continue
+		}
+		if p.Team == team {
+			add(teamTarget{target: lanchat.DirectTarget{NodeID: p.NodeID, Role: lanchat.RoleAgent}, display: t.displayName(p.NodeID)})
+		}
+		for _, a := range p.Agents {
+			if a.Team == team {
+				add(teamTarget{target: lanchat.DirectTarget{NodeID: p.NodeID, Role: lanchat.RoleAgent, Agent: a.Name},
+					display: seatLabel(a) + " @ " + t.displayName(p.NodeID)})
+			}
+		}
+	}
+	for _, a := range t.Hub.LocalRosterAgents() {
+		if a.Team != "" {
+			teamsSeen[a.Team] = true
+		}
+		if a.Team == team && !strings.EqualFold(a.Name, t.identity) {
+			add(teamTarget{target: lanchat.DirectTarget{NodeID: selfNodeID, Role: lanchat.RoleAgent, Agent: a.Name},
+				display: seatLabel(a) + " (this process)", local: true})
+		}
+	}
+	for tk := range teamsSeen {
+		teams = append(teams, tk)
+	}
+	sort.Strings(teams)
+	return targets, teams
+}
+
+// doSendTeam sends one direct message to every member of a team: the
+// participants whose process identity is in it (as before), the seats of
+// their rosters in it (every Room instance that has a member), and the
+// seats of this process in it (loopback). An agent sends under its own
+// identity (a seat's, or the process's); the in-process seats skip the LAN
+// DM gate - nothing leaves the process.
 func (t LanChatTool) doSendTeam(ctx context.Context, content, team string, asAgent bool) (Result, error) {
 	if content == "" {
 		return Result{IsError: true, Content: "message content is required for send_team"}, nil
@@ -1650,95 +1736,82 @@ func (t LanChatTool) doSendTeam(ctx context.Context, content, team string, asAge
 		return Result{IsError: true, Content: "team is required for send_team (use action='list' to see valid teams)"}, nil
 	}
 
-	participants := t.Hub.Participants()
-	selfNodeID := t.Hub.NodeID()
-
-	var members []string
-	var teamsSeen = make(map[string]bool)
-	for _, p := range participants {
-		if p.Team != "" {
-			teamsSeen[p.Team] = true
-		}
-		if p.NodeID == selfNodeID {
-			continue
-		}
-		if !p.Online {
-			continue
-		}
-		if p.Team == team {
-			members = append(members, p.NodeID)
-		}
-	}
-
-	if len(members) == 0 {
-		validTeams := make([]string, 0, len(teamsSeen))
-		for tk := range teamsSeen {
-			validTeams = append(validTeams, tk)
-		}
+	targets, validTeams := t.teamTargets(team)
+	if len(targets) == 0 {
 		return Result{IsError: true, Content: fmt.Sprintf(
 			"No online participants in team %q. Valid teams: %s",
 			team, strings.Join(validTeams, ", "),
 		)}, nil
 	}
 
-	var allowed []string
+	selfNodeID := t.Hub.NodeID()
+	// The shared-workspace hint (#5558) reads the remote members' workspaces.
+	var memberNodes []string
+	seenNodes := map[string]bool{}
+	for _, tt := range targets {
+		if !tt.local && !seenNodes[tt.target.NodeID] {
+			seenNodes[tt.target.NodeID] = true
+			memberNodes = append(memberNodes, tt.target.NodeID)
+		}
+	}
+	var allowed []teamTarget
 	var rateLimited []string
 	if asAgent && t.rateLimiter != nil {
-		for _, nodeID := range members {
-			if b := t.rateLimiter.checkDMBlock(selfNodeID, nodeID, t.dmCooldown); b.dimension != "" {
-				if queued, line := t.tryQueueBlockedDM(selfNodeID, nodeID, content, true, b); queued {
-					rateLimited = append(rateLimited, fmt.Sprintf("%s: %s", t.displayName(nodeID), line))
+		for _, tt := range targets {
+			if tt.local {
+				allowed = append(allowed, tt)
+				continue
+			}
+			if b := t.rateLimiter.checkDMBlock(selfNodeID, tt.target.NodeID, t.dmCooldown); b.dimension != "" {
+				if queued, line := t.tryQueueBlockedDM(selfNodeID, tt.target.NodeID, content, true, b); queued {
+					rateLimited = append(rateLimited, fmt.Sprintf("%s: %s", tt.display, line))
 				} else {
-					rateLimited = append(rateLimited, fmt.Sprintf("%s: %s", t.displayName(nodeID), b.message()))
+					rateLimited = append(rateLimited, fmt.Sprintf("%s: %s", tt.display, b.message()))
 				}
 			} else {
-				allowed = append(allowed, nodeID)
+				allowed = append(allowed, tt)
 			}
 		}
 		if len(allowed) == 0 {
 			return Result{IsError: true, Content: fmt.Sprintf(
 				"All team members are rate-limited:\n%s", strings.Join(rateLimited, "\n"))}, nil
 		}
-		members = allowed
+		targets = allowed
 	}
 
-	toRole := lanchat.RoleAgent
-	if !asAgent {
-		toRole = lanchat.RoleHuman
-	}
-	var queued []string
+	var queuedNames []string
 	var unknown, failed []string
 	// #5727: per-recipient message ids for the receipt query surface.
 	var receiptIDs []string
-	for _, nodeID := range members {
+	for _, tt := range targets {
 		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
-			unknown = append(unknown, fmt.Sprintf("%s: deadline hit before send", t.displayName(nodeID)))
+			unknown = append(unknown, fmt.Sprintf("%s: deadline hit before send", tt.display))
 			continue
 		}
 		var msg lanchat.Message
 		var err error
 		if asAgent {
-			msg, err = t.Hub.SendAsAgentMsg(ctx, nodeID, toRole, content)
+			msg, err = t.Hub.SendAsAgentIdentityMsg(ctx, t.identity, tt.target, content)
 		} else {
-			msg, err = t.Hub.SendDirectMsg(ctx, nodeID, toRole, content, nil)
+			msg, err = t.Hub.SendToMsg(ctx, tt.target, content, false)
 		}
 		if msg.ID != "" {
-			receiptIDs = append(receiptIDs, fmt.Sprintf("%s=%s", t.displayName(nodeID), msg.ID))
+			receiptIDs = append(receiptIDs, fmt.Sprintf("%s=%s", tt.display, msg.ID))
 		}
 		switch {
 		case err == nil:
-			queued = append(queued, nodeID)
-			if asAgent && t.rateLimiter != nil {
-				t.rateLimiter.recordDM(selfNodeID, nodeID)
+			queuedNames = append(queuedNames, tt.display)
+			if asAgent && t.rateLimiter != nil && !tt.local {
+				t.rateLimiter.recordDM(selfNodeID, tt.target.NodeID)
 			}
 		case isUnknownDeliveryErr(err):
-			unknown = append(unknown, fmt.Sprintf("%s: %v", t.displayName(nodeID), err))
+			unknown = append(unknown, fmt.Sprintf("%s: %v", tt.display, err))
 		default:
-			failed = append(failed, fmt.Sprintf("%s: %v", t.displayName(nodeID), err))
+			failed = append(failed, fmt.Sprintf("%s: %v", tt.display, err))
 		}
 	}
 
-	if len(queued) == 0 && len(unknown) == 0 {
+	if len(queuedNames) == 0 && len(unknown) == 0 {
 		errMsg := fmt.Sprintf(
 			"Failed to send to any member of team %q: %s",
 			team, strings.Join(failed, "; "),
@@ -1747,7 +1820,7 @@ func (t LanChatTool) doSendTeam(ctx context.Context, content, team string, asAge
 			errMsg += fmt.Sprintf("\nRate-limited members skipped:\n%s", strings.Join(rateLimited, "\n"))
 		}
 		if asAgent {
-			errMsg += t.sharedWorkspaceHint(members)
+			errMsg += t.sharedWorkspaceHint(memberNodes)
 		}
 		if len(receiptIDs) > 0 {
 			errMsg += fmt.Sprintf("\nReceipt ids: %s", formatReceiptIDPairs(receiptIDs))
@@ -1756,8 +1829,11 @@ func (t LanChatTool) doSendTeam(ctx context.Context, content, team string, asAge
 	}
 
 	var b strings.Builder
-	fmt.Fprintf(&b, "Sent (queued; per-recipient delivery receipts recorded) to %d/%d members of team %q\n", len(queued), len(members), team)
-	appendUnknownAndFailed(&b, unknown, failed, len(members))
+	fmt.Fprintf(&b, "Sent (queued; per-recipient delivery receipts recorded) to %d/%d members of team %q\n", len(queuedNames), len(targets), team)
+	if len(queuedNames) > 0 {
+		fmt.Fprintf(&b, "Members: %s\n", strings.Join(queuedNames, ", "))
+	}
+	appendUnknownAndFailed(&b, unknown, failed, len(targets))
 	if len(rateLimited) > 0 {
 		fmt.Fprintf(&b, "Rate-limited members skipped:\n%s\n", strings.Join(rateLimited, "\n"))
 	}
@@ -1766,7 +1842,7 @@ func (t LanChatTool) doSendTeam(ctx context.Context, content, team string, asAge
 	}
 	result := b.String()
 	if asAgent {
-		result += t.sharedWorkspaceHint(members)
+		result += t.sharedWorkspaceHint(memberNodes)
 	}
 	return Result{Content: result}, nil
 }
@@ -1857,6 +1933,9 @@ func (t LanChatTool) doSetIdentity(nick, role, team string) (Result, error) {
 	if nick == "" && role == "" && team == "" {
 		return Result{IsError: true, Content: "at least one of 'nick', 'role', or 'team' is required for set_identity"}, nil
 	}
+	if t.identity != "" {
+		return t.doSetSeatIdentity(nick, role, team)
+	}
 
 	curNick := t.Hub.HumanNick()
 	curRole := t.Hub.Role()
@@ -1882,4 +1961,26 @@ func (t LanChatTool) doSetIdentity(nick, role, team string) (Result, error) {
 
 	composite := nick + "_" + role
 	return Result{Content: fmt.Sprintf("Identity updated: nick=%s, role=%s, team=%s (composite: %s)\n", nick, role, team, composite)}, nil
+}
+
+// doSetSeatIdentity is set_identity for a seat of a Room: the identity is
+// the seat's own (nick/role/team with the standalone meaning), the hub
+// announces it at once, and only the fields given change.
+func (t LanChatTool) doSetSeatIdentity(nick, role, team string) (Result, error) {
+	cur, _ := t.Hub.SeatIdentityOf(t.identity)
+	if nick == "" {
+		nick = cur.Nick
+	}
+	if role == "" {
+		role = cur.Role
+	}
+	if team == "" {
+		team = cur.Team
+	}
+	id, err := t.Hub.SetSeatIdentity(t.identity, nick, role, team)
+	if err != nil {
+		return Result{IsError: true, Content: fmt.Sprintf("failed to set identity for %s: %v", t.identity, err)}, nil
+	}
+	return Result{Content: fmt.Sprintf("Identity updated for %s: nick=%s, role=%s, team=%s (LAN nick %s) - announced to the LAN. send_team reaches this team in every process; broadcast stays refused for Room agents.\n",
+		t.identity, id.Nick, id.Role, id.Team, id.LANNick())}, nil
 }

@@ -305,16 +305,33 @@ process's agent* - and the Room answers **the sender only**:
   agents list and in `fleet_summary` (`Remote members (LAN)`); their rows are
   read-only (no panel).
 - **The `lanchat` tool in a Room.** Every member carries the `lanchat` tool;
-  `send` (a DM, under the member's own identity) and the read actions (`list`,
-  `history`, `receipt`, `pending`, `approve`, `reject`) work, so a question
-  about who is on the LAN is answered by the host itself (`lanchat
-  action=list`), not routed to members. The wide arc stays refused for the
-  Room host included - `broadcast`, `broadcast_all`, `send_team`,
-  `set_identity`: one woken home agent once reached every instance on the LAN
-  twice. When an agent answered a remote member itself (a DM under its
-  identity), the Room does not repeat its words to that member.
-  `GGCODE_FLEET_LANCHAT=1` lifts the guard for a process whose human wants its
-  agents on the LAN unchecked.
+  `send` (a DM, under the member's own identity), `send_team` (to the team the
+  member set - below), `set_identity` (the member's own LAN identity - below)
+  and the read actions (`list`, `history`, `receipt`, `pending`, `approve`,
+  `reject`) work, so a question about who is on the LAN is answered by the
+  host itself (`lanchat action=list`), not routed to members. The wide arc
+  stays refused for the Room host included - `broadcast` and `broadcast_all`:
+  one woken home agent once reached every instance on the LAN twice. When an
+  agent answered a remote member itself (a DM under its identity), the Room
+  does not repeat its words to that member. `GGCODE_FLEET_LANCHAT=1` lifts the
+  guard for a process whose human wants its agents on the LAN unchecked.
+- **Seat identities.** Every seat sets its own LAN identity with
+  `lanchat action=set_identity` - a nick, a role and a team, with the meaning
+  a standalone instance's `set_identity` always had (no `_` in a part: the
+  `nick_role` composite reserves it; an empty nick starts from the seat's name
+  with `-` for `_`, an empty role is `developer`, an empty field keeps its
+  value). The hub announces a change at once: the roster in the process's
+  presence carries it (`agents=creator_dev_agent:main (alice_developer_agent
+  @infra)` on a peer's `list` line), and a nick change for the seat goes to
+  every online peer, so a peer renders the rename as it always did. The seat's
+  messages then go out as `alice_developer_agent` - the same shape a standalone
+  agent's have - and a peer resolves that nick back to the seat for the reply.
+  `send_team` reaches every member of the team in every process: standalone
+  instances in it, the seats of any Room's roster in it (one DM each, named
+  with `to_agent` so that Room routes it), and the seats of this process in it
+  (a loopback DM into the Room); the sender is never its own recipient. The
+  process identity stays the home agent's (`/nick`, the process-level
+  `set_identity`).
 - **Names.** Address a peer's agent by its **name** (`to='creator_dev_agent'`:
   it resolves to the one process announcing that name and rides as
   `to_agent`; a name two processes announce, or one that is also a

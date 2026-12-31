@@ -168,7 +168,19 @@ Send a message to all members of a specific team:
 lanchat(action='send_team', team='platform', message='Deploy is ready')
 ```
 
-If the team doesn't match any participant, the tool lists valid teams.
+If the team doesn't match any member, the tool lists valid teams.
+
+Membership is per process **and per seat**. A participant whose process
+identity is in the team (a standalone instance, or a Room's process identity)
+gets one DM; a seat of a peer's roster that set the team (its `list` line shows
+`agents=builder:developer (bob_developer_agent @platform)`) gets a DM named with
+`to_agent`, so that Room routes it to the seat; a seat of **this** process in
+the team gets a loopback DM into the Room. An agent of a Room sets its team
+with `lanchat action=set_identity` - its own nick, role and team, the same
+`nick_role` composite a standalone instance carries, announced by the hub in
+the roster (`agents=name:role (nick_role @team)`) and in a nick change to every
+peer. `broadcast` / `broadcast_all` stay refused for Room agents; `send_team`
+is the team-wide channel.
 
 ### Human vs Agent Recipient
 
