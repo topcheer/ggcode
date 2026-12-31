@@ -1282,11 +1282,7 @@ func (ui *fleetUI) launchSpawnBatch(picks []tui2.AddAgentsPick) {
 		if p.SessionID == "" {
 			title = filepath.Base(p.Workspace)
 		}
-		base := agentNameFromTitle(title, p.SessionID)
-		name := base
-		for i := 2; names[name]; i++ {
-			name = fmt.Sprintf("%s-%d", base, i)
-		}
+		name := uniqueAgentName(agentNameFromTitle(title, p.SessionID), func(n string) bool { return names[n] })
 		names[name] = true
 		specs = append(specs, peers.AgentSpec{Name: name, Role: "main", Workspace: p.Workspace, SessionID: p.SessionID, SpawnedBy: "human"})
 	}
@@ -1353,6 +1349,28 @@ func (ui *fleetUI) batchSummary(b *spawnBatch) {
 	}
 }
 
+// agentNameMaxLen is the fleet's name limit (peers.AgentSpec.Validate): the
+// batch picker's names must satisfy it after the duplicate suffix is added.
+const agentNameMaxLen = 32
+
+// uniqueAgentName returns base, or base with "-2", "-3" ... once taken says
+// the name is in use, shortened from the right so the suffixed name still
+// fits agentNameMaxLen (owner report 2027-01-01: a 31-character base got
+// "-2" appended and the spawn failed with "Name ... will not do: 1-32
+// characters").
+func uniqueAgentName(base string, taken func(string) bool) string {
+	name := base
+	for i := 2; taken(name); i++ {
+		suffix := fmt.Sprintf("-%d", i)
+		name = base
+		if len(name)+len(suffix) > agentNameMaxLen {
+			name = strings.Trim(name[:agentNameMaxLen-len(suffix)], "-")
+		}
+		name += suffix
+	}
+	return name
+}
+
 // agentNameFromTitle derives an agent's name from its session title ("fix
 // login page" -> "fix-login-page"); a title without ASCII letters or digits
 // falls back to the session id's tail.
@@ -1377,8 +1395,8 @@ func agentNameFromTitle(title, id string) string {
 		}
 		name = "s-" + tail
 	}
-	if len(name) > 32 {
-		name = strings.Trim(name[:32], "-")
+	if len(name) > agentNameMaxLen {
+		name = strings.Trim(name[:agentNameMaxLen], "-")
 	}
 	return name
 }
