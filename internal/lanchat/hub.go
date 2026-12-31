@@ -2556,7 +2556,10 @@ func (h *Hub) storeReceiptLocked(r Receipt) {
 	if _, exists := h.receipts[r.MessageID]; !exists {
 		h.receiptOrder = append(h.receiptOrder, r.MessageID)
 	}
-	if !receiptAdvances(h.receipts[r.MessageID].Status, r.Status) {
+	// The single record is keyed by message id alone, so the no-regress
+	// rule applies only to the same recipient: a receipt about another seat
+	// (#5727 multi-recipient sends) still replaces it, last-write-wins.
+	if prev, exists := h.receipts[r.MessageID]; exists && prev.FromNodeID == r.FromNodeID && !receiptAdvances(prev.Status, r.Status) {
 		return
 	}
 	h.receipts[r.MessageID] = r

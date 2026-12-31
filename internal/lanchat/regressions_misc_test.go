@@ -564,6 +564,9 @@ func TestReceiptStatusNeverRegresses(t *testing.T) {
 	h.storeReceiptLocked(Receipt{MessageID: "m2", FromNodeID: "n1", Status: StatusFailed})
 	h.storeReceiptLocked(Receipt{MessageID: "m2", FromNodeID: "n1", Status: StatusSent})
 	h.storeReceiptLocked(Receipt{MessageID: "m2", FromNodeID: "n1", Status: StatusDelivered})
+	// Another seat's receipt still replaces the single record (#5727).
+	h.storeReceiptLocked(Receipt{MessageID: "m3", FromNodeID: "n1", Status: StatusCompleted})
+	h.storeReceiptLocked(Receipt{MessageID: "m3", FromNodeID: "n2", Status: StatusSent})
 	h.mu.Unlock()
 	for id, want := range map[string]string{"m1": StatusCompleted, "m2": StatusDelivered} {
 		if got := h.receipts[id].Status; got != want {
@@ -572,6 +575,15 @@ func TestReceiptStatusNeverRegresses(t *testing.T) {
 		if got := h.deliveryReceipts[id]["n1"].Status; got != want {
 			t.Errorf("%s: per-recipient status = %q, want %q", id, got, want)
 		}
+	}
+	if got := h.receipts["m3"].Status; got != StatusSent {
+		t.Errorf("m3: another recipient's receipt must replace the single record, got %q", got)
+	}
+	if got := h.deliveryReceipts["m3"]["n1"].Status; got != StatusCompleted {
+		t.Errorf("m3: n1 record = %q, want %q", got, StatusCompleted)
+	}
+	if got := h.deliveryReceipts["m3"]["n2"].Status; got != StatusSent {
+		t.Errorf("m3: n2 record = %q, want %q", got, StatusSent)
 	}
 }
 
