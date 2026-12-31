@@ -51,6 +51,16 @@ This page describes the terminal UI; the other surfaces of the same Room
   Room host is busy with a wake (a hidden panel's turn never turns the chord
   into a cancel). `Ctrl+C` with a dialog open (the add-agents picker, the
   command strip) closes that dialog first.
+- A seat's session switching follows the session it enters, exactly as the
+  home panel's does: a sidebar switch, `/new`, a deleted active session and
+  `/branch` restore the entered session's task board (so `/tasks` and the
+  `task_*` tools act on it), show its resume-reconciliation note, move the
+  seat's persistent-teams namespace to it (`team_create` / `team_restore`
+  persist there) and rebuild the agents panel; the startup note of a resumed
+  session is shown too. None of this touches the home panel's process state:
+  the process IM / LAN chat bindings and the persistent-teams prompt section
+  of the home panel stay on the home session, and only the home panel
+  maintains the WebUI port file (`peer_seat_lifecycle.go`).
 - When the second agent joins, the Room becomes the landing screen - unless
   you are typing in a panel or a dialog is open there: then you stay and a
   notice says `Room 就绪 · Alt+R 查看`.
@@ -152,6 +162,21 @@ an agent panel cannot run itself (`/webui`, `/share`, `/et`, `/im`,
 *not available in this session*; every other slash stays that agent's own
 (`/help` there is the shell's help). Room notices - a refused command, a mode
 switch, a join - render the moment they are appended.
+
+**Seat parity for the rest of the panel's commands.** The config commands a
+seat shares with home run over its own backend and config file: `/forecast`
+and `/impersonate` describe the seat's session, `/lang <code>` re-translates
+the panel and persists the code, `/style` and `/notify` persist as on home
+(and the `/notify` bell now rings for the seat's own turns and arms the delayed
+*input needed* bell for its approvals and questions), and `/connect` edits the
+same config file over the seat's own agent (a key or URL change applies to its
+next turn; it never changes the process's LAN model). The process pages join
+`/restart` in the forwarded group: `/profiles`, `/workspaces` (`/ws`) restart
+the process through home's pickers, `/stream` mirrors home's transcript, and
+`/pc` drives the process's one PrivateClaw adapter - typed in a seat they open
+on `home`, the line carried verbatim. The Room host (`room · host`) routes and
+never edits: `/commit`, `/init`, `/review` and `/reflect` say they are not
+available there instead of starting a turn that cannot act.
 
 **The same holds for the remote surfaces.** A slash typed in the Room composer
 of the WebUI, the desktop or the phone is a command for the host, never a
