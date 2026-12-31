@@ -91,21 +91,28 @@ func TestLoadSessionSummariesActiveFirstCapAndWorkspace(t *testing.T) {
 			t.Fatalf("save %s: %v", id, err)
 		}
 	}
-	mk("active", "", "model-active", workspace, base.Add(30*time.Minute))
-	for i := 0; i < 60; i++ {
-		mk(fmt.Sprintf("s%02d", i), fmt.Sprintf("Session %02d", i), "model-other", workspace, base.Add(time.Duration(i)*time.Minute))
+	// The active session sits inside the newest 200 (an active session older
+	// than the cap keeps its placeholder row, as before).
+	mk("active", "", "model-active", workspace, base.Add(250*time.Minute))
+	for i := 0; i < 260; i++ {
+		mk(fmt.Sprintf("s%03d", i), fmt.Sprintf("Session %03d", i), "model-other", workspace, base.Add(time.Duration(i)*time.Minute))
 	}
 	mk("foreign", "Foreign workspace", "model-foreign", "/tmp/opentui-workspace-b", base.Add(2*time.Hour))
 
+	// The cap is 200 (raised from 50 so /resume <arg> reaches older sessions):
+	// the active entry plus the 199 most recent others.
 	out := loadSessionSummaries(store, workspace, "active", "Active live")
-	if len(out) != 50 {
-		t.Fatalf("summary count = %d want 50: %+v", len(out), out)
+	if len(out) != 200 {
+		t.Fatalf("summary count = %d want 200: %+v", len(out), out)
 	}
 	if out[0].ID != "active" || out[0].Title != "Active live" {
 		t.Fatalf("active summary = %+v", out[0])
 	}
 	if !strings.Contains(out[0].Detail, "model-active") {
 		t.Fatalf("active detail = %q", out[0].Detail)
+	}
+	if out[1].ID != "s259" || out[199].ID != "s061" {
+		t.Fatalf("the 200 rows must be the newest 199 others in recency order: first=%s last=%s", out[1].ID, out[199].ID)
 	}
 	for _, s := range out {
 		if s.ID == "foreign" {
@@ -129,7 +136,7 @@ func TestLoadSessionSummariesActiveFirstCapAndWorkspace(t *testing.T) {
 	}
 	// Active missing from the store still gets a placeholder entry.
 	out3 := loadSessionSummaries(store, workspace, "missing", "Missing")
-	if len(out3) != 50 || out3[0].ID != "missing" || out3[0].Title != "Missing" {
+	if len(out3) != 200 || out3[0].ID != "missing" || out3[0].Title != "Missing" {
 		t.Fatalf("missing active summary = %+v", out3)
 	}
 }

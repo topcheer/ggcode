@@ -589,7 +589,7 @@ func (s *Shell) OpenSharePanel() {
 				st.setNote(s.trUI("Start the share first."))
 				return
 			}
-			s.OpenQRDialog("Mobile share QR", s.lastShareInvite.URL, s.lastShareInvite.QRCode, "Scan with GGCode Mobile")
+			s.OpenQRDialog(shareQRTitle, s.lastShareInvite.URL, s.lastShareInvite.QRCode, "Scan with GGCode Mobile")
 		}},
 		{key: 'r', label: "Refresh status [r]", desc: "Reload this status panel.", run: func(st *connectionPanelState) { st.setNote("") }},
 	}
