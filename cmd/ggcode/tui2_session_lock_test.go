@@ -123,7 +123,8 @@ func TestTUI2SessionLocksAnnotateMarksOtherSessions(t *testing.T) {
 // notice names the holder (owner question 2026-12-29: the same session in
 // two Rooms). A free session is kept as it is.
 func TestLockSeatSessionNeverOpensAHeldSession(t *testing.T) {
-	store, err := session.NewDefaultStore()
+	// Not a slimming test: keep the one-time background migration out of the temp HOME.
+	store, err := session.NewDefaultStore(session.NoSlimMigration)
 	if err != nil {
 		t.Skipf("no session store: %v", err)
 	}

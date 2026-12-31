@@ -144,7 +144,8 @@ func TestSessionRulesDefaultToTheProcessSessionStore(t *testing.T) {
 	defaultRefusalSources.byDir = map[string]session.RefusalRuleSource{}
 	defaultRefusalSources.Unlock()
 
-	store, err := session.NewDefaultStore()
+	// Not a slimming test: keep the one-time background migration out of the temp HOME.
+	store, err := session.NewDefaultStore(session.NoSlimMigration)
 	if err != nil {
 		t.Fatal(err)
 	}

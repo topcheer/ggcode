@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/topcheer/ggcode/internal/debug"
@@ -135,6 +136,68 @@ func SlimInBackground(store Store, id string) {
 			debug.Log("session", "slim %s: moved %d messages to %s (%d -> %d bytes)", id, res.MovedMessages, res.HistoryPath, res.BeforeBytes, res.AfterBytes)
 		}
 	})
+}
+
+// slimMigrationFile marks a store directory where the one-time migration
+// ran. Written last, so an interrupted pass resumes on the next start.
+const slimMigrationFile = ".slim-migrated"
+
+// slimMigrationArmed remembers which directories this process already armed,
+// so several stores over the same directory (a Room host's seats, the daemon
+// and the TUI) run the pass once between them.
+var slimMigrationArmed sync.Map
+
+// armSlimMigration starts the one-time pass off the caller's goroutine. The
+// first build with slimming that runs on a machine trims the backlog in the
+// background; from then on the resume trigger and the in-flight ticker keep
+// files small.
+func (s *JSONLStore) armSlimMigration() {
+	if s.dir == "" {
+		return
+	}
+	if _, loaded := slimMigrationArmed.LoadOrStore(s.dir, true); loaded {
+		return
+	}
+	safego.Go("session.slim-migration", func() { s.runSlimMigration() })
+}
+
+// runSlimMigration slims every qualifying session once per directory. A
+// session that fails stays for the resume and in-flight paths; the marker is
+// written regardless so one broken file cannot re-run the pass on every start.
+func (s *JSONLStore) runSlimMigration() {
+	marker := filepath.Join(s.dir, slimMigrationFile)
+	if _, err := os.Stat(marker); err == nil {
+		return
+	}
+	list, err := s.List()
+	if err != nil {
+		debug.Log("session", "slim migration: listing sessions: %v", err)
+		return
+	}
+	slimmed, failed := 0, 0
+	for _, ses := range list {
+		if !s.NeedsSlim(ses.ID) {
+			continue
+		}
+		res, err := s.SlimSession(ses.ID)
+		switch {
+		case err != nil:
+			failed++
+			debug.Log("session", "slim migration %s: %v", ses.ID, err)
+		case res != nil:
+			slimmed++
+			debug.Log("session", "slim migration %s: moved %d messages (%d -> %d bytes)", ses.ID, res.MovedMessages, res.BeforeBytes, res.AfterBytes)
+		}
+	}
+	// The marker is renamed into place: a process that dies mid-pass must not
+	// leave a torn marker that would skip the pass on the next start.
+	tmp := marker + ".tmp"
+	if err := os.WriteFile(tmp, []byte(time.Now().UTC().Format(time.RFC3339)+"\n"), 0o600); err != nil {
+		debug.Log("session", "slim migration: writing marker: %v", err)
+	} else if err := os.Rename(tmp, marker); err != nil {
+		debug.Log("session", "slim migration: placing marker: %v", err)
+	}
+	debug.Log("session", "slim migration done: %d slimmed, %d failed", slimmed, failed)
 }
 
 // noteSlimCandidateLocked arms the in-flight archive ticker the first time

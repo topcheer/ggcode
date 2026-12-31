@@ -441,11 +441,6 @@ func runOpenTUI(
 			debug.Log("tui2", "resume load %s: %v", resumeID, err)
 		} else if loaded != nil {
 			ses = loaded
-			if loaded.ArchivedMessages > 0 {
-				startupNotices = append(startupNotices, fmt.Sprintf(
-					"Note: %d earlier messages of this session live in its history file (slimmed so resume stays fast); /export and session search still include them.",
-					loaded.ArchivedMessages))
-			}
 		}
 		// The load of a large session leaves hundreds of MB of freed spans
 		// behind. Hand them back now rather than at the next 30-minute
