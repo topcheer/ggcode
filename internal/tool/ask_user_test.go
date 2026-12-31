@@ -7,6 +7,35 @@ import (
 	"testing"
 )
 
+func TestCollapseDoubledPromptFoldsExactHalves(t *testing.T) {
+	one := "我查了代码和现场数据。\n\n【现场根因】\nB1. relay 误判。\nB3. 守卫拒绝。"
+	for _, sep := range []string{"", "\n", "\n\n", " "} {
+		in := one + sep + one
+		if got := collapseDoubledPrompt(in); got != one {
+			t.Errorf("sep %q: fold = %q, want the single copy", sep, got)
+		}
+	}
+	for name, in := range map[string]string{
+		"single": one,
+		"third":  one + "\n\n" + one + "\n\n" + one,
+		"differ": one + "\n\n" + one + " 多一句",
+		"spaces": "  ",
+		"short":  "aa",
+	} {
+		if got := collapseDoubledPrompt(in); got != in {
+			t.Errorf("%s: fold = %q, want unchanged", name, got)
+		}
+	}
+	// The fold runs inside normalization, so the handler sees one copy.
+	q, err := normalizeAskUserQuestion(0, AskUserQuestion{Title: "t", Prompt: one + "\n\n" + one, Kind: "text"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if q.Prompt != one {
+		t.Fatalf("normalized prompt = %q, want one copy", q.Prompt)
+	}
+}
+
 func TestAskUserToolRequiresInteractiveHandler(t *testing.T) {
 	tool := NewAskUserTool()
 

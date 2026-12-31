@@ -300,3 +300,46 @@ func TestAskUserMixedFreeformMouseToggleAndCancelPaths(t *testing.T) {
 	}
 	waitNoText(t, app, sim, "Choose a flavor or describe your own")
 }
+
+// The header carries the title, so a title that fits must not be repeated
+// as a bold body line (owner report 2026-12-31: "ask user 是不是重复渲染了").
+func TestAskUserDialogTitleNotDuplicatedWhenItFits(t *testing.T) {
+	sim, app, sh, _ := startAskShell(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	// ASCII text: the sim screen spaces CJK glyphs, so a CJK needle never matches.
+	const title = "Room seat identity: confirm the design"
+	askAsync(ctx, sh, toolpkg.AskUserRequest{
+		Title: title,
+		Questions: []toolpkg.AskUserQuestion{{
+			ID: "confirm_design", Title: "Confirm design", Prompt: "Implement this design?",
+			Kind:    toolpkg.AskUserKindSingle,
+			Choices: []toolpkg.AskUserChoice{{ID: "go", Label: "Implement it (recommended)"}},
+		}},
+	})
+	text := waitText(t, app, sim, "Implement this design?")
+	if n := strings.Count(text, title); n != 1 {
+		t.Fatalf("title shown %d times, want 1 (header only):\n%s", n, text)
+	}
+}
+
+// A title too long for the one-row header is still readable: the body
+// repeats it in full (wrapped), so the last word must be on screen.
+func TestAskUserDialogLongTitleShownInBody(t *testing.T) {
+	sim, app, sh, _ := startAskShell(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	title := strings.Repeat("seat ", 20) + "ENDWORD"
+	askAsync(ctx, sh, toolpkg.AskUserRequest{
+		Title: title,
+		Questions: []toolpkg.AskUserQuestion{{
+			ID: "q", Title: "Confirm", Prompt: "Implement this design?",
+			Kind:    toolpkg.AskUserKindSingle,
+			Choices: []toolpkg.AskUserChoice{{ID: "go", Label: "Implement it (recommended)"}},
+		}},
+	})
+	text := waitText(t, app, sim, "ENDWORD")
+	if n := strings.Count(text, "ENDWORD"); n != 1 {
+		t.Fatalf("ENDWORD shown %d times, want 1:\n%s", n, text)
+	}
+}

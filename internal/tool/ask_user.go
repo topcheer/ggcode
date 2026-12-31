@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"strings"
 	"sync"
+
+	"github.com/topcheer/ggcode/internal/debug"
 )
 
 const (
@@ -247,6 +249,7 @@ func normalizeAskUserQuestion(index int, q AskUserQuestion) (AskUserQuestion, er
 	}
 	q.Title = strings.TrimSpace(q.Title)
 	q.Prompt = strings.TrimSpace(q.Prompt)
+	q.Prompt = collapseDoubledPrompt(q.Prompt)
 	if q.Title == "" {
 		if q.Prompt != "" {
 			q.Title = q.Prompt
@@ -311,4 +314,32 @@ func normalizeAskUserKind(kind string) (string, error) {
 	default:
 		return "", fmt.Errorf("unsupported kind %q", kind)
 	}
+}
+
+// askDoubledPromptMinHalf is the smallest half (bytes) the fold accepts: a
+// short string such as "aa" is indistinguishable from a legitimate prompt.
+const askDoubledPromptMinHalf = 64
+
+// collapseDoubledPrompt folds a prompt that is the same text twice in a row
+// (X, optional blank line, X) back to X. A model repeating a long argument
+// inside one valid tool call is not something the user can answer twice, and
+// the questionnaire showed the doubled text verbatim (owner report
+// 2026-12-31). Only exact halves of a substantial prompt fold; anything
+// else is left alone.
+func collapseDoubledPrompt(prompt string) string {
+	if len(prompt) < 2*askDoubledPromptMinHalf {
+		return prompt
+	}
+	for _, sep := range []string{"", "\n", "\n\n", "\n\n\n", " "} {
+		rest := len(prompt) - len(sep)
+		if rest < 2*askDoubledPromptMinHalf || rest%2 != 0 {
+			continue
+		}
+		half := rest / 2
+		if strings.HasPrefix(prompt[half:], sep) && prompt[:half] == prompt[half+len(sep):] && strings.TrimSpace(prompt[:half]) != "" {
+			debug.Log("tool", "ask_user: prompt was the same text twice (%d bytes); folded to one copy", half)
+			return prompt[:half]
+		}
+	}
+	return prompt
 }
