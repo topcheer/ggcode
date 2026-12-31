@@ -53,6 +53,9 @@ func Dispatch(cfg HookConfig, env HookEnv) HookResult {
 	default:
 		return HookResult{Allowed: true}
 	}
+	// A hook the user disabled (/hooks disable) stays in the config and is
+	// skipped here - in both the async and the sync path below.
+	hooks = activeHooks(hooks)
 
 	if env.Event == EventOnAgentStop || env.Event == EventOnStreamStop || env.Event == EventOnCompaction {
 		payload := BuildPayload(env)
@@ -72,6 +75,24 @@ func Dispatch(cfg HookConfig, env HookEnv) HookResult {
 	}
 
 	return runSync(hooks, env)
+}
+
+// activeHooks drops hooks flagged Disabled; the untouched list is returned
+// when nothing is disabled so the common path does not allocate.
+func activeHooks(list []Hook) []Hook {
+	for i, h := range list {
+		if h.Disabled {
+			out := make([]Hook, 0, len(list)-1)
+			out = append(out, list[:i]...)
+			for _, rest := range list[i+1:] {
+				if !rest.Disabled {
+					out = append(out, rest)
+				}
+			}
+			return out
+		}
+	}
+	return list
 }
 
 func runSync(hooksList []Hook, env HookEnv) HookResult {

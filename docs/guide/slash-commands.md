@@ -46,12 +46,12 @@ Slash commands are typed directly in the chat input within the TUI.
 | `/config` | Configuration management |
 | `/allow [tool]` | Permanently allow a tool (override permission policy) |
 | `/init` | Create `GGCODE.md` project memory file |
-| `/memory` | Manage project memory |
+| `/memory` | Manage auto memory. Bare `/memory` shows the loaded memory context; `/memory forget <key>` soft-deletes one entry (restorable via `/memory restore <key>` until the next GC), `/memory forgotten` lists them, `/memory clear` asks for confirmation and `/memory clear confirm` empties the store |
 | `/rules` | Manage ratchet rules (learned error patterns) |
 | `/undo` | Undo last file changes |
 | `/redo` | Redo previously undone file changes |
 | `/checkpoints` | Show available checkpoints |
-| `/hooks` | View configured lifecycle hooks and validation status |
+| `/hooks` | List and edit lifecycle hooks. Bare `/hooks` opens the panel (Enable/Disable action); `/hooks list` prints every hook with an index; `/hooks enable <n>`, `/hooks disable <n>`, `/hooks toggle <n>` set its `disabled` flag, `/hooks inject <n>` flips `inject_output`, `/hooks edit <n> <command>` replaces a command hook's command (validated first), `/hooks delete <n>` removes it. Changes are written to `ggcode.yaml` first and applied to the live agent second |
 | `/notify [mode <all\|long\|errors\|off> \| bell <on\|off> \| desktop <on\|off> \| min_duration <seconds>]` | Show or change notification settings (terminal bell / desktop notification on run completion, delayed ring while the agent waits for you); applies live, see [Notifications](#notifications-default-tui2-interface) |
 | `/cron [subcommand]` | Manage scheduled cron jobs (list, create, delete, pause, resume) |
 
@@ -59,10 +59,10 @@ Slash commands are typed directly in the chat input within the TUI.
 
 | Command | Description |
 |---------|-------------|
-| `/mcp` | Show MCP server status |
+| `/mcp` | Show MCP server status. `/mcp answers` lists the server questions deferred with Esc (pending answers); `/mcp answer <id> <text>` (or `/mcp answer --json <id> '{...}'` for a multi-request round) answers one and resumes the call; `/mcp discard <id>` drops it. See [MCP](./mcp.md) |
 | `/im` | Show IM adapter status |
 | `/pc` | (also `/privateclaw`) Open the PrivateClaw sessions page: list relay sessions, create 1:1 or group sessions, show the invite QR, renew, close (confirm), bind the workspace to a session. See [PrivateClaw](./privateclaw.md). |
-| `/skills` | Manage skills. The agent can also search skills by keyword via the skill tool (prefix `?`, e.g. `"?deploy"`). |
+| `/skills` | Manage skills. `/skills` browses and inserts a skill prompt; `/skills list` prints every skill with its state; `/skills enable <name>` / `/skills disable <name>` switch a skill and persist the choice in `~/.ggcode/disabled_skills.json` (bundled skills cannot be disabled). The agent can also search skills by keyword via the skill tool (prefix `?`, e.g. `"?deploy"`). |
 | `/skill suggest` | List the skill suggestions recorded by the `skill_suggest` gate (a workflow that succeeded twice) |
 | `/skill accept <n> [confirm\|draft] [name]` | Preview suggestion `<n>` as a `SKILL.md` scaffold; `confirm` writes it to `.ggcode/skills/<name>/SKILL.md` and consumes the suggestion line, `draft` asks the agent to distil the suggestion into a skill draft instead |
 | `/plugins` | Manage plugins |
