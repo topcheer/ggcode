@@ -64,9 +64,13 @@ the windowed context counts the archived messages as well.
   session file at or over 2 MiB (team journals excepted), then writes the
   `.slim-migrated` marker in the sessions directory; the marker is written
   last, so an interrupted pass resumes on the next start, and a session that
-  fails is left to the paths below. Nothing of this is user-visible: a resume
-  of a slimmed session prints no notice, and `/export`, search and recall read
-  the archived history silently.
+  fails is left to the paths below. A session a live instance owns (its
+  session lock is held: a TUI's session, a Room seat's) is skipped and keeps
+  the pass unmarked, so with many instances running the next start re-checks
+  the ones that were in use; the owning instance's in-flight ticker slims them
+  as they grow anyway. Nothing of this is user-visible: a resume of a slimmed
+  session prints no notice, and `/export`, search and recall read the archived
+  history silently.
 - After a resume (tui2 startup and session switch, webUI detail load) through
   `session.SlimInBackground` when the file is at least 2 MiB.
 - **In flight**: the first index-updating append arms a 1-minute ticker in the

@@ -164,6 +164,8 @@ func (s *JSONLStore) armSlimMigration() {
 // runSlimMigration slims every qualifying session once per directory. A
 // session that fails stays for the resume and in-flight paths; the marker is
 // written regardless so one broken file cannot re-run the pass on every start.
+// A session owned by a live instance (its session lock is held) is skipped
+// and keeps the pass unmarked, so the next start re-checks it.
 func (s *JSONLStore) runSlimMigration() {
 	marker := filepath.Join(s.dir, slimMigrationFile)
 	if _, err := os.Stat(marker); err == nil {
@@ -174,13 +176,23 @@ func (s *JSONLStore) runSlimMigration() {
 		debug.Log("session", "slim migration: listing sessions: %v", err)
 		return
 	}
-	slimmed, failed := 0, 0
+	slimmed, inUse, failed := 0, 0, 0
 	for _, ses := range list {
 		if !s.NeedsSlim(ses.ID) {
 			continue
 		}
+		// A session a live instance owns - the TUI's session lock, a Room
+		// seat's - is that instance's business: its in-flight ticker slims it
+		// as it grows, and a rewrite under a loaded session would only race
+		// its appends. Leave it for a start that finds it free.
+		if IsSessionLocked(s.dir, ses.ID) {
+			inUse++
+			continue
+		}
 		res, err := s.SlimSession(ses.ID)
 		switch {
+		case err != nil && IsSessionLocked(s.dir, ses.ID):
+			inUse++ // an instance opened it between the probe and the rewrite
 		case err != nil:
 			failed++
 			debug.Log("session", "slim migration %s: %v", ses.ID, err)
@@ -188,6 +200,12 @@ func (s *JSONLStore) runSlimMigration() {
 			slimmed++
 			debug.Log("session", "slim migration %s: moved %d messages (%d -> %d bytes)", ses.ID, res.MovedMessages, res.BeforeBytes, res.AfterBytes)
 		}
+	}
+	if inUse > 0 {
+		// No marker yet: the next start re-checks the sessions that were in
+		// use (the slimmed ones are under the gate by then and cost a stat).
+		debug.Log("session", "slim migration: %d slimmed, %d in use (re-checked on the next start), %d failed", slimmed, inUse, failed)
+		return
 	}
 	// The marker is renamed into place: a process that dies mid-pass must not
 	// leave a torn marker that would skip the pass on the next start.
