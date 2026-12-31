@@ -346,6 +346,37 @@ func humanTokens(n int) string {
 	}
 }
 
+// openTUILanChatSeatNick is openTUILanChatNick for a Room seat: the seat's
+// own identity on the process hub (SetSeatIdentity, announced like a
+// standalone rename), never the process identity. A seat that never ran
+// set_identity reports the default the roster publish gave it.
+func openTUILanChatSeatNick(hub *lanchat.Hub, seat, input string) (string, error) {
+	if hub == nil {
+		return "", fmt.Errorf("LAN chat is not active")
+	}
+	seat = strings.TrimSpace(seat)
+	if seat == "" {
+		return "", fmt.Errorf("this session has no LAN identity of its own")
+	}
+	input = strings.TrimSpace(input)
+	if input == "" {
+		id, _ := hub.SeatIdentityOf(seat)
+		return fmt.Sprintf("Current: %s (role: %s, team: %s, agent: %s)", id.Nick, id.Role, id.Team, id.LANNick()), nil
+	}
+	nick, role, team := lanchat.ParseNickRoleTeam(input)
+	if !lanchat.HasTeamSegment(input) {
+		team = hub.WorkspaceDefaultTeam()
+	}
+	if nick == "" {
+		return "", fmt.Errorf("nickname cannot be empty (format: /nick name[@role][@team])")
+	}
+	id, err := hub.SetSeatIdentity(seat, nick, role, team)
+	if err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("Set: %s (role: %s, team: %s, agent: %s)", id.Nick, id.Role, id.Team, id.LANNick()), nil
+}
+
 // openTUILanChatNick implements /nick for the opentui frontend. With no
 // argument it reports the current identity; otherwise it parses
 // name[@role][@team], defaults the team from the workspace, and applies it.

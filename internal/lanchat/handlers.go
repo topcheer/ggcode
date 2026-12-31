@@ -175,5 +175,5 @@ func (h *Hub) handlePresence(w http.ResponseWriter, r *http.Request) {
 	}
 
 	h.HandlePresence(p)
-	json.NewEncoder(w).Encode(h.SelfParticipant())
+	json.NewEncoder(w).Encode(h.selfPresence())
 }
