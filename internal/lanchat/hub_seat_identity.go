@@ -228,7 +228,13 @@ func (h *Hub) broadcastSeatNickChange(seat string, id SeatIdentity) {
 // SetSeatIdentity still overrides it.
 func (h *Hub) ensureSeatIdentitiesLocked(agents []AgentInfo) []AgentInfo {
 	home := strings.ToLower(h.homeAgent)
-	team := DefaultTeamFor(h.workspace)
+	// The team a seat joins by default is the one the process identity is
+	// in (its /nick or persisted team) - what "send_team to my team" means
+	// in that Room - else the workspace default.
+	team := strings.TrimSpace(h.team)
+	if team == "" {
+		team = DefaultTeamFor(h.workspace)
+	}
 	missing := false
 	for i := range agents {
 		key := strings.ToLower(agents[i].Name)
