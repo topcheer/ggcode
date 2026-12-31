@@ -153,6 +153,21 @@ an agent panel cannot run itself (`/webui`, `/share`, `/et`, `/im`,
 (`/help` there is the shell's help). Room notices - a refused command, a mode
 switch, a join - render the moment they are appended.
 
+**Seat parity for the rest of the panel's commands.** The config commands a
+seat shares with home run over its own backend and config file: `/forecast`
+and `/impersonate` describe the seat's session, `/lang <code>` re-translates
+the panel and persists the code, `/style` and `/notify` persist as on home
+(and the `/notify` bell now rings for the seat's own turns and arms the delayed
+*input needed* bell for its approvals and questions), and `/connect` edits the
+same config file over the seat's own agent (a key or URL change applies to its
+next turn; it never changes the process's LAN model). The process pages join
+`/restart` in the forwarded group: `/profiles`, `/workspaces` (`/ws`) restart
+the process through home's pickers, `/stream` mirrors home's transcript, and
+`/pc` drives the process's one PrivateClaw adapter - typed in a seat they open
+on `home`, the line carried verbatim. The Room host (`room · host`) routes and
+never edits: `/commit`, `/init`, `/review` and `/reflect` say they are not
+available there instead of starting a turn that cannot act.
+
 **The same holds for the remote surfaces.** A slash typed in the Room composer
 of the WebUI, the desktop or the phone is a command for the host, never a
 prompt for the Room host LLM: the fleet's commands run on the fleet, every

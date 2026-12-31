@@ -11,7 +11,6 @@ import (
 	"path/filepath"
 	"runtime"
 	"sort"
-	"strconv"
 
 	"github.com/topcheer/go-opentui/core"
 	"strings"
@@ -1058,69 +1057,8 @@ func runOpenTUI(
 		},
 		OnReviewPrompt: hooks.ReviewPrompt(),
 		OnReflect:      hooks.Reflect(),
-		OnNotifyChange: func(arg string) (string, error) {
-			fields := strings.Fields(arg)
-			if len(fields) == 0 {
-				n := cfg.Notifications
-				bell := "off"
-				if n.ShouldBell() {
-					bell = "on"
-				}
-				desktop := "off"
-				if n.Desktop {
-					desktop = "on"
-				}
-				return fmt.Sprintf("Notification settings:\n  mode: %s\n  bell: %s\n  desktop: %s\n  min_duration_sec: %d\n\nUsage: /notify mode <all|long|errors|off> | bell <on|off> | desktop <on|off> | min_duration <seconds>", n.EffectiveMode(), bell, desktop, n.EffectiveMinDuration()), nil
-			}
-			changed := false
-			for i := 0; i < len(fields); i++ {
-				switch fields[i] {
-				case "mode":
-					if i+1 >= len(fields) {
-						return "", fmt.Errorf("usage: /notify mode <all|long|errors|off>")
-					}
-					val := fields[i+1]
-					if val != "all" && val != "long" && val != "errors" && val != "off" {
-						return "", fmt.Errorf("invalid notification mode %q", val)
-					}
-					cfg.Notifications.Mode = val
-					changed = true
-					i++
-				case "bell", "desktop":
-					if i+1 >= len(fields) {
-						return "", fmt.Errorf("usage: /notify %s <on|off>", fields[i])
-					}
-					on := strings.EqualFold(fields[i+1], "on") || strings.EqualFold(fields[i+1], "true")
-					if fields[i] == "bell" {
-						cfg.Notifications.Bell = &on
-					} else {
-						cfg.Notifications.Desktop = on
-					}
-					changed = true
-					i++
-				case "min_duration":
-					if i+1 >= len(fields) {
-						return "", fmt.Errorf("usage: /notify min_duration <seconds>")
-					}
-					sec, err := strconv.Atoi(fields[i+1])
-					if err != nil || sec < 0 {
-						return "", fmt.Errorf("invalid seconds value %q", fields[i+1])
-					}
-					cfg.Notifications.MinDuration = sec
-					changed = true
-					i++
-				default:
-					return "", fmt.Errorf("unknown notification setting %q", fields[i])
-				}
-			}
-			if changed {
-				if err := cfg.Save(); err != nil {
-					return "", err
-				}
-			}
-			return "Notification settings updated.", nil
-		},
-		OnTmuxCommand: func(arg string) (string, error) { return openTUITmuxCommand(workingDir, arg) },
+		OnNotifyChange: func(arg string) (string, error) { return openTUINotifyChange(cfg, arg) },
+		OnTmuxCommand:  func(arg string) (string, error) { return openTUITmuxCommand(workingDir, arg) },
 		OnImpersonateReport: func() string {
 			info := backend.Info()
 			return fmt.Sprintf("## Current identity\n\nProvider: %s\nModel: %s\nMode: %s\nSession: %s\n\n## Version\n\n%s\n\n## Custom headers\n\nNo custom impersonation headers are active in tui2. Use the model picker to test another provider/model without changing the saved default.", info.Vendor, info.Model, info.Mode, info.SessionID, version.Display())
