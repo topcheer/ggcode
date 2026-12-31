@@ -281,10 +281,11 @@ func TestWireOpenTUILanChatInboxEndToEnd(t *testing.T) {
 	})
 	startTUI2App(t, app)
 	wireOpenTUILanChatInbox(receiver, sh)
-	lanSink.submit = func(prompt string) {
+	lanSink.submit = func(prompt string) string {
 		mu.Lock()
 		prompts = append(prompts, prompt)
 		mu.Unlock()
+		return ""
 	}
 
 	mux := http.NewServeMux()

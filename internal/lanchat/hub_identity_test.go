@@ -163,3 +163,50 @@ func TestSendAsAgentIdentityEmptyIsTheProcessIdentity(t *testing.T) {
 		t.Fatalf("FromNick = %q, want the process agent nick %q", msg.FromNick, hub.AgentNick())
 	}
 }
+
+// A host that can report whether the approved message reached its agent
+// replaces the plain callback: the hub then answers Rejected on a drop
+// instead of the Completed it sends after a plain callback returns, and a
+// later plain SetOnAutoApprove clears the reported one.
+func TestSetOnAutoApproveReportedReplacesThePlainCallback(t *testing.T) {
+	hub := NewHub("node", "test", "http://127.0.0.1:1", "key", NewStore(t.TempDir()), WorkspaceMeta{})
+	t.Cleanup(hub.Close)
+	hub.SetOnAutoApprove(func(Message) {})
+	hub.SetOnAutoApproveReported(func(Message) bool { return false })
+	hub.mu.RLock()
+	reported, plain := hub.onAutoApproveReported != nil, hub.onAutoApprove != nil
+	hub.mu.RUnlock()
+	if !reported || plain {
+		t.Fatalf("reported callback must replace the plain one: reported=%v plain=%v", reported, plain)
+	}
+	hub.SetOnAutoApprove(func(Message) {})
+	hub.mu.RLock()
+	reported, plain = hub.onAutoApproveReported != nil, hub.onAutoApprove != nil
+	hub.mu.RUnlock()
+	if reported || !plain {
+		t.Fatalf("a plain callback must clear the reported one: reported=%v plain=%v", reported, plain)
+	}
+}
+
+// A presence update without an endpoint (a busy-flag broadcast) keeps the
+// endpoint the peer was first seen with: blanking it left the peer with no
+// address to deliver to (cross-review leftover on #6187).
+func TestHandlePresenceKeepsAKnownEndpointWhenTheUpdateHasNone(t *testing.T) {
+	hub := NewHub("node", "test", "http://127.0.0.1:1", "key", NewStore(t.TempDir()), WorkspaceMeta{})
+	t.Cleanup(hub.Close)
+	hub.HandlePresence(Participant{NodeID: "peer", AgentNick: "peer_agent", Endpoint: "http://10.0.0.5:8080", Online: true})
+	hub.HandlePresence(Participant{NodeID: "peer", AgentNick: "peer_agent", Mode: "bypass", Online: true})
+	hub.mu.RLock()
+	got := hub.peers["peer"]
+	endpoint, mode := "", ""
+	if got != nil {
+		endpoint, mode = got.Endpoint, got.Mode
+	}
+	hub.mu.RUnlock()
+	if endpoint != "http://10.0.0.5:8080" {
+		t.Fatalf("endpoint = %q, want the known one kept", endpoint)
+	}
+	if mode != "bypass" {
+		t.Fatalf("the other fields still update: mode = %q", mode)
+	}
+}

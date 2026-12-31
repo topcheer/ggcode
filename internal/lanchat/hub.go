@@ -149,6 +149,12 @@ type Hub struct {
 	notifiedNicks map[string]bool
 
 	onAutoApprove func(Message)
+	// onAutoApproveReported is SetOnAutoApprove for hosts that can tell
+	// whether the approved message started a turn: false = dropped, and the
+	// sender gets Rejected instead of the Completed sent after a plain
+	// callback returns. Set through SetOnAutoApproveReported; takes
+	// precedence over onAutoApprove.
+	onAutoApproveReported func(Message) bool
 
 	// onAgentSent fires when a named agent of this process (a Room seat's LAN
 	// identity) sent a direct message itself: the Room relay then does not
@@ -1049,7 +1055,13 @@ func (h *Hub) HandlePresence(p Participant) {
 			existing.Team = p.Team
 		}
 		existing.Mode = p.Mode
-		existing.Endpoint = p.Endpoint
+		// A presence without an endpoint (a busy-flag broadcast before the
+		// server URL is known) must not blank the endpoint we already have:
+		// peers would then have no address to deliver to (cross-review
+		// leftover on #6187).
+		if p.Endpoint != "" {
+			existing.Endpoint = p.Endpoint
+		}
 		existing.Online = true
 		existing.LastSeen = time.Now().Unix()
 		existing.notifiedLeave = false
@@ -1738,6 +1750,7 @@ func (h *Hub) dispatchInboundReceipts(msg Message, needsApproval, autoApproved, 
 	h.mu.RLock()
 	callback := h.onMessage
 	autoApproveCb := h.onAutoApprove
+	reportedCb := h.onAutoApproveReported
 	approvalCb := h.onApprovalReq
 	inboundDMCb := h.onInboundDM
 	h.mu.RUnlock()
@@ -1761,6 +1774,16 @@ func (h *Hub) dispatchInboundReceipts(msg Message, needsApproval, autoApproved, 
 
 		safego.Go("lanchat.sendReceipt", func() { h.sendReceipt(msg, StatusApproved, "") })
 		safego.Go("lanchat.sendReceipt", func() { h.sendReceipt(msg, StatusProcessing, "") })
+		if reportedCb != nil {
+			safego.Go("lanchat.autoApprove", func() {
+				status := StatusCompleted
+				if !reportedCb(msg) {
+					status = StatusRejected
+				}
+				safego.Go("lanchat.sendReceipt", func() { h.sendReceipt(msg, status, "") })
+			})
+			return
+		}
 		if autoApproveCb != nil {
 			safego.Go("lanchat.autoApprove", func() {
 				autoApproveCb(msg)
@@ -2121,9 +2144,23 @@ func (h *Hub) GetTrustedPeers() map[string]bool {
 	return result
 }
 
+// SetOnAutoApproveReported is SetOnAutoApprove for hosts that can report
+// whether the approved message reached its agent: the callback returns true
+// once the message started (or was relayed to) a turn, false when the host
+// dropped it (a compaction running), in which case the sender gets a
+// Rejected receipt instead of Completed. It replaces a plain
+// SetOnAutoApprove callback until the next SetOnAutoApprove call.
+func (h *Hub) SetOnAutoApproveReported(cb func(Message) bool) {
+	h.mu.Lock()
+	h.onAutoApproveReported = cb
+	h.onAutoApprove = nil
+	h.mu.Unlock()
+}
+
 func (h *Hub) SetOnAutoApprove(cb func(Message)) {
 	h.mu.Lock()
 	h.onAutoApprove = cb
+	h.onAutoApproveReported = nil
 	h.mu.Unlock()
 }
 

@@ -3,6 +3,7 @@ package tool
 import (
 	"context"
 	"encoding/json"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -12,13 +13,23 @@ import (
 
 func swarmTestManager(t *testing.T) *swarm.Manager {
 	t.Helper()
-	return swarm.NewManager(
+	mgr := swarm.NewManager(
 		config.SwarmConfig{},
 		"sess-t",
 		nil,
 		nil,
 		nil,
 	)
+	// Every tool test shares the "sess-t" namespace: without its own board
+	// root they all persisted into the real config dir, and team_list's
+	// persisted scan (fixed to actually read the namespace) listed every
+	// earlier test's team as persisted-not-restored.
+	mgr.BoardRoot = filepath.Join(t.TempDir(), "boards")
+	// Registered after the TempDir so it runs before its removal (LIFO):
+	// Shutdown waits for the teammate loops, whose last writes into the
+	// board root otherwise raced the cleanup ("directory not empty").
+	t.Cleanup(mgr.Shutdown)
+	return mgr
 }
 
 func TestTeamCreateTool(t *testing.T) {

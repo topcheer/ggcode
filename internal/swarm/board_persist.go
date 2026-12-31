@@ -39,6 +39,12 @@ func (m *Manager) boardRoot() string {
 	return util.ConfigDir()
 }
 
+// PersistedTeamsRoot is the root this manager's teams are persisted under
+// (BoardRoot, else the config dir): what DescribeVisibleTeamsUnder scans
+// for SessionNamespace(), so a manager with its own root lists its own
+// teams and not whatever the config dir holds.
+func (m *Manager) PersistedTeamsRoot() string { return m.boardRoot() }
+
 // #5860: teams/<sessionID>/<teamID>/ - the confirmed session id is the
 // namespace; the directory is the ownership. An empty namespace (session
 // never confirmed) must never create, persist, list, restore or delete a
