@@ -754,3 +754,59 @@ func TestNewDefaultStoreSlimMigrationOption(t *testing.T) {
 	})
 	plain.WaitMaintenance(5 * time.Second)
 }
+
+// With many instances running, a session one of them owns is not slimmed by
+// the migration: its lock is held, the pass stays unmarked, and the next
+// start that finds it free slims it.
+func TestSlimMigrationLeavesLockedSessionsForNextStart(t *testing.T) {
+	s := sa146TestStore(t)
+	writeBig := func(id string) {
+		t.Helper()
+		ses := &Session{ID: id, CreatedAt: time.Now(), UpdatedAt: time.Now()}
+		saveFullForTest(t, s, ses)
+		summary := slimMessage(id+"-sum", "system", "[Previous conversation summary] one")
+		for i := 0; i < 700; i++ {
+			if err := s.AppendMessageToDisk(ses, slimMessage(fmt.Sprintf("%s-%03d", id, i), "user", slimBigText(i))); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := s.AppendMessageToDisk(ses, summary); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.AppendCheckpointToDisk(ses, summary.ID, summary.ID, 1); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeBig("lock-free")
+	writeBig("lock-held")
+	lock, err := TryAcquireSessionLock(s.dir, "lock-held")
+	if err != nil || lock == nil || !lock.Acquired() {
+		t.Fatalf("precondition: hold the session lock: %v", err)
+	}
+	marker := filepath.Join(s.dir, slimMigrationFile)
+
+	s.runSlimMigration()
+
+	if s.NeedsSlim("lock-free") {
+		t.Fatal("the unowned session must be slimmed")
+	}
+	if !s.NeedsSlim("lock-held") {
+		t.Fatal("a session owned by a live instance must not be slimmed")
+	}
+	if _, err := os.Stat(marker); err == nil {
+		t.Fatal("the pass must stay unmarked while a session was in use")
+	}
+	if _, err := os.Stat(s.HistoryPath("lock-held")); !os.IsNotExist(err) {
+		t.Fatalf("locked session got a history file: %v", err)
+	}
+
+	// The next start finds it free.
+	lock.Release()
+	s.runSlimMigration()
+	if s.NeedsSlim("lock-held") {
+		t.Fatal("the freed session must be slimmed on the next pass")
+	}
+	if _, err := os.Stat(marker); err != nil {
+		t.Fatalf("marker not written once nothing is in use: %v", err)
+	}
+}
