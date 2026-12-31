@@ -69,6 +69,9 @@ func (s *Shell) OpenUpdateReview(review UpdateReview) {
 				if result != "" {
 					s.appendEntry(&Entry{Kind: EntrySystem, Text: result}, true)
 				}
+				// The update is prepared (a restart applies it): the sidebar's
+				// pending-release row goes with it (S6#60).
+				s.SetUpdateHint("", "")
 				s.SetStatus("Update prepared")
 			})
 		})

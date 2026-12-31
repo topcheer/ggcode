@@ -115,3 +115,26 @@ func (r *fakeShareRelay) close() {
 	}
 	r.srv.Close()
 }
+
+// clientJoins reports a phone joining room to the server connection, the way
+// the real relay does: a "connected" notice with the client role (S4#41).
+func (r *fakeShareRelay) clientJoins(t *testing.T, room, clientID string) {
+	t.Helper()
+	r.clientJoinsAs(t, room, clientID, "client")
+}
+
+// clientJoinsAs is clientJoins with the joiner's role ("client" is the phone;
+// any other role must not read as a phone joining).
+func (r *fakeShareRelay) clientJoinsAs(t *testing.T, room, clientID, role string) {
+	t.Helper()
+	r.mu.Lock()
+	conn := r.servers[room]
+	r.mu.Unlock()
+	if conn == nil {
+		t.Fatalf("no server connection for room %s", room)
+	}
+	r.writeJSON(conn, map[string]any{
+		"type": "connected", "role": role, "client_id": clientID, "session_id": "relay-" + room,
+		"data": map[string]any{"protocol_version": 3, "share_mode": "v3", "room_id": room, "clients": 1, "client_id": clientID},
+	})
+}

@@ -1678,6 +1678,15 @@ var processCommands = map[string]bool{
 	"/webui": true, "/share": true, "/unshare": true, "/tunnel": true,
 	"/et": true, "/etunnel": true, "/im": true, "/restart": true,
 	"/update": true, "/mobile": true,
+	// Process pages a seat cannot run itself (seat audit G5, G6, G8): the
+	// profile and workspace pickers restart the process exactly like /restart
+	// (home's hooks are ExecRestart), the live stream mirrors home's transcript
+	// through the process stream manager, and the PrivateClaw bridge is the
+	// process's one adapter (a second /pc host per seat would stop it for
+	// everyone when the seat closed). Forwarded, the line carries its argument
+	// like /restart's.
+	"/profiles": true, "/workspaces": true, "/ws": true, "/stream": true,
+	"/pc": true, "/privateclaw": true,
 }
 
 // isProcessCommand reports whether text is one of those process commands.

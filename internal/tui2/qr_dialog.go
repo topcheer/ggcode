@@ -10,6 +10,11 @@ import (
 	"github.com/topcheer/go-opentui/widgets"
 )
 
+// shareQRTitle is the dialog title of the mobile share invite (the /share
+// flow and the connection panel both open it): the title is what tells
+// CloseShareQR which QR dialog belongs to the share.
+const shareQRTitle = "Mobile share QR"
+
 // OpenQRDialog shows a scannable QR code in a modal. QR content is intentionally
 // kept out of the transcript: a 40-line code in the chat scrollback is both
 // unreadable and impossible to scan once it scrolls away. It reports whether
@@ -26,6 +31,7 @@ func (s *Shell) OpenQRDialog(title, url, qr, subtitle string) bool {
 		s.qrDlg = nil
 		s.qrSubtitle = nil
 		s.qrCopyBtn = nil
+		s.qrShare = false
 		// The WeChat login polls while its QR dialog is up; closing the dialog
 		// ends the login instead of leaving polls running against nothing (S4#12).
 		if st := s.imWechatLogin; st != nil {
@@ -120,7 +126,27 @@ func (s *Shell) OpenQRDialog(title, url, qr, subtitle string) bool {
 		dlg.Close()
 		return false
 	}
+	s.qrShare = title == shareQRTitle
 	return true
+}
+
+// CloseShareQR closes the mobile share QR dialog from code: the host's
+// ShareConfig.OnConnected calls it when the phone has joined (tui2 retirement
+// S4#41 - the legacy TUI dismissed the code once it was scanned; the tui2
+// dialog stayed up and kept showing a code that was no longer needed). Safe off
+// the UI thread (the relay read goroutine): the close is marshalled like every
+// other shell mutation. A QR dialog of another kind (IM login, etunnel) or no
+// dialog at all is left alone.
+func (s *Shell) CloseShareQR() {
+	if s == nil {
+		return
+	}
+	s.ui(func() {
+		if s.qrDlg == nil || !s.qrShare {
+			return
+		}
+		s.closeQRDialog()
+	})
 }
 
 // setQRDialogSubtitle updates the status line of the open QR dialog in place.

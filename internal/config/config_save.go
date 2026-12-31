@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/topcheer/ggcode/internal/debug"
+	"github.com/topcheer/ggcode/internal/hooks"
 	"gopkg.in/yaml.v3"
 )
 
@@ -102,6 +103,14 @@ func (c *Config) Save() error {
 			applyClearedTombstones(existingRaw, c.diskStrSnap, clearedInMemory)
 
 			applyZeroNumberClears(existingRaw, clearedZeros)
+			// A hook event emptied in memory (the TUI's /hooks delete of its
+			// last hook) must not resurrect from disk: cleanZeroYAMLValues dropped
+			// the empty list before the merge, so the on-disk list survived as a
+			// destination-only key. Instance-managed hooks are excluded from
+			// the written section above, so the global file keeps its lists.
+			if !c.instanceFields["hooks"] {
+				applyEmptyHookLists(existingRaw, c.Hooks)
+			}
 			merged, marshalErr := yaml.Marshal(existingRaw)
 			if marshalErr != nil {
 				return fmt.Errorf("marshaling merged config: %w", marshalErr)
@@ -351,6 +360,32 @@ func applyClearedTombstones(existingRaw map[string]interface{}, snap map[string]
 			continue
 		}
 		yamlPathDelete(existingRaw, segs)
+	}
+}
+
+// applyEmptyHookLists deletes the on-disk hook lists that are empty in the
+// in-memory config. Save() merges the new YAML into the on-disk map and
+// cleanZeroYAMLValues has already dropped empty lists from the new side, so
+// without this the on-disk list came back on the next load.
+func applyEmptyHookLists(existingRaw map[string]interface{}, cfg hooks.HookConfig) {
+	onDisk, ok := existingRaw["hooks"].(map[string]interface{})
+	if !ok {
+		return
+	}
+	lists := map[string][]hooks.Hook{
+		"on_user_message": cfg.OnUserMessage, "pre_tool_use": cfg.PreToolUse,
+		"post_tool_use": cfg.PostToolUse, "on_agent_stop": cfg.OnAgentStop,
+		"on_stream_stop": cfg.OnStreamStop, "on_compaction": cfg.OnCompaction,
+		"pre_compact": cfg.PreCompact, "on_session_start": cfg.OnSessionStart,
+		"on_session_end": cfg.OnSessionEnd,
+	}
+	for key, list := range lists {
+		if len(list) == 0 {
+			delete(onDisk, key)
+		}
+	}
+	if len(onDisk) == 0 {
+		delete(existingRaw, "hooks")
 	}
 }
 

@@ -62,6 +62,15 @@ type Participant struct {
 	Team      string `json:"team"`
 	Online    bool   `json:"online"`
 	LastSeen  int64  `json:"last_seen"`
+	// PresenceBoot is the sending hub's start time (unix ms) and PresenceSeq
+	// a per-send counter: a receiver drops a presence older than one it
+	// already applied. Two quick presences (a roster publish, then a seat's
+	// set_identity) are posted in parallel goroutines and can land out of
+	// order, leaving the peer with the older roster - the stale state behind
+	// "the identity is not recognised" (owner report 2026-12-31). The boot
+	// time makes a restarted peer (seq back at 1) win over its previous life.
+	PresenceBoot int64  `json:"presence_boot,omitempty"`
+	PresenceSeq  uint64 `json:"presence_seq,omitempty"`
 
 	Workspace   string   `json:"workspace,omitempty"`
 	ProjectName string   `json:"project_name,omitempty"`

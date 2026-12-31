@@ -112,10 +112,13 @@ type peerSeat struct {
 	subMgr   *subagent.Manager
 	acpMgr   *acpclient.ClientManager
 	swarmMgr *swarm.Manager
-	shell    *tui2.Shell
-	frame    *core.Node
-	stops    []func()
-	once     sync.Once
+	// resumeNotes is the agent's "resume-reconciliation" prompt layer; the
+	// post-activation chain (afterSeatActivate) recomputes it per session.
+	resumeNotes *resumeNoteHolder
+	shell       *tui2.Shell
+	frame       *core.Node
+	stops       []func()
+	once        sync.Once
 	// imEmitter / imBridge carry this agent's own chat: a chat bound to its
 	// session talks to it as before the Room, through the process's IM
 	// manager (BindAgentSession below).
@@ -223,7 +226,11 @@ func (h *peerHost) buildPeerSeat(spec peers.AgentSpec) (*peerSeat, error) {
 		return wd
 	})
 
-	systemPrompt := agentruntime.BuildInteractiveSystemPrompt(cfg, wd, mode, registry, commandMgr, autoMem, projectAutoMem, detectGitStatus(wd), "")
+	// G12 (seat lifecycle audit, 2026-12-31): the "## Persistent Teams" section
+	// follows the seat's own session, never the process-level owner the home
+	// prompt reads. The session is known only after the activation below, so
+	// this first head is rebuilt there through refreshAgentSystemPrompt.
+	systemPrompt := agentruntime.BuildInteractiveSystemPromptForSession(cfg, wd, mode, registry, commandMgr, autoMem, projectAutoMem, detectGitStatus(wd), "", "")
 	skillTool.SystemPromptBuilder = func(task, agentType string) string {
 		return agentruntime.BuildSubAgentSystemPrompt(agentruntime.SubAgentPromptContext{
 			Cfg:            cfg,
@@ -261,7 +268,8 @@ func (h *peerHost) buildPeerSeat(spec peers.AgentSpec) (*peerSeat, error) {
 	_ = registry.Register(toolpkg.NewLeaderInboxTool(leaderInboxStore, func() string { return ag.SessionID() }))
 
 	refreshAgentSystemPrompt := func() {
-		systemPrompt = agentruntime.BuildInteractiveSystemPrompt(cfg, wd, mode, registry, commandMgr, autoMem, projectAutoMem, detectGitStatus(wd), "")
+		// The owner session is read at rebuild time, so the head follows a switch.
+		systemPrompt = agentruntime.BuildInteractiveSystemPromptForSession(cfg, wd, mode, registry, commandMgr, autoMem, projectAutoMem, detectGitStatus(wd), "", ag.SessionID())
 		ag.UpdateSystemPrompt(systemPrompt)
 	}
 	saveMemoryTool.SetAfterSave(refreshAgentSystemPrompt)
@@ -347,16 +355,23 @@ func (h *peerHost) buildPeerSeat(spec peers.AgentSpec) (*peerSeat, error) {
 	// like on the home shell (it never did before the tui2 wiring audit).
 	s.seatReflection()
 	resumeNotes := &resumeNoteHolder{}
+	s.resumeNotes = resumeNotes
 	ag.AddSystemPromptLayer("resume-reconciliation", resumeNotes.get)
 	continuity := activateTUISession(ag, backend, store, ses, nil, nil, cfg, s.subMgr, s.cron)
 	restoreOpenTUITaskBoard(s.taskMgr, ses)
 	startupResumeNote := reconcileOpenTUIResume(resumeNotes, ses, wd)
-	_ = startupResumeNote
 	applySessionProvider(ag, cfg, ses, nil)
+	// The head built above predates the session (G12): rebuild it once with the
+	// seat's own session so the persistent-teams section is right from the
+	// first turn.
+	refreshAgentSystemPrompt()
 
 	msgs := make([]tui2.Message, 0, 1+len(ses.Messages))
 	msgs = append(msgs, messagesFromSession(ses)...)
 	msgs = openTUISystemNotices(msgs, continuity)
+	// Shown like the home shell's startup note (runOpenTUI appends it once the
+	// shell exists); it used to be computed and discarded here (G1).
+	msgs = openTUISystemNotices(msgs, []string{startupResumeNote})
 
 	themeName := strings.TrimSpace(cfg.UI.Theme)
 	if envTheme := strings.TrimSpace(os.Getenv("GGCODE_TUI_THEME")); envTheme != "" {
@@ -458,6 +473,9 @@ func (h *peerHost) buildPeerSeat(spec peers.AgentSpec) (*peerSeat, error) {
 			}
 			notices := activateTUISession(ag, backend, store, loaded, nil, nil, cfg, s.subMgr, s.cron)
 			s.shell.SetMessages(messagesFromSession(loaded))
+			// Transcript first, then the activation hooks (G1: the entered
+			// session's board, note, swarm namespace and agents panel).
+			s.afterSeatActivate(loaded)
 			applySessionProvider(ag, cfg, loaded, nil)
 			appendOpenTUISystemNotices(s.shell, notices)
 			s.shell.SetSessions(summaries(loaded.ID, loaded.Title), loaded.ID)
@@ -481,6 +499,7 @@ func (h *peerHost) buildPeerSeat(spec peers.AgentSpec) (*peerSeat, error) {
 			}
 			activateTUISession(ag, backend, store, ns, nil, nil, cfg, s.subMgr, s.cron)
 			s.shell.SetMessages(nil)
+			s.afterSeatActivate(ns)
 			s.shell.SetSessions(summaries(ns.ID, ns.Title), ns.ID)
 			s.shell.SetStatus("Started new session")
 			s.shell.RefreshUsage()

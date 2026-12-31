@@ -73,6 +73,12 @@ type ToolState struct {
 	// the cap and the window.
 	OutputLines int
 	PausedLines int
+	// Summary is a host-computed one-line change note of a todo_write row: what
+	// the call started / completed / added / removed against the previous list
+	// (the legacy TUI's todo change summary, internal/tui/activity_groups.go; tui2
+	// retirement S3#40). The header shows it in place of the static count; a
+	// restored history row has none.
+	Summary string
 }
 
 // maxToolOutput caps the streamed tail kept on a running row.
@@ -293,6 +299,15 @@ func toolDisplayLabel(name, args string) string {
 	return toolpkg.FormatToolInline(pres.DisplayName, pres.Detail)
 }
 
+// toolHeadLabel is a tool row's headline: the todo change summary when the row
+// carries one (S3#40), the static presentation otherwise.
+func (s *Shell) toolHeadLabel(e *Entry) string {
+	if e != nil && strings.TrimSpace(e.Tool.Summary) != "" {
+		return e.Tool.Summary
+	}
+	return toolDisplayLabel(e.Tool.Name, e.Tool.Args)
+}
+
 // toolResultDisplay favours the structured result presentation when the tool
 // layer provides one, then an indented view of JSON documents (typical for
 // MCP and plugin tools), otherwise the truncated raw result.
@@ -352,8 +367,7 @@ func (s *Shell) entryHeader(e *Entry) string {
 		n := len([]rune(strings.TrimSpace(e.Text)))
 		return fmt.Sprintf("%s \u00b7 %d %s", s.trUI("Thinking"), n, s.toolCountLabel(n, "char", "chars"))
 	case EntryTool:
-		head := toolDisplayLabel(e.Tool.Name, e.Tool.Args)
-		return head + s.toolHeaderSuffix(e)
+		return s.toolHeadLabel(e) + s.toolHeaderSuffix(e)
 	case EntrySubagent:
 		kind := e.Agent.Kind
 		if kind == "" {
