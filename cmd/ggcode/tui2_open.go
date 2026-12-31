@@ -314,6 +314,13 @@ func rebindOpenTUITunnelSessionFromUI(sh *tui2.Shell, host *agentruntime.TunnelH
 // legacy REPL registers it in SetLanChatHub; the opentui frontend never did, so
 // the model could not discover or call lanchat at all.
 func registerOpenTUILanChatTool(registry *toolpkg.Registry, hub *lanchat.Hub, cfg *config.Config) {
+	registerOpenTUILanChatToolAs(registry, hub, cfg, "")
+}
+
+// registerOpenTUILanChatToolAs is registerOpenTUILanChatTool for an agent
+// with its own LAN identity (a Room seat's name; "" is the process identity,
+// the home agent's): the tool's sends go out under that identity.
+func registerOpenTUILanChatToolAs(registry *toolpkg.Registry, hub *lanchat.Hub, cfg *config.Config, identity string) {
 	if registry == nil || hub == nil {
 		return
 	}
@@ -324,7 +331,7 @@ func registerOpenTUILanChatTool(registry *toolpkg.Registry, hub *lanchat.Hub, cf
 	if cfg != nil {
 		lc = cfg.LanChat
 	}
-	_ = registry.Register(toolpkg.NewLanChatTool(hub, lc))
+	_ = registry.Register(toolpkg.NewLanChatTool(hub, lc).WithIdentity(identity))
 }
 
 // tui2RestartArgs builds the command line for an exec handoff from the opentui

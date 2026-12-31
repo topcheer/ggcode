@@ -177,13 +177,25 @@ For direct messages, use `to_role` to choose the recipient:
 - `to_role='agent'` (default for `send_team`) — deliver to the peer's agent
 - `to_role='human'` — show in the peer's chat panel for the human to read
 
-When the peer runs a Room (its roster shows `agents=`), `to_agent` names
-which of its agents the message is for (`to_role='agent'`): the message rides
-with a `to_agent` field and that process's Room routes it to the agent
-instead of guessing from the text. Without `to_agent` a bare message goes
-to the peer's Room agent, an `@<nick>-<agent>` mention to that agent. The
-approval rule does not change: a human's message to a peer's agent still waits
-for that human's approval, a verified agent's message does not.
+When the peer runs a Room (its roster shows `agents=`), address one of its
+agents **by name** - `to='creator_dev_agent'` - or by the process nick with
+`to_agent` naming which agent the message is for (`to_role='agent'`): either
+way the message rides with a `to_agent` field and that process's Room routes
+it to that agent instead of guessing from the text; its answer comes back as a
+DM **from that agent** (a seat of a Room answers under its own name, the home
+agent under the process nick), so `history` shows the agent you wrote to. A
+name announced by two processes, or one that is also a participant's nick (a
+standalone instance of that name still online), is an ambiguity error - address
+the process by nick with `to_agent` instead. Agents of your own process (the
+same Room) are addressed the same way: the message enters the Room as your post
+to that agent and its answer is a Room reply.
+
+Without `to_agent` a bare message from a human goes to the peer's Room agent,
+an `@<nick>-<agent>` mention to that agent; a bare message from an **agent**
+(a DM to the process's agent role) reaches the peer's home agent - the owner of
+the process identity - and is answered at your agent role. The approval rule
+does not change: a human's message to a peer's agent still waits for that
+human's approval, a verified agent's message does not.
 
 The peer's Room answers **to the sender only** (a direct message back); a Room
 is never broadcast over LAN chat - see [peer agents](peer-agents.md#lan-chat-remote-members).

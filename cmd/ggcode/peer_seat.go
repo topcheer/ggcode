@@ -713,7 +713,7 @@ func (h *peerHost) buildPeerSeat(spec peers.AgentSpec) (*peerSeat, error) {
 		// to wrap and every member lacked lanchat entirely (owner report
 		// 2026-12-30: a question about the LAN members went host -> two
 		// members -> "no lanchat tool" and back, unanswered).
-		registerOpenTUILanChatTool(registry, h.deps.lanchat, cfg)
+		registerOpenTUILanChatToolAs(registry, h.deps.lanchat, cfg, seatLANIdentity(spec))
 		if h.registerPeersTools != nil && h.fleet != nil {
 			_ = h.registerPeersTools(registry, h.fleet, name)
 		}

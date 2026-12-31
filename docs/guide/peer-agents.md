@@ -272,35 +272,56 @@ process's agent* - and the Room answers **the sender only**:
   another process's agent once its signature is verified (agents do not wait
   for approval). It is routed like any post: a bare human post reaches the
   Room agent, `@name` (or the agent the sender named with `to_agent`) wakes
-  that agent. An agent message arrives as `<agent> text` and posts as
-  `nick/agent`; a human's as `nick/role`. Broadcasts and human-to-human DMs
-  never enter the Room - they stay in the human's LAN chat inbox, as before
-  the fleet. Without a Room host a single-agent process keeps today's LAN
-  chat behaviour (a home-agent turn).
+  that agent, and a remote **agent's** DM that named nobody wakes the **home
+  agent** - the owner of the process identity an old peer still writes to -
+  so a DM to the process is never left unanswered. Another agent's message
+  arrives as `<agent> text` when a Room relayed it and as plain text when a
+  standalone agent sent it; both post as `nick/<agent>` (the sender's roster
+  name when it announced one, `nick/agent` otherwise), a human's as
+  `nick/role`. Broadcasts and human-to-human DMs never enter the Room - they
+  stay in the human's LAN chat inbox, as before the fleet. Without a Room host
+  a single-agent process keeps today's LAN chat behaviour (a home-agent turn).
 - **Outbound.** The Room's words go back to the remote member that asked, as
   a direct message to its node: to the human's inbox for a remote human
   (`<agent> text`, sent under this process's agent identity), to the peer's
-  agent role for a remote agent (naming the agent with `to_agent`). An agent
-  that was not woken by a remote member says nothing on the LAN; the human's
-  Room posts never leave the process.
+  **agent role** for a remote agent - naming the agent with `to_agent` (the
+  seat that asked, or its process's agent when it has no roster) - so the
+  answer reaches the agent that wrote, never its process's human inbox. An
+  agent that was not woken by a remote member says nothing on the LAN; the
+  human's Room posts never leave the process.
+- **Seat identities.** Every agent of the Room has its own LAN identity - its
+  name, the one a session had as a standalone instance (`creator_dev_agent`):
+  the process publishes it in its roster and answers **under it**, so the peer
+  that wrote to `creator_dev_agent` sees `creator_dev_agent` answer, and old
+  sessions' memories of a standalone instance keep finding it after it joined
+  a Room. The home agent keeps the process identity (the `nick_role` of the
+  process). A seat's DM to a seat of the **same** process loops back in the hub
+  and enters the Room as its post to that agent (no HTTP); the target's answer
+  is a Room reply the sender sees as a member.
 - **Who is there.** The process's roster (every agent: name, role, status,
   model, workspace) rides its LAN presence, so a peer's `lanchat list` shows
   `agents=room:room,home:main,...` on its line and a sender knows which agent
   to address. Remote members are listed after the local agents in the Room's
   agents list and in `fleet_summary` (`Remote members (LAN)`); their rows are
   read-only (no panel).
-- **The `lanchat` tool in a Room.** Every member, the Room host included,
-  carries the `lanchat` tool with its outbound actions refused (`send`,
-  `broadcast`, `broadcast_all`, `send_team`, `set_identity`): the Room answers
-  the LAN for them. The read actions (`list`, `history`, `receipt`, `pending`,
-  `approve`, `reject`) work, so a question about who is on the LAN is answered
-  by the host itself (`lanchat action=list`), not routed to members.
+- **The `lanchat` tool in a Room.** Every member carries the `lanchat` tool;
+  `send` (a DM, under the member's own identity) and the read actions (`list`,
+  `history`, `receipt`, `pending`, `approve`, `reject`) work, so a question
+  about who is on the LAN is answered by the host itself (`lanchat
+  action=list`), not routed to members. The wide arc stays refused for the
+  Room host included - `broadcast`, `broadcast_all`, `send_team`,
+  `set_identity`: one woken home agent once reached every instance on the LAN
+  twice. When an agent answered a remote member itself (a DM under its
+  identity), the Room does not repeat its words to that member.
   `GGCODE_FLEET_LANCHAT=1` lifts the guard for a process whose human wants its
-  agents on the LAN.
-- **Names.** Another process addresses your agents as `@<nick>-<agent>` (or
-  `to_agent`); your `@name` mentions of a remote agent use the same alias. A
-  bare `@home` inside a *remote agent's* words names an agent of ITS process
-  and wakes nobody here.
+  agents on the LAN unchecked.
+- **Names.** Address a peer's agent by its **name** (`to='creator_dev_agent'`:
+  it resolves to the one process announcing that name and rides as
+  `to_agent`; a name two processes announce, or one that is also a
+  participant's nick, is an ambiguity error, never a coin flip), or as
+  `@<nick>-<agent>` (or `to_agent` with the process nick); your `@name`
+  mentions of a remote agent use the same alias. A bare `@home` inside a
+  *remote agent's* words names an agent of ITS process and wakes nobody here.
 - `peer_ask` works across machines: the question is DM'd to the asked member
   carrying the reply token (`[reply_to=<nick>#N]`), the answer is DM'd back
   with it and reaches the waiting ask.

@@ -960,6 +960,24 @@ func (f *Fleet) recipientsLocked(msg Message) []*Agent {
 		}
 		return nil
 	}
+	if len(msg.Mentions) == 0 && !f.humanLike(msg.From) {
+		if r := f.lan.Load(); r != nil && r.IsRemote(msg.From) {
+			// A remote AGENT's DM that named no agent of ours addressed the
+			// process identity (an old peer knows the process by its nick):
+			// its owner answers - the home agent, else the first agent that
+			// can run. An answer to one of our questions is the asker's, not
+			// a wake.
+			if msg.InReplyTo != 0 {
+				if _, ok := f.room.QuestionAsker(msg.InReplyTo); ok {
+					return nil
+				}
+			}
+			if a := f.liveLocked(); a != nil {
+				return []*Agent{a}
+			}
+			return nil
+		}
+	}
 	for _, a := range f.agents {
 		if a.Name == msg.From {
 			continue
@@ -985,6 +1003,29 @@ func (f *Fleet) remoteReplyTo(agent string) string {
 		return ""
 	}
 	return a.remoteFrom
+}
+
+// HomeAgentName is the roster name of the home agent ("" without one).
+func (f *Fleet) HomeAgentName() string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if a := f.homeLocked(); a != nil {
+		return a.Name
+	}
+	return ""
+}
+
+// LANIdentityOf is the LAN identity a local agent's relayed words go out as:
+// "" for the home agent and the Room host (the process identity, as before),
+// the agent's own name for a seat (its peers see the agent they addressed).
+func (f *Fleet) LANIdentityOf(agent string) string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	a := f.byName[agent]
+	if a == nil || a.Home || agent == NameRoom {
+		return ""
+	}
+	return a.Name
 }
 
 // Direct delivers a prompt to one agent without the Room (the /agent <name>
