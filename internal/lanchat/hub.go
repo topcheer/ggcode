@@ -496,6 +496,9 @@ func (h *Hub) SetFleetRoster(agents []AgentInfo) {
 	h.mu.Lock()
 	// A seat's own identity (SetSeatIdentity) outlives a roster re-publish.
 	clean = h.applySeatIdentitiesLocked(clean)
+	// A seat that never ran set_identity gets the default one, so every
+	// agent of the roster sends as nick_role and shows it in every list.
+	clean = h.ensureSeatIdentitiesLocked(clean)
 	if rosterEqual(h.agents, clean) {
 		h.mu.Unlock()
 		return

@@ -216,3 +216,54 @@ func (h *Hub) broadcastSeatNickChange(seat string, id SeatIdentity) {
 		h.postNickChange(peer, change)
 	}
 }
+
+// ensureSeatIdentitiesLocked gives every roster agent that has no identity
+// yet the default one: its name as the nick ("_" -> "-", the composite's
+// separator), its roster role else DefaultRole, the workspace default team.
+// Before this, a seat had an identity only once its own model happened to
+// run set_identity, so a Room of 24 seats showed two nicks and the rest sent
+// under bare names (owner report 2026-12-31). The home agent (the process
+// identity) and the Room host get none. A default is not a rename: nothing
+// is announced beyond the presence that follows, and a later set_identity /
+// SetSeatIdentity still overrides it.
+func (h *Hub) ensureSeatIdentitiesLocked(agents []AgentInfo) []AgentInfo {
+	home := strings.ToLower(h.homeAgent)
+	team := DefaultTeamFor(h.workspace)
+	missing := false
+	for i := range agents {
+		key := strings.ToLower(agents[i].Name)
+		if key == home || agents[i].Role == "room" {
+			continue
+		}
+		if _, ok := h.seatIdentity[key]; !ok {
+			missing = true
+			break
+		}
+	}
+	if !missing {
+		return agents
+	}
+	if h.seatIdentity == nil {
+		h.seatIdentity = make(map[string]SeatIdentity)
+	}
+	applied := make([]AgentInfo, len(agents))
+	copy(applied, agents)
+	for i := range applied {
+		key := strings.ToLower(applied[i].Name)
+		if _, ok := h.seatIdentity[key]; ok || key == home || applied[i].Role == "room" {
+			continue
+		}
+		nick, role, tm, err := completeSeatIdentity(SeatIdentity{}, applied[i].Name, "", applied[i].Role, team)
+		if err != nil {
+			// A roster role the composite cannot carry ("_"): the default role.
+			nick, role, tm, err = completeSeatIdentity(SeatIdentity{}, applied[i].Name, "", "", team)
+			if err != nil {
+				continue
+			}
+		}
+		id := SeatIdentity{Nick: nick, Role: role, Team: tm}
+		h.seatIdentity[key] = id
+		applied[i].Nick, applied[i].Team = id.LANNick(), id.Team
+	}
+	return applied
+}

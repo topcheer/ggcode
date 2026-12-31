@@ -144,6 +144,14 @@ func (s *peerSeat) wireSeatHostOptions(opts *tui2.Options, d seatHostDeps) {
 	// The LAN chat report reads the process's hub, like the seat's lanchat
 	// tool (openTUIDiagnostic above already does).
 	opts.OnLanChatReport = func() string { return openTUILanChatReport(h.deps.lanchat, "") }
+	// /nick changes the seat's own LAN identity (the home shell changes the
+	// process identity; a seat must not).
+	if seat := seatLANIdentity(s.spec); seat != "" {
+		seatName := seat
+		opts.OnNickChange = func(input string) (string, error) {
+			return openTUILanChatSeatNick(h.deps.lanchat, seatName, input)
+		}
+	}
 	opts.OnVendorLogin = openTUIVendorLogin
 	opts.OnVendorLogout = openTUIVendorLogout
 	opts.OnOpenURL = openTUI2Browser

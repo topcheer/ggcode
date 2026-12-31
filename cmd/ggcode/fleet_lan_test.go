@@ -247,8 +247,8 @@ func TestFleetLANRoomNamesTheSendingSeat(t *testing.T) {
 	if len(ms) != 1 {
 		t.Fatalf("tester's answer must go out once, got %+v", ms)
 	}
-	if m := ms[0]; m.FromNick != "tester" || m.ToNodeID != "node-zoe" || m.ToRole != lanchat.RoleAgent || m.ToAgent != "zoe_seat" {
-		t.Fatalf("the reply must go out as tester to the asking seat: %+v", m)
+	if m := ms[0]; m.FromNick != "tester_tester_agent" || m.ToNodeID != "node-zoe" || m.ToRole != lanchat.RoleAgent || m.ToAgent != "zoe_seat" {
+		t.Fatalf("the reply must go out under the seat's default identity to the asking seat: %+v", m)
 	}
 }
 
@@ -371,7 +371,9 @@ func TestFleetLANTwoProcessesOldPeerFindsTheRoom(t *testing.T) {
 		t.Fatalf("the answer must reach node-a's AGENT role from the process identity: %+v", m)
 	}
 
-	// 2. The old peer addresses a seat by name: the seat answers as itself.
+	// 2. The old peer addresses a seat by name: the seat answers as itself,
+	// under its default identity (name_role, given when the roster was
+	// published).
 	if _, err := hubA.SendToMsg(context.Background(), lanchat.DirectTarget{NodeID: "node-b", Role: lanchat.RoleAgent, Agent: "tester"}, "tester, is the API up?", true); err != nil {
 		t.Fatal(err)
 	}
@@ -380,7 +382,7 @@ func TestFleetLANTwoProcessesOldPeerFindsTheRoom(t *testing.T) {
 		t.Fatal(err)
 	}
 	m = waitAnswered(2)[1]
-	if m.ToAgent != "agent" || m.FromNick != "tester" || !strings.HasPrefix(m.Content, "<tester> yes") {
+	if m.ToAgent != "agent" || m.FromNick != "tester_tester_agent" || !strings.HasPrefix(m.Content, "<tester> yes") {
 		t.Fatalf("the seat's answer must come from the seat's identity: %+v", m)
 	}
 
