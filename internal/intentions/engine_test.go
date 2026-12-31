@@ -194,20 +194,44 @@ func TestQueueIfBusyPassedThrough(t *testing.T) {
 	}
 }
 
-func TestNilAndEmptySafe(t *testing.T) {
-	var e *Engine
-	e.Poll()
-	e.Observe("k", "v")
-	e.Start()
-	e.Stop()
-	e.Stop() // double stop
+// TestEngineNilAndEmptyStoreSafe folds the former sequential pin: every
+// Engine method is nil-receiver safe (Started stays false, nothing else is
+// observable), and an engine over an empty store starts, polls silently and
+// stops - with no prompt ever emitted and a second Stop harmless.
+func TestEngineNilAndEmptyStoreSafe(t *testing.T) {
+	t.Run("NilEngineNoPanic", func(t *testing.T) {
+		var e *Engine
+		e.Poll()
+		e.Observe("k", "v")
+		e.Start()
+		e.Stop()
+		e.Stop() // double stop
+		if e.Started() {
+			t.Fatal("Started() on a nil engine must be false")
+		}
+	})
 
-	// Empty store engine.
-	_, e2, _ := newTestEngine(t)
-	e2.Poll()
-	e2.Start()
-	defer e2.Stop()
-	time.Sleep(50 * time.Millisecond)
+	t.Run("EmptyStoreRunsSilently", func(t *testing.T) {
+		_, e, prompts := newTestEngine(t)
+		t.Cleanup(e.Stop) // idempotent; keeps the poll loop from outliving a failed subtest
+		e.Poll()
+		if e.Started() {
+			t.Fatal("Started() before Start must be false")
+		}
+		e.Start()
+		if !e.Started() {
+			t.Fatal("Started() after Start must be true")
+		}
+		time.Sleep(50 * time.Millisecond)
+		e.Stop()
+		e.Stop()
+		if e.Started() {
+			t.Fatal("Started() after Stop must be false")
+		}
+		if len(*prompts) != 0 {
+			t.Fatalf("empty store emitted %d prompt(s): %v", len(*prompts), *prompts)
+		}
+	})
 }
 
 // D5 follow-up: a host defers Stop and also calls it explicitly when its

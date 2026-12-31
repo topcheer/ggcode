@@ -4,6 +4,9 @@ package main
 // the Sources slice without starting an A2A server or an agent loop.
 
 import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -214,13 +217,74 @@ func TestDaemonA2ASourcesChildrenInflightOnly(t *testing.T) {
 	}
 }
 
-func TestA2AIntrospectorWiringNilServerSafe(t *testing.T) {
-	// A2A disabled / failed start leaves the server nil; wiring must no-op.
-	wireOpenTUIA2AIntrospector(nil, openTUIA2ADeps{})
-	wireDaemonA2AIntrospector(nil, nil)
+// postRuntimeSnapshot drives the real mux/middleware path of runtime/snapshot
+// on an unstarted server (zero-config: no auth, introspection ON).
+func postRuntimeSnapshot(t *testing.T, srv *a2a.Server) (*a2a.JSONRPCResponse, *a2a.RuntimeSnapshotV3) {
+	t.Helper()
+	req := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"runtime/snapshot","params":{}}`))
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	srv.Mux().ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("runtime/snapshot HTTP %d: %s", rec.Code, rec.Body.String())
+	}
+	var out a2a.JSONRPCResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+		t.Fatalf("runtime/snapshot response %q: %v", rec.Body.String(), err)
+	}
+	if out.Error != nil {
+		return &out, nil
+	}
+	raw, err := json.Marshal(out.Result)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var snap a2a.RuntimeSnapshotV3
+	if err := json.Unmarshal(raw, &snap); err != nil {
+		t.Fatalf("runtime/snapshot result: %v", err)
+	}
+	return &out, &snap
+}
 
-	// Nil managers on a live (zero-value) server must install empty-safe
-	// sources rather than panic.
-	wireOpenTUIA2AIntrospector(&a2a.Server{}, openTUIA2ADeps{})
-	wireDaemonA2AIntrospector(&a2a.Server{}, nil)
+// The wiring is what makes runtime/snapshot answer: before it the method
+// reports "Introspection source unavailable" (-32002). A2A disabled or a
+// failed start leaves the server nil and the wiring no-ops.
+func TestA2AIntrospectorWiring(t *testing.T) {
+	newServer := func(t *testing.T) *a2a.Server {
+		t.Helper()
+		return a2a.NewServer(a2a.ServerConfig{}, a2a.NewTaskHandler(t.TempDir(), nil, nil))
+	}
+
+	t.Run("NilServerNoPanic", func(t *testing.T) {
+		wireOpenTUIA2AIntrospector(nil, openTUIA2ADeps{})
+		wireDaemonA2AIntrospector(nil, nil)
+	})
+	t.Run("OpenTUILiveServerServesAllFaces", func(t *testing.T) {
+		srv := newServer(t)
+		if out, _ := postRuntimeSnapshot(t, srv); out.Error == nil || out.Error.Code != -32002 {
+			t.Fatalf("runtime/snapshot before wiring = %+v, want the -32002 source-unavailable error", out.Error)
+		}
+		wireOpenTUIA2AIntrospector(srv, openTUIA2ADeps{})
+		out, snap := postRuntimeSnapshot(t, srv)
+		if out.Error != nil {
+			t.Fatalf("runtime/snapshot after wiring: %+v", out.Error)
+		}
+		if snap.Children == nil || snap.Plan == nil || snap.Inflight != nil {
+			t.Fatalf("empty-seat TUI2 seat through the server = children %+v plan %+v inflight %+v, want the openTUI sources (children + plan present, no inflight)", snap.Children, snap.Plan, snap.Inflight)
+		}
+	})
+	t.Run("DaemonLiveServerServesChildrenAndInflightOnly", func(t *testing.T) {
+		srv := newServer(t)
+		wireDaemonA2AIntrospector(srv, nil)
+		out, snap := postRuntimeSnapshot(t, srv)
+		if out.Error != nil {
+			t.Fatalf("runtime/snapshot after daemon wiring: %+v", out.Error)
+		}
+		if snap.Children == nil || snap.Inflight != nil {
+			t.Fatalf("empty daemon seat through the server = children %+v inflight %+v, want children present and no inflight", snap.Children, snap.Inflight)
+		}
+		if snap.Plan != nil {
+			t.Fatalf("daemon must not offer a plan face: %+v", snap.Plan)
+		}
+	})
 }

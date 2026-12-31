@@ -257,9 +257,16 @@ func TestSessionCancel(t *testing.T) {
 	}
 }
 
+// TestSessionCancelNil pins the nil guard in DoCancel: a session that never
+// received a cancel function must survive DoCancel and keep Cancel nil.
 func TestSessionCancelNil(t *testing.T) {
 	session := NewSession("/tmp", nil)
 	session.DoCancel()
+	session.mu.Lock()
+	defer session.mu.Unlock()
+	if session.Cancel != nil {
+		t.Fatal("DoCancel must not install a cancel function on a session that had none")
+	}
 }
 
 func TestACPToProviderContent(t *testing.T) {

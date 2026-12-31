@@ -112,11 +112,6 @@ func TestNewWhatsAppAdapter(t *testing.T) {
 	}
 }
 
-func TestWhatsAppAdapterImplementsInterfaces(t *testing.T) {
-	var _ Sink = (*whatsappAdapter)(nil)
-	var _ TypingIndicator = (*whatsappAdapter)(nil)
-}
-
 func TestWhatsAppStartReturnsImmediately(t *testing.T) {
 	mgr := NewManager()
 	adapter, err := newWhatsAppAdapter("test-wa", config.IMConfig{}, config.IMAdapterConfig{}, mgr)

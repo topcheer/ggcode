@@ -41,9 +41,37 @@ func TestOAuthHandler_ServerName(t *testing.T) {
 	}
 }
 
+// TestOAuthHandler_Close pins Close on a handler whose callback server was
+// never started: there is nothing to shut down, the callback channel must stay
+// nil, a pending OAuth state must be cleared, and a second Close is harmless.
 func TestOAuthHandler_Close(t *testing.T) {
-	h := NewOAuthHandler("test", "https://example.com", nil)
-	h.Close()
+	cases := []struct {
+		name      string
+		withState bool
+	}{
+		{name: "FreshHandlerWithoutState"},
+		{name: "PendingStateIsCleared", withState: true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			h := NewOAuthHandler("test", "https://example.com", nil)
+			if tc.withState {
+				h.state = &oauthState{state: "pending"}
+			}
+
+			h.Close()
+			h.Close() // must be idempotent
+
+			h.mu.Lock()
+			defer h.mu.Unlock()
+			if h.callbackSrv != nil || h.callbackCh != nil {
+				t.Fatalf("Close left callbackSrv=%v callbackCh=%v, want both nil", h.callbackSrv, h.callbackCh)
+			}
+			if tc.withState && (h.state == nil || h.state.state != "") {
+				t.Fatalf("Close must clear the pending OAuth state, got %+v", h.state)
+			}
+		})
+	}
 }
 
 func TestBuildProtectedResourceWellKnown(t *testing.T) {

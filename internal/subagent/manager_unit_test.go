@@ -358,9 +358,74 @@ func TestManagerCompleteAfterCancel(t *testing.T) {
 	cancel()
 }
 
-func TestManagerCompleteNonexistent(t *testing.T) {
-	mgr := NewManager(config.SubAgentConfig{})
-	mgr.Complete("nonexistent", "result", nil)
+// TestManagerNoopPaths folds the former standalone no-op pins
+// (TestManagerCompleteNonexistent, TestManagerUpdateProgressNonexistent,
+// TestManagerUpdateActivityNonexistent, TestManagerNotifyNonexistent,
+// TestManagerNotifyStreamTextNoCallback, TestManagerShutdown_DoubleCall): a
+// call addressed at an agent the manager never spawned, a stream text arriving
+// with no callback installed, and a second Shutdown must all be silent no-ops
+// -- no agent materialises, no callback fires, nothing is buffered for later.
+func TestManagerNoopPaths(t *testing.T) {
+	tests := []struct {
+		name  string
+		call  func(mgr *Manager)
+		check func(t *testing.T, mgr *Manager)
+	}{
+		{name: "CompleteNonexistent", call: func(mgr *Manager) { mgr.Complete("nonexistent", "result", nil) }},
+		{name: "UpdateProgressNonexistent", call: func(mgr *Manager) { mgr.UpdateProgress("nonexistent", "progress") }},
+		{name: "UpdateActivityNonexistent", call: func(mgr *Manager) { mgr.UpdateActivity("nonexistent", "x", "y", "z") }},
+		{name: "NotifyNonexistent", call: func(mgr *Manager) { mgr.Notify("nonexistent") }},
+		{name: "NotifyStreamTextNoCallback", call: func(mgr *Manager) { mgr.NotifyStreamText("sa-1", "text") }},
+		{
+			name: "Shutdown_DoubleCall",
+			call: func(mgr *Manager) {
+				mgr.Shutdown()
+				mgr.Shutdown()
+			},
+			check: func(t *testing.T, mgr *Manager) {
+				if err := mgr.RootContext().Err(); err == nil {
+					t.Error("root context must stay cancelled after the second Shutdown")
+				}
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			mgr := NewManager(config.SubAgentConfig{})
+
+			var mu sync.Mutex
+			callbacks := 0
+			count := func() {
+				mu.Lock()
+				callbacks++
+				mu.Unlock()
+			}
+			mgr.SetOnComplete(func(*SubAgent) { count() })
+			mgr.SetOnUpdate(func(*SubAgent) { count() })
+
+			tt.call(mgr)
+
+			// A stream callback installed afterwards must not receive anything
+			// the call queued, and no agent may have appeared.
+			mgr.SetOnStreamText(func(string, string) { count() })
+			mgr.FlushStreamBatch()
+
+			if n := len(mgr.List()); n != 0 {
+				t.Errorf("expected no agents, got %d", n)
+			}
+			if _, ok := mgr.Snapshot("nonexistent"); ok {
+				t.Error("expected false for nonexistent agent")
+			}
+			mu.Lock()
+			defer mu.Unlock()
+			if callbacks != 0 {
+				t.Errorf("expected 0 callbacks, got %d", callbacks)
+			}
+			if tt.check != nil {
+				tt.check(t, mgr)
+			}
+		})
+	}
 }
 
 func TestManagerGetTaskOutputNonexistent(t *testing.T) {
@@ -546,13 +611,6 @@ func TestManagerRootContextAndShutdown(t *testing.T) {
 	}
 }
 
-func TestManagerShutdown_DoubleCall(t *testing.T) {
-	mgr := NewManager(config.SubAgentConfig{})
-	mgr.Shutdown()
-
-	mgr.Shutdown()
-}
-
 func TestManagerSetOnComplete(t *testing.T) {
 	mgr := NewManager(config.SubAgentConfig{MaxConcurrent: 5})
 
@@ -610,11 +668,6 @@ func TestManagerUpdateProgress(t *testing.T) {
 	}
 }
 
-func TestManagerUpdateProgressNonexistent(t *testing.T) {
-	mgr := NewManager(config.SubAgentConfig{})
-	mgr.UpdateProgress("nonexistent", "progress")
-}
-
 func TestManagerUpdateActivity(t *testing.T) {
 	mgr := NewManager(config.SubAgentConfig{MaxConcurrent: 5})
 	id := mgr.Spawn("act", "task", "", nil, context.Background())
@@ -631,11 +684,6 @@ func TestManagerUpdateActivity(t *testing.T) {
 	if snap.CurrentArgs != `{"path":"/tmp"}` {
 		t.Errorf("CurrentArgs = %q", snap.CurrentArgs)
 	}
-}
-
-func TestManagerUpdateActivityNonexistent(t *testing.T) {
-	mgr := NewManager(config.SubAgentConfig{})
-	mgr.UpdateActivity("nonexistent", "x", "y", "z")
 }
 
 func TestManagerSendToAgent(t *testing.T) {
@@ -732,11 +780,6 @@ func TestManagerNotifyStreamText(t *testing.T) {
 	if receivedText != "hello chunk" {
 		t.Errorf("text = %q, want 'hello chunk'", receivedText)
 	}
-}
-
-func TestManagerNotifyStreamTextNoCallback(t *testing.T) {
-	mgr := NewManager(config.SubAgentConfig{})
-	mgr.NotifyStreamText("sa-1", "text")
 }
 
 func TestManagerNotifyToolCall(t *testing.T) {
@@ -1044,11 +1087,6 @@ func TestSubAgentSnapshotEventsCopy(t *testing.T) {
 	if original[0].Text != "original" {
 		t.Error("snapshot should copy Events slice")
 	}
-}
-
-func TestManagerNotifyNonexistent(t *testing.T) {
-	mgr := NewManager(config.SubAgentConfig{})
-	mgr.Notify("nonexistent")
 }
 
 func TestNotifyUpdateThrottleDeliversDuringStreaming(t *testing.T) {

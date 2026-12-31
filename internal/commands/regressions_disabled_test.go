@@ -3,6 +3,7 @@
 package commands
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -370,22 +371,44 @@ func TestCombinedCommandsMidBuildSwapIsNotPinned(t *testing.T) {
 
 // ---- from zz_raceprobe_test.go ----
 
+// TestLoadDisabledSetUnlockedWriteRace is a -race probe: the first-load path
+// of loadDisabledSet must publish the cache only under the disabledMu write
+// lock while PersistEnabledState swaps the set. Whatever the interleaving,
+// both orders converge on the same visible state, which is asserted here:
+// the toggle lands in the cache and on disk exactly once.
 func TestLoadDisabledSetUnlockedWriteRace(t *testing.T) {
-	disabledMu.Lock()
-	savedCache, savedOK := disabledCache, disabledCacheOK
-	disabledCache, disabledCacheOK = nil, false
-	disabledMu.Unlock()
-	t.Cleanup(func() {
-		disabledMu.Lock()
-		disabledCache, disabledCacheOK = savedCache, savedOK
-		disabledMu.Unlock()
-	})
+	home := withIsolatedHome(t)
+	resetDisabledCache(t)
 
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
 		PersistEnabledState("race-probe-skill", false)
 	}()
-	loadDisabledSet()
+	got := loadDisabledSet()
 	<-done
+
+	if got == nil {
+		t.Fatal("loadDisabledSet must return a map, never nil")
+	}
+	disabledMu.RLock()
+	cacheOK := disabledCacheOK
+	disabledMu.RUnlock()
+	if !cacheOK {
+		t.Fatal("the cache must be marked loaded once loadDisabledSet returned")
+	}
+	if final := loadDisabledSet(); !final[normalizeSkillName("race-probe-skill")] {
+		t.Fatalf("disabled set after the race = %v, want the persisted toggle present", final)
+	}
+	data, err := os.ReadFile(filepath.Join(home, ".ggcode", "disabled_skills.json"))
+	if err != nil {
+		t.Fatalf("PersistEnabledState did not write the disabled set: %v", err)
+	}
+	var names []string
+	if err := json.Unmarshal(data, &names); err != nil {
+		t.Fatalf("disabled_skills.json: %v", err)
+	}
+	if len(names) != 1 || names[0] != "race-probe-skill" {
+		t.Fatalf("persisted disabled skills = %v, want exactly race-probe-skill", names)
+	}
 }

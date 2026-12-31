@@ -1,8 +1,10 @@
 package hooks
 
 import (
+	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestValidateHooks_AllValid(t *testing.T) {
@@ -135,17 +137,27 @@ func TestValidateHooks_OnCompaction_Invalid(t *testing.T) {
 	}
 }
 
+// OnCompaction hooks are fire-and-forget: RunCompactionHooks returns at once
+// and the hook runs in the background -- proven by the marker file appearing
+// after RunCompactionHooks has already returned.
 func TestRunCompactionHooks_FireAndForget(t *testing.T) {
+	marker := filepath.Join(t.TempDir(), "marker.txt")
 	cfg := HookConfig{
-		OnCompaction: []Hook{
-			{Match: "*", Command: hookCmd(t, "noop")},
-		},
+		OnCompaction: []Hook{writeMarkerHook(t, marker)},
 	}
 
 	RunCompactionHooks(cfg, HookEnv{
 		TokenBefore: 50000,
 		TokenAfter:  15000,
 	})
+
+	deadline := time.Now().Add(5 * time.Second)
+	for readMarker(t, marker) == "" && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if got := readMarker(t, marker); got != "fired" {
+		t.Fatalf("on_compaction hook did not fire after Dispatch returned (marker=%q)", got)
+	}
 }
 
 func TestBuildPayload_OnCompaction(t *testing.T) {

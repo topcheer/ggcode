@@ -1,6 +1,9 @@
 package notify
 
 import (
+	"bytes"
+	"io"
+	"os"
 	"testing"
 	"time"
 
@@ -64,20 +67,119 @@ func TestOnCompletionMode(t *testing.T) {
 	}
 }
 
-func TestOnCompletionDoesNotPanic(t *testing.T) {
+// TestDefaultEmitterEntryPoints folds the two former DoesNotPanic pins. The
+// package-level entry points run on the production stdout emitter, so the
+// observable is the BEL byte count: every row states how often the bell must
+// ring for a success / failure completion, or for a filled / empty input
+// summary. The per-mode policy itself is pinned with a recording emitter in
+// TestNotifierCompletionHonoursMode and TestNotifierInputNeeded (emitter_test.go).
+func TestDefaultEmitterEntryPoints(t *testing.T) {
+	t.Run("OnCompletion", func(t *testing.T) {
+		bells := captureStdoutBells(t)
+		cases := []struct {
+			name        string
+			cfg         config.NotificationConfig
+			wantSuccess int
+			wantFailure int
+		}{
+			{name: "default mode is long and rings for a long run", cfg: config.NotificationConfig{}, wantSuccess: 1, wantFailure: 1},
+			{name: "off never rings", cfg: config.NotificationConfig{Mode: "off"}},
+			{name: "all always rings", cfg: config.NotificationConfig{Mode: "all", Bell: bellPtr(true), Desktop: true}, wantSuccess: 1, wantFailure: 1},
+			{name: "errors rings only on failure", cfg: config.NotificationConfig{Mode: "errors", Desktop: true}, wantFailure: 1},
+			{name: "bell off silences the bell", cfg: config.NotificationConfig{Mode: "long", Bell: bellPtr(false), Desktop: false}},
+			{name: "unknown mode falls back to long", cfg: config.NotificationConfig{Mode: "unknown", Bell: bellPtr(true)}, wantSuccess: 1, wantFailure: 1},
+		}
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				if got := bells.ring(func() { OnCompletion(tc.cfg, 5*time.Second, false, "test") }); got != tc.wantSuccess {
+					t.Errorf("success: %d bell(s), want %d", got, tc.wantSuccess)
+				}
+				if got := bells.ring(func() { OnCompletion(tc.cfg, 5*time.Second, true, "test") }); got != tc.wantFailure {
+					t.Errorf("failure: %d bell(s), want %d", got, tc.wantFailure)
+				}
+			})
+		}
+	})
 
-	configs := []config.NotificationConfig{
-		{},
-		{Mode: "off"},
-		{Mode: "all", Bell: bellPtr(true), Desktop: true},
-		{Mode: "errors", Desktop: true},
-		{Mode: "long", MinDuration: 0},
-		{Mode: "unknown", Bell: bellPtr(true)},
+	t.Run("OnInputNeeded", func(t *testing.T) {
+		bells := captureStdoutBells(t)
+		cases := []struct {
+			name     string
+			cfg      config.NotificationConfig
+			wantBell int // per call, the same for a filled and an empty summary
+		}{
+			{name: "default mode rings", cfg: config.NotificationConfig{}, wantBell: 1},
+			{name: "off stays silent", cfg: config.NotificationConfig{Mode: "off"}},
+			{name: "all rings", cfg: config.NotificationConfig{Mode: "all", Bell: bellPtr(true), Desktop: true}, wantBell: 1},
+			{name: "errors rings", cfg: config.NotificationConfig{Mode: "errors", Desktop: true}, wantBell: 1},
+			{name: "bell off silences the bell", cfg: config.NotificationConfig{Mode: "long", Bell: bellPtr(false), Desktop: false}},
+			{name: "unknown mode falls back to long and rings", cfg: config.NotificationConfig{Mode: "unknown", Bell: bellPtr(true)}, wantBell: 1},
+		}
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				for _, summary := range []string{"test", ""} {
+					if got := bells.ring(func() { OnInputNeeded(tc.cfg, summary) }); got != tc.wantBell {
+						t.Errorf("summary %q: %d bell(s), want %d", summary, got, tc.wantBell)
+					}
+				}
+			})
+		}
+	})
+}
+
+// stdoutBells captures os.Stdout so the BEL bytes of the production emitter
+// can be counted. The capture is armed only for the duration of ring's fn, so
+// the test framework's own output never lands in the pipe.
+type stdoutBells struct {
+	t       *testing.T
+	restore *os.File
+	r, w    *os.File
+}
+
+func captureStdoutBells(t *testing.T) *stdoutBells {
+	t.Helper()
+	c := &stdoutBells{t: t, restore: os.Stdout}
+	t.Cleanup(func() {
+		os.Stdout = c.restore
+		c.closePipe()
+	})
+	return c
+}
+
+// ring redirects os.Stdout, runs fn, restores it and reports the BEL bytes
+// fn wrote.
+func (c *stdoutBells) ring(fn func()) int {
+	c.t.Helper()
+	r, w, err := os.Pipe()
+	if err != nil {
+		c.t.Fatal(err)
 	}
-	for _, cfg := range configs {
-		OnCompletion(cfg, 5*time.Second, true, "test")
-		OnCompletion(cfg, 5*time.Second, false, "test")
+	c.r, c.w = r, w
+	os.Stdout = w
+	defer func() {
+		os.Stdout = c.restore
+		c.closePipe()
+	}()
+	fn()
+	os.Stdout = c.restore
+	c.w.Close()
+	buf, err := io.ReadAll(c.r)
+	c.r.Close()
+	c.r, c.w = nil, nil
+	if err != nil {
+		c.t.Fatalf("reading the captured stdout: %v", err)
 	}
+	return bytes.Count(buf, []byte("\a"))
+}
+
+func (c *stdoutBells) closePipe() {
+	if c.r != nil {
+		c.r.Close()
+	}
+	if c.w != nil {
+		c.w.Close()
+	}
+	c.r, c.w = nil, nil
 }
 
 func TestEffectiveMinDuration(t *testing.T) {

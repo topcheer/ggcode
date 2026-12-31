@@ -112,10 +112,22 @@ func TestRestoreSessionWithCheckpoint(t *testing.T) {
 	}
 }
 
-func TestRestoreNilAgent(t *testing.T) {
-
-	_, _, _ = RestoreSessionIntoAgent(nil, &session.Session{ID: "test"})
-	_, _, _ = RestoreSessionIntoAgent(&agent.Agent{}, nil)
+// A nil agent or a nil session must yield the zero triple (nothing compacted,
+// nothing restored) rather than touching either argument.
+func TestRestoreSessionIntoAgentNilSafe(t *testing.T) {
+	t.Run("NilAgent", func(t *testing.T) {
+		compacted, before, after := RestoreSessionIntoAgent(nil, &session.Session{ID: "test"})
+		if compacted || before != 0 || after != 0 {
+			t.Errorf("nil agent: got (%v, %d, %d), want (false, 0, 0)", compacted, before, after)
+		}
+	})
+	t.Run("NilSession", func(t *testing.T) {
+		ag := &agent.Agent{}
+		compacted, before, after := RestoreSessionIntoAgent(ag, nil)
+		if compacted || before != 0 || after != 0 {
+			t.Errorf("nil session: got (%v, %d, %d), want (false, 0, 0)", compacted, before, after)
+		}
+	})
 }
 
 func TestRestoreSessionStaleUsageBaselineClamped(t *testing.T) {

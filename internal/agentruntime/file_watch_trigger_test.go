@@ -112,13 +112,28 @@ func TestFileWatchTrigger_NoChangeNoFire(t *testing.T) {
 	}
 }
 
+// Start/Stop on a nil trigger and on a trigger without watches must be no-ops.
+// Nothing is observable for the nil receiver (pure nil-guard); the empty
+// trigger must at least record Stop without ever polling anything.
 func TestFileWatchTrigger_NilAndEmptySafe(t *testing.T) {
-	var nilTrig *FileWatchTrigger
-	nilTrig.Start()
-	nilTrig.Stop()
-	empty := NewFileWatchTrigger(nil, t.TempDir(), nil)
-	empty.Start()
-	empty.Stop()
+	t.Run("NilReceiverNoPanic", func(t *testing.T) {
+		var nilTrig *FileWatchTrigger
+		nilTrig.Start()
+		nilTrig.Stop()
+	})
+	t.Run("EmptyNoWatchStartStop", func(t *testing.T) {
+		empty := NewFileWatchTrigger(nil, t.TempDir(), nil)
+		empty.Start()
+		empty.Stop()
+		empty.mu.Lock()
+		defer empty.mu.Unlock()
+		if !empty.stopped {
+			t.Error("Stop must mark the empty trigger as stopped")
+		}
+		if len(empty.snapshots) != 0 {
+			t.Errorf("expected no snapshots without watches, got %d", len(empty.snapshots))
+		}
+	})
 }
 
 func TestFileWatchTrigger_QueueIfBusyPassedThrough(t *testing.T) {

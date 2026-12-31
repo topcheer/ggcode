@@ -102,6 +102,6 @@ provider 实际收到的 payload(逐条消息 JSON + tools 数组)钉住:
   - `internal/context/manager.go`(`Summarize` 持久化摘要)
   - `internal/agent/agent.go`、`internal/provider/fallback.go`(P2 cache key)
   - `internal/agentruntime/prompt.go`、`mcp_sampling.go`(P2)
-  - 测试:`internal/tui2/prefix_stability_test.go`(端到端 payload)、`backend_origin_test.go`、`internal/tool/delegate_order_test.go`、`internal/agent/prompt_cache_key_setprovider_test.go`、`internal/provider/fallback_cache_key_test.go`、`internal/agentruntime/zz_sampling_isolation_test.go`
+  - 测试:`internal/tui2/prefix_stability_test.go`(端到端 payload)、`backend_origin_test.go`、`internal/tool/delegate_order_test.go`、`internal/agent/prompt_cache_key_setprovider_test.go`、`internal/provider/fallback_cache_key_test.go`、`internal/agentruntime/regressions_sampling_isolation_test.go` (section `from zz_sampling_isolation_test.go`)
   - 文档:`docs/design/prompt-prefix-cache.md` 新增 "Determinism gaps closed by the 2026-12-21 audit"
 - 本地验证:`go build -tags goolm ./...`;`go vet` 全部改动包;`go test ./internal/{agent,tui2,tool,context,provider,agentruntime}` 全绿;负向验证逐项确认(撤回修复 → 对应测试失败)。

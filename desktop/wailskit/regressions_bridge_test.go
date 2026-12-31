@@ -5,6 +5,7 @@ package wailskit
 import (
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -114,8 +115,14 @@ func TestEmitTunnelPushFallsBackToHost(t *testing.T) {
 
 // ---- from zz_mcp_bridge_race_test.go ----
 
+// TestActiveChatBridgeRaceRepro pins the active-bridge lock: SetChatBridge races
+// the MCP reconnect/reauth entry points, which read the bridge through
+// GetChatBridge. Neither the nil bridge nor a bridge without an mcpManager can
+// reconnect anything, so every call must report false; the race detector is
+// the other half of the assertion.
 func TestActiveChatBridgeRaceRepro(t *testing.T) {
 	var wg sync.WaitGroup
+	var reconnected, reauthed atomic.Int64
 
 	wg.Add(1)
 	go func() {
@@ -131,13 +138,23 @@ func TestActiveChatBridgeRaceRepro(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			for j := 0; j < 3000; j++ {
-
-				_ = ReconnectMCPServer("x")
-				_ = ForceReauthMCPServer("x")
+				if ReconnectMCPServer("x") {
+					reconnected.Add(1)
+				}
+				if ForceReauthMCPServer("x") {
+					reauthed.Add(1)
+				}
 			}
 		}()
 	}
 
 	wg.Wait()
 	SetChatBridge(nil)
+
+	if n := reconnected.Load(); n != 0 {
+		t.Errorf("ReconnectMCPServer reported success %d time(s) against a nil/managerless bridge", n)
+	}
+	if n := reauthed.Load(); n != 0 {
+		t.Errorf("ForceReauthMCPServer reported success %d time(s) against a nil/managerless bridge", n)
+	}
 }

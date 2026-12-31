@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func writeTestPNG(t *testing.T, path string, w, h int) {
@@ -126,9 +127,23 @@ func TestFinalizeImage_UndecodableBytes(t *testing.T) {
 	}
 }
 
-func TestApplyDelay_ZeroOrNegativeNoOp(t *testing.T) {
-	applyDelay(0)
-	applyDelay(-5)
+// TestApplyDelay_SkipsSleepForZeroOrNegative: a zero or negative delay must
+// return at once, while a positive one sleeps for at least the requested time
+// (the positive control proves the clock can see the sleep the guard skips).
+func TestApplyDelay_SkipsSleepForZeroOrNegative(t *testing.T) {
+	for _, delayMs := range []int{0, -5} {
+		start := time.Now()
+		applyDelay(delayMs)
+		if elapsed := time.Since(start); elapsed >= 100*time.Millisecond {
+			t.Errorf("applyDelay(%d) took %v, want an immediate return", delayMs, elapsed)
+		}
+	}
+
+	start := time.Now()
+	applyDelay(60)
+	if elapsed := time.Since(start); elapsed < 60*time.Millisecond {
+		t.Errorf("applyDelay(60) returned after %v, want at least the requested delay", elapsed)
+	}
 }
 
 func TestWmctrlTitleOffset(t *testing.T) {

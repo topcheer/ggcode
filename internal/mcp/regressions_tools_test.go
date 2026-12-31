@@ -270,6 +270,25 @@ func TestIssue562E_ListToolsEmptyWhenCapabilityMissing(t *testing.T) {
 
 func TestIssue562F_CapsStateConcurrentAccess(t *testing.T) {
 	client := &Client{name: "race562"}
+	// A snapshot is only ever the zero state or the fully written one: the
+	// version and the caps are published together under c.mu, so a reader
+	// seeing one without the other is exactly the tear this pin exists for
+	// (the race detector being the other half of the assertion).
+	check := func() {
+		v, caps := client.negotiatedState()
+		switch v {
+		case "":
+			if caps.Tools != nil || caps.Logging != nil || caps.Resources != nil {
+				t.Errorf("torn state: empty version with caps %+v", caps)
+			}
+		case "2025-06-18":
+			if caps.Tools == nil || !caps.Tools.ListChanged || caps.Logging == nil || caps.Resources == nil || !caps.Resources.Subscribe {
+				t.Errorf("torn state: negotiated version %q with caps %+v", v, caps)
+			}
+		default:
+			t.Errorf("NegotiatedVersion = %q, want %q or %q", v, "", "2025-06-18")
+		}
+	}
 	stop := make(chan struct{})
 	var wg sync.WaitGroup
 	wg.Add(3)
@@ -284,6 +303,7 @@ func TestIssue562F_CapsStateConcurrentAccess(t *testing.T) {
 				client.HasLogging()
 				client.HasResourceSubscribe()
 				_ = client.NegotiatedVersion()
+				check()
 			}
 		}
 	}()
@@ -312,12 +332,14 @@ func TestIssue562F_CapsStateConcurrentAccess(t *testing.T) {
 				return
 			default:
 				_, _ = client.negotiatedState()
+				check()
 			}
 		}
 	}()
 	time.Sleep(100 * time.Millisecond)
 	close(stop)
 	wg.Wait()
+	check()
 }
 
 func TestIssue562D_NullIDErrorResponseNotMisattributed(t *testing.T) {

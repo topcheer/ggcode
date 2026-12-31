@@ -176,13 +176,46 @@ func TestHandleInteractiveCallback_DispatchesToHandler(t *testing.T) {
 	}
 }
 
-func TestHandleInteractiveCallback_NoPanicWithoutHandler(t *testing.T) {
-	mgr := NewManager()
+// TestInteractiveCallbackIgnoredWhenUnhandled folds the two "callback with
+// nowhere to go" pins: a Manager without a handler installed drops the
+// callback (nothing is observable, hence NoPanic), and a DaemonBridge with no
+// pending ask_user must drop it without touching its pending/interactive state.
+func TestInteractiveCallbackIgnoredWhenUnhandled(t *testing.T) {
+	// dropped is the callback every case fires.
+	dropped := InteractiveCallback{MessageID: "msg_x", Values: []string{"1"}, Adapter: "tg"}
+	cases := []struct {
+		name string
+		run  func(t *testing.T, mgr *Manager)
+	}{
+		{name: "NoHandlerRegisteredNoPanic", run: func(_ *testing.T, mgr *Manager) {
+			mgr.HandleInteractiveCallback(dropped)
+		}},
+		{name: "DaemonBridgeWithoutPendingAsk", run: func(t *testing.T, mgr *Manager) {
+			bridge := NewDaemonBridge(mgr, nil, NewIMEmitter(mgr, "en", "/ws"), nil, nil)
+			bridge.mu.Lock()
+			if bridge.pendingAsk != nil {
+				bridge.mu.Unlock()
+				t.Fatal("precondition: no pending ask before the callback")
+			}
+			bridge.mu.Unlock()
 
-	mgr.HandleInteractiveCallback(InteractiveCallback{
-		MessageID: "msg_x",
-		Values:    []string{"1"},
-	})
+			mgr.HandleInteractiveCallback(dropped)
+
+			bridge.mu.Lock()
+			defer bridge.mu.Unlock()
+			if bridge.pendingAsk != nil {
+				t.Fatal("callback without a pending ask installed one")
+			}
+			if len(bridge.interactiveMsgIDs) != 0 {
+				t.Fatalf("callback without a pending ask touched interactiveMsgIDs: %v", bridge.interactiveMsgIDs)
+			}
+		}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			tc.run(t, NewManager())
+		})
+	}
 }
 
 func TestDaemonBridge_InteractiveCallbackFillsAsk(t *testing.T) {
@@ -230,18 +263,6 @@ func TestDaemonBridge_InteractiveCallbackFillsAsk(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		t.Fatal("timeout waiting for ask_user response from interactive callback")
 	}
-}
-
-func TestDaemonBridge_InteractiveCallbackIgnoredWithoutPendingAsk(t *testing.T) {
-	mgr := NewManager()
-	_ = NewDaemonBridge(mgr, nil, NewIMEmitter(mgr, "en", "/ws"), nil, nil)
-
-	mgr.HandleInteractiveCallback(InteractiveCallback{
-		MessageID: "msg_x",
-		Values:    []string{"1"},
-		Adapter:   "tg",
-	})
-
 }
 
 func TestDaemonBridge_InteractiveCallbackMultiSelect(t *testing.T) {

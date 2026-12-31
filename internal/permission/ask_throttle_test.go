@@ -50,17 +50,23 @@ func TestAskThrottleSingleDenialNoSuppress(t *testing.T) {
 	}
 }
 
+// A writer recording denials must not race the reader; once the writer is
+// done every denial must be accounted for (two or more -> suppressed).
 func TestAskThrottleConcurrent(t *testing.T) {
 	th := NewAskThrottle()
+	key := json.RawMessage(`{"command":"x"}`)
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
 		for i := 0; i < 50; i++ {
-			th.RecordDenial("run_command", json.RawMessage(`{"command":"x"}`))
+			th.RecordDenial("run_command", key)
 		}
 	}()
 	for i := 0; i < 50; i++ {
-		th.ShouldSuppress("run_command", json.RawMessage(`{"command":"x"}`))
+		th.ShouldSuppress("run_command", key)
 	}
 	<-done
+	if !th.ShouldSuppress("run_command", key) {
+		t.Fatal("denials recorded concurrently were lost: not suppressed after the writer finished")
+	}
 }
