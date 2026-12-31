@@ -318,10 +318,22 @@ hooks:
 | `secret` | http | HMAC signing key |
 | `headers` | http | Custom HTTP headers |
 | `inject_output` | post | Inject stdout into tool result (default: `false`) |
+| `disabled` | no | Skip the hook without deleting it (default: `false`); set from the TUI with `/hooks disable <n>` |
 
 ### Instance Overrides
 
 Hooks in instance config (`~/.ggcode/instances/{hash}/ggcode.yaml`) are **appended** to global hooks for the same event. Instance hooks run after global hooks.
+
+### Editing from the TUI
+
+`/hooks` opens the hooks panel; its Enable/Disable action flips the selected hook. The slash forms take the index `/hooks list` prints:
+
+- `/hooks enable <n>`, `/hooks disable <n>` and `/hooks toggle <n>` set the hook's `disabled` flag; a disabled hook stays in the config and the dispatcher skips it.
+- `/hooks inject <n>` flips `inject_output`.
+- `/hooks edit <n> <command>` replaces a command hook's command; the hook is validated first and an invalid edit is refused.
+- `/hooks delete <n>` removes the hook.
+
+Every change is saved to `ggcode.yaml` first and applied to the live agent second (a failed save changes nothing on either side), so a hook starts or stops firing without a restart.
 
 ## All Modes Supported
 

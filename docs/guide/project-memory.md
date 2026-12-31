@@ -118,6 +118,14 @@ The agent can remove outdated or incorrect memories via the `delete_memory` tool
 delete_memory(key="old-build-process", scope="project")
 ```
 
+### Correcting Memories from the TUI
+
+The open TUI exposes the same corrections as slash commands over the auto-memory store:
+
+- `/memory` (bare) shows the loaded memory context.
+- `/memory forget <key>` marks one entry forgotten (a soft delete the next GC digests); `/memory restore <key>` lifts the mark again; `/memory forgotten` lists the forgotten keys.
+- `/memory clear` asks for confirmation and `/memory clear confirm` removes every auto-memory file for good.
+
 ### Recalling Past Experience
 
 Completed runs are distilled into an experience store automatically (task / approach / outcome / files). The store surfaces on its own at run start and on the first matching failure; the read-only `recall_experience` tool lets the agent consult it at ANY decision moment — approach selection, mid-run debugging, unfamiliar errors:
