@@ -113,6 +113,19 @@ func TestBuildPeerSeatRealRuntime(t *testing.T) {
 			t.Errorf("after the first spawn the Room must be the landing screen (landing=%v)", ui.IsLanding())
 		}
 	})
+	// The seat's panel carries its own vendor usage probe and diagnostics:
+	// /usage describes the seat's provider (only the home shell had one), and
+	// /cost reports the seat's own session (a seat answered "Diagnostics are
+	// unavailable in this session").
+	uiProbe(t, app, func() {
+		if seat.shell.UsageProbe() == nil {
+			t.Error("the seat's shell must carry a usage probe for its own provider")
+		}
+		out, err := seat.shell.DiagnosticProbe("cost", "")
+		if err != nil || !strings.Contains(out, "No token usage recorded yet for this session") {
+			t.Errorf("the seat's /cost must describe its own session: %q, %v", out, err)
+		}
+	})
 	// The panel's chrome is mounted under its own hidden frame - never under
 	// the App root, where it would draw over every screen and no screen
 	// switcher could hide it (the overlapping-panels bug after a spawn).

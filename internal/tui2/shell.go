@@ -1782,6 +1782,31 @@ func (s *Shell) DialogOpen() bool {
 	return s != nil && s.liveTopLayer() != nil
 }
 
+// UsageProbe returns the live usage probe for the shell's current selection:
+// the resolver's answer when the host wired one (resolved on the calling
+// goroutine, so the UI thread hands the probe goroutine a fixed endpoint),
+// else UsageProvider, nil when the host wired neither. A panel without it
+// shows no vendor usage row and /usage says it is unavailable.
+func (s *Shell) UsageProbe() func() []UsageInfo {
+	if s == nil {
+		return nil
+	}
+	if s.opts.UsageResolver != nil {
+		return s.opts.UsageResolver()
+	}
+	return s.opts.UsageProvider
+}
+
+// DiagnosticProbe runs kind/arg through the host's OnDiagnostic - the closure
+// /cost, /evidence, /why ... go through - so a host can tell a panel whose
+// diagnostics describe its own agent from one with none wired.
+func (s *Shell) DiagnosticProbe(kind, arg string) (string, error) {
+	if s == nil || s.opts.OnDiagnostic == nil {
+		return "", fmt.Errorf("diagnostics are unavailable in this session")
+	}
+	return s.opts.OnDiagnostic(kind, arg)
+}
+
 func (s *Shell) bindKeys() {
 	km := s.app.Keymap()
 	type bindingDef struct {
