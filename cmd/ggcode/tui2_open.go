@@ -977,40 +977,7 @@ func runOpenTUI(
 		},
 		LANChat: lanSink,
 		OnExportTrace: func(id string, otel bool) (string, error) {
-			ses := backend.Session()
-			if strings.TrimSpace(id) != "" {
-				loaded, err := store.Load(strings.TrimSpace(id))
-				if err != nil {
-					return "", err
-				}
-				ses = loaded
-			}
-			if ses == nil {
-				return "", fmt.Errorf("no session available")
-			}
-			events := ses.MetricsSnapshot()
-			if len(events) == 0 {
-				return "", fmt.Errorf("no metrics recorded for session %s", ses.ID)
-			}
-			var data []byte
-			var err error
-			filename := fmt.Sprintf("trace-%s.json", ses.ID)
-			if otel {
-				data, err = metrics.ExportTraceOTLP(ses.ID, ses.Vendor, ses.Endpoint, ses.Model, ses.CreatedAt, events)
-				filename = fmt.Sprintf("trace-%s.otel.json", ses.ID)
-			} else {
-				data, err = metrics.ExportTrace(ses.ID, ses.Vendor, ses.Endpoint, ses.Model, ses.CreatedAt, events)
-			}
-			if err != nil {
-				return "", err
-			}
-			path := filepath.Join(workingDir, filename)
-			if err := os.WriteFile(path, data, 0o644); err != nil {
-				return "", err
-			}
-			summary := metrics.Summarize(events)
-			return fmt.Sprintf("Exported trace to %s\nTurns: %d · LLM calls: %d · Tool calls: %d\nTokens in/out: %d/%d",
-				path, summary.TurnCount, summary.LLMCallCount, summary.ToolCallCount, summary.TotalInputTokens, summary.TotalOutputTokens), nil
+			return openTUIExportTrace(backend, store, workingDir, id, otel)
 		},
 		OnBugReport: func() string {
 			info := backend.Info()

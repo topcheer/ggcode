@@ -2,6 +2,8 @@ package main
 
 import (
 	"fmt"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 
@@ -10,11 +12,52 @@ import (
 	"github.com/topcheer/ggcode/internal/agent"
 	"github.com/topcheer/ggcode/internal/cost"
 	"github.com/topcheer/ggcode/internal/lanchat"
+	"github.com/topcheer/ggcode/internal/metrics"
 	"github.com/topcheer/ggcode/internal/provider"
 	"github.com/topcheer/ggcode/internal/runeval"
 	"github.com/topcheer/ggcode/internal/session"
 	"github.com/topcheer/ggcode/internal/tui2"
 )
+
+// openTUIExportTrace writes the metrics trace of the backend's session (or of
+// the session id) under workingDir and returns the summary /export-trace
+// shows. The home shell and every seat export their own session's trace.
+func openTUIExportTrace(backend *tui2.AgentBackend, store session.Store, workingDir, id string, otel bool) (string, error) {
+	ses := backend.Session()
+	if strings.TrimSpace(id) != "" {
+		loaded, err := store.Load(strings.TrimSpace(id))
+		if err != nil {
+			return "", err
+		}
+		ses = loaded
+	}
+	if ses == nil {
+		return "", fmt.Errorf("no session available")
+	}
+	events := ses.MetricsSnapshot()
+	if len(events) == 0 {
+		return "", fmt.Errorf("no metrics recorded for session %s", ses.ID)
+	}
+	var data []byte
+	var err error
+	filename := fmt.Sprintf("trace-%s.json", ses.ID)
+	if otel {
+		data, err = metrics.ExportTraceOTLP(ses.ID, ses.Vendor, ses.Endpoint, ses.Model, ses.CreatedAt, events)
+		filename = fmt.Sprintf("trace-%s.otel.json", ses.ID)
+	} else {
+		data, err = metrics.ExportTrace(ses.ID, ses.Vendor, ses.Endpoint, ses.Model, ses.CreatedAt, events)
+	}
+	if err != nil {
+		return "", err
+	}
+	path := filepath.Join(workingDir, filename)
+	if err := os.WriteFile(path, data, 0o644); err != nil {
+		return "", err
+	}
+	summary := metrics.Summarize(events)
+	return fmt.Sprintf("Exported trace to %s\nTurns: %d · LLM calls: %d · Tool calls: %d\nTokens in/out: %d/%d",
+		path, summary.TurnCount, summary.LLMCallCount, summary.ToolCallCount, summary.TotalInputTokens, summary.TotalOutputTokens), nil
+}
 
 // openTUIDiagnostic dispatches /evidence, /why, /refusals, /traj,
 // /export-training and /runreport to the same agent helpers used by the

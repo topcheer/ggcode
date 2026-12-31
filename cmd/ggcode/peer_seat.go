@@ -458,6 +458,10 @@ func (h *peerHost) buildPeerSeat(spec peers.AgentSpec) (*peerSeat, error) {
 			applySessionProvider(ag, cfg, loaded, nil)
 			appendOpenTUISystemNotices(s.shell, notices)
 			s.shell.SetSessions(summaries(loaded.ID, loaded.Title), loaded.ID)
+			// The usage row describes the selected session's provider (a session
+			// restored on another endpoint than the previous one): re-probe now
+			// rather than at the next 60 s tick.
+			s.shell.RefreshUsage()
 			s.syncRosterSession(loaded.ID)
 			s.rebindIM(ses.ID)
 			return nil
@@ -476,6 +480,7 @@ func (h *peerHost) buildPeerSeat(spec peers.AgentSpec) (*peerSeat, error) {
 			s.shell.SetMessages(nil)
 			s.shell.SetSessions(summaries(ns.ID, ns.Title), ns.ID)
 			s.shell.SetStatus("Started new session")
+			s.shell.RefreshUsage()
 			s.syncRosterSession(ns.ID)
 			s.rebindIM(ses.ID)
 		},
@@ -504,6 +509,30 @@ func (h *peerHost) buildPeerSeat(spec peers.AgentSpec) (*peerSeat, error) {
 		ConfigProvider: func() []tui2.SettingInfo { return openTUISettingInfos(cfg) },
 		StatsProvider:  func() string { return backend.SessionStatsMarkdown() },
 		GoalProvider:   func() string { return openTUIGoalReport(wd) },
+		// The seat's usage row and /usage describe this seat's own provider:
+		// the selection comes from its session first (a seat switched with
+		// /model talks to another endpoint than the process default; the
+		// config alone would show home's vendor next to another vendor's
+		// turns), resolved on the UI thread and probed off it like the home
+		// shell. Without this a seat's /usage said "unavailable".
+		UsageProvider: func() []tui2.UsageInfo {
+			return openTUIUsageInfos(cfg, usageSelectionFor(cfg, backend.Session()))
+		},
+		UsageResolver: func() func() []tui2.UsageInfo {
+			resolved := resolveUsageSelection(cfg, usageSelectionFor(cfg, backend.Session()))
+			return func() []tui2.UsageInfo { return openTUIUsageInfosFor(resolved) }
+		},
+		UsageRetry: func() { openTUIUsageRetry(cfg, usageSelectionFor(cfg, backend.Session())) },
+		// /cost, /evidence, /why, /refusals, /traj ... run on this seat's own
+		// agent and session (the Room composer forwards them to home, where
+		// they describe home's session); the LAN chat report reads the
+		// process's hub like every seat's lanchat tool.
+		OnDiagnostic: func(kind, arg string) (string, error) {
+			return openTUIDiagnostic(s.ag, backend, store, wd, kind, arg, h.deps.lanchat)
+		},
+		OnExportTrace: func(id string, otel bool) (string, error) {
+			return openTUIExportTrace(backend, store, wd, id, otel)
+		},
 		OnThemeSelect: func(name string) error {
 			canon, ok := tui2.CanonicalThemeName(name)
 			if !ok {
