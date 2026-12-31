@@ -22,41 +22,41 @@
 ### 安全与数据丢失（删前必补 P0/P1）
 | 条目 | 处置 | 理由 |
 |---|---|---|
-| `S3#21` `S4#28` `F6` | P0 安全/数据丢失 | IM 远程 `/mode bypass` 无门禁：任何已绑定的 IM 用户可零确认提权（#2185 的保护在 tui2 失效）。 |
-| `S3#22` | P0 安全/数据丢失 | IM 远程斜杠命令无回执、`/quit` 能远程退出 TUI；`/listim /muteim /muteall /muteself` 缺。与 S3#21 同一处接线（IM 命令注册表 + 门禁 + 回执）一起补。 |
-| `S2#86` | P0 安全/数据丢失 | 会话保存的 PermissionMode 不随恢复还原：supervised 会话在 `--bypass` 进程里恢复成 bypass。 |
-| `S1#69` | P0 安全/数据丢失 | provider 错误未脱敏直接进 transcript 与会话导出（API key 泄漏到磁盘）；同时丢掉了 401/403/404/429 的 i18n 友好提示。 |
-| `F5` `S3#3` | P1 删前必补 | "始终允许"不持久化：旧版 `a` 生成命令前缀规则写入 rules.json；tui2 的 `a` 仅会话级、`p` 是内存 map 但 UI 标 "project"，重启即丢。需要 SaveRules + 前缀规则，并让 UI 如实标注作用域。 |
-| `S1#72` | P1 删前必补 | 取消运行时排队的提示词（含图片）被丢弃——用户敲的后续内容消失。 |
-| `S2#91` `S3#38` `S2#90` | P1 删前必补 | 任务板不随会话持久化/恢复，重启或切会话即丢；恢复时缺 env 指纹对账（branch/HEAD/dirty）提示。 |
-| `S2#104` `S6#35` | P1 删前必补 | cron 调度器只绑定启动时的会话：切会话后 cron_create/list 落在旧会话的 store，任务"消失"或继续为旧会话触发。 |
-| `S6#75` `S2#109` | P1 删前必补 | SIGHUP 不优雅退出：关终端后锁文件/端口文件不释放、journal 页脚标成 crashed。 |
-| `S1#79` `S2#29` | P1 删前必补 | 手动 `/compact` 不触发 `pre_compact`/`compaction` hooks（trigger=manual）——用户配置的脚本静默失效。 |
-| `S1#34` `F2` | P1 删前必补 | 空 composer + Enter 不发送已粘贴的图片——纯图片提交静默无效。一行判断的修复。 |
-| `S4#40` | P1 删前必补 | 重复 `/share` 会新建 relay 会话把手机踢掉，而不是刷新邀请。 |
-| `S4#21` | P1 删前必补 | IM 编辑改 token 后运行中的适配器不重启（旧 goroutine 继续跑）；`env.*` 键不能编辑。保存后先停再启。 |
-| `S2#88` | P1 删前必补 | 崩溃恢复 / 续跑提示缺失，且 tui2 的 resume 不调用 CheckCrashRecovery——这正是 #6179 保留的崩溃重放保护在 tui2 下不播种的原因。 |
-| `S2#99` `S6#70` | P1 删前必补 | 退出不清理空会话：空会话堆积成孤儿（daemon 路径仍清理）。 |
-| `S6#64` | P1 删前必补 | `runtime` 工具在 tui2 下拿不到实时 provider（session id / mode / vendor / mobile 状态）——模型据此推理会出错。 |
-| `S1#29` | P1 删前必补 | 剪贴板图片不落临时文件，提示词里的 "[Attached image path(s)]" 指向不存在的路径；无视觉端点时模型按路径读图会失败。 |
-| `S6#20` `S6#73` | P1 删前必补 | 退出不 `CloseAll` ACP 子进程、不解绑 IM 适配器——进程退出才回收。 |
+| `S3#21` `S4#28` `F6` | ✅ 已补（#6181） | IM 远程 `/mode bypass` 无门禁：任何已绑定的 IM 用户可零确认提权（#2185 的保护在 tui2 失效）。 |
+| `S3#22` | ✅ 已补（#6181） | IM 远程斜杠命令无回执、`/quit` 能远程退出 TUI；`/listim /muteim /muteall /muteself` 缺。与 S3#21 同一处接线（IM 命令注册表 + 门禁 + 回执）一起补。 |
+| `S2#86` | ✅ 已补（#6181） | 会话保存的 PermissionMode 不随恢复还原：supervised 会话在 `--bypass` 进程里恢复成 bypass。 |
+| `S1#69` | ✅ 已补（#6181） | provider 错误未脱敏直接进 transcript 与会话导出（API key 泄漏到磁盘）；同时丢掉了 401/403/404/429 的 i18n 友好提示。 |
+| `F5` `S3#3` | ✅ 已补（#6181） | "始终允许"不持久化：旧版 `a` 生成命令前缀规则写入 rules.json；tui2 的 `a` 仅会话级、`p` 是内存 map 但 UI 标 "project"，重启即丢。需要 SaveRules + 前缀规则，并让 UI 如实标注作用域。 |
+| `S1#72` | ✅ 已补（#6194, #6197） | 取消运行时排队的提示词（含图片）被丢弃——用户敲的后续内容消失。 |
+| `S2#91` `S3#38` `S2#90` | ✅ 已补（#6188） | 任务板不随会话持久化/恢复，重启或切会话即丢；恢复时缺 env 指纹对账（branch/HEAD/dirty）提示。 |
+| `S2#104` `S6#35` | ✅ 已补（#6191） | cron 调度器只绑定启动时的会话：切会话后 cron_create/list 落在旧会话的 store，任务"消失"或继续为旧会话触发。 |
+| `S6#75` `S2#109` | ✅ 已补（#6191） | SIGHUP 不优雅退出：关终端后锁文件/端口文件不释放、journal 页脚标成 crashed。 |
+| `S1#79` `S2#29` | ✅ 已补（#6183） | 手动 `/compact` 不触发 `pre_compact`/`compaction` hooks（trigger=manual）——用户配置的脚本静默失效。 |
+| `S1#34` `F2` | ✅ 已补（#6194） | 空 composer + Enter 不发送已粘贴的图片——纯图片提交静默无效。一行判断的修复。 |
+| `S4#40` | ✅ 已补（#6208） | 重复 `/share` 会新建 relay 会话把手机踢掉，而不是刷新邀请。 |
+| `S4#21` | ✅ 已补（#6208, #6214） | IM 编辑改 token 后运行中的适配器不重启（旧 goroutine 继续跑）；`env.*` 键不能编辑。保存后先停再启。 |
+| `S2#88` | ✅ 已补（#6191） | 崩溃恢复 / 续跑提示缺失，且 tui2 的 resume 不调用 CheckCrashRecovery——这正是 #6179 保留的崩溃重放保护在 tui2 下不播种的原因。 |
+| `S2#99` `S6#70` | ✅ 已补（#6191） | 退出不清理空会话：空会话堆积成孤儿（daemon 路径仍清理）。 |
+| `S6#64` | ✅ 已补（#6194） | `runtime` 工具在 tui2 下拿不到实时 provider（session id / mode / vendor / mobile 状态）——模型据此推理会出错。 |
+| `S1#29` | ✅ 已补（#6194） | 剪贴板图片不落临时文件，提示词里的 "[Attached image path(s)]" 指向不存在的路径；无视觉端点时模型按路径读图会失败。 |
+| `S6#20` `S6#73` | ✅ 已补（#6191） | 退出不 `CloseAll` ACP 子进程、不解绑 IM 适配器——进程退出才回收。 |
 
 ### 日常可感知的体验回退（删前补 P1）
 | 条目 | 处置 | 理由 |
 |---|---|---|
-| `S1#39` `S6#46` | P1 删前必补 | 长命令没有实时输出，2 分钟的命令跑完才可见。日常最大的一项回退。 |
+| `S1#39` `S6#46` | ✅ 已补（#6199, #6206, #6209, #6211） | 长命令没有实时输出，2 分钟的命令跑完才可见。日常最大的一项回退。 |
 | `S1#67` `S1#68` `S3#15` `S6#59` `F9` | ✅ 已补（#6196 通知；统一收件箱 #6218） | 完成铃声/桌面通知与"需要输入"延迟响铃从不触发——`/notify` 的配置界面是死的。 |
-| `S1#49` `S6#45` | P1 删前必补 | 自动验证（auto-verify）仍运行但无进度行和 ✅/❌ 结果证据行。 |
-| `S1#86` `S2#76` `S2#108` `F1` | P1 删前必补 | 自定义斜杠命令 `.ggcode/commands/*.md` 在 tui2 直接 `Unknown command`（文档化的功能整体失效），含补全与 2s 热重载。 |
-| `S6#65` | P1 删前必补 | 命令/技能 2s 热重载没了：新建或编辑的技能/命令要重启才可见。随 F1 一起做。 |
-| `S1#24` `S2#7` | P1 删前必补 | `/clear`（Ctrl+L）只清屏：模型仍带着旧上下文而屏幕看起来是空的。改为开新会话（或至少明确提示用 `/new`）。 |
-| `S1#62` `S2#50` | P1 删前必补 | `/regen` 是 `/retry` 别名：旧答案留在上下文里再跑一遍。应是丢弃上一条 assistant 后重跑。 |
-| `S1#45` | P1 删前必补 | Anthropic `__redacted_thinking__` 占位符被原样渲染成 THINKING 行。 |
-| `S4#33` | P1 删前必补 | LAN chat 入站消息在 transcript 里不可见、无未读计数——LAN 协作用户的消息被静默吞掉（本机 33 席位的环境里是日常路径）。 |
-| `S4#35` `F7` | P1 删前必补 | LAN chat 对端 agent 的 DM 审批弹窗未注册 onApprovalReq，待审请求在 hub 侧超时。 |
+| `S1#49` `S6#45` | ✅ 已补（#6199） | 自动验证（auto-verify）仍运行但无进度行和 ✅/❌ 结果证据行。 |
+| `S1#86` `S2#76` `S2#108` `F1` | ✅ 已补（#6184） | 自定义斜杠命令 `.ggcode/commands/*.md` 在 tui2 直接 `Unknown command`（文档化的功能整体失效），含补全与 2s 热重载。 |
+| `S6#65` | ✅ 已补（#6184） | 命令/技能 2s 热重载没了：新建或编辑的技能/命令要重启才可见。随 F1 一起做。 |
+| `S1#24` `S2#7` | ✅ 已补（#6183） | `/clear`（Ctrl+L）只清屏：模型仍带着旧上下文而屏幕看起来是空的。改为开新会话（或至少明确提示用 `/new`）。 |
+| `S1#62` `S2#50` | ✅ 已补（#6183） | `/regen` 是 `/retry` 别名：旧答案留在上下文里再跑一遍。应是丢弃上一条 assistant 后重跑。 |
+| `S1#45` | ✅ 已补（#6194） | Anthropic `__redacted_thinking__` 占位符被原样渲染成 THINKING 行。 |
+| `S4#33` | ✅ 已补（#6185, #6218） | LAN chat 入站消息在 transcript 里不可见、无未读计数——LAN 协作用户的消息被静默吞掉（本机 33 席位的环境里是日常路径）。 |
+| `S4#35` `F7` | ✅ 已补（#6185, #6218） | LAN chat 对端 agent 的 DM 审批弹窗未注册 onApprovalReq，待审请求在 hub 侧超时。 |
 | `S6#23` | P1 删前必补 | A2A introspector 8 面只剩 3：对端看不到本席位的 status/schedule/activity/conversation/env，inflight 缺主代理 CurrentTool 优先级。**done #6212**（v1.3.311）：TUI 运行时在 swarm 就绪后装齐 8 面，manager 为 nil 时空面不 panic。 |
-| `S5#65` `S5#66` | P1 删前必补 | `/lang` 设置保存后不生效：shell 只认 zh/en（`zh-CN` 被渲染成英文，首次运行向导恰恰存的是 `zh-CN`），其他语言码被静默当成英文。SetLanguage 归一化 `zh*` 别名并在设置保存后调用，向导语言列表与 shell 能渲染的对齐（复审补充，约 15 行）。 |
-| `S1#85` `S5#30` | P1 删前必补 | `/skill suggest\|accept` 缺：反思流水线记录的技能建议无处列出/接受（依赖 B1 把反思流水线迁到 agentruntime）。 |
+| `S5#65` `S5#66` | ✅ 已补（#6183, #6190, #6235, #6252） | `/lang` 设置保存后不生效：shell 只认 zh/en（`zh-CN` 被渲染成英文，首次运行向导恰恰存的是 `zh-CN`），其他语言码被静默当成英文。SetLanguage 归一化 `zh*` 别名并在设置保存后调用，向导语言列表与 shell 能渲染的对齐（复审补充，约 15 行）。 |
+| `S1#85` `S5#30` | ✅ 已补（#6183） | `/skill suggest\|accept` 缺：反思流水线记录的技能建议无处列出/接受（依赖 B1 把反思流水线迁到 agentruntime）。 |
 
 ### 应补（P2，可在删除旧 TUI 后排期）
 | 条目 | 处置 | 理由 |
@@ -74,7 +74,7 @@
 | `S2#68` | P2 应补 | `/pin <text>` 跨压缩钉住上下文：ContextManager().Pinned() API 在，tui2 的 `/pin` 是会话钉住（重名）。 |
 | `S2#66` | P2 应补 | `/guidance` 同名不同义：tui2 应对齐 #6179 之后的"统计 + suppress\|reset <tag>"。 |
 | `S2#54` | P2 应补 | `/rewind [N]` 后模型不知道哪些文件被回退了（旧版注入 "[rewind memory]" 消息），可能重做已撤销的工作。 |
-| `S2#89` `S2#83` | P2 应补 | 恢复会话的摘要行（标题 / N 条消息 / tokens / 触碰文件 / 最后一条预览）与恢复失败回退提示。 |
+| `S2#89` `S2#83` | ✅ 已补（#6354；摘要行含标题 / 条数 / 最后活动 / 最后回复首行，tokens 与触碰文件未含） | 恢复会话的摘要行（标题 / N 条消息 / tokens / 触碰文件 / 最后一条预览）与恢复失败回退提示。 |
 | `S2#122` | P2 应补 | 上/下翻历史会把自动注入的 "[…]" 提示词也翻出来。 |
 | `S1#93` `S4#55` `S6#58` `S3#16` | ✅ 已补（#6215） | OSC 7501 / 终端进度序列从不发射，`statusline.osc_7501` 配置静默失效。实现很便宜（状态变化时写一段转义序列）；否则删配置键与文档。 |
 | `S1#94` | ✅ 已补（#6215） | `statusline.command` 用户脚本（Claude Code 兼容，有独立文档）从未被读取。便宜；否则删配置键与文档。 |
@@ -85,7 +85,7 @@
 | `S4#22` | P2 应补 | 配对被拒时 IM 对端收不到任何反馈（旧版在频道回复 rejected）。 **done（#6217）**（v1.3.311）：`RejectPendingPairing` 自己把拒绝回执发到对端频道（en / zh；达三次后为黑名单文案），与旧版一致。 |
 | `S4#34` `S4#38` | ✅ 已补（#6219） | LAN 回执 / 加入离开通知不可见；对端看不到本席位的模型与配额/鉴权健康状态。 |
 | `S4#36` `S5#45` | P2 应补 | `/chat` 只剩只读报告：缺在线列表、可滚动历史、输入行、@mention 补全的交互面板。 |
-| `S1#58` | P2 应补 | 端点无视觉时本轮切换到视觉模型（`agentruntime.VisionTurnModel` 已有，只有 daemon 路径接了，tui2_open 未接）。 |
+| `S1#58` | ✅ 已补（#6353） | 端点无视觉时本轮切换到视觉模型（`agentruntime.VisionTurnModel` 已有，只有 daemon 路径接了，tui2_open 未接）。 |
 | `S4#9` | P2 应补 | Nostr 向导只填名字时不生成密钥/默认 relay，表单提示是假的。 **done（#6221）**（v1.3.311）：`/nostr` 表单空白私钥即生成（hex 持久化到 `extra.private_key`），已填写的私钥先经 `ValidateNostrPrivateKey` 校验，空白 relays 写入默认三件套（`relay.damus.io` / `nos.lol` / `relay.nostr.band`）；保存后以 "Nostr — Public Key" 对话框展示 npub 二维码（编码 `nostr:npub`），状态行与 toast 一次性给出 nsec（"已为 %s 生成密钥 — 请保存此 nsec: %s"），nsec 不进 transcript；适配器发布 ContactURI，`q` 可随时看联系二维码；既有无密钥适配器可用 "生成 Nostr 密钥" 动作补生成并重启。 |
 | `S4#10` | P2 应补 | Signal 向导缺 signal-cli REST 守护进程检查/安装步骤。 **done（#6225）**（发布说明见 PR 正文，合并入统一发布说明）：`/signal` 表单内置 "signal-cli Daemon" 状态行（检查中 / ✓ signal-cli-rest-api 可达 / ✕ 不可达 + 安装提示 / 正在安装 / 未在 PATH 中找到 docker），打开表单即对输入的 `base_url` 探测（`GET /v1/about`，3 s，UI 线程外），`r` 重新检查，`d` 通过 Docker 安装（仅当 PATH 上有 docker 才提供；命令 `docker run -d --name signal-cli-rest-api -p 8080:8080 -v signal-cli-config:/home/.local/share/signal-cli/ bbernhard/signal-cli-rest-api:latest`，120 s，完成后重新探测），守护进程状态不阻塞保存；中英文案沿用旧 TUI（"signal-cli 守护进程" / "检查中..." / "按 d 通过 Docker 安装，按 r 重新检查"）。 |
 | `S4#12` `S4#14` | P2 应补 | 微信扫码登录（iLink 二维码 + 轮询）缺，只能手填 bot_token——对中文用户是硬门槛；WhatsApp 向导缺（`/whatsapp` 落到未过滤的 `/im`，im_platforms.go 无 spec，复审补充）。 **done（#6221）**（v1.3.311）：`/wechat` `a`（"扫码登录"）向 iLink 请求登录二维码并每 1.5 s 轮询，scanned 原地更新状态行（"已扫码！等待确认中..."），confirmed 保存 bot_token（无适配器时创建 `wechat` / `wechat-N` 并启动；"微信机器人授权成功！（name）"），其它状态提示 "扫码授权已结束（%s）。按 'a' 重新开始。"，连续 8 次轮询失败或关闭对话框即停；im_platforms.go 新增 whatsapp spec（仅名称即可创建，store_dir / proxy 可选），`/whatsapp`、`/wa` 落到按平台过滤的面板，保存后自动打开运行中适配器给出的登录二维码（"适配器 %q 已创建 — 扫码配对"，未就绪时重试数秒）。 |
@@ -93,8 +93,8 @@
 | `S5#12` | P2 应补 | LSP 状态（ready/unavailable + 安装）从 TUI 消失。 |
 | `S5#40` `S5#41` | P2 应补 | Copilot device login（含 enterprise URL）与 Claude OAuth login/logout 无 TUI 路径。 |
 | `S6#37` | ✅ 已补（#6215）；接线在 #6215 ~ #6229 之间失效，已修复 | `watch:` 文件监听触发器静默不工作（配置存在、文档存在）。接线便宜（复用 cron emit）；否则删配置与文档。**修复注记**：#6215 把触发器绑到 `scheduler.Emit`，但 tui2 的会话 scheduler 以 nil enqueue 构造（`tui2_open.go` `NewSessionCronScheduler(..., nil)` → `cron.NewScheduler` 换成 no-op），且只安装了 `SetEnqueueMeta`（仅 cron 任务路径使用），`Emit` 恒为 no-op——`watch:` 在 tui2 里从未投递过；现有测试注入了真实闭包所以一直绿。#6229 用 `installOpenTUICronEnqueue` 同时安装 meta 与普通 enqueue（→ `sh.SubmitCron`），并以生产构造路径端到端钉住。 |
-| `S6#44` | P2 应补 | skill fork 子代理的花费不计入会话用量/预算。 |
-| `S6#60` `S1#82` `S2#114` `S2#115` | P2 应补 | 更新检查：tui2 目前只有手动 `/update`；补启动时一次检查 + 侧栏"有更新"，不做每小时轮询与多安装提示（S2#114/S2#115 是其子项，不单独计）。 |
+| `S6#44` | ✅ 已补（#6300 复审修复；`cmd/ggcode/tui2_runtime_test.go:680` 钉住） | skill fork 子代理的花费不计入会话用量/预算。 |
+| `S6#60` `S1#82` `S2#114` `S2#115` | ✅ 已补（#6354：启动后一次检查 + 系统行提示，无侧栏常驻；`GGCODE_NO_UPDATE_CHECK` 可关） | 更新检查：tui2 目前只有手动 `/update`；补启动时一次检查 + 侧栏"有更新"，不做每小时轮询与多安装提示（S2#114/S2#115 是其子项，不单独计）。 |
 | `S1#75` | P2 应补 | 会话成本（$USD）在 composer 提示与侧栏的常驻显示没了，只剩按需 `/cost`。 |
 | `S3#40` | P3 可选打磨 | todo 活动分组 / 侧栏在首个 todo 出现时自动展开：可选打磨。 |
 
@@ -106,16 +106,16 @@
 | `S1#96` | P3 可选打磨 | 状态栏信息密度：运行计时、当前工具 + 参数、排队数、todo 焦点、tokens/s——放进 tui2 原生状态栏设计里一起做。 |
 | `S2#103` `S5#11` `S5#42` | P3 可选打磨 | 会话详情/状态面板的元数据行（vendor/endpoint 显示名、标签、凭据状态）。 |
 | `S3#43` | P3 可选打磨 | `/cron pauseall\|resumeall`。 |
-| `S4#41` | P3 可选打磨 | "Mobile connected" 通知、二维码自动关闭。 |
+| `S4#41` | 部分已补（#6354：Mobile connected 已补；二维码自动关闭未做） | "Mobile connected" 通知、二维码自动关闭。 |
 | `S5#51` `S5#52` | P3 可选打磨 | onboarding 的 vendor 过滤 + Custom 行、API key 必填校验。 |
 | `S6#49` `S6#51` | P3 可选打磨 | WebUI A2A 发现面板、usage/tags 面板数据。 |
 | `S3#33` | P3 可选打磨 | plan mode 进入/退出的提示行。 |
 | `S2#12` | P3 可选打磨 | `/undo` 后失效 speculator/tool-memo 缓存（未验证影响）。 |
-| `S2#85` | P3 可选打磨 | 恢复超大会话时的截断提示（未验证 tui2 路径是否已截断）。 |
+| `S2#85` | ✅ 已补（#6354） | 恢复超大会话时的截断提示（未验证 tui2 路径是否已截断）。 |
 | `S2#130` | P3 可选打磨 | tmux `enter` exec on exit：审计未评估，实现 `/tmux enter` 时顺带验证。 |
 | `S2#4` `S2#5` `S5#14` `S5#15` | P3 可选打磨 | `/model <name>`、`/provider <vendor>` 带参数时参数被静默丢弃（只开选择器）：按精确/前缀解析并切换，否则把参数预填进选择器（复审补充，约 20 行）。 |
 | `S2#75` | P3 可选打磨 | 迁移前 `/instructions put` 写入的 keyed instruction 在 tui2 无处移除：给上下文面板加 remove，或随旧 TUI 一起退役并在 release note 说明（复审补充）。 |
-| `S2#117` | P3 可选打磨 | `restart` 工具在 tui2 下 Requester 为 nil（模型重建二进制后调用得到 'not available in this host'）：注入 Requester 或从 tui2 注册表隐藏（复审补充）。 |
+| `S2#117` | ✅ 已补（#6351：home shell 注入 Requester，`cmd/ggcode/tui2_restart.go`） | `restart` 工具在 tui2 下 Requester 为 nil（模型重建二进制后调用得到 'not available in this host'）：注入 Requester 或从 tui2 注册表隐藏（复审补充）。 |
 | `S3#6` `S1#89` | P3 可选打磨 | 审批挂起时排队后续提示词：S3#6 与 S1#89 是同一行为的跨片重复，草稿暂存一半已被 S3#5 取代。 |
 | `S6#24` | P3 可选打磨 | 远端 A2A 任务的生命周期事件行（任务仍执行，只缺反馈）。 |
 | `S2#105` `S6#66` | P3 可选打磨 | 代码索引启动预热与进度提示（首次 `@` 搜索等待）。 |
@@ -262,6 +262,10 @@ Knight 拆除是独立 PR，先行合入（用户决定，不依赖本分诊）�
 | D8 agentruntime 加固、本地化遗留、Windows hooks 幸存者、rig 抖动（#6251） | ① `ReleaseForRebuild` 对 `sessionIndexStarted` 的等待加上界（2 s，`waitForSessionIndexStart` + debug 日志）：Start 卡在磁盘工作时不再阻塞重建路径（#6248 评审项 1）；② `teammate_idle` 兜底的 "failed" 分支补钉（`errors.New("")` 行，`"failed"`→`"error"` 变异由存活转 RED，评审项 3），两条英文兜底句与其消费方（手机端 `subagent_complete`）记在代码旁，归"cron 行未本地化"同一类处理（评审项 2）；③ 向导语言归一补显式别名表测试（`zh_CN`/`zh_Hans`/`ZH-cn`/`zh_tw`/`JA`/`KO_KR`… → 展示码，`zh` → `zh-CN`，不可渲染 → `en`，评审项 4）；`fmtVerb` 对散文里任意动词字母的行为钉住（`50%off` 计为 `%o`，`100% done` 计为 `% d`——空格是 fmt 标志，评审项 5 的"% d 不匹配"不成立）；④ 产品修复：hooks 模板占位符（`$FILE_PATH` 等）按运行 hook 的 shell 加引号——此前一律 POSIX 形式，PowerShell 下带撇号的路径是解析错误，Windows 上每个用到 `$FILE_PATH` 的 hook 在运行前就失败（#566 的 special-char 用例，Windows 基线唯一的 hooks 幸存者，评审项 6）；⑤ `TestIssue3294_StartCommandDenialsRecorded` 在旁路放行后会真的起一个 job，测试随即返回，Windows 上 `t.TempDir` 清理与活进程句柄竞争（整机 1/3、单测 3/3）——改为先 `ShutdownAll` 再结束（评审项 7） | #6248 评审非阻塞项 1-7、windows&linux #6248 pass | 本 PR（PR 正文） |
 | D9 PrivateClaw 坏 IV 拒绝、reasoning effort 竞态、teammate 完成帧丢失、rig 发现、D8 评审遗留（#6260） | ① **im（HIGH）**：`pcDecryptPayload` 在 base64 解码后、`aesgcm.Open` 之前校验 IV 长度（`pcIVBytes`）与密封载荷最小长度（`Overhead()`），非 12 字节 IV 不再触发 GCM panic；中继读循环的 `heartbeatCancel`/`lifecycleCancel`/`cleanupConn`/`onDisconnected` 改为在进入 `ReadLoop` 前 `defer`——此前 panic 展开时四步全被跳过，适配器成为"connected healthy"的僵尸（读循环已死、`isAlive()` 为真、不再重连）；钉子：13/11/0 字节 IV 与过短载荷返回错误且不 panic、E2E 坏 IV 帧后连接存活且后续帧被处理、经 `onFrame` 注入 panic 后发布断开并重连、AST 钉四步 `defer` 及顺序；② **provider（MEDIUM）**：四个 provider 的 `reasoningEffort` 由裸 string 改为 `effortCell`（`atomic.Pointer[string]`），`SetReasoningEffort` 写入、`Chat`/`ChatStream`/`CloneWithModel`/`ReasoningEffort()` 在读点取快照，不跨 HTTP 调用持锁；`/effort` 仅在 `agent.mu` 下写而请求 goroutine 无锁读，`-race` 钉（并发 `SetReasoningEffort` + `Chat` 对 httptest）在 main 上 18 条 DATA RACE，修复后 0；③ **tui2（MEDIUM）**：`agentDoneSent` 按 agent ID 去重且从不清空，`teammate_idle` 每个任务后都触发，同一 teammate 的第二个 `subagent_done` 帧永远发不出去（ee0912e59 引入）；改为在 `emitSwarmAgentEvent` 处理 `teammate_working` 时 `Shell.ResetAgentDone(id)`，帧协议不变、同一任务的重复 idle 仍去重；钉子：同一 TeammateID 连续两个任务 → sink 收到两个 done 帧（main 上 RED）；④ **rig 发现**：`TapeProvider.Close()` 释放录制文件（此前进程生命周期内永不关闭，Windows 上文件被锁，`record_env_wraps` 的 `t.TempDir` 清理 3/3 失败），录制模式测试在 `t.Cleanup` 关闭；`TestCommandJobManagerWriteInputFailsForStoppedJob` 改为轮询到完成状态（`Wait` 的 nil 错误也可能是超时，满载时 printf 2 s 内未退出即抖动），并断言"is not running"这条状态路径的报错；⑤ **D8 评审廉价项**：到期分支的 `debug.Log` 结构钉、2 s 上界的值钉、`TestIssue3294` 断言旁路确实启动了 job、`${FILE_PATH}` 花括号形式在 PowerShell/POSIX 下的加引号行；`DetectShell` 缓存失效与 POSIX 包装器移除留作专项 | #6251 评审非阻塞项 1-9、windows&linux rig 发现、外部评审（pc_crypto IV / reasoningEffort） | #6260（PR 正文） |
 | #6252 L2 多语言目录 | es / fr / de / ru / pt / vi 以完整目录恢复（i18n_es/fr/de/ru/pt/vi.go，1046 键 = 1035 + D7 的 9 键与 #6244 的 2 键增量，TestCatalogKeyParity）、`CanonicalLanguage` 接受 6 个代码及别名（pt-br/pt-pt → pt）、`/lang` usage 与设置表单错误文案改为完整列表、“coming in the next release” 行与 pendingLanguages 删除、向导语言列表扩到全部目录语言（原生语言名）、sim/pty 验收 6 种语言 | `S1#100` `S5#63` `S5#64` | v1.3.311 |
+| #6351 tui2 restart requester | home shell 注入 Requester（`cmd/ggcode/tui2_restart.go`），`restart` 工具在 tui2 下重新可用；座席仍不注册（`builtin.go` nil Requester → `Available()=false`） | `S2#117` | v1.3.311 |
+| #6352 seat host parity | Room 座席面板接上 home 的 host 面（`peer_seat_wiring.go`：会话钩子、LAN/IM 钩子、`/tmux` 共享助手、cron / 项目记忆 / 供应商登录等），`/tmux` 闭包抽成共享助手；座席用量已接线但不在 Room agent 行展示（用户约束） | 座席审计（docs/guide/peer-agents.md） | v1.3.311 |
+| #6353 daemon→tui2 home wiring parity | daemon 有而 tui2 缺的 11 项：启动模型接线（overflow 推断的 probe key + relay 限流刷新）、`ApplyProjectMemoryToAgent`、`SetProcessOwnerSession`、共享工作区探针、`--full` 全量加载、A2A 任务事件行（shell + IM）、WebUI `/api/a2a/discover` 与嵌套 tunnel status、`/et` 状态、模式切换即时落盘、IM 视觉轮（`internal/im/vision_turn.go`，daemon 桥共用） | `S1#58` + sa-56 审计 | v1.3.311 |
+| #6354 tui2 host notices | 恢复摘要行与恢复失败提示、压缩恢复提示、"Mobile connected"、启动后一次更新检查（`GGCODE_NO_UPDATE_CHECK`）；PR-L2 遗留（丢弃的已批准提示词回 Rejected、presence 空端点守卫，`Hub.SetOnAutoApproveReported`）；`swarm.DescribeVisibleTeams` 的 `swarm/teams` 双拼修复（持久团队面不再为空） | `S2#89` `S2#83` `S2#85` `S4#41` `S6#60` `S1#82` `S2#114` | v1.3.311 |
 
 **Phase 0 进度**：B1 ✅（#6192）、B2 ✅（#6190）、B3 ✅（#6193）、B4 ✅（#6205）。
 
@@ -272,6 +276,6 @@ Knight 拆除是独立 PR，先行合入（用户决定，不依赖本分诊）�
 **未关闭、仍按 §4 排队**：`S4#34` / `S4#38` 随 #6219 关闭；#6186 之后的剩余非阻塞项（legacy 的 `y` 之外键位、SubmitExternal 在压缩期丢弃已批准提示词）与 tui2 共用路径一致，列入 P2。
 
 **交叉评审遗留（非阻塞，P2 排期）**：
-- PR-L2（#6187）：`noteApproved` 在 submit 之前置位，压缩期丢弃已批准提示词会让下一轮 unrelated 的运行误发 Completed；hub `HandlePresence` 无条件覆盖 endpoint（`hub.go:910`，应加 `p.Endpoint != ""` 守卫）。
+- PR-L2（#6187）：`noteApproved` 在 submit 之前置位，压缩期丢弃已批准提示词会让下一轮 unrelated 的运行误发 Completed；hub `HandlePresence` 无条件覆盖 endpoint（`hub.go:910`，应加 `p.Endpoint != ""` 守卫）。→ 两项均已补（#6354：`lanChatDispatchApproved` 在 submit 接受后才 arm 回执、丢弃即回 Rejected；`HandlePresence` 加端点守卫）。
 - PR-K2（#6188）：`SnapshotTaskBoard` 解锁后重读 `b.ses`（非原子，目前无害）；每次切换两次 `CaptureEnvFingerprint`（各 ≤8 次 git spawn）跑在 UI 线程；detached HEAD 显示 "HEAD" 而非旧版的 "(detached)"；`persistEligible` 门无测试；对账提示文案仅英文（面向模型，与旧版一致）。
 - PR-B2（#6190）：`uilang` 的 `"zh_hans"` 分支不可达（`_`→`-` 先行，原样搬运）；`shell.go` 的英文门禁未剥 `.UTF-8` 后缀（`en_US.UTF-8` 仍被拒，主分支原本两者都拒）。
