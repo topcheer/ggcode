@@ -347,7 +347,7 @@ func TestLanChatReportListsOnlinePeersWithHealth(t *testing.T) {
 		// HandlePresence marks a newly seen peer online itself.
 		hub.HandlePresence(p)
 	}
-	report := openTUILanChatReport(hub, "")
+	report := openTUILanChatReport(hub, "", "")
 	for _, want := range []string{"online peers (2):", "alice (dev) · glm-5.4 · busy · quota", "bob (dev) · glm-5.3"} {
 		if !strings.Contains(report, want) {
 			t.Fatalf("report lacks %q:\n%s", want, report)
@@ -366,7 +366,7 @@ func TestLanChatReportListsOnlinePeersWithHealth(t *testing.T) {
 	if !strings.Contains(report, "\n\nonline peers (2):") {
 		t.Fatalf("online peers block is not a separate section:\n%s", report)
 	}
-	fresh := openTUILanChatReport(newLanHealthHub(t), "")
+	fresh := openTUILanChatReport(newLanHealthHub(t), "", "")
 	if strings.Contains(fresh, "online peers") {
 		t.Fatalf("empty roster still rendered a peers block:\n%s", fresh)
 	}

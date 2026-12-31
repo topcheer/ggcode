@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+	"sync"
 )
 
 // Mobile projection of system lines (D4 / U10 multi-surface consistency,
@@ -58,6 +59,69 @@ func (s *Shell) SetConsoleMirror(fn func(text string)) {
 	s.systemRowMu.Unlock()
 }
 
+// consoleMirror is one additional local-only subscriber. The pointer identity
+// is what its remove function uses to delete exactly itself.
+type consoleMirror struct {
+	fn func(text string)
+}
+
+// AddConsoleMirror adds a second local-only mirror beside SetConsoleMirror's
+// Room mirror: a seat panel that forwarded a process command to the home shell
+// uses it to show home's answer in its own transcript (seat LAN surface audit
+// 2026-12-31, G11). It never replaces the Room mirror, and the line stays
+// unredacted because it does not leave the process. A repeated key replaces
+// that subscriber, so a seat's next command does not stack a second mirror.
+// The returned remove is idempotent.
+func (s *Shell) AddConsoleMirror(key string, fn func(text string)) (remove func()) {
+	if s == nil || fn == nil {
+		return func() {}
+	}
+	if key == "" {
+		key = "_default"
+	}
+	m := &consoleMirror{fn: fn}
+	s.systemRowMu.Lock()
+	if s.systemRowMirrors == nil {
+		s.systemRowMirrors = make(map[string]*consoleMirror)
+	}
+	s.systemRowMirrors[key] = m
+	s.systemRowMu.Unlock()
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			s.systemRowMu.Lock()
+			if s.systemRowMirrors[key] == m {
+				delete(s.systemRowMirrors, key)
+			}
+			s.systemRowMu.Unlock()
+		})
+	}
+}
+
+// consoleMirrors copies the current local mirror set under the lock. The
+// callbacks run outside it: a mirror may install or remove another mirror.
+func (s *Shell) consoleMirrors() (mirror func(text string), extras []*consoleMirror) {
+	s.systemRowMu.Lock()
+	mirror = s.systemRowMirror
+	extras = make([]*consoleMirror, 0, len(s.systemRowMirrors))
+	for _, m := range s.systemRowMirrors {
+		extras = append(extras, m)
+	}
+	s.systemRowMu.Unlock()
+	return mirror, extras
+}
+
+func runConsoleMirrors(mirror func(text string), extras []*consoleMirror, text string) {
+	if mirror != nil {
+		mirror(text)
+	}
+	for _, m := range extras {
+		if m != nil && m.fn != nil {
+			m.fn(text)
+		}
+	}
+}
+
 // mirrorConsoleRow hands one line to the console mirror only (not to the
 // mobile sink): the host's local twin of a row the share must not carry, such
 // as an error entry.
@@ -65,12 +129,8 @@ func (s *Shell) mirrorConsoleRow(text string) {
 	if s == nil || text == "" {
 		return
 	}
-	s.systemRowMu.Lock()
-	mirror := s.systemRowMirror
-	s.systemRowMu.Unlock()
-	if mirror != nil {
-		mirror(text)
-	}
+	mirror, extras := s.consoleMirrors()
+	runConsoleMirrors(mirror, extras, text)
 }
 
 // ProjectSystemLine sends one system line to the mobile projection through the
@@ -105,11 +165,9 @@ func (s *Shell) projectSystemRow(text string) {
 	}
 	s.systemRowMu.Lock()
 	sink := s.systemRowSink
-	mirror := s.systemRowMirror
 	s.systemRowMu.Unlock()
-	if mirror != nil {
-		mirror(text)
-	}
+	mirror, extras := s.consoleMirrors()
+	runConsoleMirrors(mirror, extras, text)
 	if sink == nil {
 		return
 	}
