@@ -4,6 +4,8 @@ import (
 	"strings"
 	"testing"
 	"unicode/utf8"
+
+	"charm.land/lipgloss/v2"
 )
 
 func TestFormatJSONResult(t *testing.T) {
@@ -151,14 +153,6 @@ func TestTodoToolItemRenderKeepsActiveTaskUTF8Valid(t *testing.T) {
 	}
 }
 
-func TestToolIconCoverage(t *testing.T) {
-	s := Styles{}
-	icon := s.ToolIcon(StatusRunning)
-	if icon == "" {
-		t.Error("expected non-empty icon")
-	}
-}
-
 func TestToolIconAnimationFrames(t *testing.T) {
 	s := Styles{}
 
@@ -193,10 +187,39 @@ func TestToolIconAnimationFrames(t *testing.T) {
 	}
 }
 
-func TestToolIconStyleCoverage(t *testing.T) {
+// ToolIconStyle wraps the status icon in its status colour - success 82, error
+// 196, pending/running 214, canceled 241 - and hands an unknown status its bare
+// icon, so every status renders a non-empty icon. Folds the former
+// TestToolIconCoverage (running icon non-empty) and TestToolIconStyleCoverage.
+func TestToolIconStyleByStatus(t *testing.T) {
 	s := Styles{}
-	style := s.ToolIconStyle(StatusRunning)
-	_ = style
+	tests := []struct {
+		name   string
+		status ToolStatus
+		color  string // lipgloss colour of the styled icon; "" = bare icon
+	}{
+		{"Success", StatusSuccess, "82"},
+		{"Error", StatusError, "196"},
+		{"Pending", StatusPending, "214"},
+		{"Running", StatusRunning, "214"},
+		{"Canceled", StatusCanceled, "241"},
+		{"UnknownStatus", ToolStatus(99), ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			icon := s.ToolIcon(tt.status)
+			if icon == "" {
+				t.Fatalf("expected a non-empty icon for %v", tt.status)
+			}
+			want := icon
+			if tt.color != "" {
+				want = lipgloss.NewStyle().Foreground(lipgloss.Color(tt.color)).Render(icon)
+			}
+			if got := s.ToolIconStyle(tt.status); got != want {
+				t.Fatalf("ToolIconStyle(%v) = %q, want %q", tt.status, got, want)
+			}
+		})
+	}
 }
 
 func TestGetToolBodyBehaviorCoverage(t *testing.T) {

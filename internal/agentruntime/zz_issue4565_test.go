@@ -8,19 +8,38 @@ import (
 	"time"
 )
 
-func TestIssue4565_CloseStopsProjectionBroker(t *testing.T) {
+// settledGoroutines waits (bounded) for goroutines still exiting after a
+// Close to drain, so a baseline is never sampled while stragglers are alive.
+func settledGoroutines() int {
+	last := runtime.NumGoroutine()
+	stable := 0
+	for deadline := time.Now().Add(5 * time.Second); stable < 3 && time.Now().Before(deadline); {
+		time.Sleep(50 * time.Millisecond)
+		if n := runtime.NumGoroutine(); n == last {
+			stable++
+		} else {
+			last, stable = n, 0
+		}
+	}
+	return last
+}
 
+func TestIssue4565_CloseStopsProjectionBroker(t *testing.T) {
 	h0 := NewTunnelHost()
 	h0.Close()
-	time.Sleep(150 * time.Millisecond)
-	baseline := runtime.NumGoroutine()
+	baseline := settledGoroutines()
 
 	h := NewTunnelHost()
 	h.Close()
 
-	time.Sleep(150 * time.Millisecond)
-
+	// Broker loops exit asynchronously after Close: poll (bounded) until the
+	// count is back at the baseline instead of sampling once at 150ms, which
+	// intermittently caught a straggler ("before=2 after=3").
 	after := runtime.NumGoroutine()
+	for deadline := time.Now().Add(5 * time.Second); after > baseline && time.Now().Before(deadline); {
+		time.Sleep(50 * time.Millisecond)
+		after = runtime.NumGoroutine()
+	}
 	if after > baseline {
 		buf := make([]byte, 1<<16)
 		n := runtime.Stack(buf, true)
@@ -31,8 +50,7 @@ func TestIssue4565_CloseStopsProjectionBroker(t *testing.T) {
 func TestIssue4565_UnstoppedBrokerKeepsLoops(t *testing.T) {
 	h0 := NewTunnelHost()
 	h0.Close()
-	time.Sleep(150 * time.Millisecond)
-	baseline := runtime.NumGoroutine()
+	baseline := settledGoroutines()
 
 	h := NewTunnelHost()
 	defer h.Close()

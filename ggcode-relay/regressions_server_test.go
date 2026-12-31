@@ -417,6 +417,9 @@ func TestOnAckConcurrentWithBindRoomSessionRace(t *testing.T) {
 // must copy room.sessionID inside the room.mu.RLock critical section. The old
 // code read it after RUnlock while bindRoomSession writes it under room.mu -
 // a data race on the string header (undefined behavior, -race detector hit).
+// The notices the ready client collects make the read observable too: each
+// one carries the id as it was under the lock - the room's initial "" or the
+// bound "sess" - never a torn header.
 func TestIssue2891SessionIDReadInsideLock(t *testing.T) {
 	h := newHub(nil)
 	r := h.getOrCreateRoom("race-token")
@@ -446,6 +449,29 @@ func TestIssue2891SessionIDReadInsideLock(t *testing.T) {
 	}
 	close(stop)
 	wg.Wait()
+
+	notices := 0
+	for done := false; !done; {
+		select {
+		case raw := <-p.sendCh:
+			var msg relayMessage
+			if err := json.Unmarshal(raw, &msg); err != nil {
+				t.Fatalf("client notice: %v", err)
+			}
+			if msg.Type != "server_offline" {
+				t.Fatalf("client notice type = %q, want server_offline", msg.Type)
+			}
+			if msg.SessionID != "" && msg.SessionID != "sess" {
+				t.Fatalf("server_offline session_id = %q, want the id read under the room lock (\"\" or \"sess\")", msg.SessionID)
+			}
+			notices++
+		default:
+			done = true
+		}
+	}
+	if notices == 0 {
+		t.Fatal("the ready client received no server_offline notice: the probe never read room.sessionID")
+	}
 }
 
 // TestIssue2890StaleServerStopSharingIgnored: only the CURRENT room server

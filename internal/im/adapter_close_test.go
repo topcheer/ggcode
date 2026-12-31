@@ -182,7 +182,12 @@ func TestDummyAdapterClose(t *testing.T) {
 	}
 }
 
-func TestCloserInterface(t *testing.T) {
+// TestInterfaceConformance is the package's single compile-time interface pin:
+// every adapter is a Closer, the WhatsApp adapter is also a Sink and a
+// TypingIndicator (the two lines moved over from whatsapp_adapter_test.go).
+// The var _ assignments are the assertion - a missing method fails the build -
+// so the body has nothing left to do at run time.
+func TestInterfaceConformance(t *testing.T) {
 	var _ Closer = (*qqAdapter)(nil)
 	var _ Closer = (*discordAdapter)(nil)
 	var _ Closer = (*slackAdapter)(nil)
@@ -200,4 +205,7 @@ func TestCloserInterface(t *testing.T) {
 	var _ Closer = (*mattermostAdapter)(nil)
 	var _ Closer = (*WechatAdapter)(nil)
 	var _ Closer = (*wecomAdapter)(nil)
+
+	var _ Sink = (*whatsappAdapter)(nil)
+	var _ TypingIndicator = (*whatsappAdapter)(nil)
 }

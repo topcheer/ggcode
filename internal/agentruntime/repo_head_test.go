@@ -8,13 +8,15 @@ import (
 	"testing"
 )
 
+// These tests are deliberately NOT t.Parallel(): repoHeadSection renders
+// through the package-global lastLoggedRepoHead log-dedupe (repo_state.go),
+// so concurrent callers race on it under -race.
+
 // TestIssue5370 pins the single-line repo HEAD marker contract (#5370):
 // the volatile "Recent commits" message list was removed from the startup
 // snapshot; one stable-format line keeps the change-detection signal
 // (branch@sha + behind-count) and commit context moves to git_log.
 func TestRepoHeadSection_RealGitRepo(t *testing.T) {
-	t.Parallel()
-
 	dir := t.TempDir()
 	gitInit(t, dir)
 	gitCommit(t, dir, "initial commit")
@@ -40,8 +42,6 @@ func TestRepoHeadSection_RealGitRepo(t *testing.T) {
 // Branch must be named explicitly so a parked feature branch cannot be
 // misread as main state (harm 1, shared-checkout-context-snapshot-trap).
 func TestRepoHeadSection_NamesBranchExplicitly(t *testing.T) {
-	t.Parallel()
-
 	dir := t.TempDir()
 	gitInit(t, dir)
 	gitCommit(t, dir, "initial commit")
@@ -60,8 +60,6 @@ func TestRepoHeadSection_NamesBranchExplicitly(t *testing.T) {
 // Commit messages must NOT be injected: the whole point of #5370 is that
 // time-varying message text belongs behind git_log, not in the prompt.
 func TestRepoHeadSection_NoCommitMessages(t *testing.T) {
-	t.Parallel()
-
 	dir := t.TempDir()
 	gitInit(t, dir)
 	gitCommit(t, dir, "initial commit")
@@ -82,8 +80,6 @@ func TestRepoHeadSection_NoCommitMessages(t *testing.T) {
 // Behind-count vs upstream preserves the "did main move while I was
 // parked" change-detection bit without any per-commit lines.
 func TestRepoHeadSection_BehindCountVsUpstream(t *testing.T) {
-	t.Parallel()
-
 	dir := t.TempDir()
 	gitInit(t, dir)
 	gitCommit(t, dir, "initial commit")
@@ -119,8 +115,6 @@ func TestRepoHeadSection_BehindCountVsUpstream(t *testing.T) {
 }
 
 func TestRepoHeadSection_EmptyRepo(t *testing.T) {
-	t.Parallel()
-
 	dir := t.TempDir()
 	gitInit(t, dir)
 
@@ -131,8 +125,6 @@ func TestRepoHeadSection_EmptyRepo(t *testing.T) {
 }
 
 func TestRepoHeadSection_NonGitDir(t *testing.T) {
-	t.Parallel()
-
 	dir := t.TempDir()
 	section := repoHeadSection(dir)
 	if section != "" {
@@ -141,8 +133,6 @@ func TestRepoHeadSection_NonGitDir(t *testing.T) {
 }
 
 func TestRepoHeadSection_EmptyDir(t *testing.T) {
-	t.Parallel()
-
 	section := repoHeadSection("")
 	if section != "" {
 		t.Errorf("expected empty section for empty dir")

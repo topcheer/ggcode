@@ -61,11 +61,49 @@ func TestEndpointNames(t *testing.T) {
 	}
 }
 
-func TestActiveEndpointConfig_Nil(t *testing.T) {
-	cfg := &Config{}
-	ep := cfg.ActiveEndpointConfig()
-
-	_ = ep
+// ActiveEndpointConfig walks vendor -> endpoint and returns nil for every
+// missing link, never a zero EndpointConfig a caller could mistake for a real
+// selection; the one hit returns that endpoint's values.
+func TestActiveEndpointConfig(t *testing.T) {
+	withVendor := func(vendor, endpoint string) *Config {
+		return &Config{
+			Vendor:   vendor,
+			Endpoint: endpoint,
+			Vendors: map[string]VendorConfig{
+				"anthropic": {Endpoints: map[string]EndpointConfig{
+					"default": {BaseURL: "https://api.anthropic.com"},
+				}},
+			},
+		}
+	}
+	tests := []struct {
+		name    string
+		cfg     *Config
+		wantURL string // "" = nil result
+	}{
+		{"NilConfig", nil, ""},
+		{"NoVendors", &Config{}, ""},
+		{"UnknownVendor", withVendor("openai", "default"), ""},
+		{"UnknownEndpoint", withVendor("anthropic", "custom"), ""},
+		{"Selected", withVendor("anthropic", "default"), "https://api.anthropic.com"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := tt.cfg.ActiveEndpointConfig()
+			if tt.wantURL == "" {
+				if got != nil {
+					t.Fatalf("expected nil endpoint config, got %+v", got)
+				}
+				return
+			}
+			if got == nil {
+				t.Fatal("expected the selected endpoint config, got nil")
+			}
+			if got.BaseURL != tt.wantURL {
+				t.Fatalf("BaseURL = %q, want %q", got.BaseURL, tt.wantURL)
+			}
+		})
+	}
 }
 
 func TestSetEndpointModels(t *testing.T) {
@@ -177,17 +215,57 @@ func TestSetIMAdapterEnabled(t *testing.T) {
 	}
 }
 
-func TestSetIMAdapterExtra(t *testing.T) {
+// SetIMAdapterExtra refuses a nil config, an unknown adapter and an empty key,
+// and leaves the adapter map untouched on every refusal (no phantom adapter,
+// no half-written key). The success path and its im.yaml patch are covered by
+// TestIMAdapterPatchKeepsEnvRefsAndMigratesPlaintext and
+// TestSetIMAdapterExtra_Instance.
+func TestSetIMAdapterExtraValidation(t *testing.T) {
 	withTestHome(t)
-
-	cfg := &Config{
-		IM: IMConfig{
-			Adapters: map[string]IMAdapterConfig{},
-		},
+	newCfg := func() *Config {
+		return &Config{
+			IM: IMConfig{
+				Adapters: map[string]IMAdapterConfig{
+					"slack": {},
+				},
+			},
+		}
 	}
-	err := cfg.SetIMAdapterExtra("nonexistent", "key", "value")
-
-	_ = err
+	tests := []struct {
+		name    string
+		nilCfg  bool
+		adapter string
+		key     string
+		wantErr string
+	}{
+		{"NilConfig", true, "slack", "key", "config is nil"},
+		{"EmptyKey", false, "slack", "  ", "key is required"},
+		{"UnknownAdapter", false, "nonexistent", "key", `IM adapter "nonexistent" not found`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var cfg *Config
+			if !tt.nilCfg {
+				cfg = newCfg()
+			}
+			err := cfg.SetIMAdapterExtra(tt.adapter, tt.key, "value")
+			if err == nil {
+				t.Fatalf("expected error %q, got nil", tt.wantErr)
+			}
+			if err.Error() != tt.wantErr {
+				t.Fatalf("error = %q, want %q", err.Error(), tt.wantErr)
+			}
+			if tt.nilCfg {
+				return
+			}
+			if _, ok := cfg.IM.Adapters["nonexistent"]; ok {
+				t.Error("refused call must not create the adapter")
+			}
+			if extra := cfg.IM.Adapters["slack"].Extra; len(extra) != 0 {
+				t.Errorf("refused call must not write into Extra, got %v", extra)
+			}
+		})
+	}
 }
 
 func TestConfigFirstNonEmpty(t *testing.T) {

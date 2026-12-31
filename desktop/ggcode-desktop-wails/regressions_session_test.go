@@ -19,12 +19,27 @@ import (
 
 // ---- from issue530_test.go ----
 
-func TestDeleteSessionNilChatNoPanic(t *testing.T) {
-	app := &App{}
+// The frontend can call these before the chat bridge exists (or after it is
+// torn down): with a nil chat nothing is dereferenced and nothing is emitted.
+func TestAppNilChatNoPanic(t *testing.T) {
+	// issue 530: DeleteSession with no chat bridge must still reach the store
+	// (an unknown id is a clean no-op) and must not emit session:changed.
+	t.Run("DeleteSessionNilChatNoPanic", func(t *testing.T) {
+		app := &App{streamEvents: make(chan uiEvent, 4)}
 
-	if err := app.DeleteSession("zz-530-nonexistent-session"); err != nil {
-		t.Logf("DeleteSession returned error for nonexistent session (acceptable): %v", err)
-	}
+		if err := app.DeleteSession("zz-530-nonexistent-session"); err != nil {
+			t.Fatalf("DeleteSession of an unknown session with nil chat: %v", err)
+		}
+		if n := len(app.streamEvents); n != 0 {
+			t.Fatalf("nil chat emitted %d UI event(s) for an unknown session, want none", n)
+		}
+	})
+	// issue 699: a stale ask_user answer arriving after teardown is dropped.
+	t.Run("Issue699RespondAskUserNilChatNoPanic", func(t *testing.T) {
+		a := NewApp()
+
+		a.RespondAskUser("req-1", `{"status":"submitted","answers":[]}`)
+	})
 }
 
 func TestStartShareRefreshFailureClearsStaleTunnelState(t *testing.T) {
@@ -479,12 +494,6 @@ func TestIssue699NewSessionUsesChatSnapshot(t *testing.T) {
 		t.Fatalf("NewSession with nil chat: expected empty session id, got %q", sid)
 	}
 
-}
-
-func TestIssue699RespondAskUserNilChatNoPanic(t *testing.T) {
-	a := NewApp()
-
-	a.RespondAskUser("req-1", `{"status":"submitted","answers":[]}`)
 }
 
 func TestIssue699InitWorkspacePropagatesError(t *testing.T) {

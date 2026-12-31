@@ -1,6 +1,9 @@
 package hooktest
 
 import (
+	"errors"
+	"os"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
@@ -64,12 +67,33 @@ func TestCommandUsesTheDetectedShell(t *testing.T) {
 }
 
 // Serve is a no-op without the env guard and without `--` statements - the
-// two conditions a plain `go test` run never meets.
-func TestServeIsNoOpUnarmed(t *testing.T) {
-	t.Setenv(Env, "")
-	Serve()
-	t.Setenv(Env, "1")
-	Serve() // no "--" in os.Args under go test
+// two conditions a plain `go test` run never meets. The env-guard arm is
+// observable: os.Args carries an armed `write` statement whose marker file
+// must not appear. The no-statements arm has nothing to observe beyond Serve
+// returning.
+func TestServeUnarmed(t *testing.T) {
+	marker := filepath.Join(t.TempDir(), "fired.txt")
+	setArgs := func(t *testing.T, args ...string) {
+		t.Helper()
+		orig := os.Args
+		t.Cleanup(func() { os.Args = orig })
+		os.Args = append([]string{orig[0]}, args...)
+	}
+
+	t.Run("WithoutEnvGuard", func(t *testing.T) {
+		setArgs(t, "--", "write", "fired", marker)
+		t.Setenv(Env, "")
+		Serve()
+		if _, err := os.Stat(marker); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("Serve ran the statement without %s=1 (marker %s exists, stat err: %v)", Env, marker, err)
+		}
+	})
+
+	t.Run("WithoutStatementsNoPanic", func(t *testing.T) {
+		setArgs(t)
+		t.Setenv(Env, "1")
+		Serve() // no "--" in os.Args under go test
+	})
 }
 
 func TestIndexOfAnd(t *testing.T) {

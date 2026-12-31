@@ -15,10 +15,9 @@ type mockToolServer struct {
 	tools []*pb.ToolDefinition
 }
 
-func TestGRPCAdapter_BasicInterface(t *testing.T) {
-
-	var _ tool.Tool = (*GRPCAdapter)(nil)
-}
+// Compile-time pin, the whole content of the former
+// TestGRPCAdapter_BasicInterface: GRPCAdapter satisfies tool.Tool.
+var _ tool.Tool = (*GRPCAdapter)(nil)
 
 func TestGRPCAdapter_Properties(t *testing.T) {
 	def := &pb.ToolDefinition{
@@ -64,20 +63,32 @@ func TestGRPCAdapter_DefaultParameters(t *testing.T) {
 		t.Errorf("expected type=object, got %v", schema["type"])
 	}
 }
-func TestManager_New(t *testing.T) {
-	m := NewManager("/tmp/test")
-	if m == nil {
-		t.Fatal("NewManager returned nil")
-	}
-	if len(m.Status()) != 0 {
-		t.Errorf("expected 0 plugins, got %d", len(m.Status()))
-	}
-}
 
-func TestManager_ShutdownEmpty(t *testing.T) {
-	m := NewManager("/tmp/test")
+// A manager with no plugins is usable at once and Shutdown is a no-op that
+// keeps it usable: Status stays empty and a second Shutdown is fine. Folds the
+// former TestManager_New and TestManager_ShutdownEmpty.
+func TestManagerWithoutPlugins(t *testing.T) {
+	t.Run("New", func(t *testing.T) {
+		m := NewManager("/tmp/test")
+		if m == nil {
+			t.Fatal("NewManager returned nil")
+		}
+		if got := len(m.Status()); got != 0 {
+			t.Errorf("expected 0 plugins, got %d", got)
+		}
+	})
 
-	m.Shutdown()
+	t.Run("ShutdownEmpty", func(t *testing.T) {
+		m := NewManager("/tmp/test")
+		m.Shutdown()
+		if got := len(m.Status()); got != 0 {
+			t.Errorf("expected 0 plugins after Shutdown, got %d", got)
+		}
+		m.Shutdown() // idempotent on an empty manager
+		if got := len(m.Status()); got != 0 {
+			t.Errorf("expected 0 plugins after a second Shutdown, got %d", got)
+		}
+	})
 }
 
 func TestEnvSlice(t *testing.T) {

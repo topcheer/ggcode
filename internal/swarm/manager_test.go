@@ -314,14 +314,19 @@ func TestManager_Shutdown(t *testing.T) {
 	default:
 		t.Error("root context should be cancelled after shutdown")
 	}
-}
 
-func TestManager_Shutdown_DoubleCall(t *testing.T) {
-	m, _ := testManager(t)
+	// TestManager_Shutdown_DoubleCall folded here: Shutdown is idempotent, the
+	// second call must neither panic nor resurrect the root context.
+	t.Run("Shutdown_DoubleCall", func(t *testing.T) {
+		m.Shutdown()
 
-	m.Shutdown()
+		select {
+		case <-m.RootContext().Done():
 
-	m.Shutdown()
+		default:
+			t.Error("root context must stay cancelled after the second Shutdown")
+		}
+	})
 }
 
 func TestManager_OnUpdate(t *testing.T) {
@@ -681,12 +686,19 @@ func TestManager_CancelAll(t *testing.T) {
 			t.Errorf("expected %s shutting_down, got %s", tm.Name, tm.Status)
 		}
 	}
-}
 
-func TestManager_CancelAll_Empty(t *testing.T) {
-	m, _ := testManager(t)
-
-	m.CancelAll()
+	// TestManager_CancelAll_Empty folded here: no teams -> nothing to cancel,
+	// and nothing may appear.
+	t.Run("CancelAll_Empty", func(t *testing.T) {
+		em, _ := testManager(t)
+		em.CancelAll()
+		if n := len(em.ListTeams()); n != 0 {
+			t.Errorf("expected 0 teams after CancelAll on an empty manager, got %d", n)
+		}
+		if err := em.RootContext().Err(); err != nil {
+			t.Errorf("CancelAll must leave the manager's root context alive, got %v", err)
+		}
+	})
 }
 
 func TestBuildTeammateSystemPrompt_WithWorkingDir(t *testing.T) {

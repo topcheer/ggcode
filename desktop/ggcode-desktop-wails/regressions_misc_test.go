@@ -368,6 +368,10 @@ func TestIssue675_IsTextualExtensionMime(t *testing.T) {
 
 // ---- from zz_issue700_test.go ----
 
+// #700: lastCloseAttempt is shared between the hotkey tray goroutine and the
+// UI thread; it must stay an atomic. Every value a reader observes under the
+// storm is a live timestamp (a torn read of a plain pointer would surface as
+// a zero or garbage time), and the slot is still usable once the storm is over.
 func TestIssue700LastCloseAttemptConcurrentAccess(t *testing.T) {
 	a := NewApp()
 
@@ -386,11 +390,24 @@ func TestIssue700LastCloseAttemptConcurrentAccess(t *testing.T) {
 					a.lastCloseAttempt.Store(nil)
 				}
 
-				_ = a.lastCloseAttempt.Load()
+				if got := a.lastCloseAttempt.Load(); got != nil && (got.IsZero() || got.Year() < 2024) {
+					t.Errorf("loaded lastCloseAttempt = %v, want a live timestamp or nil", got)
+					return
+				}
 			}
 		}(g)
 	}
 	wg.Wait()
+
+	a.lastCloseAttempt.Store(nil)
+	if a.lastCloseAttempt.Load() != nil {
+		t.Fatal("lastCloseAttempt must be clearable after the concurrent storm")
+	}
+	now := time.Now()
+	a.lastCloseAttempt.Store(&now)
+	if got := a.lastCloseAttempt.Load(); got == nil || !got.Equal(now) {
+		t.Fatalf("lastCloseAttempt after the storm = %v, want the freshly stored %v", got, now)
+	}
 }
 
 func TestIssue700LastCloseAttemptSemantics(t *testing.T) {

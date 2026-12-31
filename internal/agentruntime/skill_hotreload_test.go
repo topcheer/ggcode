@@ -129,14 +129,23 @@ func TestSkillHotReloadDetectsAndReloads(t *testing.T) {
 	t.Fatal("expected 'added-later' skill to be visible after hot-reload within 3s")
 }
 
-func TestSkillHotReloadStartNilManager(t *testing.T) {
-
-	w := NewSkillHotReload(nil, []string{"/tmp"})
-	w.Start(context.Background())
-}
-
-func TestSkillHotReloadStartEmptyDirs(t *testing.T) {
-	mgr := commands.NewManager(t.TempDir())
-	w := NewSkillHotReload(mgr, nil)
-	w.Start(context.Background())
+// Start must bail out before arming when there is nothing to watch: a nil
+// manager or no directories leaves the signature untouched (no watcher
+// goroutine, no reload pass).
+func TestSkillHotReloadStartNoopWithoutManagerOrDirs(t *testing.T) {
+	t.Run("StartNilManager", func(t *testing.T) {
+		w := NewSkillHotReload(nil, []string{"/tmp"})
+		w.Start(context.Background())
+		if w.lastSig != "" {
+			t.Errorf("nil manager: lastSig = %q, want empty (Start must not arm)", w.lastSig)
+		}
+	})
+	t.Run("StartEmptyDirs", func(t *testing.T) {
+		mgr := commands.NewManager(t.TempDir())
+		w := NewSkillHotReload(mgr, nil)
+		w.Start(context.Background())
+		if w.lastSig != "" {
+			t.Errorf("empty dirs: lastSig = %q, want empty (Start must not arm)", w.lastSig)
+		}
+	})
 }

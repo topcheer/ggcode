@@ -415,25 +415,59 @@ func TestSessionSelectionMatches(t *testing.T) {
 
 // ---- from zz_issue4251_test.go ----
 
-func TestPersistUserMessageRemoval_NilPersistSessionNoPanic(t *testing.T) {
-	b := &ChatBridge{}
+// TestPersistUserMessageRemoval_GuardsSkipDiskWrite folds the two #4251 pins
+// (nil persist session, deleted session) into one table. Both guards return
+// before the JSONL append, so with a real store on disk the session file must
+// stay byte-identical; the live-session row is the positive control proving the
+// harness would see a write. Mutation: dropping either guard -> RED.
+func TestPersistUserMessageRemoval_GuardsSkipDiskWrite(t *testing.T) {
+	cases := []struct {
+		name      string
+		setup     func(b *ChatBridge, ses *session.Session)
+		wantWrite bool
+	}{
+		// issue 4251: nil persist session must not panic and must not write.
+		{name: "NilPersistSession", setup: func(b *ChatBridge, _ *session.Session) {
+			b.mu.Lock()
+			b.persistSession = nil
+			b.mu.Unlock()
+		}},
+		// issue 4251: a tombstoned session must not be resurrected by the removal persist.
+		{name: "DeletedSessionGuardStillWorks", setup: func(b *ChatBridge, ses *session.Session) {
+			b.MarkSessionDeleted(ses.ID)
+		}},
+		{name: "LiveSessionAppendsRemovalRecord", setup: func(*ChatBridge, *session.Session) {}, wantWrite: true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			store, err := session.NewJSONLStore(dir)
+			if err != nil {
+				t.Fatalf("NewJSONLStore: %v", err)
+			}
+			ses := &session.Session{ID: "ses4251"}
+			path := filepath.Join(dir, ses.ID+".jsonl")
+			seed := `{"type":"meta","session_id":"ses4251"}` + "\n"
+			if err := os.WriteFile(path, []byte(seed), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			b := &ChatBridge{sessionStore: store, persistSession: ses}
+			tc.setup(b, ses)
 
-	b.mu.Lock()
-	b.persistSession = nil
-	b.mu.Unlock()
+			b.persistUserMessageRemoval()
 
-	b.persistUserMessageRemoval()
-}
-
-func TestPersistUserMessageRemoval_DeletedSessionGuardStillWorks(t *testing.T) {
-	b := &ChatBridge{}
-	ses := &session.Session{ID: "gone"}
-	b.mu.Lock()
-	b.persistSession = ses
-	b.deletedSessions = map[string]struct{}{"gone": {}}
-	b.mu.Unlock()
-
-	b.persistUserMessageRemoval()
+			got, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatalf("session file vanished: %v", err)
+			}
+			if wrote := string(got) != seed; wrote != tc.wantWrite {
+				t.Fatalf("%s: file changed=%v, want %v (content: %q)", tc.name, wrote, tc.wantWrite, got)
+			}
+			if tc.wantWrite && !strings.Contains(string(got), `"message_remove"`) {
+				t.Fatalf("%s: expected a message_remove record, got %q", tc.name, got)
+			}
+		})
+	}
 }
 
 // ---- from zz_issue4619_test.go ----

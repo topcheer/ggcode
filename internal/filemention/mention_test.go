@@ -35,6 +35,15 @@ func TestDetectMention(t *testing.T) {
 		{"cursor beyond end clamps", "@main.go", 99, true, "main.go"},
 		{"space after mention ends it", "@main.go and more", 99, false, ""},
 		{"mention in middle of word", "see@main.go", 11, false, ""},
+		// Mid-UTF-8 cursor sweep (the former TestDetectMentionNoPanicOnMidUTF8Cursor):
+		// every byte offset of a multibyte-prefixed value has a defined answer.
+		{"cursor inside first multibyte rune", "修复 @internal/", 1, false, ""},
+		{"cursor inside second multibyte rune", "修复 @internal/", 4, false, ""},
+		{"cursor on the space before the mention", "修复 @internal/", 6, false, ""},
+		{"cursor on the at sign", "修复 @internal/", 7, false, ""},
+		{"cursor right after the at sign", "修复 @internal/", 8, true, ""},
+		{"cursor inside the prefix", "修复 @internal/", 12, true, "inte"},
+		{"cursor beyond a multibyte value clamps", "修复 @internal/", 19, true, "internal/"},
 	}
 
 	for _, tt := range tests {
@@ -56,13 +65,6 @@ func TestDetectMentionWithMultibytePrefix(t *testing.T) {
 	}
 	if prefix != "internal/" {
 		t.Errorf("expected prefix 'internal/', got %q", prefix)
-	}
-}
-
-func TestDetectMentionNoPanicOnMidUTF8Cursor(t *testing.T) {
-	value := "修复 @internal/"
-	for cursor := -2; cursor <= len(value)+2; cursor++ {
-		DetectMention(value, cursor)
 	}
 }
 

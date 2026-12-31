@@ -95,13 +95,36 @@ func TestWireOpenTUISystemRowsReachesPhone(t *testing.T) {
 	}
 }
 
-// Without a host (TUI-only session) the sink stays unset: projecting and
-// appending rows is a silent no-op - nothing to send, nothing to panic on.
-func TestWireOpenTUISystemRowsWithoutHostIsNoop(t *testing.T) {
-	app := opentui.New(opentui.Options{})
-	sh := tui2.New(tui2.Options{App: app, SessionName: "system-rows-noop"})
-	wireOpenTUISystemRows(sh, nil)
-	wireOpenTUISystemRows(nil, agentruntime.NewTunnelHost())
-	sh.ProjectSystemLine("Switched model to glm-5")
-	sh.AppendSystemNote("plain row")
+// Without a host (TUI-only session) the wiring must leave the shell's sink
+// exactly as it was, and with a nil shell there is nothing to wire: both are
+// silent no-ops - nothing to send, nothing to panic on.
+func TestWireOpenTUISystemRowsNilArgsAreNoop(t *testing.T) {
+	t.Run("NilHostKeepsExistingSink", func(t *testing.T) {
+		app := opentui.New(opentui.Options{})
+		sh := tui2.New(tui2.Options{App: app, SessionName: "system-rows-noop"})
+		var mu sync.Mutex
+		var got []string
+		sh.SetSystemRowSink(func(text string) {
+			mu.Lock()
+			got = append(got, text)
+			mu.Unlock()
+		})
+
+		wireOpenTUISystemRows(sh, nil)
+		sh.ProjectSystemLine("Switched model to glm-5")
+		sh.AppendSystemNote("plain row")
+
+		mu.Lock()
+		defer mu.Unlock()
+		want := []string{"Switched model to glm-5", "plain row"}
+		if len(got) != len(want) || got[0] != want[0] || got[1] != want[1] {
+			t.Fatalf("sink calls with a nil host = %q, want the pre-existing sink untouched and still fed: %q", got, want)
+		}
+	})
+	t.Run("NilShellNoPanic", func(t *testing.T) {
+		host := agentruntime.NewTunnelHost()
+		t.Cleanup(host.Close)
+
+		wireOpenTUISystemRows(nil, host)
+	})
 }

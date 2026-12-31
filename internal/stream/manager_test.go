@@ -120,17 +120,32 @@ func TestManagerStartStop(t *testing.T) {
 	}
 }
 
-func TestCaptureAndEncodeFrameNilEncoder(t *testing.T) {
-	mgr := NewManager(StreamConfig{Width: 100, Height: 100})
+// A frame is captured and encoded only for a running encoder: with no encoder
+// yet (before Start) or a stopped one (after Stop / a failed Start) the frame
+// is dropped before any rendering, so nothing reaches the encoder's stdin.
+func TestCaptureAndEncodeFrameUnavailableEncoder(t *testing.T) {
+	t.Run("NilEncoderNoPanic", func(t *testing.T) {
+		mgr := NewManager(StreamConfig{Width: 100, Height: 100})
+		mgr.captureAndEncodeFrame("hello world")
+	})
+	t.Run("NotRunningEncoderWritesNothing", func(t *testing.T) {
+		mgr := NewManager(StreamConfig{Width: 100, Height: 100})
+		mgr.encoder = NewEncoder(100, 100, 26, 15, "")
+		var written int
+		mgr.encoder.stdin = &nopWriteCloser{Writer: writerFunc(func(p []byte) (int, error) {
+			written += len(p)
+			return len(p), nil
+		})}
 
-	mgr.captureAndEncodeFrame("hello world")
-}
+		mgr.captureAndEncodeFrame("hello world")
 
-func TestCaptureAndEncodeFrameNotRunningEncoder(t *testing.T) {
-	mgr := NewManager(StreamConfig{Width: 100, Height: 100})
-	mgr.encoder = NewEncoder(100, 100, 26, 15, "")
-
-	mgr.captureAndEncodeFrame("hello world")
+		if written != 0 {
+			t.Fatalf("a not-running encoder received %d frame bytes, want none", written)
+		}
+		if mgr.encoder.IsRunning() {
+			t.Fatal("encoder must still be stopped")
+		}
+	})
 }
 
 func TestManagerStartAlreadyRunning(t *testing.T) {

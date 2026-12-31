@@ -68,80 +68,112 @@ func TestIssue1291_BackfillSkipsWhenLockFails(t *testing.T) {
 
 // ---- from zz_issue4824_reg_test.go ----
 
-func TestIssue4824_CreationWindowRegistryLockFreeRepairRace(t *testing.T) {
-	dir := t.TempDir()
-	s, err := NewJSONLStore(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	stop := make(chan struct{})
-	var wg sync.WaitGroup
-
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
-		for i := 0; ; i++ {
-			select {
-			case <-stop:
-				return
-			default:
-			}
-			ses := &Session{ID: fmt.Sprintf("race-%06d", i), Title: "t", Workspace: "/ws"}
-			ses.CreatedAt = time.Now()
-			ses.UpdatedAt = time.Now()
-			_ = s.Save(ses)
-
-			if i%7 == 0 {
-				s.mu.Lock()
-				s.createdPendingMu.Lock()
-				for k, v := range s.createdPending {
-					s.createdPending[k] = v.Add(-2 * sessionCreationWindow)
-				}
-				s.createdPendingMu.Unlock()
-				s.mu.Unlock()
-			}
+// TestIssue4824_CreationRegistryConcurrent holds both #4824 race probes on the
+// creation-window registry (createdPending): the lock-free repair that ages
+// entries while Save / inCreationWindow run, and Save racing the batch append
+// that clears its own registry entry. The race detector is the primary
+// assertion; on top of it every write must succeed, the registry must end up
+// empty once every batch append cleared its entry, and every file must exist.
+func TestIssue4824_CreationRegistryConcurrent(t *testing.T) {
+	t.Run("LockFreeRepairRace", func(t *testing.T) {
+		dir := t.TempDir()
+		s, err := NewJSONLStore(dir)
+		if err != nil {
+			t.Fatal(err)
 		}
-	}()
+		stop := make(chan struct{})
+		var wg sync.WaitGroup
 
-	for g := 0; g < 3; g++ {
 		wg.Add(1)
-		go func(seed int) {
+		go func() {
 			defer wg.Done()
-			for j := 0; ; j++ {
+			for i := 0; ; i++ {
 				select {
 				case <-stop:
 					return
 				default:
 				}
-				id := fmt.Sprintf("race-%06d", (seed*997+j)%(j+1+seed))
-				_ = s.inCreationWindow(id)
-			}
-		}(g)
-	}
-
-	time.Sleep(400 * time.Millisecond)
-	close(stop)
-	wg.Wait()
-}
-
-func TestIssue4824_RegistryBatchClearConcurrent(t *testing.T) {
-	dir := t.TempDir()
-	s, _ := NewJSONLStore(dir)
-	var wg sync.WaitGroup
-	for g := 0; g < 4; g++ {
-		wg.Add(1)
-		go func(g int) {
-			defer wg.Done()
-			for i := 0; i < 50; i++ {
-				ses := &Session{ID: fmt.Sprintf("bc-%d-%d", g, i), Workspace: "/ws"}
+				ses := &Session{ID: fmt.Sprintf("race-%06d", i), Title: "t", Workspace: "/ws"}
 				ses.CreatedAt = time.Now()
 				ses.UpdatedAt = time.Now()
-				_ = s.Save(ses)
-				_ = s.AppendMessagesBatchToDisk(ses, []provider.Message{
-					{Role: "user", Content: []provider.ContentBlock{{Type: "text", Text: "hi"}}},
-				})
+				if err := s.Save(ses); err != nil {
+					t.Errorf("Save(%s): %v", ses.ID, err)
+					return
+				}
+
+				if i%7 == 0 {
+					s.mu.Lock()
+					s.createdPendingMu.Lock()
+					for k, v := range s.createdPending {
+						s.createdPending[k] = v.Add(-2 * sessionCreationWindow)
+					}
+					s.createdPendingMu.Unlock()
+					s.mu.Unlock()
+				}
 			}
-		}(g)
-	}
-	wg.Wait()
+		}()
+
+		for g := 0; g < 3; g++ {
+			wg.Add(1)
+			go func(seed int) {
+				defer wg.Done()
+				for j := 0; ; j++ {
+					select {
+					case <-stop:
+						return
+					default:
+					}
+					id := fmt.Sprintf("race-%06d", (seed*997+j)%(j+1+seed))
+					_ = s.inCreationWindow(id)
+				}
+			}(g)
+		}
+
+		time.Sleep(400 * time.Millisecond)
+		close(stop)
+		wg.Wait()
+	})
+
+	t.Run("RegistryBatchClearConcurrent", func(t *testing.T) {
+		dir := t.TempDir()
+		s, err := NewJSONLStore(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		const groups, perGroup = 4, 50
+		var wg sync.WaitGroup
+		for g := 0; g < groups; g++ {
+			wg.Add(1)
+			go func(g int) {
+				defer wg.Done()
+				for i := 0; i < perGroup; i++ {
+					ses := &Session{ID: fmt.Sprintf("bc-%d-%d", g, i), Workspace: "/ws"}
+					ses.CreatedAt = time.Now()
+					ses.UpdatedAt = time.Now()
+					if err := s.Save(ses); err != nil {
+						t.Errorf("Save(%s): %v", ses.ID, err)
+						return
+					}
+					if err := s.AppendMessagesBatchToDisk(ses, []provider.Message{
+						{Role: "user", Content: []provider.ContentBlock{{Type: "text", Text: "hi"}}},
+					}); err != nil {
+						t.Errorf("AppendMessagesBatchToDisk(%s): %v", ses.ID, err)
+						return
+					}
+				}
+			}(g)
+		}
+		wg.Wait()
+
+		s.createdPendingMu.Lock()
+		left := len(s.createdPending)
+		s.createdPendingMu.Unlock()
+		if left != 0 {
+			t.Errorf("createdPending keeps %d entr(ies) although every batch append cleared its own", left)
+		}
+		files, _ := filepath.Glob(filepath.Join(dir, "bc-*.jsonl"))
+		if len(files) != groups*perGroup {
+			t.Errorf("expected %d session files on disk, found %d", groups*perGroup, len(files))
+		}
+	})
 }

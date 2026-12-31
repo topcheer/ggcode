@@ -821,11 +821,24 @@ func TestIssue548FailAllPendingFailsWaiter(t *testing.T) {
 	wg.Wait()
 }
 
+// TestIssue548FailAllPendingEmptyIsNoop pins the empty-map path of
+// FailAllPending (#548): with no waiter registered, neither a nil nor a real
+// error may write anything to the wire and the pending map must stay empty.
 func TestIssue548FailAllPendingEmptyIsNoop(t *testing.T) {
 	var out bytes.Buffer
 	transport := NewTransport(strings.NewReader(""), &out)
 	transport.FailAllPending(nil)
 	transport.FailAllPending(fmt.Errorf("boom"))
+
+	transport.pendingMu.Lock()
+	left := len(transport.pending)
+	transport.pendingMu.Unlock()
+	if left != 0 {
+		t.Errorf("pending map should be empty, has %d", left)
+	}
+	if out.Len() != 0 {
+		t.Errorf("FailAllPending on an empty map wrote %q to the wire", out.String())
+	}
 }
 
 func TestIssue548RunEOFFailsPendingThenCleansUp(t *testing.T) {

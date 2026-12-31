@@ -45,24 +45,60 @@ func TestRegisterCreatesPIDFile(t *testing.T) {
 	}
 }
 
+// TestUnregisterRemovesPIDFile covers the Unregister lifecycle as one table:
+// the pid file disappears after the first call, a second call is a no-op, and
+// a detector that never registered has nothing to remove (and must not create
+// the instances dir as a side effect). The two idempotency rows were the
+// former standalone TestUnregisterIdempotent.
 func TestUnregisterRemovesPIDFile(t *testing.T) {
-	dir := t.TempDir()
-	d := NewInstanceDetect(dir)
-	d.checkAlive = alwaysAlive
-
-	d.Register()
-	instancesDir := filepath.Join(dir, ".ggcode", instancesDir)
-
-	entries, _ := os.ReadDir(instancesDir)
-	if len(entries) != 1 {
-		t.Fatalf("expected 1 file after register, got %d", len(entries))
+	cases := []struct {
+		name     string
+		register bool
+		calls    int
+	}{
+		{name: "RemovesPIDFile", register: true, calls: 1},
+		{name: "IdempotentSecondCallIsNoop", register: true, calls: 2},
+		{name: "NeverRegisteredIsNoop", register: false, calls: 2},
 	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			d := NewInstanceDetect(dir)
+			d.checkAlive = alwaysAlive
+			instancesDir := filepath.Join(dir, ".ggcode", instancesDir)
+			pidFile := d.pidFilePath(d.info.PID, d.info.UUID)
 
-	d.Unregister()
+			if tc.register {
+				d.Register()
+				entries, _ := os.ReadDir(instancesDir)
+				if len(entries) != 1 {
+					t.Fatalf("expected 1 file after register, got %d", len(entries))
+				}
+				if !d.IsRegistered() {
+					t.Fatal("expected IsRegistered=true after Register")
+				}
+			}
 
-	entries, _ = os.ReadDir(instancesDir)
-	if len(entries) != 0 {
-		t.Fatalf("expected 0 files after unregister, got %d", len(entries))
+			for i := 0; i < tc.calls; i++ {
+				d.Unregister()
+			}
+
+			if d.IsRegistered() {
+				t.Fatalf("IsRegistered=true after %d Unregister call(s)", tc.calls)
+			}
+			if _, err := os.Stat(pidFile); !os.IsNotExist(err) {
+				t.Fatalf("pid file still present after Unregister: stat err=%v", err)
+			}
+			entries, _ := os.ReadDir(instancesDir)
+			if len(entries) != 0 {
+				t.Fatalf("expected 0 files after unregister, got %d", len(entries))
+			}
+			if !tc.register {
+				if _, err := os.Stat(instancesDir); !os.IsNotExist(err) {
+					t.Fatalf("Unregister without Register created %s (stat err=%v)", instancesDir, err)
+				}
+			}
+		})
 	}
 }
 
@@ -231,13 +267,6 @@ func TestUpdateHasActiveChannels(t *testing.T) {
 	if !found {
 		t.Fatal("self not found in instance list")
 	}
-}
-
-func TestUnregisterIdempotent(t *testing.T) {
-	dir := t.TempDir()
-	d := NewInstanceDetect(dir)
-	d.Unregister()
-	d.Unregister()
 }
 
 func TestLiveInstancesReadOnly(t *testing.T) {
