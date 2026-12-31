@@ -526,6 +526,11 @@ func scanForSlim(f *os.File) (lines []slimLine, msgs []slimMsgRef, lastCp int, c
 		ln := slimLine{kind: slimKeep, size: consumed}
 		trimmed := bytes.TrimSpace(raw)
 		if rerr == errLineTooLong {
+			// readLineLimitedCounted already drained through the line's
+			// newline, so the scan goes on. Stopping here left everything
+			// after the first >10 MB record unclassified while pass 2 reads
+			// every line, so a session carrying one could never be slimmed
+			// ("file changed under the rewrite").
 			ln.typ = "overlong"
 		} else if len(trimmed) > 0 {
 			ln.typ = quickRecordType(trimmed)
@@ -573,7 +578,7 @@ func scanForSlim(f *os.File) (lines []slimLine, msgs []slimMsgRef, lastCp int, c
 			}
 		}
 		lines = append(lines, ln)
-		if rerr != nil {
+		if rerr != nil && rerr != errLineTooLong {
 			break
 		}
 	}
@@ -629,7 +634,7 @@ func (s *JSONLStore) contextBoundary(f *os.File, msgs []slimMsgRef, lastCp int) 
 			}
 		}
 		lineIdx++
-		if len(tail) >= MaxContextMessages+margin || rerr != nil {
+		if len(tail) >= MaxContextMessages+margin || (rerr != nil && rerr != errLineTooLong) {
 			break
 		}
 	}
@@ -683,11 +688,22 @@ func (s *JSONLStore) rewriteSlimmed(f *os.File, path, historyPath string, lines 
 	if err := os.MkdirAll(filepath.Dir(historyPath), 0o700); err != nil { // codeql[go/path-injection] historyPath is HistoryPath(id), validSessionID-guarded
 		return 0, fmt.Errorf("creating history dir: %w", err)
 	}
-	hist, err := os.OpenFile(historyPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600) // codeql[go/path-injection] same validated history path
+	// Moved lines are staged in a temp file and reach the append-only history
+	// only once the line count matched. Writing them straight into the history
+	// during the loop meant a failed attempt (the file changed under the
+	// rewrite) left the moved prefix in the history while the live file kept
+	// every record - full loads, search and the report scanner then saw those
+	// messages once more per failed attempt.
+	tmp, err := os.CreateTemp(filepath.Dir(historyPath), ".slim-history-*") // codeql[go/path-injection] historyPath is HistoryPath(id), validSessionID-guarded
 	if err != nil {
-		return 0, fmt.Errorf("opening history file: %w", err)
+		return 0, fmt.Errorf("creating history temp file: %w", err)
 	}
-	defer hist.Close()
+	tmpName := tmp.Name()
+	defer os.Remove(tmpName)
+	fail := func(err error) (int64, error) {
+		tmp.Close()
+		return 0, err
+	}
 
 	var main bytes.Buffer
 	br := bufio.NewReaderSize(f, 1<<20)
@@ -708,11 +724,11 @@ func (s *JSONLStore) rewriteSlimmed(f *os.File, path, historyPath string, lines 
 				main.WriteByte('\n')
 			}
 		case slimMove:
-			if _, err := hist.Write(raw); err != nil {
-				return 0, fmt.Errorf("writing history file: %w", err)
+			if _, err := tmp.Write(raw); err != nil {
+				return fail(fmt.Errorf("writing history temp file: %w", err))
 			}
 			if len(raw) > 0 && raw[len(raw)-1] != '\n' {
-				hist.Write([]byte{'\n'})
+				tmp.Write([]byte{'\n'})
 			}
 		}
 		idx++
@@ -721,20 +737,48 @@ func (s *JSONLStore) rewriteSlimmed(f *os.File, path, historyPath string, lines 
 		}
 	}
 	if idx != len(lines) {
-		return 0, fmt.Errorf("slim %s: file changed under the rewrite (%d lines scanned, %d classified)", id, idx, len(lines))
+		return fail(fmt.Errorf("slim %s: file changed under the rewrite (%d lines scanned, %d classified)", id, idx, len(lines)))
+	}
+	if err := tmp.Close(); err != nil {
+		return 0, fmt.Errorf("closing history temp file: %w", err)
+	}
+	// History first, live file second: a crash between the two duplicates the
+	// moved prefix in a full load (the history is only ever prepended), never
+	// loses it.
+	if err := appendFileTo(historyPath, tmpName); err != nil {
+		return 0, err
 	}
 
 	rec := jsonlRecord{Type: slimRecordType, SessionID: id, ArchivedMessages: archived, Timestamp: time.Now()}
 	if err := json.NewEncoder(&main).Encode(&rec); err != nil {
 		return 0, err
 	}
-	if err := hist.Sync(); err != nil {
-		return 0, fmt.Errorf("syncing history file: %w", err)
-	}
 	if err := util.AtomicWriteFile(path, main.Bytes(), 0o600); err != nil {
 		return 0, fmt.Errorf("rewriting session file: %w", err)
 	}
 	return int64(main.Len()), nil
+}
+
+// appendFileTo appends src to dst (created on demand) and syncs dst. The
+// caller removes src.
+func appendFileTo(dst, src string) error {
+	in, err := os.Open(src)
+	if err != nil {
+		return fmt.Errorf("opening history temp file: %w", err)
+	}
+	defer in.Close()
+	out, err := os.OpenFile(dst, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600) // codeql[go/path-injection] dst is the validated history path rewriteSlimmed passed in
+	if err != nil {
+		return fmt.Errorf("opening history file: %w", err)
+	}
+	defer out.Close()
+	if _, err := io.Copy(out, in); err != nil {
+		return fmt.Errorf("writing history file: %w", err)
+	}
+	if err := out.Sync(); err != nil {
+		return fmt.Errorf("syncing history file: %w", err)
+	}
+	return nil
 }
 
 // historyRecords is what readHistoryRecords returns: the archived message and
@@ -774,7 +818,7 @@ func (s *JSONLStore) readHistoryRecords(id string) (historyRecords, error) {
 				}
 			}
 		}
-		if rerr != nil {
+		if rerr != nil && rerr != errLineTooLong {
 			break
 		}
 	}
