@@ -73,7 +73,7 @@
 | `S3#47` | P2 应补 | `/hooks` 只读，无 add/edit/delete/toggle；目前只能手改 ggcode.yaml。 |
 | `S2#68` | P2 应补 | `/pin <text>` 跨压缩钉住上下文：ContextManager().Pinned() API 在，tui2 的 `/pin` 是会话钉住（重名）。 |
 | `S2#66` | P2 应补 | `/guidance` 同名不同义：tui2 应对齐 #6179 之后的"统计 + suppress\|reset <tag>"。 |
-| `S2#54` | P2 应补 | `/rewind [N]` 后模型不知道哪些文件被回退了（旧版注入 "[rewind memory]" 消息），可能重做已撤销的工作。 |
+| `S2#54` | ✅ 已补（#6356：rewind 提示列出回滚的文件，去重、≤20 行，并使 agent 的工具缓存失效） | `/rewind [N]` 后模型不知道哪些文件被回退了（旧版注入 "[rewind memory]" 消息），可能重做已撤销的工作。 |
 | `S2#89` `S2#83` | ✅ 已补（#6354；摘要行含标题 / 条数 / 最后活动 / 最后回复首行，tokens 与触碰文件未含） | 恢复会话的摘要行（标题 / N 条消息 / tokens / 触碰文件 / 最后一条预览）与恢复失败回退提示。 |
 | `S2#122` | P2 应补 | 上/下翻历史会把自动注入的 "[…]" 提示词也翻出来。 |
 | `S1#93` `S4#55` `S6#58` `S3#16` | ✅ 已补（#6215） | OSC 7501 / 终端进度序列从不发射，`statusline.osc_7501` 配置静默失效。实现很便宜（状态变化时写一段转义序列）；否则删配置键与文档。 |
@@ -101,7 +101,7 @@
 ### 可选打磨（P3：便宜就顺手做，不做也不影响迁移）
 | 条目 | 处置 | 理由 |
 |---|---|---|
-| `S1#87` `S2#77` | P3 可选打磨 | 未知命令的 "Did you mean /xxx?"——20 行代码，提升可发现性。 |
+| `S1#87` `S2#77` | ✅ 已补（#6356） | 未知命令的 "Did you mean /xxx?"——20 行代码，提升可发现性。 |
 | `S2#78` `S2#79` | P3 可选打磨 | 补全：参数占位提示（`/model <model-name>`）、描述排序。 |
 | `S1#96` | P3 可选打磨 | 状态栏信息密度：运行计时、当前工具 + 参数、排队数、todo 焦点、tokens/s——放进 tui2 原生状态栏设计里一起做。 |
 | `S2#103` `S5#11` `S5#42` | P3 可选打磨 | 会话详情/状态面板的元数据行（vendor/endpoint 显示名、标签、凭据状态）。 |
@@ -113,13 +113,13 @@
 | `S2#12` | P3 可选打磨 | `/undo` 后失效 speculator/tool-memo 缓存（未验证影响）。 |
 | `S2#85` | ✅ 已补（#6354） | 恢复超大会话时的截断提示（未验证 tui2 路径是否已截断）。 |
 | `S2#130` | P3 可选打磨 | tmux `enter` exec on exit：审计未评估，实现 `/tmux enter` 时顺带验证。 |
-| `S2#4` `S2#5` `S5#14` `S5#15` | P3 可选打磨 | `/model <name>`、`/provider <vendor>` 带参数时参数被静默丢弃（只开选择器）：按精确/前缀解析并切换，否则把参数预填进选择器（复审补充，约 20 行）。 |
+| `S2#4` `S2#5` `S5#14` `S5#15` | ✅ 已补（#6356：含子串直切；无匹配时预过滤选择器） | `/model <name>`、`/provider <vendor>` 带参数时参数被静默丢弃（只开选择器）：按精确/前缀解析并切换，否则把参数预填进选择器（复审补充，约 20 行）。 |
 | `S2#75` | P3 可选打磨 | 迁移前 `/instructions put` 写入的 keyed instruction 在 tui2 无处移除：给上下文面板加 remove，或随旧 TUI 一起退役并在 release note 说明（复审补充）。 |
 | `S2#117` | ✅ 已补（#6351：home shell 注入 Requester，`cmd/ggcode/tui2_restart.go`） | `restart` 工具在 tui2 下 Requester 为 nil（模型重建二进制后调用得到 'not available in this host'）：注入 Requester 或从 tui2 注册表隐藏（复审补充）。 |
 | `S3#6` `S1#89` | P3 可选打磨 | 审批挂起时排队后续提示词：S3#6 与 S1#89 是同一行为的跨片重复，草稿暂存一半已被 S3#5 取代。 |
 | `S6#24` | P3 可选打磨 | 远端 A2A 任务的生命周期事件行（任务仍执行，只缺反馈）。 |
 | `S2#105` `S6#66` | P3 可选打磨 | 代码索引启动预热与进度提示（首次 `@` 搜索等待）。 |
-| `S1#56` | P3 可选打磨 | `@file` 展开失败时 pending 图片应恢复（边缘情况）。 |
+| `S1#56` | ✅ 已补（#6356） | `@file` 展开失败时 pending 图片应恢复（边缘情况）。 |
 | `S1#66` `S2#95` | P3 可选打磨 | 会话标题自动生成/二次精修（当前首行 48 字符标题对 /resume 够用）。 |
 
 ### 噪音（不补：对迁移用户几乎零价值，或旧实现本身是妥协）
@@ -144,7 +144,7 @@
 | `S2#26` | 噪音 | `/rules` 列出 ratchet 规则（只读可见性）。 |
 | `S2#30` `S5#8` | 噪音 | `/todo clear` / todos 面板 `c` 删 todo 文件。 |
 | `S2#39` `S3#45` `S5#47` `S5#48` | 噪音 | `/stream config` 目标增删改与命名目标启停：RTMP 推流目标继续在 ggcode.yaml 里改。 |
-| `S2#45` | 噪音 | `/debug export` 文件导出（模型侧有 debug_log export）。 |
+| `S2#45` | 顺手已补（#6356：`/debug export [category]` 按 debug ring 分类导出） | `/debug export` 文件导出（模型侧有 debug_log export）。 |
 | `S2#73` | 噪音 | `/forecast` 成本预测：旧版也未文档化，删掉 tui2 的桩。 |
 | `S3#10` | 噪音 | bypass 模式下罕见提示的红色标题。 |
 | `S4#20` | 噪音 | 多实例自动 mute 的可见性提示——核心保护仍在。 |
@@ -266,6 +266,7 @@ Knight 拆除是独立 PR，先行合入（用户决定，不依赖本分诊）�
 | #6352 seat host parity | Room 座席面板接上 home 的 host 面（`peer_seat_wiring.go`：会话钩子、LAN/IM 钩子、`/tmux` 共享助手、cron / 项目记忆 / 供应商登录等），`/tmux` 闭包抽成共享助手；座席用量已接线但不在 Room agent 行展示（用户约束） | 座席审计（docs/guide/peer-agents.md） | v1.3.311 |
 | #6353 daemon→tui2 home wiring parity | daemon 有而 tui2 缺的 11 项：启动模型接线（overflow 推断的 probe key + relay 限流刷新）、`ApplyProjectMemoryToAgent`、`SetProcessOwnerSession`、共享工作区探针、`--full` 全量加载、A2A 任务事件行（shell + IM）、WebUI `/api/a2a/discover` 与嵌套 tunnel status、`/et` 状态、模式切换即时落盘、IM 视觉轮（`internal/im/vision_turn.go`，daemon 桥共用） | `S1#58` + sa-56 审计 | v1.3.311 |
 | #6354 tui2 host notices | 恢复摘要行与恢复失败提示、压缩恢复提示、"Mobile connected"、启动后一次更新检查（`GGCODE_NO_UPDATE_CHECK`）；PR-L2 遗留（丢弃的已批准提示词回 Rejected、presence 空端点守卫，`Hub.SetOnAutoApproveReported`）；`swarm.DescribeVisibleTeams` 的 `swarm/teams` 双拼修复（持久团队面不再为空） | `S2#89` `S2#83` `S2#85` `S4#41` `S6#60` `S1#82` `S2#114` | v1.3.311 |
+| #6356 tui2 审计跟进（18 项小缺口 + 交叉评审遗留） | 命令面：`/model <text>` / `/provider <vendor>` 带参、未知命令 "Did you mean"、补全/别名对齐、`/debug export [category]`、历史 recall 过滤运行时注入的 user 轮；行为：compaction 期外部提示词入队不丢弃、`@file` 展开失败放回图片、undo/redo/revert/rewind 后 `InvalidateToolCaches`、rewind 提示列出回滚文件、`SnapshotTaskBoard` 固定会话（L3）、对账复用快照指纹（L4）、detached HEAD "(detached)"（L5）、`uilang` 死分支与 `.UTF-8`（L8/L9）、IM 远程 `/quit` 交互措辞、错误脱敏断言、十种语言目录同步；第 11 项（presence 端点守卫）由 #6354 承担，第 18 项（AgentBackend 内视觉轮）需 host 接线设计，未做 | `S2#54` `S1#87` `S2#77` `S2#4` `S2#5` `S5#14` `S5#15` `S1#56` `S2#45` + PR-K2/PR-B2 遗留 | v1.3.311 |
 
 **Phase 0 进度**：B1 ✅（#6192）、B2 ✅（#6190）、B3 ✅（#6193）、B4 ✅（#6205）。
 
@@ -273,9 +274,9 @@ Knight 拆除是独立 PR，先行合入（用户决定，不依赖本分诊）�
 
 **Phase 3 进度**：D1 移除入口 ✅（#6202）；D2 删除 `internal/tui` ✅（#6205）——**旧 TUI 退役完成**。删除后仍开放的：§2 的 P2/P3 池——**Phase 2 已开始**：U11 终端集成第一批（`S1#93` `S4#55` `S6#58` `S3#16` `S1#94` `S6#37` → #6215 ✅）、U9 IM 远程面第一批（`S4#18` `S4#19` `S4#22` → #6217 ✅）、U2 统一待处理收件箱（`F9` `S1#67` `S1#68` `S3#15` `F7` `S4#33` → #6218 ✅）、U6 的 LAN 回执 / 加入离开通知进 transcript + 对端健康广播（`S4#34` `S4#38` → #6219 ✅）、U9 IM 远程面第二批（`S4#12` `S4#14` `S4#9` → #6221 ✅；`S4#10` → #6225 ✅，发布说明见 PR 正文；U9 完成）、U5 连接与密钥页 PR-A（`/connect`：`S5#10` `S2#24` `S5#37` `S5#38` `S5#39` `S5#35` → #6222 ✅；F4 MCP OAuth → #6224 ✅）、D5 Intentions 接线 + `cfg.idle` 拆除（`S6#38` `S6#39` → #6239 ✅）；其余按 §4 的 U 表排期。
 **Phase 3 进度**：D1 移除入口 ✅（#6202）；D2 删除 `internal/tui` ✅（#6205）——**旧 TUI 退役完成**。删除后仍开放的：§2 的 P2/P3 池——**Phase 2 已开始**：U11 终端集成第一批（`S1#93` `S4#55` `S6#58` `S3#16` `S1#94` `S6#37` → #6215 ✅）、U9 IM 远程面第一批（`S4#18` `S4#19` `S4#22` → #6217 ✅）、U2 统一待处理收件箱（`F9` `S1#67` `S1#68` `S3#15` `F7` `S4#33` → #6218 ✅）、U6 的 LAN 回执 / 加入离开通知进 transcript + 对端健康广播（`S4#34` `S4#38` → #6219 ✅）、U9 IM 远程面第二批（`S4#12` `S4#14` `S4#9` → #6221 ✅；`S4#10` → #6225 ✅，发布说明见 PR 正文；U9 完成）、U5 连接与密钥页 PR-A（`/connect`：`S5#10` `S2#24` `S5#37` `S5#38` `S5#39` `S5#35` → #6222 ✅；F4 MCP OAuth → #6224 ✅）、F8 PrivateClaw → #6240 ✅（`/pc` 会话面板）；其余按 §4 的 U 表排期。
-**未关闭、仍按 §4 排队**：`S4#34` / `S4#38` 随 #6219 关闭；#6186 之后的剩余非阻塞项（legacy 的 `y` 之外键位、SubmitExternal 在压缩期丢弃已批准提示词）与 tui2 共用路径一致，列入 P2。
+**未关闭、仍按 §4 排队**：`S4#34` / `S4#38` 随 #6219 关闭；#6186 之后的剩余非阻塞项（legacy 的 `y` 之外键位；SubmitExternal 在压缩期丢弃已批准提示词 → 已补，#6356 改为入队、compaction 结束后自动起一轮）。
 
 **交叉评审遗留（非阻塞，P2 排期）**：
 - PR-L2（#6187）：`noteApproved` 在 submit 之前置位，压缩期丢弃已批准提示词会让下一轮 unrelated 的运行误发 Completed；hub `HandlePresence` 无条件覆盖 endpoint（`hub.go:910`，应加 `p.Endpoint != ""` 守卫）。→ 两项均已补（#6354：`lanChatDispatchApproved` 在 submit 接受后才 arm 回执、丢弃即回 Rejected；`HandlePresence` 加端点守卫）。
-- PR-K2（#6188）：`SnapshotTaskBoard` 解锁后重读 `b.ses`（非原子，目前无害）；每次切换两次 `CaptureEnvFingerprint`（各 ≤8 次 git spawn）跑在 UI 线程；detached HEAD 显示 "HEAD" 而非旧版的 "(detached)"；`persistEligible` 门无测试；对账提示文案仅英文（面向模型，与旧版一致）。
-- PR-B2（#6190）：`uilang` 的 `"zh_hans"` 分支不可达（`_`→`-` 先行，原样搬运）；`shell.go` 的英文门禁未剥 `.UTF-8` 后缀（`en_US.UTF-8` 仍被拒，主分支原本两者都拒）。
+- PR-K2（#6188）：`SnapshotTaskBoard` 解锁后重读 `b.ses`（非原子，目前无害 → 已补 #6356：`saveSessionOf` 固定保存被快照的会话）；每次切换两次 `CaptureEnvFingerprint`（各 ≤8 次 git spawn）跑在 UI 线程 → 已补 #6356：`BoardReconciliationNoteWith` 复用快照指纹；detached HEAD 显示 "HEAD" 而非旧版的 "(detached)" → 已补 #6356；`persistEligible` 门无测试；对账提示文案仅英文（面向模型，与旧版一致）。
+- PR-B2（#6190）：`uilang` 的 `"zh_hans"` 分支不可达（`_`→`-` 先行，原样搬运）；`shell.go` 的英文门禁未剥 `.UTF-8` 后缀（`en_US.UTF-8` 仍被拒，主分支原本两者都拒）。→ 两项均已补（#6356）。
