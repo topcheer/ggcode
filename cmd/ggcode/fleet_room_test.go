@@ -293,7 +293,9 @@ func TestFleetUIRoomRoutesProcessCommandsToHome(t *testing.T) {
 	waitScreen(t, ui.app, sim, "Alt+B board")
 	before := len(fleet.Room().Messages())
 	uiSay(ui, "/nosuchcommand")
-	waitScreen(t, ui.app, sim, "⌂ Unknown command /nosuchcommand")
+	// The Room runs in zh here, and the home's reply is a catalog row: the
+	// unknown-command notice follows the interface language (audit follow-up 2).
+	waitScreen(t, ui.app, sim, "⌂ 未知命令 /nosuchcommand")
 	if len(fleet.Room().Messages()) != before {
 		t.Fatalf("a slash typed in the Room is never posted to the ring, got %d new rows", len(fleet.Room().Messages())-before)
 	}

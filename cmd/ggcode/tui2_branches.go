@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/topcheer/ggcode/internal/agent"
+	"github.com/topcheer/ggcode/internal/checkpoint"
 	"github.com/topcheer/ggcode/internal/config"
 	"github.com/topcheer/ggcode/internal/cron"
 	"github.com/topcheer/ggcode/internal/im"
@@ -38,12 +39,18 @@ func openTUIBranchSession(ag *agent.Agent, backend *tui2.AgentBackend, cfg *conf
 	if !ok {
 		return result, fmt.Errorf("cannot drop %d turn(s): conversation is too short", dropRounds)
 	}
+	var reverted []checkpoint.Checkpoint
 	if rewind && ag != nil {
 		if cp := ag.CheckpointManager(); cp != nil {
-			if _, err := cp.RevertRecentRuns(dropRounds); err != nil {
+			cps, err := cp.RevertRecentRuns(dropRounds)
+			if err != nil {
 				return result, fmt.Errorf("revert file checkpoints: %w", err)
 			}
+			reverted = cps
 		}
+		// The files changed behind the agent's back: its memoised reads and
+		// speculative results describe the pre-rewind tree (as after /undo).
+		ag.InvalidateToolCaches()
 	}
 	if js, ok := store.(*session.JSONLStore); ok {
 		_ = js.AppendMetaToDisk(old)
@@ -91,7 +98,7 @@ func openTUIBranchSession(ag *agent.Agent, backend *tui2.AgentBackend, cfg *conf
 			Role: "user",
 			Content: []provider.ContentBlock{{
 				Type: "text",
-				Text: fmt.Sprintf("Rewind: removed %d turn(s); recent file checkpoints were reverted. Continue from the remaining conversation.", dropRounds),
+				Text: rewindNotice(dropRounds, reverted),
 			}},
 		})
 	} else {
@@ -135,6 +142,36 @@ func openTUIBranchSession(ag *agent.Agent, backend *tui2.AgentBackend, cfg *conf
 	result.Summary = summary
 	result.Messages = messagesFromSession(branched)
 	return result, nil
+}
+
+// rewindNoticeMaxFiles caps the file list in a rewind notice.
+const rewindNoticeMaxFiles = 20
+
+// rewindNotice is the user turn a rewind appends to the branched session: the
+// turn count and the files RevertRecentRuns put back (deduplicated, in revert
+// order, capped at rewindNoticeMaxFiles lines with "… and N more"), so the
+// model and the human both see which files the rewind touched (audit
+// follow-up 8: the notice used to say only that "recent file checkpoints were
+// reverted").
+func rewindNotice(dropRounds int, reverted []checkpoint.Checkpoint) string {
+	head := fmt.Sprintf("Rewind: removed %d turn(s); recent file checkpoints were reverted", dropRounds)
+	var files []string
+	seen := map[string]bool{}
+	for _, cp := range reverted {
+		if p := strings.TrimSpace(cp.FilePath); p != "" && !seen[p] {
+			seen[p] = true
+			files = append(files, p)
+		}
+	}
+	switch {
+	case len(files) == 0:
+		return head + ". Continue from the remaining conversation."
+	case len(files) <= rewindNoticeMaxFiles:
+		return head + ":\n" + strings.Join(files, "\n") + "\nContinue from the remaining conversation."
+	default:
+		return head + ":\n" + strings.Join(files[:rewindNoticeMaxFiles], "\n") +
+			fmt.Sprintf("\n\u2026 and %d more\nContinue from the remaining conversation.", len(files)-rewindNoticeMaxFiles)
+	}
 }
 
 // openTUIBranchList returns parent, sibling and child sessions related to the

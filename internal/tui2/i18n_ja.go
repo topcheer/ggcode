@@ -1316,4 +1316,11 @@ var jaUIStrings = map[string]string{
 	"Added %d agents: %s": "%d 体の agent を追加：%s",
 	"%d failed: %s":       "%d 件失敗：%s",
 	"start fresh":         "新しく始める",
+	// Unknown-command suggestion and /debug export (audit follow-ups 2 and 5)
+	"Unknown command %s. Type /help or press Ctrl+P for commands.":                  "不明なコマンド %s。/help と入力するか Ctrl+P を押してコマンド一覧を表示してください。",
+	"Unknown command %s. Did you mean %s? Type /help or press Ctrl+P for commands.": "不明なコマンド %s。もしかして %s ですか？/help と入力するか Ctrl+P を押してコマンド一覧を表示してください。",
+	"Debug log export failed: %s":                                                   "デバッグログのエクスポートに失敗しました：%s",
+	"No debug log entries to export":                                                "エクスポートするデバッグログがありません",
+	"all categories":                                                                "すべてのカテゴリ",
+	"Exported %d debug log entries (%s) to: %s":                                     "%d 件のデバッグログ（%s）をエクスポートしました：%s",
 }

@@ -170,11 +170,18 @@ func TestAlwaysAllowToastNamesTheRule(t *testing.T) {
 
 // Turn failures go through the friendly, language-aware mapping whose raw
 // fallback masks key-shaped secrets (audit S1#69): a key echoed back by a
-// gateway never reaches the transcript.
+// gateway never reaches the transcript. The assertion names the fixture's
+// own key (audit follow-up 17: it used to look for "sk-abcdef", which the
+// fixture never contained) and the friendly line that replaces it.
 func TestUserFacingErrorIsFriendlyAndRedacted(t *testing.T) {
+	const key = "sk-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
 	sh := &Shell{language: "zh"}
-	if got := sh.userFacingError(errors.New("upstream rejected key sk-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx for tenant")); strings.Contains(got, "sk-abcdef") {
+	got := sh.userFacingError(errors.New("upstream rejected key " + key + " for tenant"))
+	if strings.Contains(got, key) || strings.Contains(got, "sk-xxxx") {
 		t.Fatalf("api key not masked: %q", got)
+	}
+	if !strings.Contains(got, "请求失败，请稍后重试") || !strings.Contains(got, "upstream rejected key") {
+		t.Fatalf("the friendly zh line with the redacted raw error = %q", got)
 	}
 	if got := sh.userFacingError(errors.New("context length exceeded")); !strings.Contains(got, "过长") {
 		t.Fatalf("zh mapping missing: %q", got)

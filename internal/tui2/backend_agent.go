@@ -872,9 +872,16 @@ func (b *AgentBackend) persistPendingUsage(store session.Store, ses *session.Ses
 // it through the store. Errors are logged rather than interrupting the turn.
 func (b *AgentBackend) saveSession(prompt string) {
 	b.mu.Lock()
-	store := b.store
-	ses := b.ses
+	store, ses := b.store, b.ses
 	b.mu.Unlock()
+	b.saveSessionOf(store, ses, prompt)
+}
+
+// saveSessionOf is saveSession for a session (and store) the caller captured
+// under b.mu: a caller that snapshotted state onto a session must persist that
+// very session even when the backend was attached to another one in between
+// (SnapshotTaskBoard, L3).
+func (b *AgentBackend) saveSessionOf(store session.Store, ses *session.Session, prompt string) {
 	if store == nil || ses == nil || b.ag == nil {
 		return
 	}
@@ -1023,7 +1030,7 @@ func (b *AgentBackend) SnapshotTaskBoard(tasksJSON, envJSON []byte) {
 		return
 	}
 	b.mu.Lock()
-	ses := b.ses
+	store, ses := b.store, b.ses
 	if ses == nil {
 		b.mu.Unlock()
 		return
@@ -1031,7 +1038,10 @@ func (b *AgentBackend) SnapshotTaskBoard(tasksJSON, envJSON []byte) {
 	ses.TasksJSON = tasksJSON
 	ses.TasksEnvJSON = envJSON
 	b.mu.Unlock()
-	b.saveSession("")
+	// Save the session that was snapshotted, not whatever b.ses is by now: a
+	// session switch between the unlock and the save used to persist the
+	// board onto the wrong session (L3).
+	b.saveSessionOf(store, ses, "")
 }
 
 func compactTitle(s string, maxRunes int) string {
@@ -1170,7 +1180,11 @@ func (b *AgentBackend) Checkpoints() []CheckpointInfo {
 	return out
 }
 
-// UndoLastCheckpoint restores the most recent checkpoint.
+// UndoLastCheckpoint restores the most recent checkpoint. The agent's
+// speculative, tool-memo and command caches are invalidated with it: a
+// memoised read of the restored file would otherwise answer from the
+// pre-undo content until its TTL ran out (audit follow-up 7;
+// agent.InvalidateToolCaches had no caller).
 func (b *AgentBackend) UndoLastCheckpoint() (string, error) {
 	if b.ag == nil {
 		return "", fmt.Errorf("agent unavailable")
@@ -1184,6 +1198,7 @@ func (b *AgentBackend) UndoLastCheckpoint() (string, error) {
 		return "", err
 	}
 	b.ag.RecordUserUndo(cp.FilePath)
+	b.ag.InvalidateToolCaches()
 	return cp.FilePath, nil
 }
 
@@ -1206,6 +1221,7 @@ func (b *AgentBackend) UndoCheckpointRun() ([]string, error) {
 		b.ag.RecordUserUndo(cp.FilePath)
 		paths = append(paths, cp.FilePath)
 	}
+	b.ag.InvalidateToolCaches()
 	return paths, nil
 }
 
@@ -1225,6 +1241,7 @@ func (b *AgentBackend) RevertCheckpoint(id string) ([]string, error) {
 	if cp != nil {
 		b.ag.RecordUserUndo(cp.FilePath)
 	}
+	b.ag.InvalidateToolCaches()
 	return files, nil
 }
 
@@ -1241,6 +1258,7 @@ func (b *AgentBackend) RedoCheckpoint() (string, error) {
 	if err != nil {
 		return "", err
 	}
+	b.ag.InvalidateToolCaches()
 	return cp.FilePath, nil
 }
 

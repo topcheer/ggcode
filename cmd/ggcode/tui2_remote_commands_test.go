@@ -50,7 +50,9 @@ func TestIMBridgeRemoteSlashCommandsGoThroughRegistry(t *testing.T) {
 	}
 
 	for _, c := range []struct{ text, want string }{
-		{"/quit", "Unknown command: /quit"},
+		// /quit is refused as a TUI-only command (it used to answer "Unknown
+		// command: /quit" - audit follow-up 16).
+		{"/quit", "interactive TUI command"},
 		{"/mode bypass", "remote_dangerous_commands"},
 		{"/mode autopilot", "remote_dangerous_commands"},
 		{"/cost", "/cost"},

@@ -2,7 +2,10 @@ package tui2
 
 import (
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/topcheer/ggcode/internal/debug"
 	"github.com/topcheer/go-opentui/core"
@@ -11,6 +14,81 @@ import (
 	"github.com/topcheer/go-opentui/textutil"
 	"github.com/topcheer/go-opentui/widgets"
 )
+
+// handleDebugSlash is /debug with its argument (audit follow-up 5): "export"
+// writes the in-memory ring to a temp file, "export <category>" only that
+// category's lines - the debug_log tool's export action, from the composer;
+// anything else opens the viewer as before.
+func (s *Shell) handleDebugSlash(arg string) {
+	fields := strings.Fields(arg)
+	if len(fields) == 0 || !strings.EqualFold(fields[0], "export") {
+		s.OpenDebug()
+		return
+	}
+	category := strings.TrimSpace(strings.Join(fields[1:], " "))
+	path, n, err := writeDebugExport(os.TempDir(), category)
+	if err != nil {
+		s.appendEntry(&Entry{Kind: EntryError, Text: fmt.Sprintf(s.trUI("Debug log export failed: %s"), err.Error())}, true)
+		s.SetStatus("Debug export failed")
+		return
+	}
+	if n == 0 {
+		s.appendEntry(&Entry{Kind: EntrySystem, Text: s.trUI("No debug log entries to export")}, true)
+		s.SetStatus("Debug export")
+		return
+	}
+	scope := s.trUI("all categories")
+	if category != "" {
+		scope = category
+	}
+	s.appendEntry(&Entry{Kind: EntrySystem, Text: fmt.Sprintf(s.trUI("Exported %d debug log entries (%s) to: %s"), n, scope, path)}, true)
+	s.SetStatus("Debug log exported")
+}
+
+// writeDebugExport writes the newest ring entries (2000 at most, as the
+// debug_log tool caps them) - only category's when it is not "" - to
+// dir/ggcode-debug-<stamp>[-<category>].log and returns the path with the
+// number of lines written; ("" , 0, nil) when nothing matched.
+func writeDebugExport(dir, category string) (string, int, error) {
+	entries := debug.RingHistoryMax(2000, category)
+	if len(entries) == 0 {
+		return "", 0, nil
+	}
+	count, capacity := debug.RingStats()
+	name := "ggcode-debug-" + time.Now().Format("20060102-150405")
+	if category != "" {
+		name += "-" + sanitizeDebugExportName(category)
+	}
+	path := filepath.Join(dir, name+".log")
+	var b strings.Builder
+	fmt.Fprintf(&b, "# ggcode debug log export\n# Time: %s\n# Category filter: %q\n# Entries: %d (of %d in buffer, capacity %d)\n\n",
+		time.Now().Format("2006-01-02 15:04:05 MST"), category, len(entries), count, capacity)
+	for _, e := range entries {
+		fmt.Fprintf(&b, "[%s] [%s] %s\n", e.Time, e.Category, e.Message)
+	}
+	if err := os.WriteFile(path, []byte(b.String()), 0o644); err != nil {
+		return "", 0, err
+	}
+	return path, len(entries), nil
+}
+
+// sanitizeDebugExportName keeps a category usable as a file-name part.
+func sanitizeDebugExportName(s string) string {
+	var b strings.Builder
+	for _, r := range s {
+		switch {
+		case r == '/' || r == '\\' || r < 0x20 || r == 0x7f:
+			b.WriteByte('_')
+		default:
+			b.WriteRune(r)
+		}
+	}
+	out := strings.ReplaceAll(b.String(), "..", "_")
+	if strings.TrimSpace(out) == "" {
+		return "_"
+	}
+	return out
+}
 
 // OpenDebug opens a scrollable viewer for the in-memory debug log ring.
 func (s *Shell) OpenDebug() {

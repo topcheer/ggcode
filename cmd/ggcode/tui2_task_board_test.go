@@ -94,3 +94,64 @@ func TestOpenTUITaskBoardHelpers(t *testing.T) {
 		t.Fatalf("unchanged workspace kept note %q", got)
 	}
 }
+
+// A session switch snapshots the board of the session it leaves (one git
+// probe) and reconciles the one it enters with that same fingerprint instead
+// of probing again (L4). The reuse is one-shot: a reconciliation no snapshot
+// preceded captures its own, and a fingerprint remembered for another
+// directory is never taken.
+func TestReconcileOpenTUIResumeReusesTheSnapshotFingerprint(t *testing.T) {
+	if err := exec.Command("git", "--version").Run(); err != nil {
+		t.Skip("git not available")
+	}
+	dir := t.TempDir()
+	if out, err := exec.Command("git", "init", "-q", "-b", "main", dir).CombinedOutput(); err != nil {
+		t.Fatalf("git init: %v: %s", err, out)
+	}
+	if out, err := exec.Command("git", "-C", dir, "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "init").CombinedOutput(); err != nil {
+		t.Fatalf("git commit: %v: %s", err, out)
+	}
+
+	cur := task.CaptureEnvFingerprint(dir)
+	if cur == nil || cur.Branch != "main" {
+		t.Fatalf("CaptureEnvFingerprint = %+v, want branch main", cur)
+	}
+	mgr := task.NewManager()
+	mgr.Create("ship it", "", "", nil)
+	board, err := mgr.SnapshotJSON()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ses := &session.Session{ID: "resume-fp", TasksJSON: board, TasksEnvJSON: task.EncodeEnvFingerprint(cur)}
+	hold := &resumeNoteHolder{}
+
+	// The snapshot "captured" a fingerprint whose branch differs from the
+	// stored one: a reconciliation that reuses it sees the branch move; one
+	// that probes the real tree sees no change and stays silent.
+	remembered := *cur
+	remembered.Branch = "remembered-branch"
+	rememberBoardFingerprint(dir, &remembered)
+	if got := reconcileOpenTUIResume(hold, ses, dir); !strings.Contains(got, "remembered-branch") || hold.get() != got {
+		t.Fatalf("the reconciliation must reuse the snapshot's fingerprint, note = %q", got)
+	}
+	if _, ok := takeBoardFingerprint(dir); ok {
+		t.Fatal("the remembered fingerprint must be consumed once")
+	}
+	if got := reconcileOpenTUIResume(hold, ses, dir); got != "" || hold.get() != "" {
+		t.Fatalf("a fresh capture matches the stored fingerprint, note = %q", got)
+	}
+
+	other := t.TempDir()
+	rememberBoardFingerprint(other, &remembered)
+	if _, ok := takeBoardFingerprint(dir); ok {
+		t.Fatal("a fingerprint captured for another directory must not be taken")
+	}
+	if fp, ok := takeBoardFingerprint(other); !ok || fp == nil || fp.Branch != "remembered-branch" {
+		t.Fatalf("takeBoardFingerprint(other) = %v, %v", fp, ok)
+	}
+	// A nil capture (not a work tree) is remembered as such and yields no note.
+	rememberBoardFingerprint(dir, nil)
+	if got := reconcileOpenTUIResume(hold, ses, dir); got != "" {
+		t.Fatalf("a nil fingerprint must produce no note, got %q", got)
+	}
+}

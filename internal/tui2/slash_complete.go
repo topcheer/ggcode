@@ -2,6 +2,7 @@ package tui2
 
 import (
 	"fmt"
+	"sort"
 	"strings"
 
 	"github.com/topcheer/go-opentui/core"
@@ -119,6 +120,80 @@ var slashCommandSpecs = []slashCommandSpec{
 	{"/stop", "Stop the running turn"},
 	{"/quit", "Exit ggcode"},
 	{"/onboard", "Reopen model, permission mode and theme setup"},
+	// Commands the dispatcher accepted long before the bar listed them
+	// (audit follow-up 3); aliases carry the house "Alias for" wording.
+	{"/allow", "Always allow a tool (saved to permission_rules.json)"},
+	{"/bug", "Report a bug"},
+	{"/chat", "Open LAN chat"},
+	{"/continue-task", "Continue the in-progress task"},
+	{"/context", "Alias for /instructions"},
+	{"/memory", "Alias for /instructions"},
+	{"/export-trace", "Export a session trace (--otel for OTLP)"},
+	{"/forecast", "Forecast the remaining work"},
+	{"/guidance", "Show guidance stats"},
+	{"/image", "Attach an image (path), list or clear pending images"},
+	{"/impersonate", "Open the impersonation panel"},
+	{"/init", "Initialize project memory (AGENTS.md)"},
+	{"/lang", "Switch the interface language"},
+	{"/nick", "Set the LAN chat nickname"},
+	{"/notify", "Show or change notification settings"},
+	{"/reflect", "Reflect on the recent work"},
+	{"/review", "Review the working-tree changes"},
+	{"/commit", "Prepare a commit (--amend, custom message)"},
+	{"/stream", "Open the stream panel"},
+	{"/style", "Show or set the output style"},
+	{"/tmux", "Run a tmux command"},
+	{"/undo-run", "Undo the latest run's file changes"},
+	{"/memstat", "Alias for /mem"},
+}
+
+// slashCommandAliases maps every switch-accepted name the completion bar
+// deliberately leaves unlisted (house rule: an alias runs but is not
+// suggested) to the listed command it runs. TestSlashSwitchCasesAreKnownToCompletion
+// pins that each case of handleSlashCommand is listed in slashCommandSpecs or
+// present here, and the unknown-command suggestion (suggestSlashCommand) draws
+// from both so a mistyped alias is recognised too.
+var slashCommandAliases = map[string]string{
+	"/?": "/help", "/commands": "/help",
+	"/status": "/info", "/toast-history": "/toasts",
+	"/ws": "/workspaces", "/reset": "/clear",
+	"/exit": "/quit", "/models": "/model", "/provider": "/model",
+	"/providers": "/connect", "/endpoints": "/connect",
+	"/privateclaw": "/pc",
+	"/subagents":   "/agents", "/swarm": "/agents", "/teammates": "/agents",
+	"/qq": "/im", "/telegram": "/im", "/tg": "/im", "/discord": "/im", "/feishu": "/im", "/lark": "/im",
+	"/slack": "/im", "/dingtalk": "/im", "/ding": "/im", "/wechat": "/im", "/wecom": "/im", "/matrix": "/im",
+	"/mattermost": "/im", "/mm": "/im", "/signal": "/im", "/irc": "/im", "/nostr": "/im", "/twitch": "/im",
+	"/whatsapp": "/im", "/wa": "/im",
+	"/resume": "/sessions", "/tunnel": "/share", "/pending": "/inbox", "/panels": "/inspector",
+	"/cancel": "/stop", "/todo": "/tasks",
+}
+
+// knownSlashCommandNames is every name the dispatcher accepts: the listed
+// commands (the first word of each spec, so "/agent add" yields "/agent")
+// followed by the aliases in lexical order, so an equally close pair of
+// candidates always suggests the same one.
+func knownSlashCommandNames() []string {
+	names := make([]string, 0, len(slashCommandSpecs)+len(slashCommandAliases))
+	seen := make(map[string]bool, len(slashCommandSpecs))
+	for _, c := range slashCommandSpecs {
+		name := c.name
+		if i := strings.IndexByte(name, ' '); i >= 0 {
+			name = name[:i]
+		}
+		if !seen[name] {
+			seen[name] = true
+			names = append(names, name)
+		}
+	}
+	aliases := make([]string, 0, len(slashCommandAliases))
+	for alias := range slashCommandAliases {
+		if !seen[alias] {
+			aliases = append(aliases, alias)
+		}
+	}
+	sort.Strings(aliases)
+	return append(names, aliases...)
 }
 
 func (s *Shell) buildSlashBar(root *core.Node) {

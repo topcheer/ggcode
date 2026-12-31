@@ -106,6 +106,46 @@ func (s *Shell) isCurrentModel(o ModelOption) bool {
 
 // OpenModelPicker opens the model switcher modal.
 func (s *Shell) OpenModelPicker() {
+	s.openModelPicker("")
+}
+
+// handleModelSlash is /model (and /models, /provider) with the argument the
+// dispatcher used to drop (audit follow-up 4). "/model <text>" switches
+// straight to the first option whose model name or vendor/model contains the
+// text (case-insensitive), through the picker's own switchModel; "/provider
+// <vendor>" and a "/model <text>" that matches nothing open the picker
+// pre-filtered to the text so the human picks from what it matches. Without an
+// argument the picker opens unfiltered.
+func (s *Shell) handleModelSlash(cmd, arg string) {
+	text := strings.ToLower(strings.TrimSpace(arg))
+	if text == "" {
+		s.OpenModelPicker()
+		return
+	}
+	if cmd != "/provider" {
+		if opt, ok := s.findModelOption(text); ok && s.switchModel(opt) {
+			return
+		}
+	}
+	s.openModelPicker(text)
+}
+
+// findModelOption returns the first option whose model name, or vendor/model
+// pair, contains text (already lower-cased).
+func (s *Shell) findModelOption(text string) (ModelOption, bool) {
+	for _, opt := range s.modelOptions {
+		if strings.Contains(strings.ToLower(opt.Model), text) ||
+			strings.Contains(strings.ToLower(opt.Vendor+"/"+opt.Model), text) {
+			return opt, true
+		}
+	}
+	return ModelOption{}, false
+}
+
+// openModelPicker opens the model switcher modal, filtered to query ("" for
+// every option): the filter box shows the query so the human sees why the
+// list is short and can widen it.
+func (s *Shell) openModelPicker(query string) {
 	// No running gate: the legacy TUI opens its model panel during a run
 	// (internal/tui/commands.go /model -> openModelPanel, no guard) and the
 	// switch reaches the agent through OnModelSwitch -> SetProvider under the
@@ -198,7 +238,12 @@ func (s *Shell) OpenModelPicker() {
 	s.modelIn = filter
 	s.modelSel = sel
 	s.modelHint = hint
-	s.filterModels("")
+	if query != "" {
+		// A pre-filtered open shows the query in the box (the slash command's
+		// argument), so the short list explains itself.
+		filter.SetValue(query)
+	}
+	s.filterModels(query)
 	r := route.Route{Kind: route.Dialog, ID: "model.picker"}
 	s.nav.Bind(r, opentui.ViewBinding{
 		Node: dlg.Root, Focus: filter.Node, Modal: true,
