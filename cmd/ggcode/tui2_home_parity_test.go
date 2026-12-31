@@ -269,7 +269,9 @@ func writeWindowedSessionFile(t *testing.T, dir, id string) {
 // --full must reach the store the TUI resumes from: a long session renders
 // every message with it and only the last 24h window without.
 func TestOpenRootSessionStoreFullLoadLoadsTheWholeSession(t *testing.T) {
-	home := t.TempDir()
+	// scratchDir, not t.TempDir: the store's maintenance goroutine (index
+	// flush, litter repair) outlives the test and would race the removal.
+	home := scratchDir(t)
 	t.Setenv("HOME", home)
 	const id = "full-load-session"
 	sessionsDir := filepath.Join(home, ".ggcode", "sessions")
