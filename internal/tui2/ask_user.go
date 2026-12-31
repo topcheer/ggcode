@@ -81,6 +81,10 @@ func (s *Shell) RequestAskUser(ctx context.Context, req toolpkg.AskUserRequest) 
 	}
 }
 
+// askTitleHeaderCapacity is how many columns the dialog header can give the
+// title: the 78-column card minus its border, the close button and padding.
+const askTitleHeaderCapacity = 72
+
 func (s *Shell) openAskUserDialog(id string, req toolpkg.AskUserRequest, resp chan toolpkg.AskUserResponse) *askUserState {
 	if s.paletteOpen && s.paletteDLG != nil {
 		s.paletteDLG.Close()
@@ -158,9 +162,13 @@ func (s *Shell) openAskUserDialog(id string, req toolpkg.AskUserRequest, resp ch
 	st.dialog = dlg
 	dlg.Body.Style.Gap = 1
 
-	if strings.TrimSpace(req.Title) != "" {
+	// The header already carries the title (truncated to one row); the body
+	// repeats it only when the header cannot show it in full. Unconditional
+	// it rendered the title twice (owner report 2026-12-31: "ask user 是不是
+	// 重复渲染了" - header line + bold body line with the same text).
+	if plain := strings.TrimSpace(req.Title); plain != "" && textutil.Width(title) > askTitleHeaderCapacity {
 		head := widgets.NewText("ask.head", widgets.TextOptions{
-			Text:  strings.TrimSpace(req.Title),
+			Text:  plain,
 			Style: core.Style{Fg: th.Text, Bold: true},
 			Wrap:  textutil.WrapWord,
 		})
