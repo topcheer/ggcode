@@ -256,58 +256,17 @@ func (b *DaemonBridge) SetVisionTurnHook(selectFn func() string, switchFn func(m
 }
 
 func (b *DaemonBridge) beginVisionTurn(content []provider.ContentBlock) (func(), bool) {
-	hasImage := false
-	for _, c := range content {
-		if c.Type == "image" {
-			hasImage = true
-			break
-		}
-	}
+	// The decision lives in VisionTurnHooks.BeginVisionTurn so the tui2 IM
+	// bridge runs the very same one-turn switch / text-only degradation.
 	b.mu.Lock()
-	sel := b.visionTurnSelect
-	sw := b.visionTurnSwitch
+	hooks := VisionTurnHooks{Select: b.visionTurnSelect, Switch: b.visionTurnSwitch}
 	ag := b.agent
 	userModel := ""
 	if b.sess != nil {
 		userModel = b.sess.Model
 	}
 	b.mu.Unlock()
-	if !hasImage {
-		return func() {}, false
-	}
-	if sel == nil || sw == nil {
-		debug.Log("daemon-bridge", "vision turn: hooks not installed - degrading to text-only")
-		return func() {}, false
-	}
-	if ag == nil || ag.SupportsVision() {
-		return func() {}, false
-	}
-	vm := sel()
-	if vm == "" {
-		debug.Log("daemon-bridge", "vision turn: no comparable vision model on endpoint (user model: %s) - degrading to text-only", userModel)
-		return func() {}, false
-	}
-	if vm == userModel {
-		return func() {}, false
-	}
-	if err := sw(vm); err != nil {
-		debug.Log("daemon-bridge", "vision turn switch to %s failed: %v - degrading to text-only", vm, err)
-		return func() {}, false
-	}
-	debug.Log("daemon-bridge", "vision turn: switched to %s for this turn (user model: %s)", vm, userModel)
-	var once bool
-	return func() {
-		if once {
-			return
-		}
-		once = true
-		if userModel == "" {
-			return
-		}
-		if err := sw(userModel); err != nil {
-			debug.Log("daemon-bridge", "vision turn restore to %s failed: %v", userModel, err)
-		}
-	}, true
+	return hooks.BeginVisionTurn(ag, userModel, content)
 }
 
 func stripImageBlocks(content []provider.ContentBlock) []provider.ContentBlock {

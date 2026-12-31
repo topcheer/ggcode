@@ -47,6 +47,12 @@ var persistSessionFlag bool
 var resumePickerFlag bool
 var tuiFrontendFlag = "opentui"
 
+// fullLoadFlag is --full (the daemon's flag): a resumed session of
+// recentMessageThreshold+ records otherwise renders only the last 24h
+// window (internal/session/store.go loadSession). Read by run where the
+// session store is opened, like resumePickerFlag.
+var fullLoadFlag bool
+
 func NewRootCmd() *cobra.Command {
 	// The observe readings (/api/observe, ggcode observe) report the build.
 	observe.Build = version.Display()
@@ -224,6 +230,10 @@ func NewRootCmd() *cobra.Command {
 	cmd.Flags().StringVar(&profileFlag, "profile", "", "config profile name under ~/.ggcode/profiles")
 	cmd.Flags().BoolVar(&resumePickerFlag, "resume-picker", false, "interactively select a session to resume")
 	cmd.Flags().Bool("new-session", false, "skip auto-loading the most recent unlocked session; always start fresh")
+	// --full is the daemon's flag (daemon.go): a resumed session of
+	// recentMessageThreshold+ records otherwise renders only the last 24h
+	// window (internal/session/store.go loadSession).
+	cmd.Flags().BoolVar(&fullLoadFlag, "full", false, "load all messages from the session file (default: only last 24h for rendering)")
 	cmd.Flags().StringVarP(&pipePrompt, "prompt", "p", "", "pipe mode: non-interactive execution with a prompt")
 	cmd.Flags().StringArrayVar(&allowedTools, "allowedTools", nil, "tools to allow in pipe mode (can be repeated)")
 	cmd.Flags().StringArrayVar(&allowedDirs, "allowedDir", nil, "override writable sandbox directory for pipe mode (can be repeated)")
@@ -844,9 +854,16 @@ func run(cfg *config.Config, cfgFile, resumeID string, bypass, plain bool) error
 		ag.UpdateSystemPrompt(systemPrompt)
 	}
 	saveMemoryTool.SetAfterSave(refreshAgentSystemPrompt)
-	agentruntime.ApplyResolvedLimitsToAgent(ag, resolved)
+	// Daemon parity: the same startup model wiring daemon.go applies - resolved
+	// limits, the async relay-catalog limit refresh, and the probe key the
+	// first turn's overflow inference needs (reactive compaction on overflow
+	// could not work until the first /model switch set the key).
+	applyRootStartupModelWiring(ag, cfg, resolved)
+	// Daemon parity (daemon.go ApplyProjectMemoryToAgent): the TUI path never
+	// told the agent which project memory files apply, so /memory's project
+	// file list and the memory reload stayed empty in the TUI.
+	_, _ = agentruntime.ApplyProjectMemoryToAgent(ag, workingDir)
 	agentruntime.ApplyVerifyConfigToAgent(ag, cfg)
-	agentruntime.StartAsyncRelayModelLimitRefresh(cfg, resolved, ag, nil)
 	ag.SetPermissionPolicy(policy)
 	ag.SetHookConfig(cfg.Hooks)
 	ag.SetAuxModel(resolved, cfg.AuxModel)
@@ -856,7 +873,7 @@ func run(cfg *config.Config, cfgFile, resumeID string, bypass, plain bool) error
 	ag.SetSupportsVision(resolved.SupportsVision)
 	trace.Mark("setup agent")
 
-	store, err := session.NewDefaultStore()
+	store, err := openRootSessionStore(fullLoadFlag)
 	if err != nil {
 		return fmt.Errorf("creating session store: %w", err)
 	}
@@ -1027,10 +1044,11 @@ func run(cfg *config.Config, cfgFile, resumeID string, bypass, plain bool) error
 	}
 
 	var a2aServer *a2a.Server
+	var a2aHandler *a2a.TaskHandler
 
 	if !cfg.A2A.Disabled {
 
-		a2aSrv, a2aReg, _, a2aStopRefresh, err := startA2AServer(cfg, ag, registry, workingDir, seatIdentityLookup(func() *lanchat.Hub { return lanchatHub }))
+		a2aSrv, a2aReg, a2aTaskHandler, a2aStopRefresh, err := startA2AServer(cfg, ag, registry, workingDir, seatIdentityLookup(func() *lanchat.Hub { return lanchatHub }))
 		if err != nil {
 
 			debug.Log("root", "A2A server startup warning: %v", err)
@@ -1039,6 +1057,7 @@ func run(cfg *config.Config, cfgFile, resumeID string, bypass, plain bool) error
 		} else {
 			a2aServer = a2aSrv
 			a2aRegistry = a2aReg
+			a2aHandler = a2aTaskHandler
 
 			a2aSrv.SetSkills(append(a2a.DefaultSkills(), localA2ASkills(commandMgr)...))
 
@@ -1074,6 +1093,11 @@ func run(cfg *config.Config, cfgFile, resumeID string, bypass, plain bool) error
 		lanchatHub.SetRequireAgentApproval(cfg.LanChat.RequireApprovalForAgents)
 		lanchatHub.SetAttachments(lanchat.NewAttachmentManager())
 		lanchat.MountHandlers(a2aServer.Mux(), lanchatHub, a2aServer.Port())
+		// Daemon parity (daemon.go SetSharedWorkspaceProbe): sub-agent prompts
+		// (BuildSubAgentSystemPrompt) read the shared-workspace alert through
+		// this process-level probe; the main agent's own tail section above is
+		// separate and stays as is.
+		agentruntime.SetSharedWorkspaceProbe(rootSharedWorkspaceProbe(lanchatHub, workingDir, cfg.Language))
 
 		// #5616: publish our seat nick into the roster so cross-process
 		// resolvers (one-shot CLI) can address this seat by nick. Lazy
@@ -1164,6 +1188,8 @@ func run(cfg *config.Config, cfgFile, resumeID string, bypass, plain bool) error
 		imMgr:               imMgr,
 		subMgr:              subMgr,
 		a2aServer:           a2aServer,
+		a2aRegistry:         a2aRegistry,
+		a2aHandler:          a2aHandler,
 		bypass:              bypass,
 		prov:                prov,
 		commandMgr:          commandMgr,
