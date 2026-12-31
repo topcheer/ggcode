@@ -2224,6 +2224,10 @@ Heuristically detected hints (VERIFY each against the repository; discard anythi
 			}),
 		})
 	}
+	// The agent's `restart` tool execs this process once its turn goes idle
+	// (the registry hides the tool until a requester is wired - tui2-retirement
+	// S2 row 117: the legacy REPL had it, the model had to ask the human).
+	wireOpenTUIRestartTool(ag.ToolRegistry(), sh, cronScheduler, restartOpenTUI)
 	// SIGHUP (terminal closed) takes the same graceful path as Ctrl+Q and
 	// /quit so every defer above runs; see startTUI2SignalQuit.
 	stopSignalQuit := startTUI2SignalQuit(sh.RequestQuit)
