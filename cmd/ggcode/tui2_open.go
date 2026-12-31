@@ -1751,6 +1751,8 @@ func runOpenTUI(
 		OnIMSignalDockerAvailable: signalDaemonDockerAvailableOpenTUI,
 		OnIMSignalDaemonInstall:   signalDaemonInstallOpenTUI,
 		PluginProvider:            func() []tui2.PluginInfo { return openTUIPluginInfos(deps.pluginMgr) },
+		LSPProvider:               lspProvider,
+		OnLSPInstall:              lspInstall,
 		TaskProvider:              taskProvider,
 		OnTaskStatus:              taskStatus,
 		CronProvider:              cronHooks.Provider,

@@ -105,6 +105,8 @@ func (s *Shell) handleSlashCommand(text string) bool {
 		s.OpenAgents()
 	case "/mcp":
 		s.OpenMCP()
+	case "/lsp":
+		s.OpenLSP()
 	case "/im":
 		s.OpenIM()
 	case "/qq":
