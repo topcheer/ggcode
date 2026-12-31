@@ -5,7 +5,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/topcheer/ggcode/internal/agent"
 	"github.com/topcheer/ggcode/internal/agentruntime"
+	"github.com/topcheer/ggcode/internal/config"
 	"github.com/topcheer/ggcode/internal/debug"
 	"github.com/topcheer/ggcode/internal/im"
 	"github.com/topcheer/ggcode/internal/provider"
@@ -141,6 +143,17 @@ type tui2IMBridge struct {
 	// prompt and approval paths, never the Room relay (a chat bound to the
 	// agent's session is the agent's, not a human Room post).
 	private bool
+	// vision is the daemon bridge's one-turn vision switch (daemon.go
+	// SetVisionTurnHook, shared through im.VisionTurnHooks): an IM photo to a
+	// model without vision switches the live agent (agent) to a comparable
+	// vision model on the endpoint for the turn - restore puts the session's
+	// model (userModel) back once the turn has ended (turnEnd; the shell runs
+	// the turn on its own goroutine, so the submitter cannot defer it). Any of
+	// them nil: the image is dropped (text-only) as before.
+	vision    im.VisionTurnHooks
+	agent     func() *agent.Agent
+	userModel func() string
+	turnEnd   func(fn func())
 }
 
 func (b *tui2IMBridge) SubmitInboundMessage(ctx context.Context, msg im.InboundMessage) error {
@@ -215,11 +228,119 @@ func (b *tui2IMBridge) SubmitInboundMessage(ctx context.Context, msg im.InboundM
 		// voice transcripts and file path hints, which used to be dropped for
 		// text messages and silently lost for attachment-only messages.
 		blocks := msg.ProviderContent()
-		if reason := sh.SubmitExternalContent(msg.Envelope.Adapter, promptText, imageBlocksOnly(blocks)); reason != "" && b.emitter != nil {
+		images := imageBlocksOnly(blocks)
+		// Daemon parity: an IM photo to a model without vision switches to a
+		// vision model for the turn, or is dropped (text-only) with a note.
+		restore, switched := b.beginVisionTurn(images)
+		if len(images) > 0 && !switched && b.liveAgentLacksVision() {
+			images = nil
+			if b.emitter != nil {
+				_ = b.emitter.EmitText(tui2IMImageDroppedNote(b.lang))
+			}
+		}
+		if strings.TrimSpace(promptText) == "" && len(images) == 0 {
+			// Nothing model-bound survives (an attachment-only photo dropped as
+			// text-only): no turn starts, so a pending switch restores here.
+			restore()
+			return nil
+		}
+		reason := sh.SubmitExternalContent(msg.Envelope.Adapter, promptText, images)
+		if reason != "" && b.emitter != nil {
 			_ = b.emitter.EmitText(reason)
+		}
+		if switched {
+			// The vision model stays selected for the whole turn; a prompt the
+			// shell dropped starts none, so it restores right here.
+			if reason != "" || b.turnEnd == nil {
+				restore()
+			} else {
+				b.turnEnd(restore)
+			}
 		}
 	}
 	return nil
+}
+
+// beginVisionTurn is the daemon bridge's one-turn vision switch on the tui2
+// side: with image blocks, a live agent that cannot see them and a vision
+// model on the endpoint, the agent is switched for the turn (switched=true,
+// restore puts the user's model back). Without images, an agent, or a vision
+// model nothing changes and the caller drops the images (text-only).
+func (b *tui2IMBridge) beginVisionTurn(images []provider.ContentBlock) (func(), bool) {
+	if b == nil || len(images) == 0 || b.agent == nil {
+		return func() {}, false
+	}
+	userModel := ""
+	if b.userModel != nil {
+		userModel = b.userModel()
+	}
+	return b.vision.BeginVisionTurn(b.agent(), userModel, images)
+}
+
+// liveAgentLacksVision reports whether the bridge must drop the images
+// itself: the live agent is wired and cannot see images, and no one-turn
+// vision switch happened. Without a wired agent (a seat without the vision
+// wiring) the images pass through as before - the backend's image-block
+// fallback retries the turn text-only if the endpoint rejects them.
+func (b *tui2IMBridge) liveAgentLacksVision() bool {
+	if b == nil || b.agent == nil {
+		return false
+	}
+	ag := b.agent()
+	return ag != nil && !ag.SupportsVision()
+}
+
+// tui2IMImageDroppedNote tells the IM sender their image was dropped: the
+// active model has no vision support and the endpoint offers no comparable
+// vision model, so the turn runs text-only.
+func tui2IMImageDroppedNote(lang string) string {
+	if tui2IMLanguage(lang) == im.ToolLangZhCN {
+		return " 当前模型不支持图片，且该端点没有可用的视觉模型，已忽略图片，仅发送文字。"
+	}
+	return " The active model cannot see images and the endpoint has no vision model, so the image was dropped and only the text was sent."
+}
+
+// openTUIVisionTurnHooks is the tui2 IM bridge's one-turn vision switch - the
+// daemon's SetVisionTurnHook pair (daemon.go): agentruntime.VisionTurnModel
+// selects a comparable vision model on the active endpoint, and the switch
+// applies it to the live agent through ActivateCurrentSelection +
+// ApplyProviderToAgent without saving the config; a failed switch restores
+// the previous selection first.
+func openTUIVisionTurnHooks(ag *agent.Agent, cfg *config.Config) im.VisionTurnHooks {
+	return im.VisionTurnHooks{
+		Select: func() string { return agentruntime.VisionTurnModel(cfg) },
+		Switch: func(model string) error {
+			prev := cfg.Model
+			resolved, prov, err := agentruntime.ActivateCurrentSelection(cfg, "", "", model)
+			if err != nil {
+				if prev != "" && prev != model {
+					if r, p, rerr := agentruntime.ActivateCurrentSelection(cfg, "", "", prev); rerr == nil {
+						agentruntime.ApplyProviderToAgent(ag, p, r)
+					} else {
+						debug.Log("tui2", "vision turn switch failed and restore failed: %v / %v", err, rerr)
+					}
+				}
+				return err
+			}
+			agentruntime.ApplyProviderToAgent(ag, prov, resolved)
+			return nil
+		},
+	}
+}
+
+// openTUIVisionUserModel is the model the one-turn vision switch restores
+// to: the active session's recorded model (the daemon's sess.Model), else
+// the config's selection.
+func openTUIVisionUserModel(backend *tui2.AgentBackend, cfg *config.Config) string {
+	if backend != nil {
+		if cur := backend.Session(); cur != nil && strings.TrimSpace(cur.Model) != "" {
+			return strings.TrimSpace(cur.Model)
+		}
+	}
+	if cfg != nil {
+		return strings.TrimSpace(cfg.Model)
+	}
+	return ""
 }
 
 // roomRelay is the process's Room relay over IM when the startFleet hook

@@ -75,6 +75,11 @@ type AgentBackend struct {
 	// memreclaim goroutine, not the UI thread.
 	turns       atomic.Int32
 	lastTurnEnd atomic.Int64
+	// afterTurn holds one-shot callbacks the next turn end runs (AfterTurn):
+	// the IM bridge restores the user's model after a one-turn vision switch
+	// there, because the shell starts the turn on its own goroutine after the
+	// submit returned. Guarded by mu.
+	afterTurn []func()
 }
 
 // beginTurn marks an agent turn in flight and returns its end function
@@ -94,9 +99,39 @@ func (b *AgentBackend) beginTurn() func() {
 				nv = old + 1
 			}
 			if b.lastTurnEnd.CompareAndSwap(old, nv) {
-				return
+				break
 			}
 		}
+		if b.turns.Load() == 0 {
+			b.runAfterTurnHooks()
+		}
+	}
+}
+
+// AfterTurn queues fn to run once the agent turn in flight - or the next
+// one, when idle - has ended, after the session was saved. One-shot: every
+// queued fn runs at most once. The IM bridge uses it to restore the user's
+// model after a one-turn vision switch (daemon parity, item 6 of the
+// tui2 home-wiring audit): the vision model has to stay selected for the
+// whole turn, and the shell runs that turn on its own goroutine.
+func (b *AgentBackend) AfterTurn(fn func()) {
+	if b == nil || fn == nil {
+		return
+	}
+	b.mu.Lock()
+	b.afterTurn = append(b.afterTurn, fn)
+	b.mu.Unlock()
+}
+
+// runAfterTurnHooks drains the queued one-shot callbacks on the turn
+// goroutine, outside the backend lock.
+func (b *AgentBackend) runAfterTurnHooks() {
+	b.mu.Lock()
+	pending := b.afterTurn
+	b.afterTurn = nil
+	b.mu.Unlock()
+	for _, fn := range pending {
+		fn()
 	}
 }
 
@@ -378,7 +413,12 @@ func (b *AgentBackend) CyclePermissionMode() (string, error) {
 	if b.ses != nil {
 		b.ses.PermissionMode = next.String()
 	}
+	store, ses := b.store, b.ses
 	b.mu.Unlock()
+	// Daemon parity (daemon.go daemonModeSwitcher.SetMode): the mode reaches
+	// disk now, not with the next message persist - a switch followed by quit
+	// used to come back in the previous mode.
+	b.persistPermissionMode(store, ses)
 	return next.String(), nil
 }
 
@@ -415,8 +455,52 @@ func (b *AgentBackend) SetPermissionMode(raw string) (string, error) {
 	if b.ses != nil {
 		b.ses.PermissionMode = next.String()
 	}
+	store, ses := b.store, b.ses
 	b.mu.Unlock()
+	// Daemon parity: persist the mode switch immediately (see CyclePermissionMode).
+	b.persistPermissionMode(store, ses)
 	return next.String(), nil
+}
+
+// RecordPermissionMode stores mode on the attached session and persists its
+// meta record right away - the tool-driven switch path (enter/exit plan
+// mode, switch_mode) of the daemon's daemonModeSwitcher.SetMode, which the
+// TUI's policy-only switcher used to skip: the mode reached disk only with
+// the next message persist, so a switch followed by quit came back in the
+// previous mode. Nothing to do without an attached session.
+func (b *AgentBackend) RecordPermissionMode(mode permission.PermissionMode) {
+	if b == nil {
+		return
+	}
+	b.mu.Lock()
+	var store session.Store
+	var ses *session.Session
+	if b.ses != nil {
+		b.ses.PermissionMode = mode.String()
+		store, ses = b.store, b.ses
+	}
+	b.mu.Unlock()
+	b.persistPermissionMode(store, ses)
+}
+
+// persistPermissionMode writes the attached session's meta record right away
+// (the JSONL store's meta line carries permission_mode; other stores take the
+// whole session), like the daemon's mode switcher does. A session without a
+// store, or one the store does not consider persist-eligible yet, is left to
+// the regular turn persist.
+func (b *AgentBackend) persistPermissionMode(store session.Store, ses *session.Session) {
+	if store == nil || ses == nil {
+		return
+	}
+	if jsonlStore, ok := store.(*session.JSONLStore); ok {
+		if err := jsonlStore.AppendMetaToDisk(ses); err != nil {
+			debug.Log("tui2", "persist permission mode %s: %v", ses.ID, err)
+		}
+		return
+	}
+	if err := store.Save(ses); err != nil {
+		debug.Log("tui2", "persist permission mode %s: %v", ses.ID, err)
+	}
 }
 
 // SetReasoningEffort applies an explicit effort (auto/empty, minimal, low,
