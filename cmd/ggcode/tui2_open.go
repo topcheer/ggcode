@@ -1535,6 +1535,8 @@ func runOpenTUI(
 		ConnectProvider:     connect.infos,
 		OnConnectSave:       connect.save,
 		OnConnectDelete:     connect.remove,
+		OnConnectLogin:      connect.login,
+		OnConnectLogout:     connect.logout,
 		OnConnectDiscover:   connect.discover,
 		OnConnectDiscovered: connect.discovered,
 		// /pc (A9, S4#16 F8): rows and the invite URI resolve on the UI

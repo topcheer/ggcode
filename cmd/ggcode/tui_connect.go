@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"net/http"
 	"sort"
 	"strings"
 	"time"
@@ -11,6 +12,7 @@ import (
 	"github.com/topcheer/ggcode/internal/agentruntime"
 	"github.com/topcheer/ggcode/internal/auth"
 	"github.com/topcheer/ggcode/internal/config"
+	"github.com/topcheer/ggcode/internal/debug"
 	"github.com/topcheer/ggcode/internal/lanchat"
 	"github.com/topcheer/ggcode/internal/provider"
 	"github.com/topcheer/ggcode/internal/session"
@@ -33,7 +35,8 @@ const (
 	connectKeyMissing  = "key missing"
 	connectOAuth       = "oauth"
 	connectLoggedIn    = "logged in"
-	connectNotLoggedIn = "not logged in: enter to log in"
+	connectNotLoggedIn = "not logged in"
+	connectDevEcoLogin = "not logged in: enter to log in"
 	connectNoEndpoint  = "(no endpoint)"
 )
 
@@ -55,6 +58,12 @@ type tuiConnect struct {
 	// modelsChanged re-reads the /model options after a structural change;
 	// it must be safe to call from any thread.
 	modelsChanged func()
+	// The vendor logins' seams (tui_connect_login.go): a test server's client,
+	// browser opener and Claude token endpoint; the zero value runs the shipped
+	// defaults.
+	loginHTTP      *http.Client
+	loginOpenURL   func(string) error
+	claudeTokenURL string
 }
 
 // connectUsableRef reports whether an api_key reference resolves to a value:
@@ -85,6 +94,19 @@ func connectKeyStatus(vendor string, vc config.VendorConfig, endpoint string, ep
 	authType := strings.ToLower(strings.TrimSpace(ep.AuthType))
 	if authType == "oauth" {
 		// An OAuth login has no key variable to set: no env hint (#6222 review).
+		// The two logins the page runs itself (S5#40 / S5#41) say whether one
+		// is stored, like the DevEco login below, instead of reading "oauth"
+		// (a filled glyph) with no login behind it.
+		if _, providerID, _ := connectLoginFor(vendor, endpoint, authType); providerID != "" {
+			loggedIn, _, err := connectLoginState(providerID)
+			if err != nil {
+				debug.Log("tui2-connect", "login state of %s unavailable: %v", providerID, err)
+			}
+			if loggedIn {
+				return connectLoggedIn, "", true
+			}
+			return connectNotLoggedIn, "", false
+		}
 		return connectOAuth, "", false
 	}
 	if vendor == auth.ProviderDevEco {
@@ -92,7 +114,7 @@ func connectKeyStatus(vendor string, vc config.VendorConfig, endpoint string, ep
 		if auth.HasDevEcoLogin() {
 			return connectLoggedIn, "", true
 		}
-		return connectNotLoggedIn, "", false
+		return connectDevEcoLogin, "", false
 	}
 	ref := connectEffectiveKeyRef(vc, ep)
 	switch {
@@ -199,14 +221,15 @@ func (c *tuiConnect) infos() []tui2.ConnectInfo {
 			if protocol == "" {
 				protocol = "openai"
 			}
-			out = append(out, tui2.ConnectInfo{
+			authType := strings.ToLower(strings.TrimSpace(ep.AuthType))
+			row := tui2.ConnectInfo{
 				Vendor:            vendor,
 				VendorName:        vendorName,
 				Endpoint:          endpoint,
 				EndpointName:      endpointName,
 				Protocol:          protocol,
 				BaseURL:           strings.TrimSpace(ep.BaseURL),
-				AuthType:          strings.ToLower(strings.TrimSpace(ep.AuthType)),
+				AuthType:          authType,
 				KeyStatus:         status,
 				KeyEnvVar:         envVar,
 				Models:            connectEndpointModels(cfg, vendor, endpoint),
@@ -215,7 +238,10 @@ func (c *tuiConnect) infos() []tui2.ConnectInfo {
 				Active:            cfg.Vendor == vendor && cfg.Endpoint == endpoint,
 				SupportsDiscovery: connectDiscoveryProtocols[protocol],
 				Deletable:         vendor != auth.ProviderDevEco,
-			})
+			}
+			// The Copilot / Claude oauth rows offer their login (S5#40 / S5#41).
+			connectLoginRow(&row, vendor, endpoint, authType)
+			out = append(out, row)
 		}
 	}
 	return out
