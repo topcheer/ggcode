@@ -198,8 +198,7 @@ func renderRepoHeadSection(rs repoState) string {
 	}
 	sb.WriteString(" — commit context: use git_log\n")
 	// Ring-noise control: the collector re-fires every ~10s; log only on change.
-	if rs.ref != lastLoggedRepoHead {
-		lastLoggedRepoHead = rs.ref
+	if noteRepoHeadLogged(rs.ref) {
 		debug.Log("agentruntime", "repo head section: %s", rs.ref)
 	}
 	return strings.TrimRight(sb.String(), "\n")
