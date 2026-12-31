@@ -1055,7 +1055,13 @@ func (h *Hub) HandlePresence(p Participant) {
 			existing.Team = p.Team
 		}
 		existing.Mode = p.Mode
-		existing.Endpoint = p.Endpoint
+		// A presence without an endpoint (a busy-flag broadcast before the
+		// server URL is known) must not blank the endpoint we already have:
+		// peers would then have no address to deliver to (cross-review
+		// leftover on #6187).
+		if p.Endpoint != "" {
+			existing.Endpoint = p.Endpoint
+		}
 		existing.Online = true
 		existing.LastSeen = time.Now().Unix()
 		existing.notifiedLeave = false

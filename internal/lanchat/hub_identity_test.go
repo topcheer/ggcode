@@ -187,3 +187,26 @@ func TestSetOnAutoApproveReportedReplacesThePlainCallback(t *testing.T) {
 		t.Fatalf("a plain callback must clear the reported one: reported=%v plain=%v", reported, plain)
 	}
 }
+
+// A presence update without an endpoint (a busy-flag broadcast) keeps the
+// endpoint the peer was first seen with: blanking it left the peer with no
+// address to deliver to (cross-review leftover on #6187).
+func TestHandlePresenceKeepsAKnownEndpointWhenTheUpdateHasNone(t *testing.T) {
+	hub := NewHub("node", "test", "http://127.0.0.1:1", "key", NewStore(t.TempDir()), WorkspaceMeta{})
+	t.Cleanup(hub.Close)
+	hub.HandlePresence(Participant{NodeID: "peer", AgentNick: "peer_agent", Endpoint: "http://10.0.0.5:8080", Online: true})
+	hub.HandlePresence(Participant{NodeID: "peer", AgentNick: "peer_agent", Mode: "bypass", Online: true})
+	hub.mu.RLock()
+	got := hub.peers["peer"]
+	endpoint, mode := "", ""
+	if got != nil {
+		endpoint, mode = got.Endpoint, got.Mode
+	}
+	hub.mu.RUnlock()
+	if endpoint != "http://10.0.0.5:8080" {
+		t.Fatalf("endpoint = %q, want the known one kept", endpoint)
+	}
+	if mode != "bypass" {
+		t.Fatalf("the other fields still update: mode = %q", mode)
+	}
+}
