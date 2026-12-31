@@ -1,0 +1,136 @@
+package tui2
+
+// Keys added by the tui2 UX pool (feat/tui2-ux-pool): the /resume argument
+// (resume_slash.go), the model picker's discovery key (model_picker.go) and
+// the todo change summary (sidebar_todo.go). Registered in init() into every
+// language map so TestCatalogKeyParity sees one key set; the catalogs registry
+// in i18n.go holds the same map values, so the additions are live from start-up.
+// zh is the reference wording (the legacy TUI's sentences, internal/tui).
+
+func init() {
+	add := func(m map[string]string, kv ...string) {
+		for i := 0; i+1 < len(kv); i += 2 {
+			m[kv[i]] = kv[i+1]
+		}
+	}
+	add(zhUIStrings,
+		"No session matches %s", "没有匹配 %s 的会话",
+		"%d sessions match %s", "%d 个会话匹配 %s",
+		"Already on %s", "已在 %s",
+		"ctrl+d discover", "ctrl+d发现模型",
+		"Started %s", "开始任务 %s",
+		"Completed %s", "完成任务 %s",
+		"Added %s", "新增待办 %s",
+		"Removed %s", "移除待办 %s",
+		"Updated %s", "更新待办 %s",
+		"; %d more", "；另有 %d 项",
+	)
+	add(zhTWUIStrings,
+		"No session matches %s", "沒有符合 %s 的工作階段",
+		"%d sessions match %s", "%d 個工作階段符合 %s",
+		"Already on %s", "已在 %s",
+		"ctrl+d discover", "ctrl+d探索模型",
+		"Started %s", "開始任務 %s",
+		"Completed %s", "完成任務 %s",
+		"Added %s", "新增待辦 %s",
+		"Removed %s", "移除待辦 %s",
+		"Updated %s", "更新待辦 %s",
+		"; %d more", "；另有 %d 項",
+	)
+	add(jaUIStrings,
+		"No session matches %s", "%s に一致するセッションはありません",
+		"%d sessions match %s", "%d 件のセッションが一致: %s",
+		"Already on %s", "すでに %s を使用中",
+		"ctrl+d discover", "ctrl+dモデルを検出",
+		"Started %s", "開始: %s",
+		"Completed %s", "完了: %s",
+		"Added %s", "追加: %s",
+		"Removed %s", "削除: %s",
+		"Updated %s", "更新: %s",
+		"; %d more", "、他 %d 件",
+	)
+	add(koUIStrings,
+		"No session matches %s", "%s와(과) 일치하는 세션이 없습니다",
+		"%d sessions match %s", "세션 %d개가 %s와(과) 일치",
+		"Already on %s", "이미 %s 세션임",
+		"ctrl+d discover", "ctrl+d모델 발견",
+		"Started %s", "시작: %s",
+		"Completed %s", "완료: %s",
+		"Added %s", "추가: %s",
+		"Removed %s", "제거: %s",
+		"Updated %s", "갱신: %s",
+		"; %d more", "외 %d개",
+	)
+	add(esUIStrings,
+		"No session matches %s", "Ninguna sesión coincide con %s",
+		"%d sessions match %s", "%d sesiones coinciden con %s",
+		"Already on %s", "Ya en %s",
+		"ctrl+d discover", "ctrl+ddescubrir",
+		"Started %s", "Iniciada: %s",
+		"Completed %s", "Completada: %s",
+		"Added %s", "Añadida: %s",
+		"Removed %s", "Eliminada: %s",
+		"Updated %s", "Actualizada: %s",
+		"; %d more", "; %d más",
+	)
+	add(frUIStrings,
+		"No session matches %s", "Aucune session ne correspond à %s",
+		"%d sessions match %s", "%d sessions correspondent à %s",
+		"Already on %s", "Déjà sur %s",
+		"ctrl+d discover", "ctrl+ddécouvrir",
+		"Started %s", "Démarré : %s",
+		"Completed %s", "Terminé : %s",
+		"Added %s", "Ajouté : %s",
+		"Removed %s", "Retiré : %s",
+		"Updated %s", "Mis à jour : %s",
+		"; %d more", "; %d de plus",
+	)
+	add(deUIStrings,
+		"No session matches %s", "Keine Sitzung passt zu %s",
+		"%d sessions match %s", "%d Sitzungen passen zu %s",
+		"Already on %s", "Bereits auf %s",
+		"ctrl+d discover", "ctrl+dermitteln",
+		"Started %s", "Gestartet: %s",
+		"Completed %s", "Erledigt: %s",
+		"Added %s", "Hinzugefügt: %s",
+		"Removed %s", "Entfernt: %s",
+		"Updated %s", "Aktualisiert: %s",
+		"; %d more", "; %d weitere",
+	)
+	add(ruUIStrings,
+		"No session matches %s", "Нет сессий, соответствующих %s",
+		"%d sessions match %s", "Сессий по запросу %s: %d",
+		"Already on %s", "Уже в %s",
+		"ctrl+d discover", "ctrl+dнайти",
+		"Started %s", "Начато: %s",
+		"Completed %s", "Завершено: %s",
+		"Added %s", "Добавлено: %s",
+		"Removed %s", "Удалено: %s",
+		"Updated %s", "Обновлено: %s",
+		"; %d more", "; ещё %d",
+	)
+	add(ptUIStrings,
+		"No session matches %s", "Nenhuma sessão corresponde a %s",
+		"%d sessions match %s", "%d sessões correspondem a %s",
+		"Already on %s", "Já em %s",
+		"ctrl+d discover", "ctrl+ddescobrir",
+		"Started %s", "Iniciada: %s",
+		"Completed %s", "Concluída: %s",
+		"Added %s", "Adicionada: %s",
+		"Removed %s", "Removida: %s",
+		"Updated %s", "Atualizada: %s",
+		"; %d more", "; mais %d",
+	)
+	add(viUIStrings,
+		"No session matches %s", "Không có phiên nào khớp với %s",
+		"%d sessions match %s", "%d phiên khớp với %s",
+		"Already on %s", "Đang ở %s",
+		"ctrl+d discover", "ctrl+dkhám phá",
+		"Started %s", "Đã bắt đầu: %s",
+		"Completed %s", "Đã hoàn thành: %s",
+		"Added %s", "Đã thêm: %s",
+		"Removed %s", "Đã gỡ: %s",
+		"Updated %s", "Đã cập nhật: %s",
+		"; %d more", "; thêm %d",
+	)
+}

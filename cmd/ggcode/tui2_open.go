@@ -1197,12 +1197,9 @@ func runOpenTUI(
 				Language:  cfg.Language,
 				ClientTag: "tui2",
 				// The terminal learns that the phone joined (tui2 retirement
-				// S4#41: only the browser popup noticed; the daemon prints it).
-				OnConnected: func(info tunnel.RelayConnectedState) {
-					if info.Role == "client" && sh != nil {
-						sh.AppendSystemNote("Mobile connected: the phone joined this share.")
-					}
-				},
+				// S4#41: only the browser popup noticed; the daemon prints it)
+				// and the share QR closes once it was scanned.
+				OnConnected: openTUIShareConnected(sh),
 				SnapshotProvider: tui2SnapshotProvider(snapshotInfo, tunnelRun.snapshot, func() []tui2.TranscriptTailItem {
 					// D4 (S4#43): a phone joining an empty relay room learns the
 					// conversation from the terminal transcript - its newest rows
@@ -2664,7 +2661,10 @@ func loadSessionSummaries(store session.Store, workingDir, activeID, activeTitle
 		}
 	}
 	list = ordered
-	const maxSidebarSessions = 50
+	// 200, not 50: /resume <id-prefix | title> can only reach what the shell
+	// knows, and the sidebar's history viewport is virtualised, so the longer
+	// list costs nothing on screen (tui2 retirement audit).
+	const maxSidebarSessions = 200
 	out := make([]tui2.SessionSummary, 0, maxSidebarSessions)
 	seenActive := false
 	if activeID != "" && activeTitle != "" {

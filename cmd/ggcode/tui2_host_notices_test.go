@@ -1,6 +1,9 @@
 package main
 
 import (
+	"encoding/json"
+	"fmt"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -10,6 +13,20 @@ import (
 	"github.com/topcheer/ggcode/internal/session"
 	"github.com/topcheer/ggcode/internal/update"
 )
+
+// recapEstimatedTokens is the recap's estimated token figure (a session whose
+// provider recorded no usage).
+var recapEstimatedTokens = regexp.MustCompile(`· about [0-9.]+[KM]? tokens ·`)
+
+// toolUseJSON is a tool_use block for the recap fixtures.
+func toolUseJSON(t *testing.T, name string, args map[string]any) provider.ContentBlock {
+	t.Helper()
+	raw, err := json.Marshal(args)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return provider.ToolUseBlock("call-"+name, name, raw)
+}
 
 func TestOpenTUIResumeRecapDescribesTheSession(t *testing.T) {
 	if openTUIResumeRecap(nil) != "" {
@@ -34,6 +51,72 @@ func TestOpenTUIResumeRecapDescribesTheSession(t *testing.T) {
 	bare := &session.Session{ID: "abc123"}
 	if got := openTUIResumeRecap(bare); got != `Resumed session "abc123" · 0 messages.` {
 		t.Errorf("bare recap: %q", got)
+	}
+
+	// S2#89 remainder - the legacy recap's token figure: the usage the
+	// provider recorded on the session when there is one, otherwise an
+	// estimate from the payload length that says so.
+	withUsage := &session.Session{ID: "abc123", TokenUsage: provider.TokenUsage{InputTokens: 50000, OutputTokens: 3000}}
+	if got := sessionTokenSummary(withUsage); got != "53.0K tokens (in 50.0K, out 3.0K)" {
+		t.Errorf("recorded usage: %q", got)
+	}
+	estimated := &session.Session{Messages: []provider.Message{{Role: "user", Content: []provider.ContentBlock{provider.TextBlock(strings.Repeat("a", 4000))}}}}
+	if got := sessionTokenSummary(estimated); got != "about 1.0K tokens" {
+		t.Errorf("estimated usage: %q", got)
+	}
+	if got := sessionTokenSummary(bare); got != "" {
+		t.Errorf("nothing to count: %q", got)
+	}
+
+	// Touched files: the editing tool calls' paths, deduplicated in first-use
+	// order and relative to the workspace; reads do not count, and more than
+	// five names end in "… and N more".
+	ses.Workspace = "/work/repo"
+	ses.Messages = []provider.Message{
+		{Role: "user", Content: []provider.ContentBlock{provider.TextBlock("please edit")}},
+		{Role: "assistant", Content: []provider.ContentBlock{
+			provider.ToolUseBlock("c1", "read_file", json.RawMessage(`{"file_path":"/work/repo/README.md"}`)),
+			toolUseJSON(t, "edit_file", map[string]any{"file_path": "/work/repo/internal/a.go", "old_text": "x"}),
+		}},
+		{Role: "user", Content: []provider.ContentBlock{provider.ToolResultBlock("c1", "ok", false)}},
+		{Role: "assistant", Content: []provider.ContentBlock{
+			toolUseJSON(t, "write_file", map[string]any{"file_path": "/work/repo/internal/a.go"}),
+			toolUseJSON(t, "batch_replace", map[string]any{"files": []map[string]any{{"path": "/work/repo/internal/b.go"}}, "pattern": "y"}),
+			toolUseJSON(t, "apply_patch", map[string]any{"file_path": "/elsewhere/c.go"}),
+		}},
+	}
+	if got := touchedFiles(ses); strings.Join(got, "|") != "/work/repo/internal/a.go|/work/repo/internal/b.go|/elsewhere/c.go" {
+		t.Errorf("touched files = %q", got)
+	}
+	if got := touchedFilesSummary(touchedFiles(ses), ses.Workspace); got != "3 files touched: internal/a.go, internal/b.go, /elsewhere/c.go" {
+		t.Errorf("touched files summary: %q", got)
+	}
+	recap = openTUIResumeRecap(ses)
+	if !recapEstimatedTokens.MatchString(recap) {
+		t.Errorf("recap lacks an estimated token figure: %q", recap)
+	}
+	for _, want := range []string{"3 files touched: internal/a.go, internal/b.go, /elsewhere/c.go", "README.md"} {
+		if want == "README.md" {
+			if strings.Contains(recap, want) {
+				t.Errorf("a read must not count as a touched file: %q", recap)
+			}
+			continue
+		}
+		if !strings.Contains(recap, want) {
+			t.Errorf("recap lacks %q: %q", want, recap)
+		}
+	}
+	if strings.Count(recap, "\n") != 0 {
+		t.Errorf("the recap must stay one row: %q", recap)
+	}
+	many := &session.Session{}
+	var blocks []provider.ContentBlock
+	for i := 0; i < 8; i++ {
+		blocks = append(blocks, toolUseJSON(t, "write_file", map[string]any{"file_path": fmt.Sprintf("/work/repo/f%d.go", i)}))
+	}
+	many.Messages = []provider.Message{{Role: "assistant", Content: blocks}}
+	if got := touchedFilesSummary(touchedFiles(many), "/work/repo"); got != "8 files touched: f0.go, f1.go, f2.go, f3.go, f4.go … and 3 more" {
+		t.Errorf("capped summary: %q", got)
 	}
 }
 

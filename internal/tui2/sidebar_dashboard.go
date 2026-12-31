@@ -324,6 +324,11 @@ func (s *Shell) sidebarDashboardRows() []sidebarDashRow {
 	if active, _ := s.subagentCounts(); active > 0 {
 		rows = append(rows, s.sidebarLinkRow("Subagents", fmt.Sprintf("%d active", active), th, s.OpenSubagents))
 	}
+	// A pending release (startup check, S6#60) stays visible until /update
+	// reviews or applies it; the row opens the review.
+	if latest := strings.TrimSpace(s.updateHintTo); latest != "" {
+		rows = append(rows, s.sidebarLinkRow(s.trUI("Update"), latest, th, s.openUpdateFromHint))
+	}
 	return rows
 }
 

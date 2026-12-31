@@ -564,7 +564,7 @@ func (v *agentViewState) build(s *Shell, index int) *core.Node {
 		glyph = s.toolMarkerGlyph(r.entry)
 		headStyle = s.entryHeaderStyle(r.entry, roleColor)
 		r.entry.Tool.Expanded = expanded
-		head = toolDisplayLabel(r.entry.Tool.Name, r.entry.Tool.Args) + s.toolHeaderSuffix(r.entry)
+		head = s.toolHeadLabel(r.entry) + s.toolHeaderSuffix(r.entry)
 		clickable = true
 	case agentViewNotice:
 		roleColor = th.Muted
