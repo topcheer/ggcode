@@ -37,7 +37,7 @@ func TestContextTruncationKeepsDialogue(t *testing.T) {
 	}
 
 	s := &JSONLStore{dir: dir, fullLoad: true}
-	ses, err := s.loadSession(id)
+	ses, err := s.loadSession(id, s.fullLoad)
 	if err != nil {
 		t.Fatal(err)
 	}

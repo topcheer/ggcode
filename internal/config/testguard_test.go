@@ -20,6 +20,23 @@ func withUnisolatedHome(t *testing.T) {
 	})
 }
 
+// withUnisolatedHomeOutsideTemp is withUnisolatedHome for the tests that need
+// the guard to REJECT: GuardRealHomePath lets anything under the temp root
+// through, so a real-home snapshot that itself lives there (an outer runner
+// exporting HOME=$(mktemp -d), as the test-cleanup gates do) could never
+// exercise the rejection. The snapshot is pointed at a path outside the temp
+// root for the test and restored afterwards; the guard refuses before any
+// write, so the path is never touched.
+func withUnisolatedHomeOutsideTemp(t *testing.T) {
+	t.Helper()
+	if underTempRoot(filepath.Clean(realHomeSnapshot)) {
+		prev := realHomeSnapshot
+		realHomeSnapshot = filepath.Join(string(os.PathSeparator), "home", "ggcode-test-real-home")
+		t.Cleanup(func() { realHomeSnapshot = prev })
+	}
+	withUnisolatedHome(t)
+}
+
 func TestGuardRealHomeDirPanicsWhenUnisolated(t *testing.T) {
 	withUnisolatedHome(t)
 	defer func() {
@@ -57,7 +74,7 @@ func TestGuardRealHomeDirOptIn(t *testing.T) {
 }
 
 func TestGuardRealHomePathRejectsRealHomeTarget(t *testing.T) {
-	withUnisolatedHome(t)
+	withUnisolatedHomeOutsideTemp(t)
 	target := filepath.Join(realHomeSnapshot, ".ggcode", "vendors.yaml")
 	err := GuardRealHomePath(target, "Save()")
 	if err == nil {
@@ -87,7 +104,7 @@ func TestGuardRealHomePathOptInAllowsRealHome(t *testing.T) {
 }
 
 func TestSaveFailsFastIntoRealHome(t *testing.T) {
-	withUnisolatedHome(t)
+	withUnisolatedHomeOutsideTemp(t)
 	cfg := DefaultConfig()
 	cfg.FilePath = filepath.Join(realHomeSnapshot, ".ggcode", "ggcode.yaml")
 	err := cfg.Save()

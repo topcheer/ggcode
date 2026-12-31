@@ -177,3 +177,55 @@ func TestIssue4824_CreationRegistryConcurrent(t *testing.T) {
 		}
 	})
 }
+
+// TestLoadWithOptionsConcurrentWithIndexRepair pins the fix for the data race
+// between LoadWithOptions and List's index repair. LoadWithOptions used to
+// toggle the store-wide fullLoad under s.mu, while List repairs a missing or
+// stale index with s.mu released (repairIndexOutsideLock -> repairIndex ->
+// loadSession), reading that field in the open; the slim migration reaches
+// List from its own goroutine at startup, so a load racing the first List
+// tripped -race (desktop/wailskit TestRenameSession_* reproduced it). The
+// load mode is now handed to loadSession instead of living on the field.
+func TestLoadWithOptionsConcurrentWithIndexRepair(t *testing.T) {
+	dir := t.TempDir()
+	s, err := NewJSONLStore(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	NoSlimMigration(s)
+	ids := []string{"load-race-1", "load-race-2", "load-race-3"}
+	for i, id := range ids {
+		// The repair scans <id>.jsonl files, so seed them on disk directly.
+		body := fmt.Sprintf(`{"type":"message","message":{"role":"user","content":[{"type":"text","text":"hi %d"}]},"ts":"2026-12-01T10:00:0%dZ"}
+`, i, i)
+		if err := os.WriteFile(filepath.Join(dir, id+".jsonl"), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	var wg sync.WaitGroup
+	for i := 0; i < 8; i++ {
+		wg.Add(2)
+		go func(i int) {
+			defer wg.Done()
+			if _, err := s.LoadWithOptions(ids[i%len(ids)], i%2 == 0); err != nil {
+				t.Errorf("LoadWithOptions(%s): %v", ids[i%len(ids)], err)
+			}
+		}(i)
+		go func() {
+			defer wg.Done()
+			if _, err := s.List(); err != nil {
+				t.Errorf("List: %v", err)
+			}
+		}()
+	}
+	wg.Wait()
+
+	list, err := s.List()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(list) != len(ids) {
+		t.Fatalf("after the storm List sees %d sessions, want %d (index repair lost entries)", len(list), len(ids))
+	}
+}

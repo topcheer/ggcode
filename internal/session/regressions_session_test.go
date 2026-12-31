@@ -521,7 +521,7 @@ func TestIssue4822_MetaOnlySessionSurvivesPrune(t *testing.T) {
 	}
 
 	s.mu.Lock()
-	repaired, rerr := s.repairIndex(nil)
+	repaired, rerr := s.repairIndex(nil, s.fullLoad)
 	s.mu.Unlock()
 	if rerr != nil {
 		t.Fatal(rerr)
@@ -1364,7 +1364,7 @@ func TestIssue662_LoadSessionReturnsErrorOnRealIOError(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	loaded, err := store.loadSession(ses.ID)
+	loaded, err := store.loadSession(ses.ID, store.fullLoad)
 	if err == nil {
 		t.Fatalf("loadSession must return an error on a real I/O error instead of silently returning a truncated session (#662), got %v msgs", len(loaded.Messages))
 	}

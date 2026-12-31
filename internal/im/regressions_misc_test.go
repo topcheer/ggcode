@@ -836,9 +836,9 @@ func TestIssue603_PruneApprovalsBelowThresholdDenies(t *testing.T) {
 }
 
 func TestIssue603_PruneApprovalsTimeDrivenDeny(t *testing.T) {
-	orig := approvalPruneInterval
-	approvalPruneInterval = 30 * time.Millisecond
-	t.Cleanup(func() { approvalPruneInterval = orig })
+	orig := approvalPruneInterval()
+	setApprovalPruneInterval(30 * time.Millisecond)
+	t.Cleanup(func() { setApprovalPruneInterval(orig) })
 
 	mgr := NewManager()
 	_, ch := mgr.RegisterApproval(ApprovalRequest{
@@ -867,9 +867,9 @@ func TestIssue603_PruneApprovalsTimeDrivenDeny(t *testing.T) {
 }
 
 func TestIssue603_ApprovalPrunerSelfTerminates(t *testing.T) {
-	orig := approvalPruneInterval
-	approvalPruneInterval = 20 * time.Millisecond
-	t.Cleanup(func() { approvalPruneInterval = orig })
+	orig := approvalPruneInterval()
+	setApprovalPruneInterval(20 * time.Millisecond)
+	t.Cleanup(func() { setApprovalPruneInterval(orig) })
 
 	mgr := NewManager()
 	_, ch := mgr.RegisterApproval(ApprovalRequest{
