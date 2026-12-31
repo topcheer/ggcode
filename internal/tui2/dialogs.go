@@ -222,6 +222,10 @@ func (s *Shell) paletteCommands() []paletteCommand {
 			run: s.OpenMCP,
 		},
 		{
+			id: "lsp.open", title: "Language servers", desc: "Inspect language server status and install missing servers (/lsp)",
+			run: s.OpenLSP,
+		},
+		{
 			id: "im.open", title: "IM adapters", desc: "Inspect, mute or toggle IM adapters (/im)",
 			run: s.OpenIM,
 		},

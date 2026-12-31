@@ -220,6 +220,17 @@ ggcode's client implements the full task protocol:
 
 A task that ends `failed` or `cancelled` surfaces as an error carrying the server's `statusMessage`. Tasks that pause in `input_required` are reported to the caller rather than auto-resolved, since the interactive flow requires user-driven input.
 
+### Pending answers (Esc on a server question)
+
+When an MCP server pauses a tool call on a question (elicitation or sampling), answering it inline is the normal path. Pressing `Esc` instead of answering defers the round into a pending-answer queue instead of failing the call, so the server keeps waiting and the rest of the session continues. In the TUI:
+
+- `/mcp answers` (or `/mcp pending`) lists the live entries with their id, server, tool and remaining time; entries expire after 30 minutes.
+- `/mcp answer <id> <text>` answers one and resumes the call; the result (or the error) lands in the transcript. A server that asks a follow-up question queues a new pending answer.
+- `/mcp answer --json <id> '{...}'` answers a round with several input requests; the object is keyed by request key (shell-style quotes around the payload are tolerated).
+- `/mcp discard <id>` (or `/mcp cancel <id>`) drops a stale entry without answering.
+
+The queue is per process: a restart clears it, and answering an id the server no longer knows returns an error advising a re-issue of the tool call.
+
 ## Subscription Streams (MCP 2026-07-28)
 
 Protocol revision 2026-07-28 added correlated notification streams: a client may open a subscription with the `subscriptions/listen` request, and every notification the server sends on that stream carries a `_meta` field binding it to the subscription. This closes a long-standing ambiguity — when an agent talks to several MCP servers concurrently, a bare `notifications/tools/list_changed` cannot be attributed to a specific connection with certainty.

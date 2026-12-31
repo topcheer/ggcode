@@ -53,6 +53,9 @@ func Dispatch(cfg HookConfig, env HookEnv) HookResult {
 	default:
 		return HookResult{Allowed: true}
 	}
+	// A hook the user disabled (/hooks disable) stays in the config and is
+	// skipped here - in both the async and the sync path below.
+	hooks = activeHooks(hooks)
 
 	if env.Event == EventOnAgentStop || env.Event == EventOnStreamStop || env.Event == EventOnCompaction {
 		payload := BuildPayload(env)
@@ -72,6 +75,24 @@ func Dispatch(cfg HookConfig, env HookEnv) HookResult {
 	}
 
 	return runSync(hooks, env)
+}
+
+// activeHooks drops hooks flagged Disabled; the untouched list is returned
+// when nothing is disabled so the common path does not allocate.
+func activeHooks(list []Hook) []Hook {
+	for i, h := range list {
+		if h.Disabled {
+			out := make([]Hook, 0, len(list)-1)
+			out = append(out, list[:i]...)
+			for _, rest := range list[i+1:] {
+				if !rest.Disabled {
+					out = append(out, rest)
+				}
+			}
+			return out
+		}
+	}
+	return list
 }
 
 func runSync(hooksList []Hook, env HookEnv) HookResult {
@@ -331,19 +352,22 @@ func executeHTTPHook(h Hook, env HookEnv, payload HookPayload) HookResult {
 	return HookResult{Allowed: true, Output: string(body)}
 }
 
+// RunPreHooks / RunPostHooks / RunUserMessageHooks are the agent's sync hook
+// paths (agent_tool.go, run_stream_setup.go); they take the raw config list,
+// so a hook the user disabled must be dropped here too, not only in Dispatch.
 func RunPreHooks(hooks []Hook, env HookEnv) HookResult {
 	env.Event = EventPreToolUse
-	return runSync(hooks, env)
+	return runSync(activeHooks(hooks), env)
 }
 
 func RunPostHooks(hooks []Hook, env HookEnv) HookResult {
 	env.Event = EventPostToolUse
-	return runSync(hooks, env)
+	return runSync(activeHooks(hooks), env)
 }
 
 func RunUserMessageHooks(hooks []Hook, env HookEnv) HookResult {
 	env.Event = EventOnUserMessage
-	return runSync(hooks, env)
+	return runSync(activeHooks(hooks), env)
 }
 
 func RunAgentStopHooks(cfg HookConfig, env HookEnv) {
