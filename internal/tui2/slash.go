@@ -104,7 +104,9 @@ func (s *Shell) handleSlashCommand(text string) bool {
 	case "/agents", "/subagents", "/swarm", "/teammates":
 		s.OpenAgents()
 	case "/mcp":
-		s.OpenMCP()
+		if !s.handleMCPAnswerSlash(arg) {
+			s.OpenMCP()
+		}
 	case "/lsp":
 		s.OpenLSP()
 	case "/im":
@@ -140,7 +142,9 @@ func (s *Shell) handleSlashCommand(text string) bool {
 	case "/whatsapp", "/wa":
 		s.OpenIMFiltered("whatsapp")
 	case "/skills":
-		s.OpenSkills()
+		if !s.handleSkillsSlash(arg) {
+			s.OpenSkills()
+		}
 	case "/init":
 		s.handleInitSlash()
 	case "/export-trace":
@@ -243,8 +247,12 @@ func (s *Shell) handleSlashCommand(text string) bool {
 		s.applyTheme(arg)
 	case "/inspector", "/panels":
 		s.OpenInspector()
-	case "/instructions", "/context", "/memory", "/rules":
+	case "/instructions", "/context", "/rules":
 		s.OpenInstructions()
+	case "/memory":
+		if !s.handleMemorySlash(arg) {
+			s.OpenInstructions()
+		}
 	case "/diff":
 		s.OpenGitDiff()
 	case "/checkpoints":
@@ -266,7 +274,9 @@ func (s *Shell) handleSlashCommand(text string) bool {
 	case "/plugins":
 		s.OpenPlugins()
 	case "/hooks":
-		s.OpenHooks()
+		if !s.handleHooksSlash(arg) {
+			s.OpenHooks()
+		}
 	case "/stop", "/cancel":
 		if s.running {
 			s.CancelRun()

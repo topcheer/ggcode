@@ -1420,6 +1420,10 @@ func runOpenTUI(
 		OnInboxAdded:      inboxAdded,
 		OnInboxResolved:   inboxResolved,
 		OnSkillsChanged:   deps.refreshSystemPrompt,
+		MCPAnswers:        openTUI2MCPAnswers(deps.mcpMgr),
+		MemoryAdmin:       openTUI2MemoryAdmin(deps.core),
+		SkillSwitch:       tui2.NewCommandManagerSkills(deps.commandMgr),
+		HookEditor:        tui2.NewConfigHookEditor(cfg, ag),
 		OnRestart:         restartOpenTUI,
 		OnUpdateReview: func() (tui2.UpdateReview, error) {
 			execPath, _ := os.Executable()

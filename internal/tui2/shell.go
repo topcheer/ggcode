@@ -347,6 +347,15 @@ type Options struct {
 	OnRestart         func(debug bool)
 	OnUpdateCheck     func() (string, error)
 	OnSkillsChanged   func()
+	// MCPAnswers is the Esc-deferred MCP question queue behind
+	// /mcp answers|answer|discard (#5699); nil keeps the "unavailable" reply.
+	MCPAnswers MCPAnswerQueue
+	// MemoryAdmin is the auto-memory store behind /memory clear|forget|restore|forgotten.
+	MemoryAdmin MemoryAdmin
+	// SkillSwitch persists /skills enable|disable across restarts.
+	SkillSwitch SkillSwitch
+	// HookEditor persists /hooks enable|disable|edit|delete and applies them live.
+	HookEditor        HookEditor
 	OnUpdateApply     func() (string, error)
 	OnUpdateReview    func() (UpdateReview, error)
 	MCPConfigProvider func() []MCPServerConfigInfo

@@ -16,6 +16,8 @@ Run `/skills` in the TUI to list all available skills:
 /skills
 ```
 
+Selecting a skill inserts its invocation prompt into the composer. `/skills list` prints every skill with its enabled state, and `/skills enable <name>` / `/skills disable <name>` switch a skill: the choice is written to `~/.ggcode/disabled_skills.json`, which the loader applies on every start, so it survives restarts and the system prompt's skills section follows it immediately. Bundled skills cannot be disabled.
+
 ## Loading a Skill
 
 ggcode auto-loads a skill when the context matches its conditions. You can also explicitly load a skill via the `skill` tool:
