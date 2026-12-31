@@ -2556,6 +2556,9 @@ func (h *Hub) storeReceiptLocked(r Receipt) {
 	if _, exists := h.receipts[r.MessageID]; !exists {
 		h.receiptOrder = append(h.receiptOrder, r.MessageID)
 	}
+	if !receiptAdvances(h.receipts[r.MessageID].Status, r.Status) {
+		return
+	}
 	h.receipts[r.MessageID] = r
 	if len(h.receiptOrder) > receiptCap {
 		evict := h.receiptOrder[0]
@@ -2571,6 +2574,43 @@ func (h *Hub) storeReceiptLocked(r Receipt) {
 	}
 }
 
+// receiptStatusRank orders the statuses a receipt moves through. The
+// sender-local dispositions (#5727) rank below any recipient ACK; the ACK
+// path then goes delivered -> pending -> approved -> processing ->
+// completed, with rejected as the other terminal state.
+func receiptStatusRank(status string) int {
+	switch status {
+	case StatusSent, StatusQueued, StatusSkipped:
+		return 1
+	case StatusFailed:
+		return 2
+	case StatusDelivered:
+		return 3
+	case StatusPending:
+		return 4
+	case StatusApproved:
+		return 5
+	case StatusProcessing:
+		return 6
+	case StatusCompleted, StatusRejected:
+		return 7
+	}
+	return 0
+}
+
+// receiptAdvances reports whether a new status may replace the stored one: a
+// record never regresses to a lower rank. The loopback and inbound paths
+// write delivered / approved / processing / completed from separate
+// goroutines, so without this the final state was whichever write landed
+// last (a CI run of TestSendAsAgentIdentityLoopsBackToASeat saw "delivered"
+// outlive them all). Equal ranks and unknown statuses keep last-write-wins.
+func receiptAdvances(stored, next string) bool {
+	if stored == "" || stored == next {
+		return true
+	}
+	return receiptStatusRank(next) >= receiptStatusRank(stored)
+}
+
 // storeDeliveryReceiptLocked files one per-recipient receipt under
 // (messageID, recipientNodeID), creating and capping the message-id order.
 func (h *Hub) storeDeliveryReceiptLocked(messageID, recipientNodeID string, r Receipt) {
@@ -2580,6 +2620,9 @@ func (h *Hub) storeDeliveryReceiptLocked(messageID, recipientNodeID string, r Re
 	if h.deliveryReceipts[messageID] == nil {
 		h.deliveryReceipts[messageID] = make(map[string]Receipt)
 		h.deliveryOrder = append(h.deliveryOrder, messageID)
+	}
+	if !receiptAdvances(h.deliveryReceipts[messageID][recipientNodeID].Status, r.Status) {
+		return
 	}
 	h.deliveryReceipts[messageID][recipientNodeID] = r
 	if len(h.deliveryOrder) > receiptCap {

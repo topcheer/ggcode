@@ -160,7 +160,9 @@ func TestBuildPeerSeatRealRuntime(t *testing.T) {
 		}
 	}
 	// Both the worker and the host read the LAN through the guarded tool:
-	// list passes, send is refused.
+	// list passes, a DM leaves the guard and reaches recipient resolution
+	// (an unknown nick is a resolution error, not a refusal), broadcasts
+	// stay refused.
 	for _, s := range []*peerSeat{seat, roomSeat} {
 		lc, ok := s.ag.ToolRegistry().Get("lanchat")
 		if !ok {
@@ -171,8 +173,12 @@ func TestBuildPeerSeatRealRuntime(t *testing.T) {
 			t.Fatalf("%s lanchat list: %+v %v", s.spec.Name, res, err)
 		}
 		res, err = lc.Execute(context.Background(), json.RawMessage(`{"action":"send","to":"nick","message":"x"}`))
+		if err != nil || !res.IsError || strings.Contains(res.Content, "refused") {
+			t.Fatalf("%s lanchat send must reach recipient resolution, not the guard: %+v %v", s.spec.Name, res, err)
+		}
+		res, err = lc.Execute(context.Background(), json.RawMessage(`{"action":"broadcast","message":"x"}`))
 		if err != nil || !res.IsError || !strings.Contains(res.Content, "refused") {
-			t.Fatalf("%s lanchat send must be refused: %+v %v", s.spec.Name, res, err)
+			t.Fatalf("%s lanchat broadcast must be refused: %+v %v", s.spec.Name, res, err)
 		}
 	}
 	if !strings.Contains(roomSeat.cfg.Model, "") && roomSeat.ag == nil {

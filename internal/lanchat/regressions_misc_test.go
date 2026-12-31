@@ -550,6 +550,31 @@ func TestStoreReceiptOverwriteKeepsOrderOnce(t *testing.T) {
 	}
 }
 
+// TestReceiptStatusNeverRegresses: the loopback and inbound paths write
+// delivered / approved / processing / completed from separate goroutines, so
+// the stored record keeps the highest rank - a late "delivered" cannot
+// outlive "completed" (a CI run of TestSendAsAgentIdentityLoopsBackToASeat
+// ended on "delivered"). A transport failure still gives way to a later ACK.
+func TestReceiptStatusNeverRegresses(t *testing.T) {
+	h := &Hub{receipts: make(map[string]Receipt)}
+	h.mu.Lock()
+	h.storeReceiptLocked(Receipt{MessageID: "m1", FromNodeID: "n1", Status: StatusCompleted})
+	h.storeReceiptLocked(Receipt{MessageID: "m1", FromNodeID: "n1", Status: StatusDelivered})
+	h.storeReceiptLocked(Receipt{MessageID: "m1", FromNodeID: "n1", Status: StatusApproved})
+	h.storeReceiptLocked(Receipt{MessageID: "m2", FromNodeID: "n1", Status: StatusFailed})
+	h.storeReceiptLocked(Receipt{MessageID: "m2", FromNodeID: "n1", Status: StatusSent})
+	h.storeReceiptLocked(Receipt{MessageID: "m2", FromNodeID: "n1", Status: StatusDelivered})
+	h.mu.Unlock()
+	for id, want := range map[string]string{"m1": StatusCompleted, "m2": StatusDelivered} {
+		if got := h.receipts[id].Status; got != want {
+			t.Errorf("%s: status = %q, want %q", id, got, want)
+		}
+		if got := h.deliveryReceipts[id]["n1"].Status; got != want {
+			t.Errorf("%s: per-recipient status = %q, want %q", id, got, want)
+		}
+	}
+}
+
 func itoa(i int) string {
 	if i == 0 {
 		return "0"
