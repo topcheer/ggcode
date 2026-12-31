@@ -123,50 +123,48 @@ func TestSchedulerSetEnqueueNilKeepsCurrentEnqueue(t *testing.T) {
 		{"InstalledAtConstructionStillDelivers", true},
 	}
 	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			var mu sync.Mutex
-			var delivered []emitRecord
-			record := func(prompt string, queueIfBusy bool) {
-				mu.Lock()
-				delivered = append(delivered, emitRecord{prompt: prompt, queueIfBusy: queueIfBusy})
-				mu.Unlock()
-			}
-			got := func() []emitRecord {
-				mu.Lock()
-				defer mu.Unlock()
-				return append([]emitRecord(nil), delivered...)
-			}
-			var s *Scheduler
-			if tt.withQueue {
-				s = NewScheduler(record, "")
-			} else {
-				s = NewScheduler(nil, "")
-			}
-			t.Cleanup(s.Shutdown)
+		var mu sync.Mutex
+		var delivered []emitRecord
+		record := func(prompt string, queueIfBusy bool) {
+			mu.Lock()
+			delivered = append(delivered, emitRecord{prompt: prompt, queueIfBusy: queueIfBusy})
+			mu.Unlock()
+		}
+		got := func() []emitRecord {
+			mu.Lock()
+			defer mu.Unlock()
+			return append([]emitRecord(nil), delivered...)
+		}
+		var s *Scheduler
+		if tt.withQueue {
+			s = NewScheduler(record, "")
+		} else {
+			s = NewScheduler(nil, "")
+		}
+		t.Cleanup(s.Shutdown)
 
-			s.SetEnqueue(nil)
-			s.Emit("probe", true)
+		s.SetEnqueue(nil)
+		s.Emit("probe", true)
 
-			if tt.withQueue {
-				if d := got(); len(d) != 1 || d[0].prompt != "probe" || !d[0].queueIfBusy {
-					t.Fatalf("deliveries after SetEnqueue(nil) = %+v, want the Emit to keep reaching the enqueue built in at construction", d)
-				}
-				if n := parked(s); n != 0 {
-					t.Fatalf("parked emissions = %d, want none while an enqueue is installed", n)
-				}
-				return
-			}
-			if d := got(); len(d) != 0 {
-				t.Fatalf("deliveries after SetEnqueue(nil) = %+v, want none: a nil fn must not invent an enqueue", d)
-			}
-			if n := parked(s); n != 1 {
-				t.Fatalf("parked emissions after SetEnqueue(nil) = %d, want the Emit still waiting for a real enqueue", n)
-			}
-			s.SetEnqueue(record)
+		if tt.withQueue {
 			if d := got(); len(d) != 1 || d[0].prompt != "probe" || !d[0].queueIfBusy {
-				t.Fatalf("deliveries after the real SetEnqueue = %+v, want the parked Emit flushed once with its queue_if_busy flag", d)
+				t.Errorf("%s: deliveries after SetEnqueue(nil) = %+v, want the Emit to keep reaching the enqueue built in at construction", tt.name, d)
 			}
-		})
+			if n := parked(s); n != 0 {
+				t.Errorf("%s: parked emissions = %d, want none while an enqueue is installed", tt.name, n)
+			}
+			continue
+		}
+		if d := got(); len(d) != 0 {
+			t.Errorf("%s: deliveries after SetEnqueue(nil) = %+v, want none: a nil fn must not invent an enqueue", tt.name, d)
+		}
+		if n := parked(s); n != 1 {
+			t.Errorf("%s: parked emissions after SetEnqueue(nil) = %d, want the Emit still waiting for a real enqueue", tt.name, n)
+		}
+		s.SetEnqueue(record)
+		if d := got(); len(d) != 1 || d[0].prompt != "probe" || !d[0].queueIfBusy {
+			t.Errorf("%s: deliveries after the real SetEnqueue = %+v, want the parked Emit flushed once with its queue_if_busy flag", tt.name, d)
+		}
 	}
 }
 

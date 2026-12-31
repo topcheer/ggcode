@@ -41,35 +41,42 @@ func TestNotifyIdleRunners(t *testing.T) {
 	m.SpawnTeammate(team.ID, "idle-worker", "", nil)
 	time.Sleep(50 * time.Millisecond)
 
-	assertUndisturbed := func(t *testing.T) {
+	assertUndisturbed := func(t *testing.T, name string) {
 		t.Helper()
 		snap, ok := m.GetTeam(team.ID)
 		if !ok || len(snap.Teammates) != 1 {
-			t.Fatalf("expected the single idle teammate to survive, got %+v", snap.Teammates)
+			t.Fatalf("%s: expected the single idle teammate to survive, got %+v", name, snap.Teammates)
 		}
 		if got := snap.Teammates[0].Status; got != TeammateIdle {
-			t.Errorf("teammate status = %s, want idle", got)
+			t.Errorf("%s: teammate status = %s, want idle", name, got)
 		}
 		mu.Lock()
 		defer mu.Unlock()
 		if runs != 0 {
-			t.Errorf("runner invoked %d times, want 0 (an empty board must not start a run)", runs)
+			t.Errorf("%s: runner invoked %d times, want 0 (an empty board must not start a run)", name, runs)
 		}
 	}
 
-	t.Run("IdleRunner", func(t *testing.T) {
-		m.NotifyIdleRunners(team.ID)
-		time.Sleep(100 * time.Millisecond)
-		assertUndisturbed(t)
-	})
-
-	t.Run("NonexistentTeam", func(t *testing.T) {
-		m.NotifyIdleRunners("nonexistent")
-		if n := len(m.ListTeams()); n != 1 {
-			t.Errorf("expected 1 team after notifying an unknown team, got %d", n)
-		}
-		assertUndisturbed(t)
-	})
+	tests := []struct {
+		name string
+		fn   func(t *testing.T, name string)
+	}{
+		{name: "IdleRunner", fn: func(t *testing.T, name string) {
+			m.NotifyIdleRunners(team.ID)
+			time.Sleep(100 * time.Millisecond)
+			assertUndisturbed(t, name)
+		}},
+		{name: "NonexistentTeam", fn: func(t *testing.T, name string) {
+			m.NotifyIdleRunners("nonexistent")
+			if n := len(m.ListTeams()); n != 1 {
+				t.Errorf("%s: expected 1 team after notifying an unknown team, got %d", name, n)
+			}
+			assertUndisturbed(t, name)
+		}},
+	}
+	for _, tt := range tests {
+		tt.fn(t, tt.name)
+	}
 }
 
 func TestBroadcastToTeamDropsOnFullInbox(t *testing.T) {

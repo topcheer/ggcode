@@ -133,19 +133,19 @@ func TestSkillHotReloadDetectsAndReloads(t *testing.T) {
 // manager or no directories leaves the signature untouched (no watcher
 // goroutine, no reload pass).
 func TestSkillHotReloadStartNoopWithoutManagerOrDirs(t *testing.T) {
-	t.Run("StartNilManager", func(t *testing.T) {
-		w := NewSkillHotReload(nil, []string{"/tmp"})
+	tests := []struct {
+		name string
+		mgr  *commands.Manager
+		dirs []string
+	}{
+		{name: "StartNilManager", mgr: nil, dirs: []string{"/tmp"}},
+		{name: "StartEmptyDirs", mgr: commands.NewManager(t.TempDir()), dirs: nil},
+	}
+	for _, tt := range tests {
+		w := NewSkillHotReload(tt.mgr, tt.dirs)
 		w.Start(context.Background())
 		if w.lastSig != "" {
-			t.Errorf("nil manager: lastSig = %q, want empty (Start must not arm)", w.lastSig)
+			t.Errorf("%s: lastSig = %q, want empty (Start must not arm)", tt.name, w.lastSig)
 		}
-	})
-	t.Run("StartEmptyDirs", func(t *testing.T) {
-		mgr := commands.NewManager(t.TempDir())
-		w := NewSkillHotReload(mgr, nil)
-		w.Start(context.Background())
-		if w.lastSig != "" {
-			t.Errorf("empty dirs: lastSig = %q, want empty (Start must not arm)", w.lastSig)
-		}
-	})
+	}
 }

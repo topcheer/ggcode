@@ -61,44 +61,42 @@ func TestUnregisterRemovesPIDFile(t *testing.T) {
 		{name: "NeverRegisteredIsNoop", register: false, calls: 2},
 	}
 	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			dir := t.TempDir()
-			d := NewInstanceDetect(dir)
-			d.checkAlive = alwaysAlive
-			instancesDir := filepath.Join(dir, ".ggcode", instancesDir)
-			pidFile := d.pidFilePath(d.info.PID, d.info.UUID)
+		dir := t.TempDir()
+		d := NewInstanceDetect(dir)
+		d.checkAlive = alwaysAlive
+		instancesDir := filepath.Join(dir, ".ggcode", instancesDir)
+		pidFile := d.pidFilePath(d.info.PID, d.info.UUID)
 
-			if tc.register {
-				d.Register()
-				entries, _ := os.ReadDir(instancesDir)
-				if len(entries) != 1 {
-					t.Fatalf("expected 1 file after register, got %d", len(entries))
-				}
-				if !d.IsRegistered() {
-					t.Fatal("expected IsRegistered=true after Register")
-				}
-			}
-
-			for i := 0; i < tc.calls; i++ {
-				d.Unregister()
-			}
-
-			if d.IsRegistered() {
-				t.Fatalf("IsRegistered=true after %d Unregister call(s)", tc.calls)
-			}
-			if _, err := os.Stat(pidFile); !os.IsNotExist(err) {
-				t.Fatalf("pid file still present after Unregister: stat err=%v", err)
-			}
+		if tc.register {
+			d.Register()
 			entries, _ := os.ReadDir(instancesDir)
-			if len(entries) != 0 {
-				t.Fatalf("expected 0 files after unregister, got %d", len(entries))
+			if len(entries) != 1 {
+				t.Errorf("%s: expected 1 file after register, got %d", tc.name, len(entries))
 			}
-			if !tc.register {
-				if _, err := os.Stat(instancesDir); !os.IsNotExist(err) {
-					t.Fatalf("Unregister without Register created %s (stat err=%v)", instancesDir, err)
-				}
+			if !d.IsRegistered() {
+				t.Errorf("%s: expected IsRegistered=true after Register", tc.name)
 			}
-		})
+		}
+
+		for i := 0; i < tc.calls; i++ {
+			d.Unregister()
+		}
+
+		if d.IsRegistered() {
+			t.Errorf("%s: IsRegistered=true after %d Unregister call(s)", tc.name, tc.calls)
+		}
+		if _, err := os.Stat(pidFile); !os.IsNotExist(err) {
+			t.Errorf("%s: pid file still present after Unregister: stat err=%v", tc.name, err)
+		}
+		entries, _ := os.ReadDir(instancesDir)
+		if len(entries) != 0 {
+			t.Errorf("%s: expected 0 files after unregister, got %d", tc.name, len(entries))
+		}
+		if !tc.register {
+			if _, err := os.Stat(instancesDir); !os.IsNotExist(err) {
+				t.Errorf("%s: Unregister without Register created %s (stat err=%v)", tc.name, instancesDir, err)
+			}
+		}
 	}
 }
 

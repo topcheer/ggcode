@@ -166,27 +166,34 @@ func TestDetectRegression_SeveritySevere(t *testing.T) {
 // a nil scorer has nothing to detect on (pure nil-guard, no observable
 // effect), while a real scorer must store the latest detected regression.
 func TestMaybeDetectRegression(t *testing.T) {
-	t.Run("NilReceiverNoPanic", func(t *testing.T) {
-		var s *ResponseQualityScorer
-		s.maybeDetectRegression() //nolint:staticcheck // intentional nil test
-	})
+	tests := []struct {
+		name string
+		fn   func(t *testing.T, name string)
+	}{
+		{name: "NilReceiverNoPanic", fn: func(_ *testing.T, _ string) {
+			var s *ResponseQualityScorer
+			s.maybeDetectRegression() //nolint:staticcheck // intentional nil test
+		}},
+		{name: "StoresLatest", fn: func(t *testing.T, name string) {
+			s := NewResponseQualityScorer(50)
+			for i := 0; i < 4; i++ {
+				scoreRunForTest(s, 3, 0, true, "anthropic", "claude")
+			}
+			scoreRunForTest(s, 15, 6, false, "anthropic", "claude")
 
-	t.Run("StoresLatest", func(t *testing.T) {
-		s := NewResponseQualityScorer(50)
-		for i := 0; i < 4; i++ {
-			scoreRunForTest(s, 3, 0, true, "anthropic", "claude")
-		}
-		scoreRunForTest(s, 15, 6, false, "anthropic", "claude")
+			s.maybeDetectRegression()
 
-		s.maybeDetectRegression()
-
-		s.mu.RLock()
-		stored := s.latestRegression
-		s.mu.RUnlock()
-		if !stored.Detected {
-			t.Error("expected latestRegression to be populated with a detected regression")
-		}
-	})
+			s.mu.RLock()
+			stored := s.latestRegression
+			s.mu.RUnlock()
+			if !stored.Detected {
+				t.Errorf("%s: expected latestRegression to be populated with a detected regression", name)
+			}
+		}},
+	}
+	for _, tt := range tests {
+		tt.fn(t, tt.name)
+	}
 }
 
 func TestClassifyRegression_Tiers(t *testing.T) {

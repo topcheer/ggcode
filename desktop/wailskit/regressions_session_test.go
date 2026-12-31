@@ -439,34 +439,32 @@ func TestPersistUserMessageRemoval_GuardsSkipDiskWrite(t *testing.T) {
 		{name: "LiveSessionAppendsRemovalRecord", setup: func(*ChatBridge, *session.Session) {}, wantWrite: true},
 	}
 	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			dir := t.TempDir()
-			store, err := session.NewJSONLStore(dir)
-			if err != nil {
-				t.Fatalf("NewJSONLStore: %v", err)
-			}
-			ses := &session.Session{ID: "ses4251"}
-			path := filepath.Join(dir, ses.ID+".jsonl")
-			seed := `{"type":"meta","session_id":"ses4251"}` + "\n"
-			if err := os.WriteFile(path, []byte(seed), 0o600); err != nil {
-				t.Fatal(err)
-			}
-			b := &ChatBridge{sessionStore: store, persistSession: ses}
-			tc.setup(b, ses)
+		dir := t.TempDir()
+		store, err := session.NewJSONLStore(dir)
+		if err != nil {
+			t.Fatalf("%s: NewJSONLStore: %v", tc.name, err)
+		}
+		ses := &session.Session{ID: "ses4251"}
+		path := filepath.Join(dir, ses.ID+".jsonl")
+		seed := `{"type":"meta","session_id":"ses4251"}` + "\n"
+		if err := os.WriteFile(path, []byte(seed), 0o600); err != nil {
+			t.Fatalf("%s: seed session file: %v", tc.name, err)
+		}
+		b := &ChatBridge{sessionStore: store, persistSession: ses}
+		tc.setup(b, ses)
 
-			b.persistUserMessageRemoval()
+		b.persistUserMessageRemoval()
 
-			got, err := os.ReadFile(path)
-			if err != nil {
-				t.Fatalf("session file vanished: %v", err)
-			}
-			if wrote := string(got) != seed; wrote != tc.wantWrite {
-				t.Fatalf("%s: file changed=%v, want %v (content: %q)", tc.name, wrote, tc.wantWrite, got)
-			}
-			if tc.wantWrite && !strings.Contains(string(got), `"message_remove"`) {
-				t.Fatalf("%s: expected a message_remove record, got %q", tc.name, got)
-			}
-		})
+		got, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatalf("%s: session file vanished: %v", tc.name, err)
+		}
+		if wrote := string(got) != seed; wrote != tc.wantWrite {
+			t.Errorf("%s: file changed=%v, want %v (content: %q)", tc.name, wrote, tc.wantWrite, got)
+		}
+		if tc.wantWrite && !strings.Contains(string(got), `"message_remove"`) {
+			t.Errorf("%s: expected a message_remove record, got %q", tc.name, got)
+		}
 	}
 }
 

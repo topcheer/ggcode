@@ -198,30 +198,36 @@ func TestLanChatSendPartialRateLimited(t *testing.T) {
 // nil limiter / nil Hub, so panic is the only failure mode of those two arms.
 // Folds the former TestOnInboundDM_NilGuard.
 func TestOnInboundDM(t *testing.T) {
-	t.Run("NilLimiterNoPanic", func(t *testing.T) {
-		tool, _ := newTestLanChatTool(t)
-		tool.rateLimiter = nil
-		tool.OnInboundDM("node-bob")
-	})
-
-	t.Run("NilHubNoPanic", func(t *testing.T) {
-		tool, _ := newTestLanChatTool(t)
-		tool.Hub = nil
-		tool.OnInboundDM("node-bob")
-	})
-
-	t.Run("ResetsPairCooldown", func(t *testing.T) {
-		tool, hub := newTestLanChatTool(t)
-		self := hub.NodeID()
-		tool.rateLimiter.recordDM(self, "node-bob")
-		if blk := tool.rateLimiter.checkDMBlock(self, "node-bob", tool.dmCooldown); blk.dimension != "pair" {
-			t.Fatalf("precondition: bob must be in the pair cooldown, got %q", blk.dimension)
-		}
-		tool.OnInboundDM("node-bob")
-		if blk := tool.rateLimiter.checkDMBlock(self, "node-bob", tool.dmCooldown); blk.dimension == "pair" {
-			t.Fatalf("an inbound DM from bob must reset the pair cooldown, still blocked for %s", blk.remaining)
-		}
-	})
+	tests := []struct {
+		name string
+		fn   func(t *testing.T, name string)
+	}{
+		{name: "NilLimiterNoPanic", fn: func(t *testing.T, _ string) {
+			tool, _ := newTestLanChatTool(t)
+			tool.rateLimiter = nil
+			tool.OnInboundDM("node-bob")
+		}},
+		{name: "NilHubNoPanic", fn: func(t *testing.T, _ string) {
+			tool, _ := newTestLanChatTool(t)
+			tool.Hub = nil
+			tool.OnInboundDM("node-bob")
+		}},
+		{name: "ResetsPairCooldown", fn: func(t *testing.T, name string) {
+			tool, hub := newTestLanChatTool(t)
+			self := hub.NodeID()
+			tool.rateLimiter.recordDM(self, "node-bob")
+			if blk := tool.rateLimiter.checkDMBlock(self, "node-bob", tool.dmCooldown); blk.dimension != "pair" {
+				t.Fatalf("%s: precondition: bob must be in the pair cooldown, got %q", name, blk.dimension)
+			}
+			tool.OnInboundDM("node-bob")
+			if blk := tool.rateLimiter.checkDMBlock(self, "node-bob", tool.dmCooldown); blk.dimension == "pair" {
+				t.Errorf("%s: an inbound DM from bob must reset the pair cooldown, still blocked for %s", name, blk.remaining)
+			}
+		}},
+	}
+	for _, tt := range tests {
+		tt.fn(t, tt.name)
+	}
 }
 
 func TestSendSentZeroPreservesRateLimited(t *testing.T) {

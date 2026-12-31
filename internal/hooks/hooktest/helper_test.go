@@ -73,27 +73,24 @@ func TestCommandUsesTheDetectedShell(t *testing.T) {
 // returning.
 func TestServeUnarmed(t *testing.T) {
 	marker := filepath.Join(t.TempDir(), "fired.txt")
-	setArgs := func(t *testing.T, args ...string) {
-		t.Helper()
+	setArgs := func(args ...string) {
 		orig := os.Args
 		t.Cleanup(func() { os.Args = orig })
 		os.Args = append([]string{orig[0]}, args...)
 	}
 
-	t.Run("WithoutEnvGuard", func(t *testing.T) {
-		setArgs(t, "--", "write", "fired", marker)
-		t.Setenv(Env, "")
-		Serve()
-		if _, err := os.Stat(marker); !errors.Is(err, os.ErrNotExist) {
-			t.Fatalf("Serve ran the statement without %s=1 (marker %s exists, stat err: %v)", Env, marker, err)
-		}
-	})
+	// WithoutEnvGuard
+	setArgs("--", "write", "fired", marker)
+	t.Setenv(Env, "")
+	Serve()
+	if _, err := os.Stat(marker); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("WithoutEnvGuard: Serve ran the statement without %s=1 (marker %s exists, stat err: %v)", Env, marker, err)
+	}
 
-	t.Run("WithoutStatementsNoPanic", func(t *testing.T) {
-		setArgs(t)
-		t.Setenv(Env, "1")
-		Serve() // no "--" in os.Args under go test
-	})
+	// WithoutStatementsNoPanic
+	setArgs()
+	t.Setenv(Env, "1")
+	Serve() // no "--" in os.Args under go test
 }
 
 func TestIndexOfAnd(t *testing.T) {

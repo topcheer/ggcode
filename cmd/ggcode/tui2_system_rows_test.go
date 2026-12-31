@@ -99,32 +99,40 @@ func TestWireOpenTUISystemRowsReachesPhone(t *testing.T) {
 // exactly as it was, and with a nil shell there is nothing to wire: both are
 // silent no-ops - nothing to send, nothing to panic on.
 func TestWireOpenTUISystemRowsNilArgsAreNoop(t *testing.T) {
-	t.Run("NilHostKeepsExistingSink", func(t *testing.T) {
-		app := opentui.New(opentui.Options{})
-		sh := tui2.New(tui2.Options{App: app, SessionName: "system-rows-noop"})
-		var mu sync.Mutex
-		var got []string
-		sh.SetSystemRowSink(func(text string) {
+	tests := []struct {
+		name string
+		fn   func(t *testing.T, name string)
+	}{
+		{name: "NilHostKeepsExistingSink", fn: func(t *testing.T, name string) {
+			app := opentui.New(opentui.Options{})
+			sh := tui2.New(tui2.Options{App: app, SessionName: "system-rows-noop"})
+			var mu sync.Mutex
+			var got []string
+			sh.SetSystemRowSink(func(text string) {
+				mu.Lock()
+				got = append(got, text)
+				mu.Unlock()
+			})
+
+			wireOpenTUISystemRows(sh, nil)
+			sh.ProjectSystemLine("Switched model to glm-5")
+			sh.AppendSystemNote("plain row")
+
 			mu.Lock()
-			got = append(got, text)
-			mu.Unlock()
-		})
+			defer mu.Unlock()
+			want := []string{"Switched model to glm-5", "plain row"}
+			if len(got) != len(want) || got[0] != want[0] || got[1] != want[1] {
+				t.Fatalf("%s: sink calls with a nil host = %q, want the pre-existing sink untouched and still fed: %q", name, got, want)
+			}
+		}},
+		{name: "NilShellNoPanic", fn: func(t *testing.T, _ string) {
+			host := agentruntime.NewTunnelHost()
+			t.Cleanup(host.Close)
 
-		wireOpenTUISystemRows(sh, nil)
-		sh.ProjectSystemLine("Switched model to glm-5")
-		sh.AppendSystemNote("plain row")
-
-		mu.Lock()
-		defer mu.Unlock()
-		want := []string{"Switched model to glm-5", "plain row"}
-		if len(got) != len(want) || got[0] != want[0] || got[1] != want[1] {
-			t.Fatalf("sink calls with a nil host = %q, want the pre-existing sink untouched and still fed: %q", got, want)
-		}
-	})
-	t.Run("NilShellNoPanic", func(t *testing.T) {
-		host := agentruntime.NewTunnelHost()
-		t.Cleanup(host.Close)
-
-		wireOpenTUISystemRows(nil, host)
-	})
+			wireOpenTUISystemRows(nil, host)
+		}},
+	}
+	for _, tt := range tests {
+		tt.fn(t, tt.name)
+	}
 }
