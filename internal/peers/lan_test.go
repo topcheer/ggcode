@@ -144,14 +144,21 @@ func TestLANRelayInboundAgentPost(t *testing.T) {
 	if m := in(t, r, "me", "n-me", RoleHuman, "<bob> echo", ""); m.ID != 0 {
 		t.Fatalf("own echo must be dropped: %+v", m)
 	}
-	// A remote agent's bare "@alice" is its own agent's name: alice is not
-	// woken and the Room post carries no mention.
+	// A remote agent's bare "@alice" is its own agent's name: the Room post
+	// carries no mention, so alice is not addressed by it - but the DM named
+	// nobody of ours, so the home agent (alice, the identity's owner) gets it
+	// and bob is not woken again.
+	before := len(runners["bob"].texts())
 	m := in(t, r, "box", "n-box", RoleAgent, "<builder> @alice fyi, the API is up", "")
 	if len(m.Mentions) != 0 {
 		t.Fatalf("a remote agent's bare @name must not address our agent: %+v", m)
 	}
-	if n := len(runners["alice"].texts()); n != 0 {
-		t.Fatalf("alice must not be woken by a remote agent's bare @alice, got %v", runners["alice"].texts())
+	if got := waitSubmitted(t, runners["alice"], 1); !strings.Contains(got[0], "the API is up") {
+		t.Fatalf("the home agent must get a DM that named nobody, got %q", got[0])
+	}
+	time.Sleep(20 * time.Millisecond)
+	if n := len(runners["bob"].texts()); n != before {
+		t.Fatalf("bob must not be woken by a remote agent's bare @alice, got %v", runners["bob"].texts())
 	}
 }
 
@@ -181,7 +188,7 @@ func TestLANRelayAnswersOnlyTheRemoteMember(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := lan.last()
-	if got.target != (LANTarget{Node: "n-zoe", Role: RoleHuman}) || got.content != "<room> alice is 60% done" || !got.asAgent {
+	if got.target != (LANTarget{Node: "n-zoe", Role: RoleHuman, FromAgent: NameRoom}) || got.content != "<room> alice is 60% done" || !got.asAgent {
 		t.Fatalf("the Room agent's answer must be a DM to zoe's inbox as our agent: %+v", got)
 	}
 	if lan.count() != 1 {
@@ -211,7 +218,7 @@ func TestLANRelayAnswersOnlyTheRemoteMember(t *testing.T) {
 	if _, err := f.Say("bob", "yes, shipped"); err != nil {
 		t.Fatal(err)
 	}
-	if got := lan.last(); got.target != (LANTarget{Node: "n-box", Role: RoleAgent, Agent: "builder"}) || got.content != "<bob> yes, shipped" || !got.asAgent {
+	if got := lan.last(); got.target != (LANTarget{Node: "n-box", Role: RoleAgent, Agent: "builder", FromAgent: "bob"}) || got.content != "<bob> yes, shipped" || !got.asAgent {
 		t.Fatalf("bob's answer to box's builder must be a DM to its agent role: %+v", got)
 	}
 }
@@ -249,7 +256,7 @@ func TestLANCrossProcessAskReply(t *testing.T) {
 	if outbound.content == "" {
 		t.Fatalf("the question must go out with our token: %v", lan.items)
 	}
-	if outbound.target != (LANTarget{Node: "n-box", Role: RoleAgent, Agent: "builder"}) || !outbound.asAgent {
+	if outbound.target != (LANTarget{Node: "n-box", Role: RoleAgent, Agent: "builder", FromAgent: "alice"}) || !outbound.asAgent {
 		t.Fatalf("the question must be a DM to box's builder: %+v", outbound)
 	}
 	if !strings.Contains(outbound.content, "@box-builder is the API up?") {
@@ -276,7 +283,7 @@ func TestLANCrossProcessAskReply(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := lan.last()
-	if got.target != (LANTarget{Node: "n-box", Role: RoleAgent, Agent: "builder"}) ||
+	if got.target != (LANTarget{Node: "n-box", Role: RoleAgent, Agent: "builder", FromAgent: "bob"}) ||
 		!strings.Contains(got.content, "yes, shipped") || !strings.Contains(got.content, "[reply_to=box#7]") || !got.asAgent {
 		t.Fatalf("bob's reply must carry the asker's token back to its node: %+v", got)
 	}

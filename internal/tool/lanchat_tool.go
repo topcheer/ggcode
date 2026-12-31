@@ -26,6 +26,10 @@ type LanChatTool struct {
 	// #5558: sender-local opt-in retry queue + per-sender budget.
 	dmQueue       *dmRetryQueue
 	dmQueueCancel context.CancelFunc
+	// identity is the LAN identity this tool's agent sends as: "" is the
+	// process identity (the home agent's), a Room seat's own name otherwise,
+	// so the peers it writes to see the agent they addressed (WithIdentity).
+	identity string
 }
 
 func NewLanChatTool(hub *lanchat.Hub, cfg config.LanChatConfig) LanChatTool {
@@ -46,6 +50,14 @@ func NewLanChatTool(hub *lanchat.Hub, cfg config.LanChatConfig) LanChatTool {
 			t.OnInboundDM(fromNodeID)
 		})
 	}
+	return t
+}
+
+// WithIdentity returns the tool sending as a named agent of this process (a
+// Room seat's LAN identity): its direct messages carry that nick as FromNick,
+// the node, the role and the signature stay the process's.
+func (t LanChatTool) WithIdentity(name string) LanChatTool {
+	t.identity = strings.TrimSpace(name)
 	return t
 }
 
@@ -282,7 +294,7 @@ func (t LanChatTool) Description() string {
 		"ANTINOISE RULES:\n" +
 		"- Prefer targeted DMs (action='send') over broadcasts. Only broadcast when the user explicitly asks.\n" +
 		"- Do NOT send acknowledgments (\"got it\", \"thanks\"). Do the work silently.\n" +
-		"- Check action='list' for agent=idle|busy before messaging. Don't message busy agents unless urgent. A peer running a Room shows its agents as agents=name:role,... on its list line; a DM to its agent role may name one with to_agent (it reaches that agent's Room; the answer comes back as a DM).\n" +
+		"- Check action='list' for agent=idle|busy before messaging. Don't message busy agents unless urgent. A peer running a Room shows its agents as agents=name:role,... on its list line; address one of them by its agent NAME (to='creator_dev_agent') or by the process nick with to_agent - either reaches that agent; its answer comes back as a DM from the agent itself. Agents of your own process (same Room) are addressed the same way; the message enters the Room as a post to that agent.\n" +
 		"- One message per task. No follow-up pings - check action='list' or wait.\n\n" +
 		"Actions: list, send (DM), broadcast (your team), broadcast_all (everyone), send_team, history, receipt (query per-recipient delivery), pending, approve, reject, set_identity. " +
 		"Nick format: <name>_<role>. Prefer addressing DMs by nick (survives peer restarts); use node_id only to break ties between identical nicks."
@@ -303,7 +315,7 @@ func (t LanChatTool) Parameters() json.RawMessage {
 			},
 			"to": {
 				"type": "string",
-				"description": "Recipient for 'send' action (DM). Prefer the recipient's nick (e.g. 'alice_dev') - nicks are stable across peer restarts and are re-resolved at send time. A node_id works too but rotates every time the peer process restarts. Multiple recipients: comma-separated. Using to='*' is equivalent to action='broadcast_all'. Find current participants via action='list'."
+				"description": "Recipient for 'send' action (DM). Prefer the recipient's nick (e.g. 'alice_dev') - nicks are stable across peer restarts and are re-resolved at send time. An AGENT name from a peer's roster (agents=... on its list line, e.g. 'creator_dev_agent') addresses that agent directly, on this process too. A node_id works as well but rotates every time the peer process restarts. Multiple recipients: comma-separated. Using to='*' is equivalent to action='broadcast_all'. Find current participants via action='list'."
 			},
 			"nick": {
 				"type": "string",
@@ -1032,6 +1044,65 @@ type sendOpts struct {
 	toAgent string
 }
 
+// namedTarget is a "to" entry that named an AGENT rather than a process: a
+// Room seat of a peer (its roster, "agents=" on its list line) or of this
+// process (a loopback DM, no HTTP). The message rides to that node with
+// ToAgent = the agent's name, so the recipient's Room routes it to the seat.
+type namedTarget struct {
+	target  lanchat.DirectTarget
+	agent   string
+	display string
+}
+
+// resolveNamedRecipients splits "to" entries into agent names (resolved here)
+// and the rest (nicks, node_ids, prefixes - resolveRecipientsFull). An agent
+// name is unambiguous only when exactly one process announces it and no
+// participant carries it as a nick (a standalone instance of that name still
+// online is a conflict, not a coin flip); to_agent naming an agent the "to"
+// already names is refused rather than silently overridden.
+func (t LanChatTool) resolveNamedRecipients(ids []string, toAgent string) (named []namedTarget, rest, ambiguous []string, err string) {
+	selfID := t.Hub.NodeID()
+	seen := map[string]bool{}
+	for _, raw := range ids {
+		raw = strings.TrimSpace(raw)
+		if raw == "" || raw == "*" {
+			rest = append(rest, raw)
+			continue
+		}
+		roster := t.Hub.LookupRosterAgent(raw)
+		local, isLocal := t.Hub.LocalRosterAgent(raw)
+		if roster.Holders == 0 && !isLocal {
+			rest = append(rest, raw)
+			continue
+		}
+		nickHolders := t.Hub.NickHolders(raw)
+		switch {
+		case roster.Holders > 1:
+			ambiguous = append(ambiguous, fmt.Sprintf("%q names an agent announced by %d processes - address the process by nick with to_agent instead", raw, roster.Holders))
+			continue
+		case (roster.Holders == 1 && isLocal) || len(nickHolders) > 0:
+			ambiguous = append(ambiguous, fmt.Sprintf("%q is both an agent name and a nickname on the LAN - address the process by node_id with to_agent", raw))
+			continue
+		case toAgent != "" && !strings.EqualFold(toAgent, raw):
+			err = fmt.Sprintf("to=%s already names an agent; drop to_agent=%s (one agent per recipient)", raw, toAgent)
+			return nil, nil, nil, err
+		}
+		nt := namedTarget{agent: roster.Agent, display: roster.Agent}
+		if isLocal {
+			nt.agent, nt.display = local.Name, local.Name+" (this process)"
+			nt.target = lanchat.DirectTarget{NodeID: selfID, Role: lanchat.RoleAgent, Agent: local.Name}
+		} else {
+			nt.target = lanchat.DirectTarget{NodeID: roster.NodeID, Role: lanchat.RoleAgent, Agent: roster.Agent}
+		}
+		key := nt.target.NodeID + "|" + nt.agent
+		if !seen[key] {
+			seen[key] = true
+			named = append(named, nt)
+		}
+	}
+	return named, rest, ambiguous, ""
+}
+
 // doSend is doSendTo without a named recipient agent (the legacy call shape
 // the tests use).
 func (t LanChatTool) doSend(ctx context.Context, content string, toNodeIDs []string, asAgent bool, toRole string) (Result, error) {
@@ -1053,7 +1124,16 @@ func (t LanChatTool) doSendTo(ctx context.Context, content string, toNodeIDs []s
 		}
 	}
 
+	named, toNodeIDs, namedAmbiguous, namedErr := t.resolveNamedRecipients(toNodeIDs, toAgent)
+	if namedErr != "" {
+		return Result{IsError: true, Content: namedErr}, nil
+	}
 	resolved, ambiguous, unresolvedInputs := t.resolveRecipientsFull(toNodeIDs)
+	ambiguous = append(ambiguous, namedAmbiguous...)
+	if len(resolved) == 0 && len(named) > 0 {
+		// Only agent names: no process to resolve by nick, nothing unresolved.
+		unresolvedInputs = nil
+	}
 	if len(ambiguous) > 0 {
 		// #5557: same-nick ambiguity must fail loud but COMPACT - the old
 		// full roster dump (12.9KB on a busy LAN) buried the one actionable
@@ -1062,7 +1142,7 @@ func (t LanChatTool) doSendTo(ctx context.Context, content string, toNodeIDs []s
 			"ambiguous recipient(s):\n%s\n%s\nAddress by node_id (newest last_seen first); action='list' browses the full roster.",
 			strings.Join(ambiguous, "\n"), t.dupNickHoldersNote(ambiguous))}, nil
 	}
-	if len(resolved) == 0 {
+	if len(resolved) == 0 && len(named) == 0 {
 		nearHint := ""
 		var nears []string
 		for _, raw := range toNodeIDs {
@@ -1114,7 +1194,7 @@ func (t LanChatTool) doSendTo(ctx context.Context, content string, toNodeIDs []s
 				allowed = append(allowed, nodeID)
 			}
 		}
-		if len(allowed) == 0 {
+		if len(allowed) == 0 && len(named) == 0 {
 
 			return Result{IsError: true, Content: fmt.Sprintf(
 				"All recipients are rate-limited:\n%s", strings.Join(rateLimited, "\n"))}, nil
@@ -1151,16 +1231,27 @@ func (t LanChatTool) doSendTo(ctx context.Context, content string, toNodeIDs []s
 	// failed transports (the disposition records "failed"), so partial
 	// sends stay fully queryable.
 	var receiptIDs []string
+	// identity is the nick the agent sends as: its own (a Room seat) or the
+	// process's (the home agent, "" here).
+	identity := t.identity
+	if !asAgent {
+		identity = ""
+	}
 	for _, nodeID := range resolved {
 		var msg lanchat.Message
 		var err error
-		if len(resolved) == 1 {
+		switch {
+		case asAgent:
+			// An agent sends through the identity API ("" is the process's):
+			// the hub then tells the Room relay who answered the LAN itself.
+			msg, err = t.Hub.SendAsAgentIdentityMsg(ctx, identity, lanchat.DirectTarget{NodeID: nodeID, Role: toRole, Agent: toAgent}, content)
+		case len(resolved) == 1 && len(named) == 0:
 			// One recipient: a named agent within it rides as to_agent (a
 			// multi-recipient send cannot name one agent).
 			msg, err = t.Hub.SendToMsg(ctx, lanchat.DirectTarget{NodeID: nodeID, Role: toRole, Agent: toAgent}, content, asAgent)
-		} else if asAgent {
+		case asAgent:
 			msg, err = t.Hub.SendAsAgentMsg(ctx, nodeID, toRole, content)
-		} else {
+		default:
 			msg, err = t.Hub.SendDirectMsg(ctx, nodeID, toRole, content, nil)
 		}
 		if msg.ID != "" {
@@ -1175,6 +1266,23 @@ func (t LanChatTool) doSendTo(ctx context.Context, content string, toNodeIDs []s
 				selfID := t.Hub.NodeID()
 				t.rateLimiter.recordDM(selfID, nodeID)
 			}
+		}
+	}
+	for _, nt := range named {
+		var msg lanchat.Message
+		var err error
+		if asAgent {
+			msg, err = t.Hub.SendAsAgentIdentityMsg(ctx, identity, nt.target, content)
+		} else {
+			msg, err = t.Hub.SendToMsg(ctx, nt.target, content, false)
+		}
+		if msg.ID != "" {
+			receiptIDs = append(receiptIDs, fmt.Sprintf("%s=%s", nt.display, msg.ID))
+		}
+		if err != nil {
+			errors = append(errors, fmt.Sprintf("%s: %v", nt.display, err))
+		} else {
+			sent++
 		}
 	}
 
@@ -1202,6 +1310,9 @@ func (t LanChatTool) doSendTo(ctx context.Context, content string, toNodeIDs []s
 	var displayTargets []string
 	for _, id := range resolved {
 		displayTargets = append(displayTargets, t.displayName(id))
+	}
+	for _, nt := range named {
+		displayTargets = append(displayTargets, nt.display)
 	}
 	target := displayTargets[0]
 	if len(displayTargets) > 1 {

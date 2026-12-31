@@ -57,6 +57,10 @@ type LANTarget struct {
 	Node  string
 	Role  string
 	Agent string
+	// FromAgent is the local agent whose words go out (its Room name): a seat
+	// answers under its own LAN identity, the home agent under the process's
+	// (the host's sender decides, "" for none).
+	FromAgent string
 }
 
 // LANSender is the hub face the relay needs (lanchat.Hub satisfies it): one
@@ -97,6 +101,17 @@ type LANRelay struct {
 	// Self is this process's nick (set by the host); empty keeps the
 	// asker's half of a token empty (tests may set it).
 	self string
+	// agentIDs remembers, per remote agent member, the agent name within its
+	// process that a reply must name (Message.ToAgent): the roster name when
+	// the sender announced one, the "<agent> " prefix otherwise.
+	agentIDs map[string]string
+	// explicit remembers, per local agent, the node it wrote to itself during
+	// the current wake (NoteExplicitReply): its Room words then stay in the
+	// Room instead of repeating the DM to that node.
+	explicit map[string]string
+	// localDM marks the post being appended as a seat's DM to a local seat
+	// (InboundLocal): it is not relayed, whatever wake context its sender has.
+	localDM bool
 }
 
 // lanAsk is who asked a cross-process question: the node, the role to answer
@@ -112,7 +127,8 @@ func (f *Fleet) LAN() *LANRelay {
 	r := f.lan.Load()
 	if r == nil {
 		r = &LANRelay{fleet: f, humans: map[string]bool{}, members: map[string]string{},
-			injected: map[int64]bool{}, origins: map[int64]string{}, askers: map[string]lanAsk{}, pending: map[string]int64{}}
+			injected: map[int64]bool{}, origins: map[int64]string{}, askers: map[string]lanAsk{}, pending: map[string]int64{},
+			agentIDs: map[string]string{}, explicit: map[string]string{}}
 		f.lan.Store(r)
 	}
 	f.mu.Unlock()
@@ -164,6 +180,9 @@ func (r *LANRelay) reset() {
 	r.origins = map[int64]string{}
 	r.askers = map[string]lanAsk{}
 	r.pending = map[string]int64{}
+	r.agentIDs = map[string]string{}
+	r.explicit = map[string]string{}
+	r.localDM = false
 }
 
 // humanLike reports whether a Room member's posts route like the human's.
@@ -216,6 +235,12 @@ type LANInbound struct {
 	Role    string
 	Content string
 	ToAgent string
+	// Agent is the sending agent's name within ITS process (its roster name)
+	// when the LAN role is agent and the text carries no "<agent> " prefix: a
+	// standalone agent's DM, or a Room seat's. The reply goes back with
+	// ToAgent = that name, so the sender - not its process's human inbox, not
+	// another agent - receives it.
+	Agent string
 }
 
 // Inbound routes one LAN message into the Room. The hub delivers a message
@@ -258,12 +283,21 @@ func (r *LANRelay) Inbound(ctx context.Context, in LANInbound) (Message, error) 
 	text = r.rewriteOwnAliases(text)
 	from := RemoteName(nick, "human")
 	agentPost := false
-	if role == "agent" {
+	agentName := ""
+	if role == RoleAgent {
+		// The LAN role decides, not the text: a standalone agent's DM carries
+		// no "<agent> " prefix (only a Room's relayed words do) and must still
+		// reach an agent and be answered at the agent role - classifying it as
+		// a human's post sent the answer to its process's human inbox.
+		agentPost = true
+		agentName = strings.TrimSpace(in.Agent)
 		if m := remoteAgentRE.FindStringSubmatch(text); m != nil {
-			from = RemoteName(nick, m[1])
-			text = m[2]
-			agentPost = true
+			agentName, text = m[1], m[2]
 		}
+		if agentName == "" {
+			agentName = "agent"
+		}
+		from = RemoteName(nick, agentName)
 	}
 	// Our own message echoed back (a peer that relays it): do not loop.
 	if r.self != "" && strings.HasPrefix(from, r.self+RemoteSep) {
@@ -276,9 +310,14 @@ func (r *LANRelay) Inbound(ctx context.Context, in LANInbound) (Message, error) 
 	} else if _, seen := r.members[from]; !seen {
 		r.members[from] = ""
 	}
-	if role != "agent" || strings.HasSuffix(from, RemoteSep+"human") {
+	if !agentPost {
 		r.humans[from] = true
+	} else {
+		r.agentIDs[from] = agentName
 	}
+	// A new LAN message starts a new wake: an agent's own earlier DM no
+	// longer suppresses the relay of its words to the member asking now.
+	r.explicit = map[string]string{}
 	if token != "" && inReplyTo == 0 {
 		ask := lanAsk{node: nodeID, role: RoleHuman}
 		if agentPost {
@@ -391,6 +430,20 @@ func (r *LANRelay) posted(m Message) {
 		return
 	}
 	agent := m.From != Human && !r.humans[m.From]
+	if r.localDM {
+		// A seat's DM to a local seat is a Room post only (InboundLocal).
+		r.localDM = false
+		r.injected[m.ID] = true
+		r.mu.Unlock()
+		return
+	}
+	if agent && r.explicit[m.From] != "" && (target == "" || r.members[target] == "" || r.members[target] == r.explicit[m.From]) {
+		// The agent already answered that member itself (a DM under its own
+		// identity): its Room words are not repeated to it.
+		delete(r.explicit, m.From)
+		r.mu.Unlock()
+		return
+	}
 	text := m.Text
 	if agent {
 		text = "<" + m.From + "> " + text
@@ -432,10 +485,44 @@ func (r *LANRelay) posted(m Message) {
 		r.mu.Unlock() // nothing to send: the post stays in the Room
 		return
 	}
+	if agent {
+		to.FromAgent = m.From
+	}
 	send := r.Send
 	r.sent++
 	r.mu.Unlock()
 	_ = send(context.Background(), to, text, agent)
+}
+
+// NoteExplicitReply records that local agent wrote a LAN DM itself to node
+// during its current wake (the hub's onAgentSent hook): the relay then keeps
+// its Room words from repeating the answer to that node.
+func (r *LANRelay) NoteExplicitReply(agent, node string) {
+	r.mu.Lock()
+	r.explicit[agent] = node
+	r.mu.Unlock()
+}
+
+// InboundLocal routes a seat's DM to another seat of THIS process into the
+// Room: a post from the sender's Room name that addresses the target (the
+// Room wakes it; its answer is a Room reply the sender, a member, sees). The
+// post never leaves the process, whatever remote member woke the sender.
+func (r *LANRelay) InboundLocal(from, toAgent, text string) (Message, error) {
+	from, toAgent, text = strings.TrimSpace(from), strings.TrimSpace(toAgent), strings.TrimSpace(text)
+	if from == "" || toAgent == "" || text == "" {
+		return Message{}, fmt.Errorf("peers: local DM needs a sender, an agent and text")
+	}
+	r.mu.Lock()
+	r.localDM = true
+	r.mu.Unlock()
+	msg, err := r.fleet.room.Append(Message{From: from, Kind: KindPost, Text: text, Mentions: []string{toAgent}})
+	if err != nil {
+		r.mu.Lock()
+		r.localDM = false
+		r.mu.Unlock()
+		return Message{}, err
+	}
+	return msg, nil
 }
 
 // roleOf is the LAN role an answer to member goes to: a human's inbox for a
@@ -452,6 +539,9 @@ func (r *LANRelay) roleOf(member string) string {
 func (r *LANRelay) agentOf(member string) string {
 	if r.humans[member] {
 		return ""
+	}
+	if name := r.agentIDs[member]; name != "" {
+		return name
 	}
 	if i := strings.Index(member, RemoteSep); i >= 0 {
 		return member[i+len(RemoteSep):]

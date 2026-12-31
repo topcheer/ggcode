@@ -69,7 +69,11 @@ type Hub struct {
 	model            string
 	// agents is the Room roster the host publishes in this seat's presence
 	// (SetFleetRoster): which agents run in this process. nil without a fleet.
-	agents               []AgentInfo
+	agents []AgentInfo
+	// homeAgent is the roster name of the agent that owns the process identity
+	// (the home agent): a DM addressed to this process's agent role without a
+	// ToAgent is its (SetHomeAgentName, "" without a fleet).
+	homeAgent            string
 	consecRateLimitFails int
 	healthProber         HealthProber
 	probeCancel          context.CancelFunc
@@ -142,6 +146,11 @@ type Hub struct {
 	notifiedNicks map[string]bool
 
 	onAutoApprove func(Message)
+
+	// onAgentSent fires when a named agent of this process (a Room seat's LAN
+	// identity) sent a direct message itself: the Room relay then does not
+	// repeat the agent's Room words to the same recipient (SetOnAgentSent).
+	onAgentSent func(identity, toNodeID string)
 
 	onInboundDM func(fromNodeID string)
 
@@ -652,6 +661,7 @@ func (h *Hub) Participants() []Participant {
 		Team:      h.team,
 		Online:    true,
 		LastSeen:  time.Now().Unix(),
+		Agents:    h.agents,
 	}}
 
 	for _, p := range h.peers {
@@ -1219,6 +1229,30 @@ func (h *Hub) SendToMsg(ctx context.Context, target DirectTarget, content string
 	return h.directMsg(ctx, kind, target, content)
 }
 
+// SendAsAgentIdentityMsg sends one direct message as a NAMED agent of this
+// process (a Room seat's LAN identity): FromNick is the identity, so the
+// recipient sees the agent it addressed; FromNodeID, FromRole and the
+// signature stay the process's, so presence, trust and key pins are
+// unchanged. An empty identity is the process identity (SendToMsg as agent).
+// A target on this very node is delivered locally (no HTTP): the message
+// enters this hub's own inbound path, receipts included.
+func (h *Hub) SendAsAgentIdentityMsg(ctx context.Context, identity string, target DirectTarget, content string) (Message, error) {
+	identity = sanitizePeerMeta(identity, peerMetaMaxRunes)
+	if identity == "" {
+		identity = h.nickOf(RoleAgent) // the process identity (the home agent's)
+	}
+	msg, err := h.directMsgAs(ctx, sender{role: RoleAgent, nick: identity}, target, content)
+	if err == nil {
+		h.mu.RLock()
+		cb := h.onAgentSent
+		h.mu.RUnlock()
+		if cb != nil {
+			cb(identity, target.NodeID)
+		}
+	}
+	return msg, err
+}
+
 // SendDirectMsg is SendDirect plus the sent Message, so callers can name the
 // per-recipient delivery receipt record (#5727) in their send report.
 func (h *Hub) SendDirectMsg(ctx context.Context, toNodeID, toRole, content string, attachments []Attachment) (Message, error) {
@@ -1230,10 +1264,22 @@ func (h *Hub) SendDirectMsg(ctx context.Context, toNodeID, toRole, content strin
 // kind (RoleHuman / RoleAgent); target.Agent rides along as Message.ToAgent
 // ("" for none).
 func (h *Hub) directMsg(ctx context.Context, kind string, target DirectTarget, content string) (Message, error) {
+	return h.directMsgAs(ctx, sender{role: kind, nick: h.nickOf(kind)}, target, content)
+}
+
+// sender is the local identity a direct message goes out as: the role and
+// the nick (the process's, or a Room seat's own - see SendAsAgentIdentityMsg).
+type sender struct {
+	role, nick string
+}
+
+// directMsgAs is directMsg with the sender chosen by the caller; a seat's
+// identity differs from the process identity only in the nick.
+func (h *Hub) directMsgAs(ctx context.Context, from sender, target DirectTarget, content string) (Message, error) {
 	if target.Agent != "" {
 		target.Agent = sanitizePeerMeta(target.Agent, peerMetaMaxRunes)
 	}
-	msg := h.newMessage(kind, h.nickOf(kind), target.NodeID, target.Role, content, nil)
+	msg := h.newMessage(from.role, from.nick, target.NodeID, target.Role, content, nil)
 	msg.ToAgent = target.Agent
 	return msg, h.deliverMessage(ctx, msg, false)
 }
@@ -1301,6 +1347,15 @@ func (h *Hub) deliverMessage(ctx context.Context, msg Message, broadcast bool) e
 	}
 
 	h.persistMessage(msg)
+	if msg.ToNodeID == h.nodeID {
+		// A seat of this process wrote to another seat of it (its LAN identity
+		// resolves to this node): loop back through our own inbound path - no
+		// HTTP, same routing, approval and receipts as any direct message.
+		h.mu.Unlock()
+		h.recordSendDispositions(msg, []Participant{{NodeID: h.nodeID, Online: true}}, StatusDelivered, "")
+		h.HandleIncomingMessage(msg)
+		return nil
+	}
 	h.mu.Unlock()
 
 	if broadcast {
@@ -1637,6 +1692,11 @@ func (h *Hub) decideAutoApprovalLocked(msg Message) (autoApproved, autoRejected 
 	if !msg.Verified {
 		return false, false
 	}
+	// A seat of this process addressing another seat (a loopback DM, signed
+	// with our own key): the human already admitted both agents, no approval.
+	if msg.FromNodeID == h.nodeID {
+		return true, false
+	}
 	if msg.FromRole == RoleAgent && (!h.requireAgentApproval || h.trustedExemptLocked(&msg)) {
 
 		return true, false
@@ -1856,6 +1916,11 @@ func (h *Hub) sendReceipt(originalMsg Message, status, reason string) {
 		peerCopy = *peer
 	}
 	h.mu.RUnlock()
+	if originalMsg.FromNodeID == h.nodeID {
+		// A loopback DM: the sender is this process, its receipts land here.
+		safego.Go("lanchat.localReceipt", func() { h.HandleReceipt(r) })
+		return
+	}
 	if !ok {
 		return
 	}
@@ -2019,6 +2084,134 @@ func (h *Hub) SetOnAutoApprove(cb func(Message)) {
 	h.mu.Lock()
 	h.onAutoApprove = cb
 	h.mu.Unlock()
+}
+
+// SetOnAgentSent registers the hook fired after a named agent of this process
+// sent a direct message under its own identity (SendAsAgentIdentityMsg).
+func (h *Hub) SetOnAgentSent(cb func(identity, toNodeID string)) {
+	h.mu.Lock()
+	h.onAgentSent = cb
+	h.mu.Unlock()
+}
+
+// SetHomeAgentName records which agent of the roster owns the process
+// identity (the home agent, "" for none): the hub routes a DM to this
+// process's agent role that names no agent to it.
+func (h *Hub) SetHomeAgentName(name string) {
+	h.mu.Lock()
+	h.homeAgent = sanitizePeerMeta(name, peerMetaMaxRunes)
+	h.mu.Unlock()
+}
+
+// HomeAgentName is the roster name of the home agent ("" without a fleet).
+func (h *Hub) HomeAgentName() string {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	return h.homeAgent
+}
+
+// LocalRosterAgent reports whether name is an agent of THIS process's roster
+// (a Room seat's LAN identity, case-insensitive) and returns its entry.
+func (h *Hub) LocalRosterAgent(name string) (AgentInfo, bool) {
+	lower := strings.ToLower(strings.TrimSpace(name))
+	if lower == "" {
+		return AgentInfo{}, false
+	}
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	for _, a := range h.agents {
+		if strings.ToLower(a.Name) == lower {
+			return a, true
+		}
+	}
+	return AgentInfo{}, false
+}
+
+// RosterAgentLookup is what LookupRosterAgent found: the node announcing the
+// agent, the agent's name as announced (Message.ToAgent) and how many fresh
+// peers announce an agent of that name (ok only when exactly one).
+type RosterAgentLookup struct {
+	NodeID  string
+	Agent   string
+	Holders int
+}
+
+// LookupRosterAgent resolves an agent NAME (a peer's Room roster, as shown
+// in action='list' as agents=name:role,...) to the one fresh peer that
+// announces it: a DM to it goes to that peer with ToAgent = the name, so
+// the peer's Room routes it to that agent. A name announced by no fresh
+// peer, or by several, does not resolve (Holders says how many did - the
+// sender gets an explicit ambiguity instead of a coin-flip delivery).
+func (h *Hub) LookupRosterAgent(name string) RosterAgentLookup {
+	lower := strings.ToLower(strings.TrimSpace(name))
+	if lower == "" {
+		return RosterAgentLookup{}
+	}
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	var out RosterAgentLookup
+	for _, p := range h.peers {
+		if time.Since(time.Unix(p.LastSeen, 0)) > ageOffline {
+			continue
+		}
+		for _, a := range p.Agents {
+			if strings.ToLower(a.Name) == lower {
+				out.Holders++
+				// Deterministic across map order: the smallest node id.
+				if out.NodeID == "" || p.NodeID < out.NodeID {
+					out.NodeID, out.Agent = p.NodeID, a.Name
+				}
+				break
+			}
+		}
+	}
+	return out
+}
+
+// RosterAgentName maps a LAN identity to the agent name it is on ITS node:
+// a Room seat answers under its own name, which that node announces in its
+// roster ("" for a standalone agent or an unknown name). The receiving Room
+// names that agent in the reply's ToAgent, so the answer reaches the seat.
+func (h *Hub) RosterAgentName(nodeID, identity string) string {
+	lower := strings.ToLower(strings.TrimSpace(identity))
+	if lower == "" {
+		return ""
+	}
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	p, ok := h.peers[nodeID]
+	if !ok {
+		return ""
+	}
+	for _, a := range p.Agents {
+		if strings.ToLower(a.Name) == lower {
+			return a.Name
+		}
+	}
+	return ""
+}
+
+// NickHolders lists the fresh peers whose human or agent nick is nick
+// (case-insensitive), so a caller can tell "unknown" from "ambiguous"
+// before LookupPeerIDByNick collapses both to !ok.
+func (h *Hub) NickHolders(nick string) []string {
+	lower := strings.ToLower(strings.TrimSpace(nick))
+	if lower == "" {
+		return nil
+	}
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	var out []string
+	for _, p := range h.peers {
+		if strings.ToLower(p.HumanNick) != lower && strings.ToLower(p.AgentNick) != lower {
+			continue
+		}
+		if time.Since(time.Unix(p.LastSeen, 0)) > ageOffline {
+			continue
+		}
+		out = append(out, p.NodeID)
+	}
+	return out
 }
 
 func (h *Hub) SetRequireAgentApproval(require bool) {

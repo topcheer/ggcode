@@ -13,18 +13,25 @@ import (
 )
 
 // LAN relay of the Room (peer-agents design §3.7, tasks.md #22, revised:
-// addressed only).
+// addressed only; seat identities: every agent of the Room is addressable).
 //
-// The LAN identity belongs to the process (one nick_role in the hub), and so
-// does the Room: no Room post is broadcast. With a fleet, the Room is what
-// an ADDRESSED LAN message talks to - the hub's two approval paths (a human's
-// DM to our agent after approval, another process's agent once verified)
-// deliver into the Room as a post of the remote member ("nick/role" for a
-// human, "nick/agent" for another process's agent) and the Room routes it:
-// a bare human post reaches the Room agent, an @mention wakes that agent.
-// The Room's answer goes back to that member only, as a DM to its node
-// (peers.LANRelay); the process's agents are published in its LAN presence
-// so a peer knows which one to address (hub.SetFleetRoster).
+// The LAN identity belongs to the process (one nick_role in the hub, the home
+// agent's), and so does the Room: no Room post is broadcast. With a fleet, the
+// Room is what an ADDRESSED LAN message talks to - the hub's two approval paths
+// (a human's DM to our agent after approval, another process's agent once
+// verified) deliver into the Room as a post of the remote member ("nick/role"
+// for a human, "nick/agent" for another process's agent) and the Room routes
+// it: a bare human post reaches the Room agent, an @mention or a named agent
+// (Message.ToAgent) wakes that agent, a remote AGENT's DM that named nobody
+// wakes the home agent - the owner of the process identity an old peer still
+// writes to. The answer goes back to that member only, as a DM to its node
+// under the ANSWERING agent's own identity (a seat's name; the home agent's is
+// the process nick), so the sender sees the agent it addressed (peers.LANRelay,
+// hub.SendAsAgentIdentityMsg). Every agent is published in the process's LAN
+// presence (hub.SetFleetRoster), so a peer addresses a seat by name from
+// anywhere - old sessions' memories of a standalone instance keep finding it
+// after it joined a Room. A seat's DM to a seat of the SAME process loops back
+// in the hub and enters the Room as its post to that agent (no HTTP).
 //
 // The hub's approval rule is unchanged: a human's message to our agent still
 // waits for approval, a verified agent's does not. Broadcasts and human-to-
@@ -44,16 +51,37 @@ func newFleetLAN(hub *lanchat.Hub, fleet *peers.Fleet) *fleetLAN {
 		return nil
 	}
 	l := &fleetLAN{hub: hub, fleet: fleet, relay: fleet.LAN()}
-	l.relay.SetSender(hubSender{hub}, procNick(hub.AgentNick()))
+	l.relay.SetSender(hubSender{hub: hub, identity: fleet.LANIdentityOf}, procNick(hub.AgentNick()))
+	// An agent that answered the LAN itself (a DM under its own identity) is
+	// not relayed a second time for the same wake (peers.LANRelay.explicit).
+	// The process identity is the home agent's: its Room name, not its nick.
+	hub.SetOnAgentSent(func(identity, nodeID string) {
+		if strings.EqualFold(identity, hub.AgentNick()) {
+			identity = fleet.HomeAgentName()
+		}
+		l.relay.NoteExplicitReply(identity, nodeID)
+	})
 	return l
 }
 
 // hubSender adapts the hub to peers.LANSender: one direct message per
-// relayed item, to the member's node and role (its agent named when known).
-type hubSender struct{ hub *lanchat.Hub }
+// relayed item, to the member's node and role (its agent named when known),
+// sent as the answering agent's own identity when it has one (identity maps
+// a Room name to its LAN identity, "" for the process identity).
+type hubSender struct {
+	hub      *lanchat.Hub
+	identity func(agent string) string
+}
 
 func (s hubSender) SendTo(ctx context.Context, target peers.LANTarget, content string, asAgent bool) error {
-	return s.hub.SendTo(ctx, lanchat.DirectTarget{NodeID: target.Node, Role: target.Role, Agent: target.Agent}, content, asAgent)
+	dt := lanchat.DirectTarget{NodeID: target.Node, Role: target.Role, Agent: target.Agent}
+	if asAgent && s.identity != nil {
+		if id := s.identity(target.FromAgent); id != "" {
+			_, err := s.hub.SendAsAgentIdentityMsg(ctx, id, dt, content)
+			return err
+		}
+	}
+	return s.hub.SendTo(ctx, dt, content, asAgent)
 }
 
 // procNick is the process's LAN name: the nick without its _role suffix.
@@ -61,24 +89,37 @@ func procNick(nick string) string {
 	return strings.TrimSpace(strings.SplitN(nick, "_", 2)[0])
 }
 
+// seatLANIdentity is the LAN identity a seat sends under: its own name for a
+// main agent (the roster publishes it, so peers address it by name), "" for
+// the home agent (the process identity is its) and for the Room host (its
+// words answer for the Room, as the process).
+func seatLANIdentity(spec peers.AgentSpec) string {
+	if spec.Home || spec.Role == peers.RoleRoom {
+		return ""
+	}
+	return strings.TrimSpace(spec.Name)
+}
+
 // --- Agents on the LAN chat -------------------------------------------------------
 //
 // The Room is what the LAN chat talks to (above): the process relays it.
-// A fleet member driving lanchat itself duplicates that at best - at worst
-// one woken home agent DM'ed every peer on the LAN and broadcast twice, and
-// every ggcode instance in the office got the spam. Fleet members (the Room
-// host included) therefore get a lanchat tool whose outbound actions are
-// refused (list, history, receipt, pending, approve and reject stay);
-// GGCODE_FLEET_LANCHAT=1 lifts the guard for a process whose human wants its
-// agents on the LAN. The seat builder registers the tool and
-// registerPeersTools wraps it here.
+// Every agent of the Room still has its own LAN identity (its name, published
+// in the roster) and DMs under it: a seat writes to a peer, or to a seat of
+// this process, as itself, and is answered as itself. What stays refused is
+// the wide arc - one woken home agent once broadcast to the LAN twice and
+// DM'ed every peer, and every ggcode instance in the office got the spam:
+// broadcast, broadcast_all, send_team and set_identity are refused for fleet
+// members (the Room host included; list, history, receipt, pending, approve,
+// reject and send stay). GGCODE_FLEET_LANCHAT=1 lifts the guard for a process
+// whose human wants its agents on the LAN unchecked. The seat builder
+// registers the tool and registerPeersTools wraps it here.
 
 var fleetLANChatBlocked = map[string]bool{
-	"send": true, "broadcast": true, "broadcast_all": true, "send_team": true, "set_identity": true,
+	"broadcast": true, "broadcast_all": true, "send_team": true, "set_identity": true,
 }
 
-const fleetLANChatRefused = "refused: agents in a Room do not use the LAN chat themselves - the Room answers the LAN for them (an addressed message enters the Room; its reply goes back to the sender). " +
-	"Ask the human to relay, or to start the process with GGCODE_FLEET_LANCHAT=1."
+const fleetLANChatRefused = "refused: agents in a Room do not broadcast on the LAN chat - one Room reaching every instance is the spam the guard exists for. " +
+	"Use action='send' to one recipient (a DM goes out under your own identity), or ask the human to relay, or to start the process with GGCODE_FLEET_LANCHAT=1."
 
 // fleetLANChatAllowed reports whether the human lifted the guard for this
 // process (GGCODE_FLEET_LANCHAT=1 or true).
@@ -138,9 +179,34 @@ func (l *fleetLAN) room(msg lanchat.Message) bool {
 	if _, ok := l.fleet.AgentInfo(peers.NameRoom); !ok {
 		return false // no Room host yet: nothing routes a bare post
 	}
-	if _, err := l.relay.Inbound(context.Background(), peers.LANInbound{
+	if l.hub != nil && msg.FromNodeID == l.hub.NodeID() {
+		// A seat's DM to a seat of this process (its identity resolved to this
+		// node): a Room post from the sender to the target, nothing remote.
+		to := strings.TrimSpace(msg.ToAgent)
+		from := msg.FromNick
+		if strings.EqualFold(from, l.hub.AgentNick()) {
+			from = l.hub.HomeAgentName() // the process identity is the home agent's
+		}
+		if to == "" {
+			to = l.hub.HomeAgentName() // addressed the process identity: its owner
+		}
+		if to == "" || from == "" {
+			return false
+		}
+		if _, err := l.relay.InboundLocal(from, to, msg.Content); err != nil {
+			debug.Log("peers", "local lan inbound from %s: %v", msg.FromNick, err)
+			return false
+		}
+		return true
+	}
+	in := peers.LANInbound{
 		Nick: procNick(msg.FromNick), NodeID: msg.FromNodeID, Role: msg.FromRole, Content: msg.Content, ToAgent: msg.ToAgent,
-	}); err != nil {
+	}
+	if msg.FromRole == lanchat.RoleAgent && l.hub != nil {
+		// A seat of another process answers under its own name: name it back.
+		in.Agent = l.hub.RosterAgentName(msg.FromNodeID, msg.FromNick)
+	}
+	if _, err := l.relay.Inbound(context.Background(), in); err != nil {
 		debug.Log("peers", "lan inbound from %s: %v", msg.FromNick, err)
 		return false
 	}
@@ -161,6 +227,8 @@ func (l *fleetLAN) publishRoster() {
 		agents = append(agents, lanchat.AgentInfo{Name: a.Name, Role: a.Role, Status: a.Status, Model: a.Model, Workspace: a.Workspace})
 	}
 	l.hub.SetFleetRoster(agents)
+	// The owner of the process identity (a DM that named no agent is its).
+	l.hub.SetHomeAgentName(l.fleet.HomeAgentName())
 }
 
 // remoteHook is the room function the LAN wiring consults (nil without a
