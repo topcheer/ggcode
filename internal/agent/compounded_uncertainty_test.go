@@ -38,4 +38,10 @@ func TestRecordUncertainty_NilSafe(t *testing.T) {
 	a := &Agent{}
 
 	a.recordUncertainty("hedging", weightHedging)
+
+	// The nil guard must neither panic nor lazily allocate state: an Agent
+	// without the compounded-uncertainty tracker stays without one.
+	if a.compoundedUncert != nil {
+		t.Fatalf("recordUncertainty allocated a tracker on a bare Agent: %+v", a.compoundedUncert)
+	}
 }

@@ -463,14 +463,30 @@ func TestUnbindSessionClearsAdapterCancels(t *testing.T) {
 func TestStopAdapterIdempotent(t *testing.T) {
 	mgr := NewManager()
 
+	// Unknown adapter: nothing to stop, nothing to panic on.
 	mgr.mu.Lock()
 	mgr.stopAdapter("nonexistent")
 	mgr.mu.Unlock()
 
-	mgr.RegisterAdapterCancel("test", nil)
+	// A nil cancel func must never be dereferenced.
+	mgr.RegisterAdapterCancel("nilcancel", nil)
 	mgr.mu.Lock()
-	mgr.stopAdapter("test")
+	mgr.stopAdapter("nilcancel")
 	mgr.mu.Unlock()
+
+	calls := 0
+	mgr.RegisterAdapterCancel("test", func() { calls++ })
+	for i := 0; i < 2; i++ {
+		mgr.mu.Lock()
+		mgr.stopAdapter("test")
+		mgr.mu.Unlock()
+	}
+	if calls != 1 {
+		t.Fatalf("cancel must run exactly once across repeated stopAdapter calls, got %d", calls)
+	}
+	if _, still := mgr.adapterCancels["test"]; still {
+		t.Fatal("stopAdapter must forget the cancel func it ran")
+	}
 }
 
 func TestMuteBindingCallsClose(t *testing.T) {

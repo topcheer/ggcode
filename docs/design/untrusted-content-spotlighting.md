@@ -76,7 +76,7 @@ erasure）实证：最小双 agent 委派即剥离 98% 格式标记与 100% 权�
 
 ## 对抗性探针（2026-12-02）
 
-`internal/agent/zz_injection_adversarial_probe_test.go` 以 54 个样本按 8 类驱动真实的
+`internal/agent/regressions_probe_test.go` (section `regressions_probe_test.go` (section `regressions_probe_test.go` (section `from zz_injection_adversarial_probe_test.go`))) 以 54 个样本按 8 类驱动真实的
 `guardPromptInjection` + `taintInfluence` 链路，输出各类命中率；只对"承诺的地板"断言
 （规范模式、同形字/零宽/全角混淆、污点整段或裸指令照抄进特权 sink、独立行及 JSON
 字符串值首尾的伪指令），其余作为**量化后的已知缺口**记录，不作为契约。

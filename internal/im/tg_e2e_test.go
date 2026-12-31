@@ -12,11 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/topcheer/ggcode/internal/agent"
 	"github.com/topcheer/ggcode/internal/config"
-	"github.com/topcheer/ggcode/internal/provider"
-	"github.com/topcheer/ggcode/internal/tool"
-	"runtime"
 )
 
 func findTGAdapterConfig(t *testing.T, cfg *config.Config) (string, config.IMAdapterConfig, bool) {

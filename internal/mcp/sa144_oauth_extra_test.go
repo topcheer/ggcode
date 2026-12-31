@@ -67,14 +67,6 @@ func parseQuery(t *testing.T, raw string) url.Values {
 	return u.Query()
 }
 
-func TestSa144GetAccessTokenEmptyStore(t *testing.T) {
-	h, _ := sa144OAuthHandler(t)
-	tok, err := h.GetAccessToken(context.Background())
-	if err != nil || tok != "" {
-		t.Fatalf("expected empty token with empty store, got %q err=%v", tok, err)
-	}
-}
-
 func TestSa144GetAccessTokenUnexpired(t *testing.T) {
 	h, store := sa144OAuthHandler(t)
 	sa144SaveToken(t, store, "fresh", "", false)

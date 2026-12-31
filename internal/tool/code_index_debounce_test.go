@@ -7,12 +7,25 @@ import (
 	"time"
 )
 
+// Before the first StartBackgroundIndex a MarkDirty is only recorded for the
+// eventual build: it must neither publish an index nor kick off a build, and
+// the path must survive so the first build sees it.
 func TestCodeIndexMarkDirtyNoPanicWhenNotStarted(t *testing.T) {
 	dir := t.TempDir()
 	m := NewCodeIndexManager(dir)
 	defer m.Stop()
 
 	m.MarkDirty([]string{filepath.Join(dir, "test.go")})
+
+	m.mu.RLock()
+	dirty, started, building, ready := len(m.dirtyFiles), m.started, m.building, m.ready
+	m.mu.RUnlock()
+	if dirty != 1 {
+		t.Errorf("dirtyFiles after pre-start MarkDirty = %d, want 1", dirty)
+	}
+	if started || building || ready {
+		t.Errorf("pre-start MarkDirty must stay deferred: started=%v building=%v ready=%v", started, building, ready)
+	}
 }
 
 func waitForReady(t *testing.T, m *CodeIndexManager, timeout time.Duration) {

@@ -299,50 +299,6 @@ func TestE2EQQSendWithImages(t *testing.T) {
 	t.Logf("uploads=%d messages=%d token_calls=%d last_msg_type=%d", uploadCalls, messageCalls, tokenCalls, lastMsgType)
 	t.Log("QQ Send pipeline with images: PASS")
 }
-
-func TestE2EQQAdapterWithRealConfig(t *testing.T) {
-	if os.Getenv("GGCODE_E2E") == "" {
-		t.Skip("GGCODE_E2E not set, skipping end-to-end test")
-	}
-
-	cfg := loadE2EConfig(t)
-	if cfg == nil {
-		t.Skip("ggcode config not found, skipping")
-	}
-
-	adapterName, adapterCfg, found := findQQAdapterConfig(t, cfg)
-	if !found {
-		t.Skip("no enabled QQ adapter in config, skipping")
-	}
-
-	adapter, err := newQQAdapter(adapterName, cfg.IM, adapterCfg, nil)
-	if err != nil {
-		t.Fatalf("create QQ adapter: %v", err)
-	}
-
-	if adapter.appID == "" || adapter.appSecret == "" {
-		t.Skip("QQ adapter missing appid/appsecret, skipping")
-	}
-
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-
-	token, err := adapter.ensureToken(ctx)
-	if err != nil {
-		t.Fatalf("ensureToken: %v", err)
-	}
-	if token == "" {
-		t.Fatal("ensureToken returned empty token")
-	}
-	t.Logf("QQ token obtained successfully (adapter=%s)", adapterName)
-
-	gatewayURL, err := adapter.gatewayURL(ctx)
-	if err != nil {
-		t.Fatalf("gatewayURL: %v", err)
-	}
-	t.Logf("QQ gateway URL: %s", gatewayURL)
-}
-
 func TestE2EFullAgentToQQPipeline(t *testing.T) {
 	if os.Getenv("GGCODE_E2E") == "" {
 		t.Skip("GGCODE_E2E not set, skipping end-to-end test")

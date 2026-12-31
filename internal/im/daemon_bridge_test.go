@@ -769,28 +769,29 @@ func TestExpiryNoticeEmitted(t *testing.T) {
 		emitter := NewIMEmitter(mgr, "en", t.TempDir())
 		bridge := &DaemonBridge{manager: mgr, emitter: emitter}
 
-		ch := make(chan approvalReply, 1)
-		bridge.mu.Lock()
-		bridge.pendingApproval = ch
-		bridge.mu.Unlock()
-
 		ctx, cancel := context.WithCancel(context.Background())
 		done := make(chan struct{})
 		go func() {
 			bridge.handleApproval(ctx, "run_command", "")
 			close(done)
 		}()
-		time.Sleep(50 * time.Millisecond)
+		// Cancel only once the gate is parked on its own reply channel.
+		waitUntil(t, "pending approval", func() bool {
+			bridge.mu.Lock()
+			defer bridge.mu.Unlock()
+			return bridge.pendingApproval != nil
+		})
 		cancel()
 		<-done
 
-		time.Sleep(150 * time.Millisecond)
-		for _, ev := range sink.events() {
-			if ev.Kind == OutboundEventText && strings.Contains(ev.Text, "approval prompt above has expired") {
-				return
+		waitUntil(t, "approval expiry notice", func() bool {
+			for _, ev := range sink.events() {
+				if ev.Kind == OutboundEventText && strings.Contains(ev.Text, "approval prompt above has expired") {
+					return true
+				}
 			}
-		}
-		t.Fatal("expiry notice not emitted for cancelled approval")
+			return false
+		})
 	})
 
 	t.Run("ask_user", func(t *testing.T) {
@@ -801,32 +802,33 @@ func TestExpiryNoticeEmitted(t *testing.T) {
 		emitter := NewIMEmitter(mgr, "en", t.TempDir())
 		bridge := &DaemonBridge{manager: mgr, emitter: emitter}
 
-		askCh := make(chan toolpkg.AskUserResponse, 1)
-		pending := &pendingAskUser{response: askCh, request: toolpkg.AskUserRequest{
-			Title:     "T",
-			Questions: []toolpkg.AskUserQuestion{{ID: "q1", Title: "Q1", Kind: "single", Choices: []toolpkg.AskUserChoice{{ID: "a", Label: "A"}}}},
-		}}
-		bridge.mu.Lock()
-		bridge.pendingAsk = pending
-		bridge.mu.Unlock()
-
 		ctx, cancel := context.WithCancel(context.Background())
 		done := make(chan struct{})
 		go func() {
-			bridge.HandleAskUser(ctx, pending.request)
+			bridge.HandleAskUser(ctx, toolpkg.AskUserRequest{
+				Title:     "T",
+				Questions: []toolpkg.AskUserQuestion{{ID: "q1", Title: "Q1", Kind: "single", Choices: []toolpkg.AskUserChoice{{ID: "a", Label: "A"}}}},
+			})
 			close(done)
 		}()
-		time.Sleep(50 * time.Millisecond)
+		// Cancel only once the question is pending; HandleAskUser owns the
+		// pending entry, so there is nothing to pre-seed here.
+		waitUntil(t, "pending ask_user", func() bool {
+			bridge.mu.Lock()
+			defer bridge.mu.Unlock()
+			return bridge.pendingAsk != nil
+		})
 		cancel()
 		<-done
 
-		time.Sleep(150 * time.Millisecond)
-		for _, ev := range sink.events() {
-			if ev.Kind == OutboundEventText && strings.Contains(ev.Text, "question above has expired") {
-				return
+		waitUntil(t, "ask_user expiry notice", func() bool {
+			for _, ev := range sink.events() {
+				if ev.Kind == OutboundEventText && strings.Contains(ev.Text, "question above has expired") {
+					return true
+				}
 			}
-		}
-		t.Fatal("expiry notice not emitted for cancelled ask_user")
+			return false
+		})
 	})
 }
 

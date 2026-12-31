@@ -892,20 +892,6 @@ func TestPeerResumeFromOverridesPersistedCursor(t *testing.T) {
 	}
 }
 
-func TestPeerSendBackpressures(t *testing.T) {
-	p := newPeer(nil, newRoom("t"), "client", nil)
-
-	for i := 0; i < cap(p.sendCh); i++ {
-		p.sendRaw([]byte("x"))
-	}
-
-	go func() {
-		time.Sleep(50 * time.Millisecond)
-		close(p.done)
-	}()
-	p.sendRaw([]byte("overflow"))
-}
-
 func TestServerBroadcastBackpressureDoesNotHoldRoomLock(t *testing.T) {
 	r := newRoom("token")
 	r.sessionID = "sess-1"

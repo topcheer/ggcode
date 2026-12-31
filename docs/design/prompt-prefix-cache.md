@@ -322,7 +322,7 @@ it. That is exactly why the merged and whole-payload fields exist.
 
 ## Enforcement
 
-`internal/agent/zz_system_message_guard_test.go` parses the package and fails on
+`internal/agent/regressions_system_test.go` (section `regressions_system_test.go` (section `regressions_system_test.go` (section `from zz_system_message_guard_test.go`))) parses the package and fails on
 any `provider.Message{Role: "system"}` literal outside an explicit allowlist:
 
 ```

@@ -2,7 +2,6 @@ package tool
 
 import (
 	"encoding/json"
-	"os"
 	"testing"
 )
 
@@ -50,9 +49,10 @@ func TestKittyTool_CloneNil(t *testing.T) {
 }
 
 func TestKittyTool_StatusNotDetected(t *testing.T) {
-	orig := os.Getenv("TERM_PROGRAM")
+	// Detection is TERM_PROGRAM == "kitty" || KITTY_WINDOW_ID != ""; clear both
+	// so a host running inside Kitty cannot flip the not-detected path.
 	t.Setenv("TERM_PROGRAM", "xterm")
-	defer os.Setenv("TERM_PROGRAM", orig)
+	t.Setenv("KITTY_WINDOW_ID", "")
 
 	tool := NewKittyTool("/tmp")
 	input, _ := json.Marshal(map[string]string{
@@ -72,10 +72,8 @@ func TestKittyTool_StatusNotDetected(t *testing.T) {
 }
 
 func TestKittyTool_NotDetectedReturnsError(t *testing.T) {
-	orig := os.Getenv("TERM_PROGRAM")
 	t.Setenv("TERM_PROGRAM", "xterm")
 	t.Setenv("KITTY_WINDOW_ID", "")
-	defer os.Setenv("TERM_PROGRAM", orig)
 
 	tool := NewKittyTool("/tmp")
 

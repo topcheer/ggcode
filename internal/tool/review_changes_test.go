@@ -32,10 +32,6 @@ func TestParseReviewHunkStart(t *testing.T) {
 	}
 }
 
-func TestGetUntrackedFiles_ParseStatus(t *testing.T) {
-
-}
-
 func TestCommentedCodePatterns(t *testing.T) {
 	tests := []struct {
 		line   string

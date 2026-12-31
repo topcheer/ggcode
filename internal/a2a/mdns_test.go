@@ -194,9 +194,8 @@ func TestMDNSServiceRestartRetiresOldServer(t *testing.T) {
 
 func TestMDNSServiceLookupWithoutStart(t *testing.T) {
 	m := newMDNSService()
-	instances := m.lookup()
-	if instances != nil {
-		t.Logf("lookup found %d instances (expected nil without start)", len(instances))
+	if instances := m.lookup(); instances != nil {
+		t.Fatalf("lookup without start = %+v, want nil", instances)
 	}
 }
 

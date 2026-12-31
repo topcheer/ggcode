@@ -60,14 +60,21 @@ func TestSubAgentBlockedTools_MarkedToolBlockedWithoutListEntry(t *testing.T) {
 	}
 }
 
+// The production path: blockSubAgentTools on a clone of the full built-in
+// registry must drop every static-list name the clone carries and keep the
+// plain file tools. (The marker path is covered above; the skill-fork entry
+// point in skill_fork_tools_test.go.)
 func TestSubAgentBlockedTools_RemovedFromClone(t *testing.T) {
 	reg := NewRegistry()
 	_ = RegisterBuiltinTools(reg, nil, "/tmp/test", nil, nil)
 
 	cloned := reg.Clone()
-	for _, name := range subAgentBlockedTools {
-		cloned.Unregister(name)
+	// Precondition so the absence checks below cannot pass vacuously.
+	if _, exists := cloned.tools["ask_user"]; !exists {
+		t.Fatal("test premise: ask_user must be registered before the blocklist runs")
 	}
+
+	blockSubAgentTools(cloned)
 
 	for _, blocked := range subAgentBlockedTools {
 		if _, exists := cloned.tools[blocked]; exists {
@@ -80,6 +87,9 @@ func TestSubAgentBlockedTools_RemovedFromClone(t *testing.T) {
 	}
 	if _, exists := cloned.tools["write_file"]; !exists {
 		t.Error("write_file should still be present after blocklist removal")
+	}
+	if _, ok := reg.Get("ask_user"); !ok {
+		t.Error("the parent registry must keep ask_user: blocking only touches the clone")
 	}
 }
 

@@ -8,7 +8,6 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/topcheer/ggcode/internal/config"
 )
@@ -292,9 +291,18 @@ func TestWechatAdapter_Start_NoToken(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
+	// Synchronous: without a token no poll loop is started, only the state is published.
 	a.Start(ctx)
 
-	time.Sleep(50 * time.Millisecond)
+	var status string
+	for _, st := range mgr.Snapshot().Adapters {
+		if st.Name == "wc" {
+			status = st.Status
+		}
+	}
+	if status != "waiting_for_auth" {
+		t.Fatalf("adapter status = %q, want %q (no token)", status, "waiting_for_auth")
+	}
 }
 
 func TestWechatManager_WechatAdapter_Nil(t *testing.T) {

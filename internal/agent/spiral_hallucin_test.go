@@ -160,6 +160,12 @@ func TestRecordSpiralTurn_NilState(t *testing.T) {
 	a := &Agent{spiralState: nil}
 
 	a.recordSpiralTurn("some text")
+
+	// The nil guard must not lazily create tracking state: an Agent that never
+	// armed spiral detection stays unarmed after a turn.
+	if a.spiralState != nil {
+		t.Fatalf("recordSpiralTurn allocated spiral state on an unarmed Agent: %+v", a.spiralState)
+	}
 }
 
 func TestSpiralVerificationRegex(t *testing.T) {

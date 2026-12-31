@@ -32,4 +32,4 @@ ggcode skill lock          # 遍历 project 面 skill/command，sha256 写入 .g
 
 ## 验证
 
-`internal/commands/zz_skilllock_test.go`：篡改拒载（改字后 hash 失配拒载+未改正常载）/strict 未入锁拒载（新 skill 拒+已 pin 照常）。全量 `-tags goolm`。
+`internal/commands/regressions_skill_test.go` (section `from zz_skilllock_test.go`)：篡改拒载（改字后 hash 失配拒载+未改正常载）/strict 未入锁拒载（新 skill 拒+已 pin 照常）。全量 `-tags goolm`。

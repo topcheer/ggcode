@@ -68,10 +68,6 @@ func TestActiveEndpointConfig_Nil(t *testing.T) {
 	_ = ep
 }
 
-func TestSetEndpointAPIKey(t *testing.T) {
-
-}
-
 func TestSetEndpointModels(t *testing.T) {
 	cfg := &Config{
 		Vendors: map[string]VendorConfig{
@@ -139,10 +135,6 @@ func TestRemoveVendor(t *testing.T) {
 	if _, ok := cfg.Vendors["my-vendor"]; ok {
 		t.Error("vendor not removed")
 	}
-}
-
-func TestSetVendorAPIKey(t *testing.T) {
-
 }
 
 func TestExpandEnvRecursive(t *testing.T) {

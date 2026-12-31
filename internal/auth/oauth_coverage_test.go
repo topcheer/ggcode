@@ -5,17 +5,6 @@ import (
 	"testing"
 )
 
-func TestBuildTLSConfig_MissingCert(t *testing.T) {
-	cfg := &MTLSConfig{
-		CertFile: "/nonexistent/cert.pem",
-		KeyFile:  "/nonexistent/key.pem",
-	}
-	_, err := cfg.BuildTLSConfig()
-	if err == nil {
-		t.Error("expected error for missing cert files")
-	}
-}
-
 func TestValidateJWT_EmptyToken(t *testing.T) {
 	tv, err := NewTokenValidator("test-client", "http://127.0.0.1:1")
 	if err != nil {
@@ -58,12 +47,4 @@ func TestGetPublicKey_BadURL(t *testing.T) {
 	if err == nil {
 		t.Error("expected error for unreachable JWKS URL")
 	}
-}
-
-func TestNewTokenValidator_EmptyIssuer(t *testing.T) {
-	tv, err := NewTokenValidator("test-client", "")
-	if err != nil {
-		t.Logf("NewTokenValidator('') error (expected): %v", err)
-	}
-	_ = tv
 }

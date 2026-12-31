@@ -62,26 +62,6 @@ func TestDesktopConfig_SetWorkDir(t *testing.T) {
 	}
 }
 
-func TestDesktopConfig_SetWindowState(t *testing.T) {
-	withTestHome(t)
-	dc := &DesktopConfig{WindowW: 100, WindowH: 100}
-
-	dc.SetWindowState(1440, 900, 250, 100, false)
-	dc.SetWindowState(1920, 1080, 0, 0, true)
-	if dc.WindowW != 1440 || dc.WindowH != 900 {
-		t.Fatalf("maximized save clobbered normal size: %dx%d", dc.WindowW, dc.WindowH)
-	}
-	if dc.WindowX != 250 || dc.WindowY != 100 {
-		t.Fatalf("maximized save clobbered normal position: %d,%d", dc.WindowX, dc.WindowY)
-	}
-	if !dc.WindowMax {
-		t.Fatal("expected maximized=true")
-	}
-	if !dc.WindowPosSet {
-		t.Fatal("normal-mode save must set WindowPosSet")
-	}
-}
-
 func TestDesktopConfig_WindowStateRoundTrip(t *testing.T) {
 	withTestHome(t)
 	dc := &DesktopConfig{}

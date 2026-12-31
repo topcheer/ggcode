@@ -158,29 +158,7 @@ func TestCacheableLegacyServer_NeverCached(t *testing.T) {
 func TestCacheableResourceRead_PerURICacheAndUpdatedInvalidation(t *testing.T) {
 	var mu sync.Mutex
 	perURI := map[string]int{}
-	srv := newCacheableTestServer(func(method string) (any, bool) {
-		switch method {
-		case "initialize":
-			return map[string]any{
-				"protocolVersion": latestMCPProtocolVersion,
-				"capabilities":    map[string]any{},
-				"serverInfo":      map[string]any{"name": "res", "version": "1"},
-			}, true
-		case "resources/read":
-			var req struct {
-				Params struct {
-					URI string `json:"uri"`
-				} `json:"params"`
-			}
-
-			_ = req
-			return nil, false
-		}
-		return nil, false
-	})
-
-	srv.Close()
-	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
 			ID     json.RawMessage `json:"id"`
 			Method string          `json:"method"`

@@ -499,22 +499,6 @@ func TestTransportReadAnyMessageEmptyLine(t *testing.T) {
 	}
 }
 
-func TestTransportSendRequest(t *testing.T) {
-	pr, pw := io.Pipe()
-	transport := NewTransport(pr, pw)
-
-	go func() {
-		defer pw.Close()
-		req, err := transport.ReadMessage()
-		if err != nil {
-			return
-		}
-		resp := `{"jsonrpc":"2.0","id":` + strings.Trim(string(mustMarshal(req.ID)), `"`) + `,"result":{"approved":true}}` + "\n"
-		pw.Write([]byte(resp))
-	}()
-
-}
-
 func TestToolCallUpdateJSON(t *testing.T) {
 	update := ToolCallUpdate{
 		ToolCallID: "call-123",
@@ -742,11 +726,6 @@ func TestTransportReadAnyMessageRawResult(t *testing.T) {
 	if result.Reason != "ok" {
 		t.Errorf("expected Reason 'ok', got %q", result.Reason)
 	}
-}
-
-func mustMarshal(v interface{}) []byte {
-	data, _ := json.Marshal(v)
-	return data
 }
 
 func TestHandlerSessionClose(t *testing.T) {

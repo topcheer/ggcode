@@ -1,6 +1,8 @@
 package im
 
 import (
+	"context"
+	"fmt"
 	"testing"
 	"time"
 
@@ -210,24 +212,60 @@ func TestMattermostParseCommaList(t *testing.T) {
 	}
 }
 
-func TestMattermostWSEventParsing(t *testing.T) {
-	a := &mattermostAdapter{
-		botUserID:   "bot123",
-		botUsername: "testbot",
-		seen:        make(map[string]time.Time),
-		manager:     nil,
+// newMattermostInboundHarness wires a Manager whose bridge records what
+// handleWSEvent delivers for the adapter's bound channel, so event tests
+// assert "delivered" / "dropped" instead of only "no panic".
+func newMattermostInboundHarness(t *testing.T, a *mattermostAdapter, boundChannel string) *stubInboundBridge {
+	t.Helper()
+	a.name = "mm"
+	if a.seen == nil {
+		a.seen = make(map[string]time.Time)
 	}
+	mgr := NewManager()
+	bridge := &stubInboundBridge{}
+	mgr.bridge = bridge
+	mgr.bindingStore = mustTestBindingStore(t)
+	mgr.BindSession(SessionBinding{Workspace: "/ws-mm", SessionID: "sess-mm"})
+	mgr.currentBindings["mm"] = &ChannelBinding{
+		Workspace: "/ws-mm",
+		Platform:  PlatformMattermost,
+		Adapter:   "mm",
+		ChannelID: boundChannel,
+	}
+	a.manager = mgr
+	return bridge
+}
 
-	event := map[string]any{
+func mattermostPostedEvent(postID, userID, channelID, channelType, message string) map[string]any {
+	return map[string]any{
 		"event": "posted",
 		"data": map[string]any{
-			"post":         `{"id":"p1","user_id":"bot123","message":"my message","channel_id":"ch1"}`,
-			"channel_type": "D",
+			"post":         fmt.Sprintf(`{"id":%q,"user_id":%q,"message":%q,"channel_id":%q}`, postID, userID, message, channelID),
+			"channel_type": channelType,
+			"sender_name":  "testuser",
 		},
 	}
+}
 
-	a.handleWSEvent(nil, event)
+func TestMattermostWSEventParsing(t *testing.T) {
+	a := &mattermostAdapter{botUserID: "bot123", botUsername: "testbot"}
+	bridge := newMattermostInboundHarness(t, a, "ch1")
 
+	a.handleWSEvent(context.Background(), mattermostPostedEvent("p1", "user1", "ch1", "O", "my message"))
+
+	if got := bridge.count(); got != 1 {
+		t.Fatalf("posted event must be delivered once, got %d inbound", got)
+	}
+	received := bridge.last()
+	if received.Text != "my message" || received.Envelope.ChannelID != "ch1" || received.Envelope.SenderID != "user1" || received.Envelope.SenderName != "testuser" {
+		t.Fatalf("parsed envelope = %+v, want text/channel/sender from the post", received.Envelope)
+	}
+
+	// The bot's own post is dropped before it reaches the bridge.
+	a.handleWSEvent(context.Background(), mattermostPostedEvent("p2", "bot123", "ch1", "O", "my own message"))
+	if got := bridge.count(); got != 1 {
+		t.Fatalf("the bot's own post must be dropped, got %d inbound", got)
+	}
 }
 
 func TestMattermostRequireMentionPolicy(t *testing.T) {
@@ -237,7 +275,6 @@ func TestMattermostRequireMentionPolicy(t *testing.T) {
 		requireMention: true,
 		freeChannels:   []string{"free-ch"},
 		seen:           make(map[string]time.Time),
-		manager:        nil,
 	}
 
 	tests := []struct {
@@ -257,19 +294,19 @@ func TestMattermostRequireMentionPolicy(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-
 			a.seen = make(map[string]time.Time)
+			// Bound to the row's channel so only the mention policy can drop it.
+			bridge := newMattermostInboundHarness(t, a, tt.channelID)
 
-			event := map[string]any{
-				"event": "posted",
-				"data": map[string]any{
-					"post":         `{"id":"p-` + tt.name + `","user_id":"user1","message":"` + tt.message + `","channel_id":"` + tt.channelID + `"}`,
-					"channel_type": tt.channelType,
-					"sender_name":  "testuser",
-				},
+			a.handleWSEvent(context.Background(), mattermostPostedEvent("p-"+tt.name, "user1", tt.channelID, tt.channelType, tt.message))
+
+			want := 1
+			if tt.shouldIgnore {
+				want = 0
 			}
-
-			a.handleWSEvent(nil, event)
+			if got := bridge.count(); got != want {
+				t.Fatalf("delivered %d inbound, want %d (shouldIgnore=%v)", got, want, tt.shouldIgnore)
+			}
 		})
 	}
 }

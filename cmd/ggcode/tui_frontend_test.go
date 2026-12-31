@@ -3,7 +3,24 @@ package main
 import (
 	"strings"
 	"testing"
+
+	"github.com/topcheer/ggcode/internal/config"
 )
+
+// run() validates the deprecated --tui flag before it resolves a provider or
+// touches the config: a handoff from an older install that still passes
+// --tui=bubbletea stops with the removal message instead of starting anything.
+func TestRunRejectsRemovedTUIFrontendBeforeResolvingProvider(t *testing.T) {
+	prev := tuiFrontendFlag
+	t.Cleanup(func() { tuiFrontendFlag = prev })
+	for _, raw := range []string{"bubbletea", "legacy"} {
+		tuiFrontendFlag = raw
+		err := run(&config.Config{}, "", "", false, false)
+		if err == nil || !strings.Contains(err.Error(), "removed") || !strings.Contains(err.Error(), "--plain") {
+			t.Fatalf("run with --tui=%s = %v, want the removed-frontend error naming --plain", raw, err)
+		}
+	}
+}
 
 func TestNormalizeTUIFrontend(t *testing.T) {
 	cases := []struct {

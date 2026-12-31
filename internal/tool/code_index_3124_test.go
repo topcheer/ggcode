@@ -108,17 +108,33 @@ func TestCodeIndexDegradedPromotesWhenLockFrees(t *testing.T) {
 	}
 }
 
+// #3124 reworked the degraded (lock-held) start; the uncontended start must
+// keep publishing a ready, non-degraded index. Four managers at once because
+// the original report was concurrent instances racing through StartBackgroundIndex.
 func TestCodeIndexNormalStartUnchanged(t *testing.T) {
+	dirs := make([]string, 4)
+	for i := range dirs {
+		dirs[i] = filepath.Join(t.TempDir(), "ws")
+	}
 	var wg sync.WaitGroup
-	for i := 0; i < 4; i++ {
+	for _, dir := range dirs {
 		wg.Add(1)
-		go func(i int) {
+		go func() {
 			defer wg.Done()
-			tmp := t.TempDir()
-			m := NewCodeIndexManager(filepath.Join(tmp, "ws"))
+			m := NewCodeIndexManager(dir)
 			defer m.Stop()
 			m.StartBackgroundIndex()
-		}(i)
+			if !m.WaitReady(15*time.Second) || !m.IsReady() {
+				t.Errorf("%s: index not ready 15s after an uncontended start", dir)
+				return
+			}
+			m.mu.RLock()
+			degraded := m.degraded
+			m.mu.RUnlock()
+			if degraded {
+				t.Errorf("%s: uncontended start must not degrade to the read-only reload loop", dir)
+			}
+		}()
 	}
 	wg.Wait()
 }

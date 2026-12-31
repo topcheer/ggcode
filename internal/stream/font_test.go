@@ -124,11 +124,21 @@ func TestReadFontFile(t *testing.T) {
 	}
 }
 
+// searchCJKFonts feeds FindCJKFont's fallback, so every path it returns must be
+// a real, parseable font file (.ttf/.otf/.ttc).
 func TestSearchCJKFonts(t *testing.T) {
 	fonts := searchCJKFonts()
 	t.Logf("CJK fonts found: %d", len(fonts))
 	for _, f := range fonts {
 		t.Logf("  %s", f)
+		if _, err := os.Stat(f); err != nil {
+			t.Errorf("searchCJKFonts returned a missing font %s: %v", f, err)
+		}
+		switch strings.ToLower(filepath.Ext(f)) {
+		case ".ttf", ".otf", ".ttc":
+		default:
+			t.Errorf("searchCJKFonts returned a non-font file %q", f)
+		}
 	}
 }
 

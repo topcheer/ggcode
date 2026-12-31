@@ -25,11 +25,3 @@ func TestIssue3771_FinalizeStreamingToolsClearsAllPositions(t *testing.T) {
 		t.Fatal("assistant streaming flag must be left to its own finalizer")
 	}
 }
-
-func TestIssue3771_FinishRunWiredBeforePersist(t *testing.T) {
-	b := &ChatBridge{finished: true}
-	b.finishRun(nil)
-	if b.finished != true {
-		t.Fatal("guard intact")
-	}
-}

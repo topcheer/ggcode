@@ -37,12 +37,6 @@ func TestTodoFilePath_Fn(t *testing.T) {
 		t.Error("expected non-empty path")
 	}
 }
-
-func TestFormatCommandJobSnapshot_NilInput(t *testing.T) {
-	got := formatCommandJobSnapshot(CommandJobSnapshot{}, false)
-	_ = got
-}
-
 func TestCheckRequired(t *testing.T) {
 
 	if msg := CheckRequired("path", "/tmp/test.go", "content", "hello"); msg != "" {

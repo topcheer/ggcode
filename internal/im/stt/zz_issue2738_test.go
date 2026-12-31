@@ -7,18 +7,15 @@ import (
 )
 
 func TestModelDownloadedInProcessObservation(t *testing.T) {
+	// Isolate from a host that has the model cached under ~/.cache/whisper.
+	t.Setenv("HOME", t.TempDir())
 	w := &LocalWhisper{}
-	if w.modelDownloaded("turbo") && os.Getenv("HOME") != "" {
-
-		t.Skip("host machine has turbo.pt cached; using a distinct model name instead")
+	if w.modelDownloaded("turbo") {
+		t.Fatal("no cache file yet: modelDownloaded must be false")
 	}
 	w.markModelDownloaded("turbo")
 	if !w.modelDownloaded("turbo") {
 		t.Fatal("markModelDownloaded(turbo) must make modelDownloaded(turbo) true")
-	}
-
-	if w.modelDownloaded("large-v3") && os.Getenv("HOME") != "" {
-		t.Skip("host machine has large-v3.pt cached")
 	}
 }
 

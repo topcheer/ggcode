@@ -1,7 +1,6 @@
 package util
 
 import (
-	"os"
 	"testing"
 )
 
@@ -13,14 +12,6 @@ func TestHomeDir_RespectsEnv(t *testing.T) {
 		t.Errorf("expected %q, got %q", tmpDir, home)
 	}
 }
-
-func TestHomeDir_EmptyEnv(t *testing.T) {
-	t.Setenv("HOME", "")
-
-	home := HomeDir()
-	_ = home
-}
-
 func TestConfigDir(t *testing.T) {
 	tmpDir := t.TempDir()
 	t.Setenv("HOME", tmpDir)
@@ -31,10 +22,12 @@ func TestConfigDir(t *testing.T) {
 	}
 }
 
+// An empty HOME (and no profile fallback) must not panic and must not invent a
+// config dir.
 func TestConfigDir_EmptyHome(t *testing.T) {
-	origHome := os.Getenv("HOME")
-
 	t.Setenv("HOME", "")
-	_ = ConfigDir()
-	t.Setenv("HOME", origHome)
+	t.Setenv("USERPROFILE", "")
+	if got := ConfigDir(); got != "" {
+		t.Fatalf("ConfigDir() with empty HOME = %q, want empty", got)
+	}
 }

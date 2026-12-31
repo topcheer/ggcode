@@ -188,6 +188,9 @@ func TestManager_RegisterUnregisterSink(t *testing.T) {
 func TestManager_RegisterSink_Nil(t *testing.T) {
 	m := NewManager()
 	m.RegisterSink(nil)
+	if len(m.sinks) != 0 {
+		t.Fatalf("nil sink must be ignored, got sinks %v", m.sinks)
+	}
 }
 
 func TestManager_SendDirect_WithSink(t *testing.T) {

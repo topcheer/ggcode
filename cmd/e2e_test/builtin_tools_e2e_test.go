@@ -22,6 +22,7 @@ import (
 
 type noopModeSwitcher struct{}
 
+func (n *noopModeSwitcher) Mode() permission.PermissionMode        { return permission.SupervisedMode }
 func (n *noopModeSwitcher) SetMode(mode permission.PermissionMode) {}
 func (n *noopModeSwitcher) RememberMode(currentMode permission.PermissionMode) permission.PermissionMode {
 	return currentMode

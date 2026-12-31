@@ -4,6 +4,7 @@ package lsp
 
 import (
 	"context"
+	"github.com/topcheer/ggcode/internal/util"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -124,7 +125,7 @@ main
 	if err != nil {
 		t.Fatalf("Hover failed: %v", err)
 	}
-	t.Logf("Hover result: %s", truncateForLog(hoverResult, 300))
+	t.Logf("Hover result: %s", util.Truncate(hoverResult, 300))
 
 	diags, err := Diagnostics(ctx, workspace, scriptFile)
 	if err != nil {
@@ -226,7 +227,7 @@ scripts:
 	if err != nil {
 		t.Fatalf("Hover failed: %v", err)
 	}
-	t.Logf("YAML Hover: %s", truncateForLog(hoverResult, 200))
+	t.Logf("YAML Hover: %s", util.Truncate(hoverResult, 200))
 
 	diags, err := Diagnostics(ctx, workspace, yamlFile)
 	if err != nil {

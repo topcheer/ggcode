@@ -4,10 +4,42 @@ package vcs
 
 import (
 	"context"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 )
+
+// setupHgRepo creates a real Mercurial repository with one commit. It lives
+// in this tagged file because only the real-binary tests need it; the
+// untagged suite drives hg through stub binaries.
+func setupHgRepo(t *testing.T) string {
+	t.Helper()
+	if !hasBinary("hg") {
+		t.Skip("hg not installed")
+	}
+	dir := t.TempDir()
+	run := func(args ...string) {
+		cmd := exec.Command("hg", args...)
+		cmd.Dir = dir
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("hg %v: %v\n%s", args, err, out)
+		}
+	}
+	run("init")
+
+	if err := os.MkdirAll(filepath.Join(dir, ".hg"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, ".hg", "hgrc"), []byte("[ui]\nusername = Test <test@test.com>\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, dir, "README.md", "# hg repo\n")
+	run("add", "README.md")
+	run("commit", "-m", "initial commit")
+	return dir
+}
 
 func TestHgStatus_CleanRepo(t *testing.T) {
 	dir := setupHgRepo(t)
@@ -84,7 +116,7 @@ func TestHgCommit(t *testing.T) {
 	}
 }
 
-func TestHgCurrentBranch(t *testing.T) {
+func TestHgCurrentBranch_RealRepo(t *testing.T) {
 	dir := setupHgRepo(t)
 	v := Mercurial{}
 	branch, err := v.CurrentBranch(context.Background(), dir)
@@ -96,7 +128,7 @@ func TestHgCurrentBranch(t *testing.T) {
 	}
 }
 
-func TestHgIsClean(t *testing.T) {
+func TestHgIsClean_RealRepo(t *testing.T) {
 	dir := setupHgRepo(t)
 	v := Mercurial{}
 	clean, err := v.IsClean(context.Background(), dir)
@@ -299,7 +331,7 @@ func TestSvnStatus_NotARepo(t *testing.T) {
 	}
 
 	if strings.TrimSpace(out) != "" {
-		t.Logf("svn status on non-repo returned: %q (expected empty)", out)
+		t.Errorf("svn status on non-repo returned %q, want empty", out)
 	}
 }
 
@@ -409,7 +441,7 @@ func TestJjCommit(t *testing.T) {
 	}
 }
 
-func TestJjCurrentBranch(t *testing.T) {
+func TestJjCurrentBranch_RealRepo(t *testing.T) {
 	dir := setupJjRepo(t)
 	v := Jujutsu{}
 	branch, err := v.CurrentBranch(context.Background(), dir)

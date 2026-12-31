@@ -72,9 +72,18 @@ func TestMaybeInjectCorrectionFeedback(t *testing.T) {
 }
 
 func TestMaybeInjectCorrectionFeedbackNilManager(t *testing.T) {
+	// A bare Agent has neither a context manager nor checkpoints: must be safe.
+	(&Agent{}).maybeInjectCorrectionFeedback()
+
+	// With a context manager but no checkpoint manager there is nothing to
+	// inject: the conversation must stay untouched.
 	a := &Agent{
 		contextManager: ctxpkg.NewManager(200000),
 	}
 
 	a.maybeInjectCorrectionFeedback()
+
+	if msgs := a.contextManager.Messages(); len(msgs) != 0 {
+		t.Fatalf("expected no injected message without a checkpoint manager, got %d", len(msgs))
+	}
 }

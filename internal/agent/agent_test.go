@@ -500,7 +500,16 @@ func TestAgent_SystemPrompt(t *testing.T) {
 func TestAgent_SetProvider(t *testing.T) {
 	a := NewAgent(&mockProvider{}, tool.NewRegistry(), "", 1)
 	mp2 := &mockProvider{}
+	a.serverToolSearch = true // probed per provider; the swap must forget the old answer
+
 	a.SetProvider(mp2)
+
+	if got := a.Provider(); got != mp2 {
+		t.Fatalf("SetProvider did not install the new provider: got %T", got)
+	}
+	if a.serverToolSearch {
+		t.Error("SetProvider must reset serverToolSearch so the new provider is probed again")
+	}
 }
 
 func TestAgent_ProviderAwareTokenCountingIsWired(t *testing.T) {
@@ -1398,75 +1407,6 @@ func TestRunStreamAutopilotStopsOnExplicitCompletion(t *testing.T) {
 		t.Fatalf("expected autopilot to stop on explicit completion, got %d stream calls", mp.streamCalls)
 	}
 }
-
-func TestRunStreamAutopilotEscalatesExternalBlockerToAskUser(t *testing.T) {
-
-	t.Skip("blocker escalation now handled by strategist LLM, not deterministic text matching")
-	mp := &mockProvider{
-		chatResponses: []*provider.ChatResponse{
-			{
-				Message: provider.Message{
-					Role: "assistant",
-					Content: []provider.ContentBlock{provider.TextBlock(
-						"All changes are complete. Gateway restart needed to validate the fix. No remaining work. Awaiting gateway restart and test results. Blocked until user restarts the gateway.",
-					)},
-				},
-			},
-			{
-				Message: provider.Message{
-					Role: "assistant",
-					Content: []provider.ContentBlock{
-						provider.ToolUseBlock("tool-1", "ask_user", json.RawMessage(`{
-							"questions":[
-								{
-									"title":"Restart gateway",
-									"prompt":"Please restart the gateway and share the latest diagnostics output.",
-									"kind":"text"
-								}
-							]
-						}`)),
-					},
-				},
-			},
-			{
-				Message: provider.Message{
-					Role:    "assistant",
-					Content: []provider.ContentBlock{provider.TextBlock("Asked the user to restart the gateway and share the latest diagnostics output.")},
-				},
-			},
-		},
-	}
-
-	registry := tool.NewRegistry()
-	askCalls := 0
-	askTool := tool.NewAskUserTool()
-	askTool.SetHandler(func(ctx context.Context, req tool.AskUserRequest) (tool.AskUserResponse, error) {
-		askCalls++
-		return tool.AskUserResponse{
-			Status:        tool.AskUserStatusSubmitted,
-			QuestionCount: len(req.Questions),
-			AnsweredCount: 0,
-		}, nil
-	})
-	if err := registry.Register(askTool); err != nil {
-		t.Fatalf("register ask_user: %v", err)
-	}
-
-	a := NewAgent(mp, registry, "", 4)
-	a.SetPermissionPolicy(permission.NewConfigPolicyWithMode(nil, []string{"."}, permission.AutopilotMode))
-
-	if err := a.RunStream(context.Background(), "fix the gateway issue", func(event provider.StreamEvent) {}); err != nil {
-		t.Fatalf("RunStream failed: %v", err)
-	}
-
-	if mp.streamCalls != 3 {
-		t.Fatalf("expected autopilot to escalate blocker into ask_user flow, got %d stream calls", mp.streamCalls)
-	}
-	if askCalls != 1 {
-		t.Fatalf("expected ask_user to be invoked once, got %d", askCalls)
-	}
-}
-
 func TestRunStreamAutopilotStopsOnChineseHandoffClosure(t *testing.T) {
 	mp := &mockProvider{
 		chatResp: &provider.ChatResponse{
@@ -1642,73 +1582,6 @@ func TestRunStreamIgnoresTransientAutoCompactFailure(t *testing.T) {
 		}
 	}
 }
-
-func TestRunStreamAutopilotLoopGuardCompactsAndPauses(t *testing.T) {
-
-	t.Skip("loop guard removed, strategist replaces deterministic autopilot loop detection")
-	mp := &mockProvider{
-		chatResp: &provider.ChatResponse{
-			Message: provider.Message{
-				Role:    "assistant",
-				Content: []provider.ContentBlock{provider.TextBlock("compressed summary")},
-			},
-		},
-		streamEvents: [][]provider.StreamEvent{
-			streamEventsFromResponse(&provider.ChatResponse{
-				Message: provider.Message{
-					Role:    "assistant",
-					Content: []provider.ContentBlock{provider.TextBlock("需要我继续做什么吗？")},
-				},
-			}),
-			streamEventsFromResponse(&provider.ChatResponse{
-				Message: provider.Message{
-					Role:    "assistant",
-					Content: []provider.ContentBlock{provider.TextBlock("请告诉我是否继续。")},
-				},
-			}),
-			{
-				{Type: provider.StreamEventDone},
-			},
-		},
-	}
-
-	a := NewAgent(mp, tool.NewRegistry(), "", 5)
-	a.SetPermissionPolicy(permission.NewConfigPolicyWithMode(nil, []string{"."}, permission.AutopilotMode))
-	a.ContextManager().SetContextWindow(80)
-	for i := 0; i < 6; i++ {
-		a.ContextManager().Add(provider.Message{
-			Role:    "user",
-			Content: []provider.ContentBlock{provider.TextBlock(strings.Repeat("old context ", 8))},
-		})
-		a.ContextManager().Add(provider.Message{
-			Role:    "assistant",
-			Content: []provider.ContentBlock{provider.TextBlock(strings.Repeat("assistant reply ", 8))},
-		})
-	}
-
-	var events []provider.StreamEvent
-	if err := a.RunStream(context.Background(), "你还好么？", func(event provider.StreamEvent) {
-		events = append(events, event)
-	}); err != nil {
-		t.Fatalf("RunStream failed: %v", err)
-	}
-
-	if mp.streamCalls != 2 {
-		t.Fatalf("expected loop guard to stop before a third empty turn, got %d stream calls", mp.streamCalls)
-	}
-	joined := joinTextEvents(events)
-
-	if strings.Contains(joined, "[autopilot loop guard triggered") {
-		t.Fatalf("loop guard should be silent, but found message in %q", joined)
-	}
-	if strings.Contains(joined, "[conversation compacted]") {
-		t.Fatalf("compaction should be silent, but found message in %q", joined)
-	}
-	if strings.Contains(joined, "[autopilot paused") {
-		t.Fatalf("autopilot pause should be silent, but found message in %q", joined)
-	}
-}
-
 func TestRunStreamAutopilotStopsOnChineseIdleClosure(t *testing.T) {
 	mp := &mockProvider{
 		chatResp: &provider.ChatResponse{

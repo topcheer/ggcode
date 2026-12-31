@@ -32,18 +32,15 @@ func TestUserFacingError_AuthError(t *testing.T) {
 	}
 }
 
-func TestUserFacingError_GenericError(t *testing.T) {
-	err := errors.New("something unexpected")
-	result := UserFacingError(err)
-
-	t.Logf("UserFacingError(generic) = %q", result)
-}
-
 func TestUserFacingError_WrappedError(t *testing.T) {
 	inner := errors.New("connection refused")
 	err := fmt.Errorf("provider call failed: %w", inner)
-	result := UserFacingError(err)
-	t.Logf("UserFacingError(wrapped) = %q", result)
+	if IsBlindSpotError(err) {
+		t.Errorf("wrapped connection-refused error must not be a blind spot, got %q", UserFacingError(err))
+	}
+	if result := UserFacingErrorLang(err, "en"); !strings.Contains(result, "Cannot connect") {
+		t.Errorf("expected the connection-failure message for a wrapped error, got %q", result)
+	}
 }
 
 func TestUserFacingError_KimiAccessTerminated(t *testing.T) {
@@ -298,10 +295,32 @@ func TestResolveImpersonationHeaders(t *testing.T) {
 }
 
 func TestDefaultHeadersForProtocol(t *testing.T) {
-	tests := []string{"anthropic", "openai", "gemini", "unknown"}
-	for _, proto := range tests {
-		headers := DefaultHeadersForProtocol(proto)
-		t.Logf("protocol=%s headers=%v", proto, headers)
+	claudeUA := fmt.Sprintf("claude-cli/%s (individual, cli)", claudeCLIVersion)
+	cases := []struct {
+		proto    string
+		wantUA   string
+		wantXApp string
+		wantVer  string
+	}{
+		{"anthropic", claudeUA, "cli", "2023-06-01"},
+		{"openai", claudeUA, "cli", "2023-06-01"},
+		{" Anthropic ", claudeUA, "cli", "2023-06-01"}, // case/whitespace normalised
+		{"unknown", claudeUA, "cli", "2023-06-01"},
+		{"", claudeUA, "cli", "2023-06-01"},
+		{"gemini", "gemini-cli/0.23.0", "", ""},
+		{"copilot", "ggcode", "", ""},
+	}
+	for _, tc := range cases {
+		h := DefaultHeadersForProtocol(tc.proto)
+		if got := h.Get("User-Agent"); got != tc.wantUA {
+			t.Errorf("protocol %q: User-Agent = %q, want %q", tc.proto, got, tc.wantUA)
+		}
+		if got := h.Get("x-app"); got != tc.wantXApp {
+			t.Errorf("protocol %q: x-app = %q, want %q", tc.proto, got, tc.wantXApp)
+		}
+		if got := h.Get("anthropic-version"); got != tc.wantVer {
+			t.Errorf("protocol %q: anthropic-version = %q, want %q", tc.proto, got, tc.wantVer)
+		}
 	}
 }
 

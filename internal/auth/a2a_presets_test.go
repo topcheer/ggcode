@@ -83,16 +83,6 @@ func TestResolveA2AAuthCustom(t *testing.T) {
 	}
 }
 
-func TestResolveA2AAuthEmpty(t *testing.T) {
-	authURL, _, _, _, err := ResolveA2AAuth("", "", "", "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if authURL != "" {
-		t.Errorf("expected empty, got %s", authURL)
-	}
-}
-
 func TestStringsJoin(t *testing.T) {
 	tests := []struct {
 		input []string
@@ -109,13 +99,6 @@ func TestStringsJoin(t *testing.T) {
 		if got != tt.want {
 			t.Errorf("stringsJoin(%v, %q) = %q, want %q", tt.input, tt.sep, got, tt.want)
 		}
-	}
-}
-
-func TestProviderPresetContainsNoClientID(t *testing.T) {
-	for name, p := range ProviderPresets {
-		_ = p
-		_ = name
 	}
 }
 

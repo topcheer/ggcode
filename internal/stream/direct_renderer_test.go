@@ -2,7 +2,7 @@ package stream
 
 import (
 	"image"
-	"image/color"
+	"strings"
 	"testing"
 )
 
@@ -55,10 +55,16 @@ func TestDirectRendererMultiLine(t *testing.T) {
 	}
 }
 
+// loadFonts always parses the embedded DejaVu Mono face first (the face Render
+// relies on), so FontInfo must report that face plus the grid, never "no font"
+// or a font error.
 func TestDirectRendererFontInfo(t *testing.T) {
 	r := NewDirectRenderer(640, 480, 14, "", 0, 0)
 	info := r.FontInfo()
 	t.Logf("FontInfo: %s", info)
+	if !strings.HasPrefix(info, "DejaVuMono") || !strings.Contains(info, "grid=") {
+		t.Fatalf("FontInfo() = %q, want the embedded DejaVuMono face and grid", info)
+	}
 }
 
 func TestDirectRendererGridSize(t *testing.T) {
@@ -85,20 +91,6 @@ func TestDirectRendererPixelData(t *testing.T) {
 	}
 	if len(img.Pix) != 100*50*4 {
 		t.Errorf("pix len = %d, want %d", len(img.Pix), 100*50*4)
-	}
-}
-
-func TestDirectRendererNoFontPath(t *testing.T) {
-
-	r := NewDirectRenderer(100, 50, 14, "", 0, 0)
-	img, err := r.Render("test")
-	if err != nil {
-
-		t.Logf("Render without font path: %v (may be expected)", err)
-		return
-	}
-	if img == nil {
-		t.Error("expected non-nil image")
 	}
 }
 
@@ -146,5 +138,3 @@ func hasNonZeroPixels(img *image.RGBA) bool {
 	}
 	return false
 }
-
-var _ color.NRGBA

@@ -211,7 +211,3 @@ func TestGetToolBodyBehaviorCoverage(t *testing.T) {
 		t.Fatalf("teammate_spawn body should remain visible, got %v", got)
 	}
 }
-
-func TestStylesStringCoverage(t *testing.T) {
-
-}

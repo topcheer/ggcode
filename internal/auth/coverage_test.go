@@ -105,13 +105,6 @@ func TestGenerateState(t *testing.T) {
 		t.Error("expected different states")
 	}
 }
-
-func TestStoreLoadNoFile(t *testing.T) {
-	store := NewStore(t.TempDir() + "/nonexistent.json")
-	_, err := store.Load("any")
-	_ = err
-}
-
 func TestBase64urlEncode(t *testing.T) {
 	got := base64urlEncode([]byte("hello"))
 	if got == "" {

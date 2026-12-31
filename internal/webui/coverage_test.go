@@ -14,17 +14,6 @@ func TestNewServer(t *testing.T) {
 	}
 }
 
-func TestServerSetters(t *testing.T) {
-	cfg := &config.Config{}
-	s := NewServer(cfg)
-
-	s.SetIMActionFn(func(action, adapter string) error { return nil })
-	s.SetRestartFn(func() {})
-	s.SetA2ADiscoverFn(func() []A2ADiscoveredInstance { return nil })
-	s.SetAgent(nil)
-	s.SetChatBridge(nil)
-}
-
 func TestServerAddr_BeforeStart(t *testing.T) {
 	cfg := &config.Config{}
 	s := NewServer(cfg)

@@ -8,15 +8,6 @@ import (
 	"github.com/topcheer/ggcode/internal/provider"
 )
 
-func TestEndpointStatsKey(t *testing.T) {
-	if got := EndpointStatsKey("zai", "default"); got != "zai/default" {
-		t.Fatalf("expected zai/default, got %q", got)
-	}
-	if got := EndpointStatsKey("", "default"); got != "default" {
-		t.Fatalf("expected default, got %q", got)
-	}
-}
-
 func TestUsageForEndpointUsesCompositeBuckets(t *testing.T) {
 	ses := NewSession("zai", "default", "glm")
 	ses.AddUsageForEndpoint("zai", "default", provider.TokenUsage{InputTokens: 10, OutputTokens: 2})

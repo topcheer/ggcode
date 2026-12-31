@@ -167,8 +167,8 @@ func TestOpenEditor_BuildCommandFallback(t *testing.T) {
 			t.Fatalf("unknown editor on %s must set platformOpener", runtime.GOOS)
 		}
 	}
-	if !info.lineDropped {
-
+	if info.lineDropped {
+		t.Error("lineDropped must stay false when no line was requested")
 	}
 }
 
@@ -181,14 +181,19 @@ func TestOpenEditor_FallbackReportsDroppedLine(t *testing.T) {
 	}
 }
 
+// No editor env and no launcher on PATH: detectEditor must report no editor
+// rather than fall through to something platform-specific. PATH is emptied so
+// the host's vim/vscode cannot be picked up.
 func TestOpenEditor_NoEditorDetected(t *testing.T) {
-
 	t.Setenv("EDITOR", "")
 	t.Setenv("VISUAL", "")
 	t.Setenv("GGCODE_EDITOR", "")
 	t.Setenv("GID_EDITOR", "")
+	t.Setenv("PATH", t.TempDir())
 
-	_ = detectEditor()
+	if got := detectEditor(); got != "" {
+		t.Fatalf("detectEditor() = %q with no editor env and an empty PATH, want \"\"", got)
+	}
 }
 
 func TestOpenEditor_LaunchAndVerify(t *testing.T) {

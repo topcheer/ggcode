@@ -3,6 +3,7 @@ package tool
 import (
 	"context"
 	"encoding/json"
+	"os/exec"
 	"strings"
 	"testing"
 )
@@ -91,9 +92,27 @@ func TestClipboardTool_InvalidJSON(t *testing.T) {
 	}
 }
 
-func TestClipboardReadCmd_NoPanic(t *testing.T) {
-
+// The read/write helpers pick a platform command (pbpaste/pbcopy, xclip/xsel,
+// wl-copy) or report that none is installed. Either way the (cmd, err) pair
+// must agree: a nil cmd with a nil error would make Execute start a nil
+// *exec.Cmd. Cannot assert which helper wins - that depends on the host - so
+// the contract is the consistency, on every platform.
+func TestClipboardCmdsResolveConsistently(t *testing.T) {
 	ctx := context.Background()
-	_, _ = clipboardReadCmd(ctx)
-	_, _ = clipboardWriteCmd(ctx)
+	for _, c := range []struct {
+		name  string
+		build func(context.Context) (*exec.Cmd, error)
+	}{
+		{"read", clipboardReadCmd},
+		{"write", clipboardWriteCmd},
+	} {
+		cmd, err := c.build(ctx)
+		if (cmd == nil) != (err != nil) {
+			t.Errorf("%s: cmd=%v err=%v, want both nil or both set", c.name, cmd, err)
+			continue
+		}
+		if cmd != nil && cmd.Path == "" {
+			t.Errorf("%s: resolved command has an empty Path", c.name)
+		}
+	}
 }

@@ -52,22 +52,6 @@ func TestDiscordSplitMessage(t *testing.T) {
 		})
 	}
 }
-
-func TestDiscordSendExtractedImage_KindURL(t *testing.T) {
-	adapter := &discordAdapter{}
-	img := ExtractedImage{Kind: "url", Data: "https://example.com/img.png"}
-
-	_ = adapter
-	_ = img
-}
-
-func TestDiscordSendExtractedImage_DataURL(t *testing.T) {
-	adapter := &discordAdapter{}
-	img := ExtractedImage{Kind: "data_url", Data: "data:image/png;base64,iVBORw0KGgo="}
-	_ = adapter
-	_ = img
-}
-
 func TestDiscordSendExtractedImage_UnknownKind(t *testing.T) {
 	adapter := &discordAdapter{}
 	img := ExtractedImage{Kind: "unknown", Data: "test"}

@@ -272,25 +272,6 @@ func TestDingtalkMarkdownTitle(t *testing.T) {
 	}
 }
 
-func TestDingtalkSendFrameResponse_MarshalError(t *testing.T) {
-
-	a := &dingtalkAdapter{
-		name: "test",
-	}
-
-	frame := dingtalkDataFrame{
-		SpecVersion: "1.0",
-		Type:        dingtalkSubCallback,
-		Headers: map[string]string{
-			dfHeaderMessageID:   "msg-123",
-			dfHeaderContentType: dfContentTypeJSON,
-		},
-		Data: "",
-	}
-
-	a.sendFrameResponse(nil, frame, dfStatusOK, "pong")
-}
-
 func TestDingtalkMarshalErrorWithUnmarshallableField(t *testing.T) {
 	type badStruct struct {
 		Ch chan int `json:"ch"`

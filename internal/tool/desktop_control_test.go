@@ -17,16 +17,6 @@ func TestDesktopControlInvalidAction(t *testing.T) {
 	}
 }
 
-func TestDesktopControlDefaults(t *testing.T) {
-
-	input, _ := json.Marshal(map[string]any{
-		"action": "active_app",
-	})
-	tool := DesktopControlTool{}
-
-	_, _ = tool.Execute(context.Background(), input)
-}
-
 func TestDesktopControlName(t *testing.T) {
 	tool := DesktopControlTool{}
 	if tool.Name() != "desktop_control" {

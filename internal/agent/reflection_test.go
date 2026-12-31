@@ -252,12 +252,21 @@ func TestSetReflectionFunc(t *testing.T) {
 
 func TestSetReflectionFuncNil(t *testing.T) {
 	a := &Agent{}
+	a.SetReflectionFunc(func(RunStats) {})
 	a.SetReflectionFunc(nil)
+	if a.reflectionFunc != nil {
+		t.Fatal("SetReflectionFunc(nil) must clear a previously registered handler")
+	}
+	// With no handler the reflection path is a no-op: a run must complete
+	// without panicking on the zero-value stats a bare Agent produces.
 	stats := &RunStats{
 		ToolCalls: map[string]int{},
 		startTime: time.Now(),
 	}
 	a.maybeReflect(stats)
+	if a.reflectionFunc != nil {
+		t.Fatal("maybeReflect must not install a handler")
+	}
 }
 
 func TestMaybeReflectNilStats(t *testing.T) {

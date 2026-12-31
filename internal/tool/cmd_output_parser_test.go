@@ -91,16 +91,6 @@ FAIL	example.com/pkg/internal/agent [build failed]
 		t.Errorf("expected undefined error, got:\n%s", summary)
 	}
 }
-
-func TestSummarizeCommandOutput_GoVetOutput(t *testing.T) {
-	output := `./main.go:25:2: Printf format %s has arg foo of type int
-./util.go:100:10: unreachable code
-`
-	summary := summarizeCommandOutput("go vet ./...", output)
-
-	_ = summary
-}
-
 func TestSummarizeCommandOutput_Pytest(t *testing.T) {
 	output := `test_main.py::test_add PASSED                                  [ 25%]
 test_main.py::test_subtract PASSED                               [ 50%]

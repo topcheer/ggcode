@@ -1,8 +1,6 @@
 package image
 
 import (
-	"os"
-	"path/filepath"
 	"testing"
 )
 
@@ -38,18 +36,4 @@ func TestReadFile_NotFound(t *testing.T) {
 	if err == nil {
 		t.Error("expected error for nonexistent file")
 	}
-}
-
-func TestReadFile_ValidPNG(t *testing.T) {
-	dir := t.TempDir()
-	path := filepath.Join(dir, "test.png")
-
-	pngHeader := []byte{0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A}
-	if err := os.WriteFile(path, pngHeader, 0644); err != nil {
-		t.Fatal(err)
-	}
-
-	_, err := ReadFile(path)
-
-	_ = err
 }

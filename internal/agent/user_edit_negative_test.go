@@ -71,6 +71,14 @@ func TestNegativeSignalRequiresStore(t *testing.T) {
 	o.NoteNegativeSignal("/x/y.go")
 	o2 := newUserEditObserver(nil)
 	o2.NoteNegativeSignal("/x/y.go")
+
+	// Without a rule store there is nothing to retire: no undo signal is tracked.
+	o2.mu.Lock()
+	hits := len(o2.negHits)
+	o2.mu.Unlock()
+	if hits != 0 {
+		t.Fatalf("negative signal tracked without a rule store: %d hit(s)", hits)
+	}
 }
 
 func TestRemoveUserEditRulesScopesToSourceAndPattern(t *testing.T) {

@@ -34,8 +34,19 @@ func TestSetTaskBoardSnapshotterWiresContextManager(t *testing.T) {
 }
 
 func TestSetTaskBoardSnapshotterNoCapabilityIsNoOp(t *testing.T) {
-	a := &Agent{}
+	a := &Agent{} // nil context manager: nothing to register the note provider with
 	a.SetTaskBoardSnapshotter(func() string { return "x" })
+	// Only the context-manager registration is skipped; the snapshotter itself
+	// is still remembered for when a capable manager is attached.
+	src := a.postCompactNote.Load()
+	if src == nil || src.taskBoard == nil {
+		t.Fatal("snapshotter must be remembered even without the note capability")
+	}
+	// A nil snapshotter is ignored - it must not clear the registered one.
 	a.SetTaskBoardSnapshotter(nil)
+	if src = a.postCompactNote.Load(); src == nil || src.taskBoard == nil {
+		t.Fatal("SetTaskBoardSnapshotter(nil) must not clear the registered snapshotter")
+	}
+	// A nil agent is a no-op.
 	(*Agent)(nil).SetTaskBoardSnapshotter(nil)
 }

@@ -7,13 +7,6 @@ import (
 	"testing"
 )
 
-func newSupersedeTestAM(t *testing.T) *AutoMemory {
-	t.Helper()
-	am := NewAutoMemory()
-	am.dir = t.TempDir()
-	return am
-}
-
 func mustSaveMemory(t *testing.T, am *AutoMemory, key, content string) {
 	t.Helper()
 	if err := am.SaveMemory(key, content); err != nil {
@@ -22,7 +15,7 @@ func mustSaveMemory(t *testing.T, am *AutoMemory, key, content string) {
 }
 
 func TestDetectSupersession_PlainConflictNoMarker(t *testing.T) {
-	am := newSupersedeTestAM(t)
+	am := newTestAutoMemory(t)
 	mustSaveMemory(t, am, "build-process", "build command: go build ./...")
 
 	olds := am.DetectSupersession("build-new", "build command: go build -tags goolm ./...")
@@ -32,7 +25,7 @@ func TestDetectSupersession_PlainConflictNoMarker(t *testing.T) {
 }
 
 func TestDetectSupersession_MarkerAndConflict(t *testing.T) {
-	am := newSupersedeTestAM(t)
+	am := newTestAutoMemory(t)
 	mustSaveMemory(t, am, "build-process", "build command: go build ./...")
 
 	olds := am.DetectSupersession("build-v2", "build command: go build -tags goolm ./... (replaces the old command)")
@@ -42,7 +35,7 @@ func TestDetectSupersession_MarkerAndConflict(t *testing.T) {
 }
 
 func TestDetectSupersession_MarkerNoConflict(t *testing.T) {
-	am := newSupersedeTestAM(t)
+	am := newTestAutoMemory(t)
 	mustSaveMemory(t, am, "build-process", "build command: go build ./...")
 
 	olds := am.DetectSupersession("deploy-v2", "deploy target: staging (switched to per-tenant deploys)")
@@ -52,7 +45,7 @@ func TestDetectSupersession_MarkerNoConflict(t *testing.T) {
 }
 
 func TestDetectSupersession_PassiveVoiceNotMarker(t *testing.T) {
-	am := newSupersedeTestAM(t)
+	am := newTestAutoMemory(t)
 	mustSaveMemory(t, am, "build-process", "build command: go build ./...")
 
 	olds := am.DetectSupersession("build-legacy", "build command: make all (superseded by go build)")
@@ -62,7 +55,7 @@ func TestDetectSupersession_PassiveVoiceNotMarker(t *testing.T) {
 }
 
 func TestDetectSupersession_CJKMarker(t *testing.T) {
-	am := newSupersedeTestAM(t)
+	am := newTestAutoMemory(t)
 	mustSaveMemory(t, am, "build-process", "build command: go build ./...")
 
 	olds := am.DetectSupersession("build-v2", "build command: go build -tags goolm ./...（改用 goolm tag）")
@@ -72,7 +65,7 @@ func TestDetectSupersession_CJKMarker(t *testing.T) {
 }
 
 func TestDetectSupersession_SelfKeySkipped(t *testing.T) {
-	am := newSupersedeTestAM(t)
+	am := newTestAutoMemory(t)
 	mustSaveMemory(t, am, "build-process", "build command: go build ./...")
 
 	olds := am.DetectSupersession("build-process", "build command: go build -tags goolm ./... (replaces previous)")
@@ -82,7 +75,7 @@ func TestDetectSupersession_SelfKeySkipped(t *testing.T) {
 }
 
 func TestDetectSupersession_Cap(t *testing.T) {
-	am := newSupersedeTestAM(t)
+	am := newTestAutoMemory(t)
 	for i := 0; i < 5; i++ {
 		key := "build-" + string(rune('a'+i))
 		mustSaveMemory(t, am, key, "build command: go build ./...")
@@ -94,7 +87,7 @@ func TestDetectSupersession_Cap(t *testing.T) {
 }
 
 func TestApplySupersession_RetiresFromPromptKeepsFile(t *testing.T) {
-	am := newSupersedeTestAM(t)
+	am := newTestAutoMemory(t)
 	mustSaveMemory(t, am, "build-process", "build command: go build ./...")
 	mustSaveMemory(t, am, "build-v2", "build command: go build -tags goolm ./... (replaces old)")
 
@@ -149,7 +142,7 @@ func TestApplySupersession_RetiresFromPromptKeepsFile(t *testing.T) {
 }
 
 func TestApplySupersession_Revival(t *testing.T) {
-	am := newSupersedeTestAM(t)
+	am := newTestAutoMemory(t)
 	mustSaveMemory(t, am, "old-way", "test runner: jest")
 	mustSaveMemory(t, am, "new-way", "test runner: vitest (replaces jest)")
 	if err := am.ApplySupersession("new-way", []string{"old-way"}); err != nil {
@@ -169,7 +162,7 @@ func TestApplySupersession_Revival(t *testing.T) {
 }
 
 func TestApplySupersession_ChainUpdate(t *testing.T) {
-	am := newSupersedeTestAM(t)
+	am := newTestAutoMemory(t)
 	mustSaveMemory(t, am, "legacy", "build command: make")
 
 	if err := am.ApplySupersession("v2", []string{"legacy"}); err != nil {
@@ -203,7 +196,7 @@ func TestSupersedeSidecar_Persistence(t *testing.T) {
 }
 
 func TestSupersedeSidecar_CorruptFileDegrades(t *testing.T) {
-	am := newSupersedeTestAM(t)
+	am := newTestAutoMemory(t)
 	if err := os.WriteFile(filepath.Join(am.dir, supersedeSidecarFile), []byte("{not json"), 0644); err != nil {
 		t.Fatal(err)
 	}
