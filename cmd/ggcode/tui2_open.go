@@ -443,11 +443,19 @@ func runOpenTUI(
 	// a changed set also refreshes the system prompt's skills section.
 	defer startTUI2CommandReload(deps.commandMgr, deps.refreshSystemPrompt)()
 	var ses *session.Session
+	// What the startup transcript says about the resume (tui2 retirement
+	// S2#83/S2#89: the legacy REPL said "resume failed ... falling back" and
+	// recapped the session; tui2 fell back silently).
+	var resumeNotices []string
 	if store != nil && resumeID != "" && resumeID != "__new__" {
 		if loaded, err := store.Load(resumeID); err != nil {
 			debug.Log("tui2", "resume load %s: %v", resumeID, err)
+			resumeNotices = append(resumeNotices, fmt.Sprintf("Session %s could not be loaded (%v); started a new session.", resumeID, err))
 		} else if loaded != nil {
 			ses = loaded
+			resumeNotices = append(resumeNotices, openTUIResumeRecap(ses))
+		} else {
+			resumeNotices = append(resumeNotices, fmt.Sprintf("Session %s was not found; started a new session.", resumeID))
 		}
 		// The load of a large session leaves hundreds of MB of freed spans
 		// behind. Hand them back now rather than at the next 30-minute
@@ -566,6 +574,7 @@ func runOpenTUI(
 	}
 	msgs = append(msgs, messagesFromSession(ses)...)
 	msgs = openTUISystemNotices(msgs, continuity)
+	msgs = openTUISystemNotices(msgs, resumeNotices)
 
 	themeName := strings.TrimSpace(cfg.UI.Theme)
 	if envTheme := strings.TrimSpace(os.Getenv("GGCODE_TUI_THEME")); envTheme != "" {
@@ -1162,6 +1171,13 @@ func runOpenTUI(
 				Version:   version.Version,
 				Language:  cfg.Language,
 				ClientTag: "tui2",
+				// The terminal learns that the phone joined (tui2 retirement
+				// S4#41: only the browser popup noticed; the daemon prints it).
+				OnConnected: func(info tunnel.RelayConnectedState) {
+					if info.Role == "client" && sh != nil {
+						sh.AppendSystemNote("Mobile connected: the phone joined this share.")
+					}
+				},
 				SnapshotProvider: tui2SnapshotProvider(snapshotInfo, tunnelRun.snapshot, func() []tui2.TranscriptTailItem {
 					// D4 (S4#43): a phone joining an empty relay room learns the
 					// conversation from the terminal transcript - its newest rows
@@ -1731,13 +1747,17 @@ func runOpenTUI(
 	sh.OpenInitPrompt(initPromptTarget)
 	if deps.lanchat != nil {
 		room := deps.fleetLAN.remoteHook()
-		wireOpenTUILanChatTracked(deps.lanchat, sh.SubmitExternal, lanSink.noteApproved, room)
+		wireOpenTUILanChatTracked(deps.lanchat, func(text string) string {
+			return sh.SubmitExternalFromResult("", text)
+		}, lanSink.noteApproved, room)
 		// Only the hub's approval paths deliver into the Room (a message
 		// addressed to our agent); broadcasts and human-to-human DMs stay in
 		// the human's inbox, as before the fleet.
 		wireOpenTUILanChatInbox(deps.lanchat, sh)
 		if lanSink != nil {
-			lanSink.submit = sh.SubmitExternal
+			lanSink.submit = func(text string) string {
+				return sh.SubmitExternalFromResult("", text)
+			}
 			lanSink.room = room
 		}
 	}
@@ -1889,6 +1909,9 @@ func runOpenTUI(
 	// /quit so every defer above runs; see startTUI2SignalQuit.
 	stopSignalQuit := startTUI2SignalQuit(sh.RequestQuit)
 	defer stopSignalQuit()
+	// One release check after start, off the UI thread (the legacy TUI's
+	// background /update hint; S1#82 / S2#114).
+	startOpenTUIUpdateCheck(sh, deps.configPath, workingDir)
 	err := sh.Run()
 	// The loop is gone: stop the intentions engine before anything below tears
 	// the shell down. A cue whose fire is already past the engine's stopped
@@ -2203,10 +2226,15 @@ func activateTUISession(ag *agent.Agent, backend *tui2.AgentBackend, store sessi
 		}
 	}
 	ag.AttachKeyedInstructions(ses.ID, ses.KeyedInstructions, instrSink)
-	agentruntime.RestoreSessionIntoAgent(ag, ses)
+	// A huge session comes back compacted: say so in the transcript instead
+	// of letting the earlier turns vanish silently (tui2 retirement S2#85).
+	compacted, beforeTokens, afterTokens := agentruntime.RestoreSessionIntoAgent(ag, ses)
 	// Before AttachSession: the notices join the agent context only, never the
 	// session file (legacy parity, see sessionContinuityNotices).
 	notices := sessionContinuityNotices(ag, ses.ID)
+	if compacted {
+		notices = append(notices, fmt.Sprintf("Session %s was restored compacted: about %d -> %d tokens of context; the earlier turns are summarised.", ses.ID, beforeTokens, afterTokens))
+	}
 	if backend != nil {
 		backend.AttachSession(store, ses)
 		restoreSessionPermissionMode(backend, ses)
@@ -4097,7 +4125,10 @@ func openTUIPluginInfos(mgr *plugin.Manager) []tui2.PluginInfo {
 // tui2 agent loop. Without this callback the hub accepts and approves the
 // message but nothing starts a local turn, so peer agents never get a reply.
 func wireOpenTUILanChat(hub *lanchat.Hub, submit func(string)) {
-	wireOpenTUILanChatTracked(hub, submit, nil)
+	wireOpenTUILanChatTracked(hub, func(text string) string {
+		submit(text)
+		return ""
+	}, nil)
 }
 
 // wireOpenTUILanChatTracked is wireOpenTUILanChat with a hook for the message
@@ -4107,7 +4138,7 @@ func wireOpenTUILanChat(hub *lanchat.Hub, submit func(string)) {
 // room (optional) is the fleet's LAN relay: a message it takes enters the
 // Room (routed to the Room agent or the mentioned agent) instead of starting
 // a home-agent turn.
-func wireOpenTUILanChatTracked(hub *lanchat.Hub, submit func(string), approved func(lanchat.Message), room ...func(lanchat.Message) bool) {
+func wireOpenTUILanChatTracked(hub *lanchat.Hub, submit func(string) string, approved func(lanchat.Message), room ...func(lanchat.Message) bool) {
 	if hub == nil || submit == nil {
 		return
 	}
@@ -4115,15 +4146,45 @@ func wireOpenTUILanChatTracked(hub *lanchat.Hub, submit func(string), approved f
 	if len(room) > 0 {
 		toRoom = room[0]
 	}
-	hub.SetOnAutoApprove(func(msg lanchat.Message) {
+	// Reported: a dropped prompt (compaction running) answers Rejected, not
+	// the Completed the hub sends after a plain callback returns.
+	hub.SetOnAutoApproveReported(func(msg lanchat.Message) bool {
+		return lanChatDispatchApproved(msg, toRoom, approved, nil, submit)
+	})
+}
+
+// lanChatDispatchApproved runs an approved peer message: the Room relays it
+// when it takes it, otherwise it starts a local turn. It reports whether the
+// message reached its destination, and the receipt id (approved) is armed
+// only then: arming first left the id armed when the submit dropped the
+// prompt (a compaction-time drop), and the next unrelated run's RunFinished
+// reported Completed for it (cross-review leftover PR-L2). A dropped
+// message goes to dropped, when set, so the sender is answered at once.
+func lanChatDispatchApproved(msg lanchat.Message, toRoom func(lanchat.Message) bool, approved, dropped func(lanchat.Message), submit func(string) string) bool {
+	if toRoom != nil && toRoom(msg) {
 		if approved != nil {
 			approved(msg)
 		}
-		if toRoom != nil && toRoom(msg) {
-			return
+		return true
+	}
+	if submit == nil {
+		// Nothing can drop it; nothing runs it either unless the caller
+		// starts the turn itself (the legacy arm-on-approve contract).
+		if approved != nil {
+			approved(msg)
 		}
-		submit(fmt.Sprintf("[LAN Chat from %s]: %s", msg.FromNick, msg.Content))
-	})
+		return true
+	}
+	if reason := submit(fmt.Sprintf("[LAN Chat from %s]: %s", msg.FromNick, msg.Content)); reason != "" {
+		if dropped != nil {
+			dropped(msg)
+		}
+		return false
+	}
+	if approved != nil {
+		approved(msg)
+	}
+	return true
 }
 
 // wireOpenTUILanChatInbox registers the hub callbacks the legacy TUI had:
@@ -4195,8 +4256,11 @@ func newTUI2LanChatSink(hub *lanchat.Hub) *tui2LanChatSink {
 type tui2LanChatSink struct {
 	hub *lanchat.Hub
 	// submit runs an approved peer message as a local turn (set once the
-	// shell exists; the legacy TUI did the same after ApproveMessage).
-	submit func(string)
+	// shell exists; the legacy TUI did the same after ApproveMessage). It
+	// returns the shell's reason when it dropped the prompt (a compaction
+	// running), "" once the prompt was accepted - the receipt id is armed
+	// only in the second case.
+	submit func(string) string
 	// room, when set, is the fleet's LAN relay: an approved message enters
 	// the Room instead of starting a home-agent turn.
 	room func(lanchat.Message) bool
@@ -4309,15 +4373,19 @@ func (s *tui2LanChatSink) ApproveAgentMessage(id string) error {
 	// reach the agent - the Room when the fleet relays LAN chat, otherwise a
 	// local turn, as the legacy TUI did after its popup.
 	if msg != nil {
-		s.noteApproved(*msg)
-		if s.room != nil && s.room(*msg) {
-			return nil
-		}
-		if s.submit != nil {
-			s.submit(fmt.Sprintf("[LAN Chat from %s]: %s", msg.FromNick, msg.Content))
-		}
+		lanChatDispatchApproved(*msg, s.room, s.noteApproved, s.noteDropped, s.submit)
 	}
 	return nil
+}
+
+// noteDropped answers an approved peer message whose prompt the shell did
+// not accept: Rejected (not Completed), so the sender knows to resend
+// instead of reading an unrelated later run as the answer (cross-review
+// leftover PR-L2).
+func (s *tui2LanChatSink) noteDropped(msg lanchat.Message) {
+	if s.Available() && msg.ID != "" {
+		s.hub.NotifyAgentNotCompleted(msg.ID)
+	}
 }
 
 func (s *tui2LanChatSink) RejectAgentMessage(id, reason string) error {

@@ -77,13 +77,24 @@ func DescribeVisibleTeams(sessionID string) []PersistedTeamDetail {
 		return nil // no teams dir yet — nothing to surface
 	}
 	root := util.ConfigDir()
-	return describePersistedTeamsUnder(filepath.Join(root, "swarm", "teams", sessionID))
+	// The session namespace IS the teams directory (<configDir>/swarm/teams/
+	// <sessionID>/<teamID>/manifest.json, sessionTeamsDir): scanning it
+	// through describePersistedTeamsUnder appended swarm/teams once more and
+	// read a directory that never exists, so the surface stayed empty however
+	// many teams the session owned (found by the daemon-parity audit,
+	// 2026-12-31).
+	return listPersistedTeamsIn(filepath.Join(root, "swarm", "teams", sessionID))
 }
 
 // describePersistedTeamsUnder scans <root>/swarm/teams (test entry for
 // arbitrary board roots).
 func describePersistedTeamsUnder(root string) []PersistedTeamDetail {
-	teamsDir := filepath.Join(root, "swarm", "teams")
+	return listPersistedTeamsIn(filepath.Join(root, "swarm", "teams"))
+}
+
+// listPersistedTeamsIn scans a teams directory: every child directory holds
+// one team's manifest.json.
+func listPersistedTeamsIn(teamsDir string) []PersistedTeamDetail {
 	entries, err := os.ReadDir(teamsDir)
 	if err != nil {
 		return nil

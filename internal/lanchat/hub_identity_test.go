@@ -163,3 +163,27 @@ func TestSendAsAgentIdentityEmptyIsTheProcessIdentity(t *testing.T) {
 		t.Fatalf("FromNick = %q, want the process agent nick %q", msg.FromNick, hub.AgentNick())
 	}
 }
+
+// A host that can report whether the approved message reached its agent
+// replaces the plain callback: the hub then answers Rejected on a drop
+// instead of the Completed it sends after a plain callback returns, and a
+// later plain SetOnAutoApprove clears the reported one.
+func TestSetOnAutoApproveReportedReplacesThePlainCallback(t *testing.T) {
+	hub := NewHub("node", "test", "http://127.0.0.1:1", "key", NewStore(t.TempDir()), WorkspaceMeta{})
+	t.Cleanup(hub.Close)
+	hub.SetOnAutoApprove(func(Message) {})
+	hub.SetOnAutoApproveReported(func(Message) bool { return false })
+	hub.mu.RLock()
+	reported, plain := hub.onAutoApproveReported != nil, hub.onAutoApprove != nil
+	hub.mu.RUnlock()
+	if !reported || plain {
+		t.Fatalf("reported callback must replace the plain one: reported=%v plain=%v", reported, plain)
+	}
+	hub.SetOnAutoApprove(func(Message) {})
+	hub.mu.RLock()
+	reported, plain = hub.onAutoApproveReported != nil, hub.onAutoApprove != nil
+	hub.mu.RUnlock()
+	if reported || !plain {
+		t.Fatalf("a plain callback must clear the reported one: reported=%v plain=%v", reported, plain)
+	}
+}

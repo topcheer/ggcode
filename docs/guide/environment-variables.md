@@ -11,6 +11,7 @@ ggcode reads configuration from `GGCODE_*` environment variables. Unless noted o
 | `GGCODE_INSECURE` | Skip TLS certificate verification (self-signed gateways). | `1` / `true` / `yes` to enable. Use only against trusted endpoints. |
 | `GGCODE_ASCII_LOGO` | Render the ASCII logo on startup (TTY detection override). | Any non-empty value shows the logo. |
 | `GGCODE_TMUX_SETUP_LAYOUT` | tmux startup layout for the built-in terminal. Set automatically by the TUI when spawning subprocesses. | Layout name. |
+| `GGCODE_NO_UPDATE_CHECK` | Skip the open TUI's one-shot release check after start (air-gapped machines). `/update` still checks on demand. | `1` / any non-empty value but `0` / `false`. |
 | `GGCODE_ALLOW_PROJECT_MCP` | One-shot approval for workspace-local `.mcp.json` MCP servers (project MCP gate). | `1` to approve for the invocation. |
 | `GGCODE_WRAPPER_KIND` | Declares the wrapper context (e.g. npm/brew) for the update flow. | Wrapper identifier. |
 | `GGCODE_TRIAL_FORK` | Internal: opt into the experimental trial fork path (daemon/pipe). | Any non-empty value. |
