@@ -568,7 +568,7 @@ func runOpenTUI(
 			return session.ProbeLockHolderPID(storeDir, sessionID)
 		})
 	}
-	continuity := activateTUISession(ag, backend, store, ses, deps.imMgr, deps.lanchat, cfg, deps.subMgr, cronScheduler)
+	continuity := activateTUIHomeSession(ag, backend, store, ses, deps.imMgr, deps.lanchat, cfg, deps.subMgr, cronScheduler)
 	restoreOpenTUITaskBoard(taskMgr, ses)
 	startupResumeNote := reconcileOpenTUIResume(resumeNotes, ses, workingDir)
 	applySessionProvider(ag, cfg, ses, deps.lanchat)
@@ -920,7 +920,7 @@ func runOpenTUI(
 				return fmt.Errorf("loading session: %w", err)
 			}
 			session.SlimInBackground(store, id)
-			notices := activateTUISession(ag, backend, store, loaded, deps.imMgr, deps.lanchat, cfg, deps.subMgr, cronScheduler)
+			notices := activateTUIHomeSession(ag, backend, store, loaded, deps.imMgr, deps.lanchat, cfg, deps.subMgr, cronScheduler)
 			// Reload the transcript BEFORE the activation hooks: the share rebind
 			// they run snapshots the transcript tail as the new session's History
 			// (#6233 review round 2 - it must never be the previous session's rows).
@@ -944,7 +944,7 @@ func runOpenTUI(
 					debug.Log("tui2", "save new session: %v", err)
 				}
 			}
-			activateTUISession(ag, backend, store, ns, deps.imMgr, deps.lanchat, cfg, deps.subMgr, cronScheduler)
+			activateTUIHomeSession(ag, backend, store, ns, deps.imMgr, deps.lanchat, cfg, deps.subMgr, cronScheduler)
 			imEmitter.SetSession(ns.ID)
 			// Transcript first, then the activation hooks (see OnSessionSelect).
 			sh.SetMessages(nil)
@@ -1514,6 +1514,10 @@ func runOpenTUI(
 						branchID = cur.ID
 					}
 				}
+				// The branch activated through the shared openTUIBranchSession:
+				// the process-level owner/port file follow it here, as every
+				// other home activation does (seat lifecycle audit G12).
+				bindTUI2ProcessSession(branchID)
 				rebindOpenTUISwarm(swarmMgr, branchID)
 				sh.ResetAgents()
 				// The share rebind waits for OnSessionBranchLoaded: the shell has
@@ -1566,7 +1570,7 @@ func runOpenTUI(
 				if err := locks.switchTo(ns.ID); err != nil {
 					debug.Log("tui2", "lock replacement session: %v", err)
 				}
-				activateTUISession(ag, backend, store, ns, deps.imMgr, deps.lanchat, cfg, deps.subMgr, cronScheduler)
+				activateTUIHomeSession(ag, backend, store, ns, deps.imMgr, deps.lanchat, cfg, deps.subMgr, cronScheduler)
 				// Transcript first, then the activation hooks (see OnSessionSelect).
 				sh.SetMessages(nil)
 				afterActivate(ns)
@@ -2238,6 +2242,33 @@ func restoreSessionPermissionMode(backend *tui2.AgentBackend, ses *session.Sessi
 	}
 }
 
+// activateTUIHomeSession is activateTUISession for the process's own (home)
+// shell: on top of the switch it binds the process-level state that is keyed
+// by the HOME session - the persistent-teams prompt owner and the WebUI port
+// file (bindTUI2ProcessSession). A Room seat activates through
+// activateTUISession with neither: its activations used to move the owner
+// session the home prompt reads (so home's next rebuild listed the seat's
+// teams) and to write ~/.ggcode/run/<seatSession>.json carrying the HOME
+// workspace, of which removeTUI2PortFile removed only the last one (seat
+// lifecycle audit G12, 2026-12-31).
+func activateTUIHomeSession(ag *agent.Agent, backend *tui2.AgentBackend, store session.Store, ses *session.Session, imMgr *im.Manager, lanchatHub *lanchat.Hub, cfg *config.Config, subMgr *subagent.Manager, cronScheduler *cron.Scheduler) []string {
+	notices := activateTUISession(ag, backend, store, ses, imMgr, lanchatHub, cfg, subMgr, cronScheduler)
+	bindTUI2ProcessSession(ses.ID)
+	return notices
+}
+
+// bindTUI2ProcessSession records sessionID as the session the process answers
+// for: the persistent-teams prompt surface filters by it (daemon parity,
+// daemon.go SetProcessOwnerSession) and the WebUI port file is named by it.
+// An empty id keeps the current owner (NewSession mints one, so it is never
+// cleared here).
+func bindTUI2ProcessSession(sessionID string) {
+	if id := strings.TrimSpace(sessionID); id != "" {
+		swarm.SetProcessOwnerSession(id)
+	}
+	writeTUI2PortFile(sessionID)
+}
+
 func activateTUISession(ag *agent.Agent, backend *tui2.AgentBackend, store session.Store, ses *session.Session, imMgr *im.Manager, lanchatHub *lanchat.Hub, cfg *config.Config, subMgr *subagent.Manager, cronScheduler *cron.Scheduler) []string {
 	if ag == nil || ses == nil {
 		return nil
@@ -2257,15 +2288,9 @@ func activateTUISession(ag *agent.Agent, backend *tui2.AgentBackend, store sessi
 	}
 	ag.Clear()
 	ag.SetSessionID(ses.ID)
-	// Daemon parity (daemon.go SetProcessOwnerSession): the persistent-teams
-	// prompt surface filters by the process-level owner session, and root.go
-	// recorded ag.SessionID() - "" at that time - so the "## Persistent Teams"
-	// section stayed empty in the TUI. Bind the real id on every activation
-	// path (startup resume, sidebar switch, /new, branch, delete-replacement);
-	// the next system-prompt rebuild reads it, exactly as the daemon's does.
-	if id := strings.TrimSpace(ses.ID); id != "" {
-		swarm.SetProcessOwnerSession(id)
-	}
+	// The process-level swarm owner session and the WebUI port file are NOT
+	// bound here: both are the home shell's (activateTUIHomeSession), and a
+	// Room seat activates through this function (seat lifecycle audit G12).
 	var instrSink agent.KeyedInstructionSink
 	if store != nil {
 		if is, ok := store.(session.InstructionStore); ok {
@@ -2294,7 +2319,6 @@ func activateTUISession(ag *agent.Agent, backend *tui2.AgentBackend, store sessi
 	if lanchatHub != nil && strings.TrimSpace(ses.ID) != "" {
 		lanchatHub.SetSessionID(filepath.Join(config.ConfigDir(), "lanchat"), ses.ID)
 	}
-	writeTUI2PortFile(ses.ID)
 	rebindOpenTUICron(cronScheduler, ses.ID, workspace)
 	return notices
 }

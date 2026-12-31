@@ -59,7 +59,13 @@ func (s *peerSeat) wireSeatHostOptions(opts *tui2.Options, d seatHostDeps) {
 		if cur := backend.Session(); cur != nil {
 			oldID = cur.ID
 		}
-		result, err := openTUIBranchSession(ag, backend, cfg, h.deps.imMgr, h.deps.lanchat, store, wd, dropRounds, rewind, s.locks, s.subMgr, s.cron)
+		// G2 (seat lifecycle audit, 2026-12-31): no process IM manager and no LAN
+		// hub here, like every other seat activation - bindOpenTUIIMSession
+		// would re-point the PROCESS IM active session at the seat's branch (and
+		// migrate the workspace's binding ownership to it) and the hub would
+		// re-point LAN persistence to the branch's directory. The seat rebinds
+		// its own bridge right after (rebindIM).
+		result, err := openTUIBranchSession(ag, backend, cfg, nil, nil, store, wd, dropRounds, rewind, s.locks, s.subMgr, s.cron)
 		if err == nil {
 			branchID := result.Summary.ID
 			if branchID == "" {
@@ -68,8 +74,10 @@ func (s *peerSeat) wireSeatHostOptions(opts *tui2.Options, d seatHostDeps) {
 				}
 			}
 			// The Room resumes the branch on restart and the agent's own
-			// chat follows it, exactly as after a session switch.
-			s.shell.ResetAgents()
+			// chat follows it, exactly as after a session switch; the branch is
+			// the entered session for the activation chain too (G1: board, note,
+			// swarm namespace, agents panel).
+			s.afterSeatActivate(backend.Session())
 			s.shell.RefreshUsage()
 			s.syncRosterSession(branchID)
 			s.rebindIM(oldID)
@@ -101,6 +109,8 @@ func (s *peerSeat) wireSeatHostOptions(opts *tui2.Options, d seatHostDeps) {
 		}
 		activateTUISession(ag, backend, store, ns, nil, nil, cfg, s.subMgr, s.cron)
 		s.shell.SetMessages(nil)
+		// Transcript first, then the activation hooks (G1).
+		s.afterSeatActivate(ns)
 		s.shell.SetSessions(d.summaries(ns.ID, ns.Title), ns.ID)
 		s.shell.SetStatus("Deleted session \u00b7 started new session")
 		s.shell.RefreshUsage()
