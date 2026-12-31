@@ -10,14 +10,22 @@ import (
 
 // OpenSessions opens a searchable session switcher.
 func (s *Shell) OpenSessions() {
+	s.openSessions("")
+}
+
+// openSessions opens the switcher with query pre-filled in the filter box ("
+// for every session): /resume <text> with several matches enters this way, so
+// the list shows what matched and the box explains why.
+func (s *Shell) openSessions(query string) {
 	if s.sessionsPanel != nil || s.approval != nil || s.liveTopLayer() != nil {
 		return
 	}
 	p := s.openListPanel(listPanelConfig{
-		ID:          "sessions.panel",
-		Title:       fmt.Sprintf("Sessions (%d)", len(s.sessions)),
-		Placeholder: "Filter sessions by title, preview, model or id\u2026",
-		Width:       82,
+		ID:           "sessions.panel",
+		Title:        fmt.Sprintf("Sessions (%d)", len(s.sessions)),
+		InitialQuery: query,
+		Placeholder:  "Filter sessions by title, preview, model or id\u2026",
+		Width:        82,
 		Items: func(q string) []widgets.SelectItem {
 			q = strings.ToLower(strings.TrimSpace(q))
 			items := make([]widgets.SelectItem, 0, len(s.sessions))
