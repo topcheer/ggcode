@@ -76,14 +76,19 @@ func TestOpenTUIResumeRecapDescribesTheSession(t *testing.T) {
 		{Role: "user", Content: []provider.ContentBlock{provider.TextBlock("please edit")}},
 		{Role: "assistant", Content: []provider.ContentBlock{
 			provider.ToolUseBlock("c1", "read_file", json.RawMessage(`{"file_path":"/work/repo/README.md"}`)),
-			toolUseJSON(t, "edit_file", map[string]any{"file_path": "/work/repo/internal/a.go", "old_text": "x"}),
+			// The anchor is a snippet that looks like a path: never a file.
+			toolUseJSON(t, "edit_file", map[string]any{"file_path": "/work/repo/internal/a.go", "old_text": "sh.AppendSystemNote(\"x\")"}),
 		}},
 		{Role: "user", Content: []provider.ContentBlock{provider.ToolResultBlock("c1", "ok", false)}},
 		{Role: "assistant", Content: []provider.ContentBlock{
 			toolUseJSON(t, "write_file", map[string]any{"file_path": "/work/repo/internal/a.go"}),
-			toolUseJSON(t, "batch_replace", map[string]any{"files": []map[string]any{{"path": "/work/repo/internal/b.go"}}, "pattern": "y"}),
-			toolUseJSON(t, "apply_patch", map[string]any{"file_path": "/elsewhere/c.go"}),
+			// batch_replace's real shape: files is a list of paths.
+			toolUseJSON(t, "batch_replace", map[string]any{"files": []string{"/work/repo/internal/b.go"}, "pattern": "y"}),
+			toolUseJSON(t, "apply_patch", map[string]any{"path": "/elsewhere/c.go"}),
+			// A write whose result is an error touched nothing.
+			provider.ToolUseBlock("call-failed", "write_file", json.RawMessage(`{"file_path":"/work/repo/never-written.go"}`)),
 		}},
+		{Role: "user", Content: []provider.ContentBlock{provider.ToolResultBlock("call-failed", "permission denied", true)}},
 	}
 	if got := touchedFiles(ses); strings.Join(got, "|") != "/work/repo/internal/a.go|/work/repo/internal/b.go|/elsewhere/c.go" {
 		t.Errorf("touched files = %q", got)
@@ -95,10 +100,10 @@ func TestOpenTUIResumeRecapDescribesTheSession(t *testing.T) {
 	if !recapEstimatedTokens.MatchString(recap) {
 		t.Errorf("recap lacks an estimated token figure: %q", recap)
 	}
-	for _, want := range []string{"3 files touched: internal/a.go, internal/b.go, /elsewhere/c.go", "README.md"} {
-		if want == "README.md" {
+	for _, want := range []string{"3 files touched: internal/a.go, internal/b.go, /elsewhere/c.go", "README.md", "never-written", "AppendSystemNote"} {
+		if want != "3 files touched: internal/a.go, internal/b.go, /elsewhere/c.go" {
 			if strings.Contains(recap, want) {
-				t.Errorf("a read must not count as a touched file: %q", recap)
+				t.Errorf("%q must not count as a touched file: %q", want, recap)
 			}
 			continue
 		}

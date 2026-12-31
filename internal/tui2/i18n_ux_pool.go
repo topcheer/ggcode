@@ -99,7 +99,7 @@ func init() {
 	)
 	add(ruUIStrings,
 		"No session matches %s", "Нет сессий, соответствующих %s",
-		"%d sessions match %s", "Сессий по запросу %s: %d",
+		"%d sessions match %s", "%d сессий по запросу %s",
 		"Already on %s", "Уже в %s",
 		"ctrl+d discover", "ctrl+dнайти",
 		"Started %s", "Начато: %s",

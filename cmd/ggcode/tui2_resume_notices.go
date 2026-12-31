@@ -84,9 +84,18 @@ func formatK(n int) string {
 func touchedFiles(ses *session.Session) []string {
 	var files []string
 	seen := map[string]bool{}
+	// A call whose tool_result is an error (refused, failed) touched nothing.
+	failed := map[string]bool{}
 	for _, m := range ses.Messages {
 		for _, blk := range m.Content {
-			if blk.Type != "tool_use" || toolpkg.CategoryOf(blk.ToolName) != toolpkg.ToolCategoryEdit {
+			if blk.Type == "tool_result" && blk.IsError && blk.ToolID != "" {
+				failed[blk.ToolID] = true
+			}
+		}
+	}
+	for _, m := range ses.Messages {
+		for _, blk := range m.Content {
+			if blk.Type != "tool_use" || toolpkg.CategoryOf(blk.ToolName) != toolpkg.ToolCategoryEdit || failed[blk.ToolID] {
 				continue
 			}
 			for _, f := range filePathsFromToolInput(blk.Input) {
@@ -101,7 +110,9 @@ func touchedFiles(ses *session.Session) []string {
 }
 
 // filePathsFromToolInput returns the path-like arguments of a tool call:
-// the single-path fields and a "files" array of {path} objects.
+// the single-path fields and a "files" array (batch_replace names paths as
+// strings; a {path} object form is read too). old_text is a snippet, never a
+// path: an anchor like sh.AppendSystemNote("x") looks like one.
 func filePathsFromToolInput(raw json.RawMessage) []string {
 	if len(raw) == 0 {
 		return nil
@@ -111,15 +122,20 @@ func filePathsFromToolInput(raw json.RawMessage) []string {
 		return nil
 	}
 	var paths []string
-	for _, field := range []string{"file_path", "path", "filepath", "src", "dest", "destination", "target", "old_text"} {
+	for _, field := range []string{"file_path", "path", "filepath", "src", "dest", "destination", "target"} {
 		if s, ok := args[field].(string); ok && looksLikeFilePath(s) {
 			paths = append(paths, s)
 		}
 	}
 	if files, ok := args["files"].([]any); ok {
 		for _, item := range files {
-			if m, ok := item.(map[string]any); ok {
-				if p, ok := m["path"].(string); ok && looksLikeFilePath(p) {
+			switch v := item.(type) {
+			case string:
+				if looksLikeFilePath(v) {
+					paths = append(paths, v)
+				}
+			case map[string]any:
+				if p, ok := v["path"].(string); ok && looksLikeFilePath(p) {
 					paths = append(paths, p)
 				}
 			}
