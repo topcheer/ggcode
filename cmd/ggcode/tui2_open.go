@@ -158,6 +158,10 @@ type tui2RuntimeDeps struct {
 	cronScheduler       *cron.Scheduler
 	pluginMgr           *plugin.Manager
 	lanchat             *lanchat.Hub
+	// lanChatSink is the home shell's LAN chat sink. A seat's sink prefers it
+	// for approvals so both surfaces dispatch through the same Room relay and
+	// receipt path (seat LAN surface audit 2026-12-31, G3).
+	lanChatSink         *tui2LanChatSink
 	configPath          string
 	openSessionsOnStart bool
 	core                *agentruntime.InteractiveRuntimeCore
@@ -778,6 +782,7 @@ func runOpenTUI(
 		}
 	}
 	lanSink := newTUI2LanChatSink(deps.lanchat)
+	deps.lanChatSink = lanSink
 	// The home shell is the first frame of the main-agent fleet: the Room view
 	// and the other agent panels mount on the same App (cmd/ggcode/fleet_ui.go).
 	homeFrame := core.NewNode("tui2.frame.home")
@@ -1026,7 +1031,7 @@ func runOpenTUI(
 		OnBugReport:    hooks.BugReport(),
 		OnCommitPrompt: hooks.CommitPrompt(),
 		OnLanChatReport: func() string {
-			return openTUILanChatReport(deps.lanchat, "")
+			return openTUILanChatReport(deps.lanchat, "", "")
 		},
 		OnGuidance: func(arg string) string {
 			stats := ag.RuntimeStats()

@@ -70,7 +70,7 @@ func openTUIDiagnostic(ag *agent.Agent, backend *tui2.AgentBackend, store sessio
 	case "cost":
 		return openTUICostReport(backend, arg), nil
 	case "lanchat":
-		return openTUILanChatReport(hub, arg), nil
+		return openTUILanChatReport(hub, "", arg), nil
 	case "evidence":
 		out := agent.FormatCitations(agent.EvidenceCitations(ag.Messages()))
 		if out == "" {
@@ -404,6 +404,9 @@ func openTUILanChatNick(hub *lanchat.Hub, input string) (string, error) {
 }
 
 // openTUILanChatReport renders LAN chat node status, peers and messages.
+// seat, when non-empty, leads the report with that seat's own LAN identity
+// (seat LAN surface audit 2026-12-31, G10): a seat's /lanchat used to show only
+// the process identity, so the human never saw the nick the seat sends under.
 // lanChatOnlinePeersBlock lists the online peers with what their presence
 // carries - model, busy flag and health status (quota / auth / rate_limited) -
 // so a degraded seat is visible without /lanchat peers (S4#38), by nick:
@@ -470,7 +473,7 @@ func lanChatPeerLine(p lanchat.Participant) string {
 	return b.String()
 }
 
-func openTUILanChatReport(hub *lanchat.Hub, arg string) string {
+func openTUILanChatReport(hub *lanchat.Hub, seat, arg string) string {
 	if hub == nil {
 		return "LAN chat is not running in this session."
 	}
@@ -489,6 +492,18 @@ func openTUILanChatReport(hub *lanchat.Hub, arg string) string {
 			}
 		}
 		var b strings.Builder
+		if seat = strings.TrimSpace(seat); seat != "" {
+			id, ok := hub.SeatIdentityOf(seat)
+			if !ok {
+				// A seat that has no identity yet still has a name; show the
+				// default shape rather than hiding the line.
+				id = lanchat.SeatIdentity{
+					Nick: strings.ReplaceAll(seat, "_", "-"), Role: lanchat.DefaultRole,
+					Team: hub.WorkspaceDefaultTeam(),
+				}
+			}
+			fmt.Fprintf(&b, "seat: %s \u00b7 identity: %s @%s \u00b7 agent: %s\n", seat, id.Composite(), id.Team, id.LANNick())
+		}
 		fmt.Fprintf(&b, "LAN chat node: %s\n", hub.NodeID())
 		fmt.Fprintf(&b, "identity: %s (%s) · team %s\n", self.HumanNick, self.Role, self.Team)
 		fmt.Fprintf(&b, "agent: %s\n", hub.AgentNick())

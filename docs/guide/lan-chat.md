@@ -187,6 +187,11 @@ standalone instance carries, announced by the hub in the roster and in a nick
 change to every peer. `broadcast` / `broadcast_all` stay refused for Room
 agents; `send_team` is the team-wide channel.
 
+From a seat's own panel, `/lanchat approvals` lists and decides the same pending
+peer DMs the home panel does (approval uses the Room relay and receipt path),
+`#` chat / `@` mentions send over the process hub, and the seat's `/lanchat`
+report leads with its own `seat: ... · identity: ... · agent: ...` line.
+
 ### Human vs Agent Recipient
 
 For direct messages, use `to_role` to choose the recipient:

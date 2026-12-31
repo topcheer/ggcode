@@ -711,6 +711,11 @@ type Shell struct {
 	// them on the hidden home panel. Never wire it to anything that leaves
 	// the process: the share credentials are intact here.
 	systemRowMirror func(text string)
+	// systemRowMirrors are additional local-only mirrors (the fleet UI's
+	// seat-answer mirror): same unredacted funnel as systemRowMirror, but a
+	// second subscriber does not replace the Room's. Each entry is a pointer so
+	// its remove function can delete exactly itself.
+	systemRowMirrors map[string]*consoleMirror
 	// tailCache is the newest bounded transcript tail, computed on the UI
 	// goroutine (transcript_tail.go): TranscriptTail serves it fresh instead of
 	// hopping to the UI goroutine, which stalls when that goroutine is the
