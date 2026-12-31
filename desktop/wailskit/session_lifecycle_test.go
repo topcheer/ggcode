@@ -16,7 +16,8 @@ func newSessionLifecycleTestBridge(t *testing.T) (*ChatBridge, *session.JSONLSto
 	t.Helper()
 	home := t.TempDir()
 	t.Setenv("HOME", home)
-	jsonl, err := session.NewDefaultStore()
+	// Not a slimming test: keep the one-time background migration out of the temp HOME.
+	jsonl, err := session.NewDefaultStore(session.NoSlimMigration)
 	if err != nil {
 		t.Fatalf("NewDefaultStore: %v", err)
 	}

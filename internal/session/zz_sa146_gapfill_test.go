@@ -59,7 +59,8 @@ func sa146UserMsg(text string) provider.Message {
 }
 
 func TestSA146NewDefaultStoreAndDir(t *testing.T) {
-	s, err := NewDefaultStore()
+	// Not a slimming test: keep the one-time background migration out of the temp HOME.
+	s, err := NewDefaultStore(NoSlimMigration)
 	if err != nil {
 		t.Fatalf("NewDefaultStore: %v", err)
 	}

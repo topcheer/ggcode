@@ -643,3 +643,114 @@ func TestSlimMaybeSlimGrowthGateAndInflightLoop(t *testing.T) {
 		return !s.slimTickerRunning
 	})
 }
+
+// The first build with slimming on a machine trims the backlog once: every
+// file over the gate is slimmed, small files and team journals are left
+// alone, and the marker makes a second pass a no-op.
+func TestSlimMigrationTrimsBacklogOnce(t *testing.T) {
+	s := sa146TestStore(t)
+	writeBig := func(id string) {
+		t.Helper()
+		ses := &Session{ID: id, CreatedAt: time.Now(), UpdatedAt: time.Now()}
+		saveFullForTest(t, s, ses)
+		summary := slimMessage(id+"-sum", "system", "[Previous conversation summary] one")
+		for i := 0; i < 700; i++ {
+			if err := s.AppendMessageToDisk(ses, slimMessage(fmt.Sprintf("%s-%03d", id, i), "user", slimBigText(i))); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := s.AppendMessageToDisk(ses, summary); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.AppendCheckpointToDisk(ses, summary.ID, summary.ID, 1); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeBig("migrate-big")
+	writeBig("team-tm-journal")
+	small := &Session{ID: "migrate-small", CreatedAt: time.Now(), UpdatedAt: time.Now()}
+	saveFullForTest(t, s, small)
+	if err := s.AppendMessageToDisk(small, slimMessage("small-1", "user", "hi")); err != nil {
+		t.Fatal(err)
+	}
+	if !s.NeedsSlim("migrate-big") {
+		t.Fatal("precondition: the big file qualifies")
+	}
+	journalBefore, err := os.Stat(s.sessionPath("team-tm-journal"))
+	if err != nil || journalBefore.Size() < SlimMinFileBytes {
+		t.Fatalf("precondition: team journal over the gate: %v", err)
+	}
+
+	s.runSlimMigration()
+
+	if s.NeedsSlim("migrate-big") {
+		t.Fatal("big session still over the gate after the migration")
+	}
+	if _, err := os.Stat(s.HistoryPath("migrate-big")); err != nil {
+		t.Fatalf("history not written: %v", err)
+	}
+	journalAfter, err := os.Stat(s.sessionPath("team-tm-journal"))
+	if err != nil || journalAfter.Size() != journalBefore.Size() {
+		t.Fatalf("team journal must not be slimmed by the migration: %v", err)
+	}
+	if _, err := os.Stat(s.HistoryPath("migrate-small")); !os.IsNotExist(err) {
+		t.Fatalf("small session got a history file: %v", err)
+	}
+	marker := filepath.Join(s.dir, slimMigrationFile)
+	if _, err := os.Stat(marker); err != nil {
+		t.Fatalf("marker not written: %v", err)
+	}
+	before, err := os.Stat(s.sessionPath("migrate-big"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.runSlimMigration()
+	after, err := os.Stat(s.sessionPath("migrate-big"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !after.ModTime().Equal(before.ModTime()) {
+		t.Fatal("second pass rewrote an already slimmed file")
+	}
+
+	// The armed path (what NewDefaultStore starts) is the same pass off the
+	// goroutine: with the marker gone it runs again and re-marks the directory.
+	if err := os.Remove(marker); err != nil {
+		t.Fatal(err)
+	}
+	s.armSlimMigration()
+	waitForCondition(t, 5*time.Second, func() bool {
+		_, err := os.Stat(marker)
+		return err == nil
+	})
+	if s.NeedsSlim("migrate-big") {
+		t.Fatal("armed pass left a qualifying session behind")
+	}
+}
+
+// NewDefaultStore arms the migration unless the caller opts out.
+func TestNewDefaultStoreSlimMigrationOption(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	store, err := NewDefaultStore(NoSlimMigration)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !store.noSlimMigration {
+		t.Fatal("NoSlimMigration not applied")
+	}
+	plain, err := NewDefaultStore()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if plain.noSlimMigration {
+		t.Fatal("plain NewDefaultStore must keep the migration armed")
+	}
+	// Let the armed pass finish before t.TempDir goes away (it writes the
+	// marker and the index maintenance List scheduled).
+	marker := filepath.Join(plain.dir, slimMigrationFile)
+	waitForCondition(t, 5*time.Second, func() bool {
+		_, err := os.Stat(marker)
+		return err == nil
+	})
+	plain.WaitMaintenance(5 * time.Second)
+}

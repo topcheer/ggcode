@@ -349,10 +349,12 @@ ggcode session slim <id>   # Move pre-checkpoint history out of one session file
 ggcode session slim --all  # Do it for every session file >= 2 MiB
 ```
 
-This is the manual form of the automatic slimming (post-resume plus a periodic
-pass for sessions that stay online). It is a no-op ("nothing to move") for files
-under 2 MiB or already slimmed sessions; the rebuilt context is identical before
-and after. Teammate journals are skipped.
+This is the manual form of the automatic slimming: the first time a newer
+build starts it trims every existing session in the background, after that a
+resume and a periodic pass for sessions that stay online keep files small. The
+command is a no-op ("nothing to move") for files under 2 MiB or already
+slimmed sessions; the rebuilt context is identical before and after. Teammate
+journals are skipped.
 
 ### report
 

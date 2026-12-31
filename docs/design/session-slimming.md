@@ -59,6 +59,14 @@ the windowed context counts the archived messages as well.
 
 ## When it runs
 
+- **Once per machine**: `NewDefaultStore` arms `runSlimMigration` the first
+  time a build with slimming opens the store. In the background it slims every
+  session file at or over 2 MiB (team journals excepted), then writes the
+  `.slim-migrated` marker in the sessions directory; the marker is written
+  last, so an interrupted pass resumes on the next start, and a session that
+  fails is left to the paths below. Nothing of this is user-visible: a resume
+  of a slimmed session prints no notice, and `/export`, search and recall read
+  the archived history silently.
 - After a resume (tui2 startup and session switch, webUI detail load) through
   `session.SlimInBackground` when the file is at least 2 MiB.
 - **In flight**: the first index-updating append arms a 1-minute ticker in the
@@ -83,7 +91,8 @@ a concurrent append waits instead of racing it.
 - Pass 1 classifies, pass 2 copies by line index; a line-count mismatch aborts
   before the atomic rename, so the live file is never half-written.
 - Torn tail bytes and malformed lines are preserved verbatim.
-- Teammate journals (`-tm-` ids) are never slimmed: restore replays them whole.
+- Teammate journals (`-tm-` ids) are never slimmed, by the migration or any
+  other path: restore replays them whole.
 
 ## Measured
 

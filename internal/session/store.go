@@ -167,6 +167,7 @@ type JSONLStore struct {
 	indexDirty         bool
 	maintenanceRunning bool
 	lastMaintenance    time.Time
+	noSlimMigration    bool
 
 	createdPending map[string]time.Time
 
@@ -577,12 +578,34 @@ func DefaultDir() (string, error) {
 	return filepath.Join(home, ".ggcode", "sessions"), nil
 }
 
-func NewDefaultStore() (*JSONLStore, error) {
+// StoreOption tunes NewDefaultStore.
+type StoreOption func(*JSONLStore)
+
+// NoSlimMigration skips arming the one-time slim migration. The `session slim`
+// command does the same work synchronously and reports per-session results.
+func NoSlimMigration(s *JSONLStore) { s.noSlimMigration = true }
+
+// NewDefaultStore returns the store under ~/.ggcode/sessions. It arms the
+// one-time slim migration (internal/session/slim.go): the first build with
+// slimming that runs on a machine slims every qualifying session in the
+// background, so users never see a resume slowed down by a file that
+// predates the feature. Pass NoSlimMigration to skip it.
+func NewDefaultStore(opts ...StoreOption) (*JSONLStore, error) {
 	dir, err := DefaultDir()
 	if err != nil {
 		return nil, err
 	}
-	return NewJSONLStore(dir)
+	s, err := NewJSONLStore(dir)
+	if err != nil {
+		return nil, err
+	}
+	for _, opt := range opts {
+		opt(s)
+	}
+	if !s.noSlimMigration {
+		s.armSlimMigration()
+	}
+	return s, nil
 }
 
 func (s *JSONLStore) LoadWithOptions(id string, fullLoad bool) (*Session, error) {

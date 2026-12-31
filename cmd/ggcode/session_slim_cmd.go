@@ -29,9 +29,10 @@ checkpoint records are dropped. Full loads (/export, team journals), session
 search and session recall still see the archived history; the rebuilt context
 is identical.
 
-Resumes run this automatically once a file exceeds 2 MiB; the command exists
-for bulk cleanup of sessions that are not being opened. Files under the
-threshold are reported as "nothing to move".`,
+Resumes run this automatically once a file exceeds 2 MiB, and the first time
+a build with slimming starts it trims every existing session in the
+background; the command exists for bulk cleanup of sessions that are not
+being opened. Files under the threshold are reported as "nothing to move".`,
 		Args: cobra.MaximumNArgs(1),
 		RunE: runSessionSlimCmd,
 	}
@@ -48,7 +49,8 @@ func runSessionSlimCmd(cmd *cobra.Command, args []string) error {
 	if !all && len(args) == 0 {
 		return fmt.Errorf("pass a session id or --all")
 	}
-	store, err := session.NewDefaultStore()
+	// The command does the migration's work itself, with per-session output.
+	store, err := session.NewDefaultStore(session.NoSlimMigration)
 	if err != nil {
 		return err
 	}
