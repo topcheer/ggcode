@@ -6,6 +6,7 @@ import (
 	"os"
 	"time"
 
+	"github.com/topcheer/ggcode/internal/safego"
 	"github.com/topcheer/ggcode/internal/tui2"
 	"github.com/topcheer/ggcode/internal/update"
 	"github.com/topcheer/ggcode/internal/version"
@@ -23,7 +24,7 @@ func startOpenTUIUpdateCheck(sh *tui2.Shell, configPath, workingDir string) {
 	}
 	execPath, _ := os.Executable()
 	current := version.Display()
-	go func() {
+	safego.Go("tui2.updateCheck", func() {
 		res, err := checkOpenTUIUpdate(current, execPath, configPath, workingDir)
 		if err != nil {
 			return
@@ -31,7 +32,7 @@ func startOpenTUIUpdateCheck(sh *tui2.Shell, configPath, workingDir string) {
 		if note := openTUIUpdateNotice(res); note != "" {
 			sh.AppendSystemNote(note)
 		}
-	}()
+	})
 }
 
 // openTUIUpdateCheckDisabled reads the opt-out: any value but "", "0" and
