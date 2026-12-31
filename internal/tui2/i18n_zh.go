@@ -1327,4 +1327,11 @@ var zhUIStrings = map[string]string{
 	"Added %d agents: %s": "已加入 %d 个 agent：%s",
 	"%d failed: %s":       "%d 个失败：%s",
 	"start fresh":         "从头开始",
+	// Unknown-command suggestion and /debug export (audit follow-ups 2 and 5)
+	"Unknown command %s. Type /help or press Ctrl+P for commands.":                  "未知命令 %s。输入 /help 或按 Ctrl+P 查看命令列表。",
+	"Unknown command %s. Did you mean %s? Type /help or press Ctrl+P for commands.": "未知命令 %s。你是不是想输入 %s？输入 /help 或按 Ctrl+P 查看命令列表。",
+	"Debug log export failed: %s":                                                   "调试日志导出失败：%s",
+	"No debug log entries to export":                                                "没有可导出的调试日志",
+	"all categories":                                                                "全部分类",
+	"Exported %d debug log entries (%s) to: %s":                                     "已导出 %d 条调试日志（%s）到：%s",
 }

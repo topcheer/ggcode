@@ -1316,4 +1316,11 @@ var ptUIStrings = map[string]string{
 	"Added %d agents: %s": "%d agentes adicionados: %s",
 	"%d failed: %s":       "%d falharam: %s",
 	"start fresh":         "começar do zero",
+	// Unknown-command suggestion and /debug export (audit follow-ups 2 and 5)
+	"Unknown command %s. Type /help or press Ctrl+P for commands.":                  "Comando desconhecido %s. Digite /help ou pressione Ctrl+P para ver os comandos.",
+	"Unknown command %s. Did you mean %s? Type /help or press Ctrl+P for commands.": "Comando desconhecido %s. Você quis dizer %s? Digite /help ou pressione Ctrl+P para ver os comandos.",
+	"Debug log export failed: %s":                                                   "Falha ao exportar o log de depuração: %s",
+	"No debug log entries to export":                                                "Não há entradas de log de depuração para exportar",
+	"all categories":                                                                "todas as categorias",
+	"Exported %d debug log entries (%s) to: %s":                                     "%d entradas do log de depuração (%s) exportadas para: %s",
 }

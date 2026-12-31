@@ -117,3 +117,29 @@ func TestPromptHistorySeededFromLoadedMessages(t *testing.T) {
 		return !sh.historyOpen && sh.composer.Value() == "resume prompt one"
 	})
 }
+
+// Recall history rebuilt from a transcript skips the turns the host injected
+// as user messages (cron firings, LAN chat relays, queued-prompt and
+// compaction notices, advisory prefixes) and keeps only what the human typed
+// (audit follow-up 1; legacy parity with isAutoInjectedUserMessage).
+func TestPromptHistorySkipsAutoInjectedTurns(t *testing.T) {
+	sh := &Shell{}
+	sh.resetHistoryFromMessages([]Message{
+		{Role: "user", Text: "fix the login bug", Origin: humanTurnOrigin},
+		{Role: "assistant", Text: "done"},
+		{Role: "user", Text: "[cron] firing (09:30:00)", Origin: humanTurnOrigin},
+		{Role: "assistant", Text: "cron ran"},
+		{Role: "user", Text: "[LAN Chat] bob: can you review the pr for me?", Origin: humanTurnOrigin},
+		{Role: "user", Text: "Before finishing your request, summarize the changes.", Origin: humanTurnOrigin},
+		// A non-human origin is the stored marker for machine-written turns;
+		// "" (older transcripts) and "human" stay recallable.
+		{Role: "user", Text: "idle digest for the away hours", Origin: "digest"},
+		{Role: "user", Text: "and the logout one too"},
+		// A short bracketed note the human typed is not an injected notice.
+		{Role: "user", Text: "[WIP] why?", Origin: humanTurnOrigin},
+	})
+	want := []string{"fix the login bug", "and the logout one too", "[WIP] why?"}
+	if got := sh.history; strings.Join(got, "\x00") != strings.Join(want, "\x00") {
+		t.Fatalf("history = %q, want %q", got, want)
+	}
+}

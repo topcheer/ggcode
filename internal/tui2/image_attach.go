@@ -331,6 +331,19 @@ func (s *Shell) takePendingImages() []attachedImage {
 	return imgs
 }
 
+// restorePendingImages puts images takePendingImages took for a turn back in
+// front of the pending list - a turn that failed before the model saw them
+// (an @mention that could not be expanded) leaves them attached so the human
+// can retry (audit follow-up 6). Images pasted meanwhile stay behind them.
+func (s *Shell) restorePendingImages(imgs []attachedImage) {
+	if len(imgs) == 0 {
+		return
+	}
+	s.pendingImages = append(append([]attachedImage(nil), imgs...), s.pendingImages...)
+	s.refreshPendingPreview()
+	s.refreshComposerPlaceholder()
+}
+
 func (s *Shell) refreshComposerPlaceholder() {
 	if s.composer == nil {
 		return

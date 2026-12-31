@@ -433,6 +433,9 @@ func TestCanonicalLanguageLegacyVariants(t *testing.T) {
 		"chinese": "zh", "中文": "zh", "ja": "ja", "ja-jp": "ja", "japanese": "ja", "jp": "ja",
 		"ko": "ko", "ko-kr": "ko", "korean": "ko", "kr": "ko",
 		"en": "en", "en-us": "en", "EN_GB": "en", "english": "en",
+		// Locale spellings carry a codeset (L9): the normalizer strips it, the
+		// English comparison must too.
+		"en_US.UTF-8": "en", "en_US.utf8": "en", "EN_GB.UTF-8": "en", "en.UTF-8": "en",
 		"es": "es", "es-es": "es", "spanish": "es", "fr": "fr", "fr-fr": "fr", "french": "fr", "de": "de", "de-de": "de", "german": "de",
 		"ru": "ru", "ru-ru": "ru", "russian": "ru", "pt": "pt", "pt-br": "pt", "pt-pt": "pt", "portuguese": "pt", "vi": "vi", "vi-vn": "vi", "vietnamese": "vi",
 	} {
@@ -440,11 +443,18 @@ func TestCanonicalLanguageLegacyVariants(t *testing.T) {
 			t.Errorf("CanonicalLanguage(%q) = %q, %v; want %q", in, got, ok, want)
 		}
 	}
-	// Unknown codes stay rejected.
-	for _, in := range []string{"", "klingon", "it"} {
+	// Unknown codes stay rejected, codeset or not.
+	for _, in := range []string{"", "klingon", "it", "klingon.UTF-8"} {
 		if got, ok := CanonicalLanguage(in); ok {
 			t.Errorf("CanonicalLanguage(%q) = %q, true; want rejected", in, got)
 		}
+	}
+	// SetLanguage lands on the English catalog for the locale spelling (L9:
+	// /lang en_US.UTF-8 used to answer with the usage line).
+	sh := &Shell{}
+	sh.SetLanguage("en_US.UTF-8")
+	if sh.language != "en" {
+		t.Fatalf("SetLanguage(en_US.UTF-8) = %q, want en", sh.language)
 	}
 }
 

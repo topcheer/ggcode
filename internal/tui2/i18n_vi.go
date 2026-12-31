@@ -1316,4 +1316,11 @@ var viUIStrings = map[string]string{
 	"Added %d agents: %s": "Đã thêm %d agent: %s",
 	"%d failed: %s":       "%d thất bại: %s",
 	"start fresh":         "bắt đầu mới",
+	// Unknown-command suggestion and /debug export (audit follow-ups 2 and 5)
+	"Unknown command %s. Type /help or press Ctrl+P for commands.":                  "Lệnh không xác định %s. Gõ /help hoặc nhấn Ctrl+P để xem các lệnh.",
+	"Unknown command %s. Did you mean %s? Type /help or press Ctrl+P for commands.": "Lệnh không xác định %s. Ý bạn là %s? Gõ /help hoặc nhấn Ctrl+P để xem các lệnh.",
+	"Debug log export failed: %s":                                                   "Xuất nhật ký gỡ lỗi thất bại: %s",
+	"No debug log entries to export":                                                "Không có mục nhật ký gỡ lỗi để xuất",
+	"all categories":                                                                "tất cả các danh mục",
+	"Exported %d debug log entries (%s) to: %s":                                     "Đã xuất %d mục nhật ký gỡ lỗi (%s) đến: %s",
 }

@@ -61,7 +61,9 @@ func (s *Shell) handleSlashCommand(text string) bool {
 	case "/quit", "/exit":
 		s.Quit()
 	case "/model", "/models", "/provider":
-		s.OpenModelPicker()
+		// An argument switches (or filters) straight away; bare, the picker
+		// opens (audit follow-up 4: the argument used to be dropped).
+		s.handleModelSlash(cmd, arg)
 	case "/connect", "/providers", "/endpoints":
 		// /provider stays on the picker: the slash guide documents it as the
 		// switch command for both the local TUI and IM, and the IM registry
@@ -244,7 +246,7 @@ func (s *Shell) handleSlashCommand(text string) bool {
 	case "/redo":
 		s.redoCheckpoint()
 	case "/debug":
-		s.OpenDebug()
+		s.handleDebugSlash(arg)
 	case "/mem", "/memstat":
 		s.handleMemSlash(arg)
 	case "/tasks", "/todo":
@@ -275,13 +277,68 @@ func (s *Shell) handleSlashCommand(text string) bool {
 		if s.dispatchCustomCommand(fields[0], arg) {
 			return true
 		}
-		s.appendEntry(&Entry{
-			Kind: EntrySystem,
-			Text: fmt.Sprintf("Unknown command %s. Type /help or press Ctrl+P for commands.", fields[0]),
-		}, true)
+		text := fmt.Sprintf(s.trUI("Unknown command %s. Type /help or press Ctrl+P for commands."), fields[0])
+		if hint := suggestSlashCommand(cmd); hint != "" {
+			text = fmt.Sprintf(s.trUI("Unknown command %s. Did you mean %s? Type /help or press Ctrl+P for commands."), fields[0], hint)
+		}
+		s.appendEntry(&Entry{Kind: EntrySystem, Text: text}, true)
 		s.SetStatus("Unknown command")
 	}
 	return true
+}
+
+// suggestSlashCommand names the accepted command closest to a mistyped one:
+// the first match within two edits (case-insensitive, leading slash and any
+// typed arguments ignored), or "" when nothing is that close. A three-letter
+// name only earns a one-edit match and a shorter one none - two edits of a
+// tiny word land on almost any command.
+func suggestSlashCommand(cmd string) string {
+	// Only the command word matters; anything typed after it is ignored.
+	words := strings.Fields(strings.TrimSpace(cmd))
+	if len(words) == 0 {
+		return ""
+	}
+	typed := strings.ToLower(strings.TrimPrefix(words[0], "/"))
+	if len(typed) < 3 {
+		return ""
+	}
+	maxDist := 2
+	if len(typed) < 4 {
+		maxDist = 1
+	}
+	best, bestDist := "", maxDist+1
+	for _, name := range knownSlashCommandNames() {
+		if d := editDistance(typed, strings.TrimPrefix(name, "/")); d < bestDist {
+			best, bestDist = name, d
+		}
+	}
+	return best
+}
+
+// editDistance is the Levenshtein distance between a and b (lower-case
+// inputs), capped at max+1 so a far candidate is cheap to reject.
+func editDistance(a, b string) int {
+	if a == b {
+		return 0
+	}
+	ra, rb := []rune(a), []rune(b)
+	prev := make([]int, len(rb)+1)
+	cur := make([]int, len(rb)+1)
+	for j := range prev {
+		prev[j] = j
+	}
+	for i := 1; i <= len(ra); i++ {
+		cur[0] = i
+		for j := 1; j <= len(rb); j++ {
+			cost := 1
+			if ra[i-1] == rb[j-1] {
+				cost = 0
+			}
+			cur[j] = min(prev[j]+1, cur[j-1]+1, prev[j-1]+cost)
+		}
+		prev, cur = cur, prev
+	}
+	return prev[len(rb)]
 }
 
 func (s *Shell) handleRenameSlash(cmd, arg string) {

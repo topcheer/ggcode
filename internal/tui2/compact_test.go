@@ -102,6 +102,74 @@ func TestCompactGuardsSubmitAndAllowsAfterFinish(t *testing.T) {
 	})
 }
 
+// An external prompt (LAN approve, queued prompt, cron) that lands during a
+// context compaction is queued like a follow-up typed during a run and runs
+// once the compaction ends, instead of being dropped with a toast nobody
+// reads (L11 / audit follow-up 9). The mirror (OnUserPrompt) still fires.
+func TestSubmitExternalDuringCompactionQueuesThenRuns(t *testing.T) {
+	sim := newSim(t, 100, 30)
+	app := opentui.New(opentui.Options{Screen: sim, Mouse: true})
+	fake, begun, block, prompts := cronTestBackend()
+	var mirrorMu sync.Mutex
+	var mirrored []string
+	sh := New(Options{App: app, SessionName: "external-compact", Backend: fake,
+		OnUserPrompt: func(text, _ string) {
+			mirrorMu.Lock()
+			mirrored = append(mirrored, text)
+			mirrorMu.Unlock()
+		}})
+	stop := startRun(t, app)
+	defer stop()
+	waitText(t, app, sim, "Ask a question")
+	mirror := func() []string {
+		mirrorMu.Lock()
+		defer mirrorMu.Unlock()
+		var prompts []string
+		for _, m := range mirrored {
+			if m == "approved-while-compacting" {
+				prompts = append(prompts, m)
+			}
+		}
+		return prompts
+	}
+
+	typeAndEnter(sim, "/compact")
+	select {
+	case <-begun:
+	case <-time.After(3 * time.Second):
+		t.Fatal("compaction did not start")
+	}
+	waitForUI(t, app, "compacting flag", func() bool { return sh.compacting })
+
+	sh.SubmitExternal("approved-while-compacting")
+	waitForUI(t, app, "external prompt queued during compaction", func() bool {
+		return len(sh.queued) == 1 && sh.queued[0].text == "approved-while-compacting" && sh.queued[0].entry != nil && sh.queued[0].entry.Queued
+	})
+	select {
+	case p := <-prompts:
+		t.Fatalf("external prompt started a turn during compaction: %q", p)
+	case <-time.After(200 * time.Millisecond):
+	}
+	if got := mirror(); len(got) != 1 {
+		t.Fatalf("the prompt mirror must fire exactly once for the queued prompt: %q", got)
+	}
+
+	block <- struct{}{}
+	waitForUI(t, app, "compaction finished", func() bool { return !sh.compacting })
+	select {
+	case p := <-prompts:
+		if p != "approved-while-compacting" {
+			t.Fatalf("queued external prompt ran %q", p)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("queued external prompt did not start after the compaction finished")
+	}
+	waitForUI(t, app, "queue drained", func() bool { return len(sh.queued) == 0 && !sh.running })
+	if got := mirror(); len(got) != 1 {
+		t.Fatalf("the mirror must not fire again when the queued prompt starts: %q", got)
+	}
+}
+
 func TestSlashCompactWhenNoSavings(t *testing.T) {
 	sim := newSim(t, 100, 28)
 	app := opentui.New(opentui.Options{Screen: sim, Mouse: true})

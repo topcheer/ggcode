@@ -1316,4 +1316,11 @@ var frUIStrings = map[string]string{
 	"Added %d agents: %s": "%d agents ajoutés : %s",
 	"%d failed: %s":       "%d échecs : %s",
 	"start fresh":         "repartir de zéro",
+	// Unknown-command suggestion and /debug export (audit follow-ups 2 and 5)
+	"Unknown command %s. Type /help or press Ctrl+P for commands.":                  "Commande inconnue %s. Tapez /help ou appuyez sur Ctrl+P pour voir les commandes.",
+	"Unknown command %s. Did you mean %s? Type /help or press Ctrl+P for commands.": "Commande inconnue %s. Vouliez-vous dire %s ? Tapez /help ou appuyez sur Ctrl+P pour voir les commandes.",
+	"Debug log export failed: %s":                                                   "Échec de l'export du journal de débogage : %s",
+	"No debug log entries to export":                                                "Aucune entrée de débogage à exporter",
+	"all categories":                                                                "toutes les catégories",
+	"Exported %d debug log entries (%s) to: %s":                                     "%d entrées de débogage exportées (%s) vers : %s",
 }

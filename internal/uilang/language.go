@@ -32,7 +32,9 @@ func NormalizeLanguage(s string) Language {
 	}
 	norm = strings.ReplaceAll(norm, "_", "-")
 	switch norm {
-	case "zh", "zh-cn", "zh_hans", "zh-hans", "cn", "zh-sg":
+	// Underscores were replaced above, so the underscored spellings are
+	// unreachable here (L8 removed the dead "zh_hans" case).
+	case "zh", "zh-cn", "zh-hans", "cn", "zh-sg":
 		return LangZhCN
 	case "ja", "ja-jp", "japanese", "jp":
 		return LangJa

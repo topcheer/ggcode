@@ -133,6 +133,15 @@ func ReconciliationNote(stats string, findings []string) string {
 // stored snapshot, or "" when there is nothing to flag (empty board, no
 // stored fingerprint, or an unchanged workspace).
 func BoardReconciliationNote(tasksJSON, envJSON []byte, dir string) string {
+	return BoardReconciliationNoteWith(tasksJSON, envJSON, CaptureEnvFingerprint(dir))
+}
+
+// BoardReconciliationNoteWith is BoardReconciliationNote for a caller that
+// captured the workspace fingerprint a moment earlier (the session switch
+// snapshots the board of the session it leaves and then reconciles the one it
+// enters: one git probe instead of two on the UI thread, L4). cur is the
+// current fingerprint, nil when the directory is not a work tree.
+func BoardReconciliationNoteWith(tasksJSON, envJSON []byte, cur *EnvFingerprint) string {
 	completed, inProgress, pending, ok := BoardStats(tasksJSON)
 	if !ok || completed+inProgress+pending == 0 {
 		return ""
@@ -141,7 +150,6 @@ func BoardReconciliationNote(tasksJSON, envJSON []byte, dir string) string {
 	if prev == nil {
 		return ""
 	}
-	cur := CaptureEnvFingerprint(dir)
 	if cur == nil {
 		return ""
 	}
@@ -186,9 +194,11 @@ func ParsePorcelainPaths(out string) []string {
 	return files
 }
 
-// DisplayBranchName renders "(detached)" for a detached HEAD.
+// DisplayBranchName renders "(detached)" for a detached HEAD: git reports
+// the symbolic name as "HEAD" on a detached checkout (and the capture leaves
+// it "" on an unborn branch), both of which are no branch (L5).
 func DisplayBranchName(b string) string {
-	if b == "" {
+	if b == "" || b == "HEAD" {
 		return "(detached)"
 	}
 	return b

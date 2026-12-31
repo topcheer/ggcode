@@ -1317,4 +1317,11 @@ var zhTWUIStrings = map[string]string{
 	"Added %d agents: %s": "已加入 %d 個 agent：%s",
 	"%d failed: %s":       "%d 個失敗：%s",
 	"start fresh":         "從頭開始",
+	// Unknown-command suggestion and /debug export (audit follow-ups 2 and 5)
+	"Unknown command %s. Type /help or press Ctrl+P for commands.":                  "未知命令 %s。輸入 /help 或按 Ctrl+P 查看命令列表。",
+	"Unknown command %s. Did you mean %s? Type /help or press Ctrl+P for commands.": "未知命令 %s。你是不是想輸入 %s？輸入 /help 或按 Ctrl+P 查看命令列表。",
+	"Debug log export failed: %s":                                                   "偵錯日誌匯出失敗：%s",
+	"No debug log entries to export":                                                "沒有可匯出的偵錯日誌",
+	"all categories":                                                                "全部分類",
+	"Exported %d debug log entries (%s) to: %s":                                     "已匯出 %d 條偵錯日誌（%s）到：%s",
 }

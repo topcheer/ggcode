@@ -3,6 +3,10 @@ package tui2
 import (
 	"context"
 	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -80,6 +84,147 @@ func TestSlashHelpUnknownAndDialogCommands(t *testing.T) {
 		last := sh.entries[len(sh.entries)-1]
 		return last.Kind == EntrySystem && strings.Contains(last.Text, "Unknown command /nope")
 	})
+}
+
+// An unknown command near an accepted one names it ("Did you mean /commit?"),
+// a far one keeps the plain hint (audit follow-up 2). Both sentences are
+// catalog keys, so they translate with the shell.
+func TestSlashUnknownCommandSuggestsNearbyCommand(t *testing.T) {
+	sim := newSim(t, 100, 30)
+	app := opentui.New(opentui.Options{Screen: sim, Mouse: true})
+	backend := &fakeBackend{}
+	turns := 0
+	backend.runFn = func(ctx context.Context, prompt string, req TurnRequest) error {
+		turns++
+		return nil
+	}
+	sh := New(Options{App: app, SessionName: "did-you-mean", Backend: backend})
+	startRun(t, app)
+	waitText(t, app, sim, "Ask a question")
+
+	lastSystem := func() string {
+		for i := len(sh.entries) - 1; i >= 0; i-- {
+			if sh.entries[i].Kind == EntrySystem {
+				return sh.entries[i].Text
+			}
+		}
+		return ""
+	}
+	typeAndEnter(sim, "/comit")
+	waitForUI(t, app, "/comit suggests /commit", func() bool {
+		return strings.Contains(lastSystem(), "Unknown command /comit. Did you mean /commit? Type /help or press Ctrl+P for commands.")
+	})
+	typeAndEnter(sim, "/zzzz")
+	waitForUI(t, app, "/zzzz has no suggestion", func() bool {
+		last := lastSystem()
+		return strings.Contains(last, "Unknown command /zzzz. Type /help or press Ctrl+P for commands.") && !strings.Contains(last, "Did you mean")
+	})
+	if turns != 0 {
+		t.Fatalf("unknown commands must not reach the model: %d turns", turns)
+	}
+}
+
+func TestSuggestSlashCommandEditDistance(t *testing.T) {
+	for typed, want := range map[string]string{
+		"/comit": "/commit", "/COMIT": "/commit", "/modle": "/mode", "/modle extra": "/mode",
+		"/providr": "/provider",                      // a mistyped alias is recognised too
+		"/zzzz":    "", "/x": "", "/": "", "/ab": "", // nothing within two edits (one for short names)
+		"/cm": "", // two letters cannot earn a match at all
+	} {
+		if got := suggestSlashCommand(typed); got != want {
+			t.Errorf("suggestSlashCommand(%q) = %q, want %q", typed, got, want)
+		}
+	}
+}
+
+// slashSwitchCaseNames parses slash.go and returns every command name in the
+// case clauses of handleSlashCommand's switch on cmd, so the completion pins
+// below follow the dispatcher instead of a hand-kept copy of it.
+func slashSwitchCaseNames(t *testing.T) []string {
+	t.Helper()
+	fset := token.NewFileSet()
+	f, err := parser.ParseFile(fset, "slash.go", nil, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	found := false
+	ast.Inspect(f, func(n ast.Node) bool {
+		fn, ok := n.(*ast.FuncDecl)
+		if !ok || fn.Name.Name != "handleSlashCommand" || fn.Body == nil {
+			return true
+		}
+		ast.Inspect(fn.Body, func(n ast.Node) bool {
+			sw, ok := n.(*ast.SwitchStmt)
+			if !ok {
+				return true
+			}
+			if id, ok := sw.Tag.(*ast.Ident); !ok || id.Name != "cmd" {
+				return true
+			}
+			found = true
+			for _, st := range sw.Body.List {
+				cc, ok := st.(*ast.CaseClause)
+				if !ok || cc.List == nil {
+					continue
+				}
+				for _, e := range cc.List {
+					lit, ok := e.(*ast.BasicLit)
+					if !ok {
+						continue
+					}
+					s, err := strconv.Unquote(lit.Value)
+					if err != nil {
+						t.Fatalf("slash.go: %v", err)
+					}
+					names = append(names, s)
+				}
+			}
+			return false
+		})
+		return false
+	})
+	if !found || len(names) < 50 {
+		t.Fatalf("handleSlashCommand's switch on cmd not found in slash.go (%d names)", len(names))
+	}
+	return names
+}
+
+// Every command the dispatcher accepts is either listed in the completion bar
+// or a declared alias of a listed one (the house rule keeps aliases out of the
+// bar); the 23 commands the audit found missing are listed by name (audit
+// follow-up 3), so adding them to slashCommandAliases cannot satisfy this.
+func TestSlashSwitchCasesAreKnownToCompletion(t *testing.T) {
+	listed := map[string]bool{}
+	for _, spec := range slashCommandSpecs {
+		listed[strings.TrimPrefix(spec.name, "/")] = true
+	}
+	cases := slashSwitchCaseNames(t)
+	known := map[string]bool{}
+	for _, name := range knownSlashCommandNames() {
+		known[strings.TrimPrefix(name, "/")] = true
+	}
+	for _, name := range cases {
+		if !known[strings.TrimPrefix(name, "/")] {
+			t.Errorf("%s is accepted by handleSlashCommand but neither listed in slashCommandSpecs nor declared in slashCommandAliases", name)
+		}
+	}
+	for _, name := range []string{"allow", "bug", "chat", "continue-task", "context", "export-trace", "forecast", "guidance",
+		"image", "impersonate", "init", "lang", "nick", "notify", "reflect", "review", "commit", "stream", "style", "tmux",
+		"undo-run", "memory", "memstat"} {
+		if !listed[name] {
+			t.Errorf("/%s must be listed in the completion bar (audit follow-up 3)", name)
+		}
+		if !containsString(cases, "/"+name) {
+			t.Errorf("/%s is listed but handleSlashCommand no longer accepts it", name)
+		}
+	}
+	// The aliases map names listed commands only.
+	for alias, target := range slashCommandAliases {
+		if !listed[strings.TrimPrefix(target, "/")] {
+			t.Errorf("alias %s points at unlisted %s", alias, target)
+		}
+	}
 }
 
 func TestSlashModeEffortRenameTitleSidebarClear(t *testing.T) {

@@ -1316,4 +1316,11 @@ var ruUIStrings = map[string]string{
 	"Added %d agents: %s": "Добавлено агентов: %d — %s",
 	"%d failed: %s":       "не удалось: %d — %s",
 	"start fresh":         "начать заново",
+	// Unknown-command suggestion and /debug export (audit follow-ups 2 and 5)
+	"Unknown command %s. Type /help or press Ctrl+P for commands.":                  "Неизвестная команда %s. Введите /help или нажмите Ctrl+P, чтобы увидеть список команд.",
+	"Unknown command %s. Did you mean %s? Type /help or press Ctrl+P for commands.": "Неизвестная команда %s. Возможно, вы имели в виду %s? Введите /help или нажмите Ctrl+P, чтобы увидеть список команд.",
+	"Debug log export failed: %s":                                                   "Не удалось экспортировать отладочный журнал: %s",
+	"No debug log entries to export":                                                "Нет записей отладочного журнала для экспорта",
+	"all categories":                                                                "все категории",
+	"Exported %d debug log entries (%s) to: %s":                                     "Экспортировано записей отладочного журнала: %d (%s) в: %s",
 }

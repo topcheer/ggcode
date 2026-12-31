@@ -95,6 +95,21 @@ func TestExecuteRegistrySlashCommand_InteractiveHint(t *testing.T) {
 	}
 }
 
+// /quit and /exit close the terminal UI: over IM they are refused with the
+// interactive wording (and listed in the TUI-only help summary) instead of
+// answering "Unknown command" (audit follow-up 16).
+func TestExecuteRegistrySlashCommand_QuitIsInteractive(t *testing.T) {
+	for _, name := range []string{"/quit", "/exit", "/QUIT"} {
+		resp, handled := ExecuteRegistrySlashCommand(&stubDeps{}, name)
+		if !handled || !strings.Contains(resp, "interactive TUI command") || strings.Contains(resp, "Unknown command") {
+			t.Fatalf("%s: handled=%v resp=%q", name, handled, resp)
+		}
+	}
+	if help := strings.Join(IMSlashHelpLines(), "\n"); !strings.Contains(help, "TUI-only (not available over IM): /stats /status /edit /copy /context /quit /exit") {
+		t.Fatalf("the TUI-only help summary must name /quit and /exit: %q", help)
+	}
+}
+
 func TestExecuteRegistrySlashCommand_FallThrough(t *testing.T) {
 	for _, text := range []string{"/restart", "/provider glm", "/help", "hello", "", "$ ls"} {
 		if _, handled := ExecuteRegistrySlashCommand(&stubDeps{}, text); handled {
