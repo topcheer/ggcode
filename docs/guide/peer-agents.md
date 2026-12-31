@@ -28,7 +28,17 @@ This page describes the terminal UI; the other surfaces of the same Room
   settings, approvals) with a `← Room` button in the status bar; the
   sidebar's **Usage** row and `/usage` describe the provider that agent's
   session runs on (its own `/model` choice, not the process default), and
-  `/cost`, `/stats` report that agent's session. `Alt+R`
+  `/cost`, `/stats` report that agent's session. The panel's other commands
+  drive that agent's own runtime too: `/tasks` and `/continue-task` its task
+  board, `/cron` its scheduler, `/mcp` and `/plugins` the managers its model
+  uses, `/tag`, `/pin`, `/branches`, `/branch`, `/rewind` and `/delete` its
+  own sessions (a branch or a deleted active session moves the Room roster
+  and the agent's IM chat along), `/commit`, `/review`, `/init`, `/reflect`
+  and `/bug` its workspace and session, `.ggcode/commands/*.md` its own
+  custom commands, `/tmux` the shared terminal, and `/im` the process's adapters (mute, bind, unbind).
+  The commands that act on the whole process (`/share`, `/et`, `/webui`,
+  `/update`, `/restart`, `/model` on the home config) still run on the home
+  shell. `Alt+R`
   switches between the Room and the last panel. The **home** agent (the one
   the process was started with) is in the list too - `Enter` on `home` is the
   panel you had before the Room. Hidden panels keep running their turns; the

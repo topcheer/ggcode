@@ -152,6 +152,22 @@ func TestBuildPeerSeatRealRuntime(t *testing.T) {
 			t.Errorf("worker registry lacks %s", want)
 		}
 	}
+	// The host-dependent builtin tools are wired on the seat too: its model
+	// reads its own session/provider through `runtime` (it used to answer
+	// "Runtime status provider is not configured" in every seat) and can
+	// push a file to the phone through the fleet's broker.
+	if tl, ok := seat.ag.ToolRegistry().Get("runtime"); !ok {
+		t.Error("worker registry lacks runtime")
+	} else if rt, ok := tl.(toolpkg.RuntimeTool); !ok || rt.Provider == nil {
+		t.Error("the seat's runtime tool must carry its own status provider")
+	} else if got := rt.Provider.RuntimeSessionID(); got != seat.backend.Session().ID {
+		t.Errorf("the seat's runtime tool must report its own session, got %q", got)
+	}
+	if tl, ok := seat.ag.ToolRegistry().Get(toolpkg.MobileFileTool{}.Name()); ok {
+		if mft, ok := tl.(toolpkg.MobileFileTool); !ok || mft.Sender == nil {
+			t.Error("the seat's send_file_to_mobile must carry the broker sender")
+		}
+	}
 	if seat.backend.Session() == nil || seat.backend.Session().ID == "" {
 		t.Fatal("the seat must have a live session")
 	}

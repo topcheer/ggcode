@@ -1,0 +1,249 @@
+package main
+
+import (
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/topcheer/ggcode/internal/agent"
+	"github.com/topcheer/ggcode/internal/agentruntime"
+	"github.com/topcheer/ggcode/internal/config"
+	"github.com/topcheer/ggcode/internal/im"
+	"github.com/topcheer/ggcode/internal/peers"
+	"github.com/topcheer/ggcode/internal/provider"
+	"github.com/topcheer/ggcode/internal/session"
+	"github.com/topcheer/ggcode/internal/subagent"
+	"github.com/topcheer/ggcode/internal/task"
+	toolpkg "github.com/topcheer/ggcode/internal/tool"
+	"github.com/topcheer/ggcode/internal/tui2"
+	"github.com/topcheer/ggcode/internal/version"
+	"github.com/topcheer/go-opentui/opentui"
+)
+
+// A seat's panel must drive the seat's own runtime: the host callbacks a
+// seat hands its shell are the home shell's (tui2_host_hooks.go) over the
+// seat's store, backend and managers. Before the audit they were unset and
+// /tasks, /cron, /tag, /pin, /mcp, /commit ... answered "unavailable in this
+// session" while the seat's model used task_*, cron_* and the MCP tools.
+func newWiringTestSeat(t *testing.T) (*peerSeat, *session.Session) {
+	t.Helper()
+	home := writeTestHome(t)
+	t.Setenv("HOME", home)
+	t.Setenv("GGCODE_CONFIG", filepath.Join(home, ".ggcode", "ggcode.yaml"))
+	cfg := config.DefaultConfig()
+	cfg.Vendor, cfg.Endpoint, cfg.Model = "adhoc", "adhoc", "test-model"
+	wd := t.TempDir()
+	policy := agentruntime.BuildInteractivePermissionPolicy(cfg, wd, false)
+	registry := toolpkg.NewRegistry()
+	ag := agent.NewAgent(nil, registry, "system", 10)
+	backend := tui2.NewAgentBackend(ag, policy)
+	store, err := session.NewJSONLStore(filepath.Join(home, ".ggcode", "sessions"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ses := newOpenTUISession(cfg, wd)
+	if err := store.Save(ses); err != nil {
+		t.Fatal(err)
+	}
+	// A session with a user turn is persist-eligible: tags and pins append
+	// meta to its transcript (an empty session is never persisted).
+	if err := store.AppendMessageToDisk(ses, provider.Message{Role: "user", Content: []provider.ContentBlock{{Type: "text", Text: "hello"}}}); err != nil {
+		t.Fatal(err)
+	}
+	activateTUISession(ag, backend, store, ses, nil, nil, cfg, subagent.NewManager(cfg.SubAgents), nil)
+	host := &peerHost{
+		cfgFile: filepath.Join(home, ".ggcode", "ggcode.yaml"),
+		fleet:   newTestFleet(t, wd),
+		deps:    tui2RuntimeDeps{imMgr: im.NewManager()},
+	}
+	s := &peerSeat{
+		host: host, spec: peers.AgentSpec{Name: "worker", Role: "main", Workspace: wd}, cfg: cfg, ag: ag, store: store,
+		locks:   newTUI2SessionLocks(filepath.Join(home, ".ggcode", "sessions"), nil),
+		backend: backend, taskMgr: task.NewManager(),
+		cron:   agentruntime.NewSessionCronScheduler(ses.ID, wd, nil),
+		subMgr: subagent.NewManager(cfg.SubAgents),
+	}
+	sim := newCmdSim(t, 80, 24)
+	app := opentui.New(opentui.Options{Screen: sim, Mouse: true})
+	s.shell = tui2.New(tui2.Options{App: app, SessionName: "wiring", Backend: backend, OnSubmit: func(string) {}})
+	startTUI2App(t, app)
+	return s, ses
+}
+
+func TestWireSeatHostOptionsDrivesTheSeatsOwnRuntime(t *testing.T) {
+	s, ses := newWiringTestSeat(t)
+	var opts tui2.Options
+	summaries := func(activeID, activeTitle string) []tui2.SessionSummary {
+		return []tui2.SessionSummary{{ID: activeID, Title: activeTitle}}
+	}
+	s.wireSeatHostOptions(&opts, seatHostDeps{summaries: summaries})
+	for name, set := range map[string]bool{
+		"OnSessionTags": opts.OnSessionTags != nil, "OnSessionPin": opts.OnSessionPin != nil,
+		"OnSessionBranch": opts.OnSessionBranch != nil, "OnSessionBranches": opts.OnSessionBranches != nil,
+		"OnSessionDelete": opts.OnSessionDelete != nil, "OnTurnComplete": opts.OnTurnComplete != nil,
+		"TaskProvider": opts.TaskProvider != nil, "OnTaskStatus": opts.OnTaskStatus != nil,
+		"CronProvider": opts.CronProvider != nil, "OnCronAction": opts.OnCronAction != nil,
+		"OnCronCreate": opts.OnCronCreate != nil, "OnCronUpdate": opts.OnCronUpdate != nil, "OnCronValidate": opts.OnCronValidate != nil,
+		"MCPProvider": opts.MCPProvider != nil, "OnMCPAction": opts.OnMCPAction != nil, "MCPConfigProvider": opts.MCPConfigProvider != nil,
+		"OnMCPSave": opts.OnMCPSave != nil, "OnMCPOAuthLogin": opts.OnMCPOAuthLogin != nil, "OnMCPOAuthReset": opts.OnMCPOAuthReset != nil,
+		"OnMCPDelete": opts.OnMCPDelete != nil, "MCPOAuthProvider": opts.MCPOAuthProvider != nil,
+		"CustomCommands": opts.CustomCommands != nil, "OnInitProject": opts.OnInitProject != nil,
+		"OnCommitPrompt": opts.OnCommitPrompt != nil, "OnReviewPrompt": opts.OnReviewPrompt != nil,
+		"OnReflect": opts.OnReflect != nil, "OnBugReport": opts.OnBugReport != nil, "OnGuidance": opts.OnGuidance != nil,
+		"PluginProvider": opts.PluginProvider != nil, "OnLanChatReport": opts.OnLanChatReport != nil,
+		"OnVendorLogin": opts.OnVendorLogin != nil, "OnVendorLogout": opts.OnVendorLogout != nil, "OnOpenURL": opts.OnOpenURL != nil,
+		"OnTmuxCommand": opts.OnTmuxCommand != nil,
+	} {
+		if !set {
+			t.Errorf("%s must be wired on a seat", name)
+		}
+	}
+	// The task panel lists and updates the seat's own board.
+	tk := s.taskMgr.Create("ship it", "do the thing", "", nil)
+	list := opts.TaskProvider()
+	if len(list) != 1 || list[0].ID != tk.ID {
+		t.Fatalf("TaskProvider must read the seat's board, got %+v", list)
+	}
+	if err := opts.OnTaskStatus(tk.ID, "completed"); err != nil {
+		t.Fatalf("OnTaskStatus: %v", err)
+	}
+	if got := s.taskMgr.List()[0].Status; got != task.StatusCompleted {
+		t.Fatalf("OnTaskStatus must update the seat's board, got %s", got)
+	}
+	// The cron panel creates, lists and pauses jobs on the seat's scheduler.
+	if _, err := opts.OnCronValidate("every day soon"); err == nil {
+		t.Fatal("an invalid schedule must be refused")
+	}
+	if next, err := opts.OnCronValidate("0 9 * * *"); err != nil || next == "" {
+		t.Fatalf("a valid schedule must report its next fire: %q %v", next, err)
+	}
+	if err := opts.OnCronCreate("0 9 * * *", "daily", true, false); err != nil {
+		t.Fatal(err)
+	}
+	jobs := opts.CronProvider()
+	if len(jobs) != 1 {
+		t.Fatalf("CronProvider must list the seat's jobs, got %+v", jobs)
+	}
+	id := jobs[0].ID
+	if err := opts.OnCronAction("pause", id); err != nil {
+		t.Fatal(err)
+	}
+	if !opts.CronProvider()[0].Paused {
+		t.Fatal("pause must reach the seat's scheduler")
+	}
+	// Tags and pins persist through the seat's store.
+	tags, err := opts.OnSessionTags(ses.ID, []string{"review"}, nil)
+	if err != nil || len(tags) != 1 || tags[0] != "review" {
+		t.Fatalf("OnSessionTags: %v %v", tags, err)
+	}
+	if err := opts.OnSessionPin(ses.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	if loaded, _ := s.store.Load(ses.ID); loaded == nil || !loaded.Pinned {
+		t.Fatalf("OnSessionPin must persist the pin: %+v", loaded)
+	}
+	// MCP providers are live even without a manager (the panel must not
+	// answer "unavailable"); /bug describes the seat's session.
+	// The providers answer without a manager too (the panel's "unavailable"
+	// guard is on the hook, never on a nil manager's empty list).
+	opts.MCPProvider()
+	opts.MCPConfigProvider()
+	opts.MCPOAuthProvider("x")
+	if report := opts.OnBugReport(); !strings.Contains(report, "Session: "+ses.ID) || !strings.Contains(report, version.Display()) {
+		t.Fatalf("OnBugReport must describe the seat's session: %q", report)
+	}
+	if opts.OnLanChatReport() == "" {
+		t.Fatal("OnLanChatReport must answer")
+	}
+	if _, err := opts.OnVendorLogin("openai", nil); err == nil {
+		t.Fatal("a key vendor takes no login")
+	}
+	if _, err := opts.OnInitProject(); err != nil {
+		t.Fatalf("OnInitProject: %v", err)
+	}
+	if _, err := opts.OnReflect(); err != nil {
+		t.Fatalf("OnReflect: %v", err)
+	}
+	if out := opts.OnGuidance(""); !strings.Contains(out, "Guidance stats") {
+		t.Fatalf("OnGuidance: %q", out)
+	}
+	// A turn's end refreshes the seat's session list (title/preview) like
+	// the home sidebar does.
+	opts.OnTurnComplete()
+	// Deleting a session that is not the active one keeps the seat where it
+	// is and reloads the list.
+	other := newOpenTUISession(s.cfg, s.spec.Workspace)
+	if err := s.store.Save(other); err != nil {
+		t.Fatal(err)
+	}
+	if err := opts.OnSessionDelete(other.ID); err != nil {
+		t.Fatal(err)
+	}
+	if loaded, _ := s.store.Load(other.ID); loaded != nil {
+		t.Fatal("OnSessionDelete must delete through the store")
+	}
+	if cur := s.backend.Session(); cur == nil || cur.ID != ses.ID {
+		t.Fatal("deleting another session must not switch the seat")
+	}
+	// Deleting the active session starts and activates a fresh one (lock,
+	// roster, IM binding), as /new does.
+	if err := opts.OnSessionDelete(ses.ID); err != nil {
+		t.Fatal(err)
+	}
+	cur := s.backend.Session()
+	if cur == nil || cur.ID == ses.ID || cur.ID == "" {
+		t.Fatalf("deleting the active session must activate a new one, got %+v", cur)
+	}
+	if loaded, _ := s.store.Load(cur.ID); loaded == nil {
+		t.Fatal("the replacement session must be saved")
+	}
+	if loaded, _ := s.store.Load(ses.ID); loaded != nil {
+		t.Fatal("the deleted active session must be gone")
+	}
+}
+
+func TestWireSeatToolsConnectsTheHostDependentTools(t *testing.T) {
+	s, ses := newWiringTestSeat(t)
+	registry := toolpkg.NewRegistry()
+	_ = registry.Register(toolpkg.IMTool{})
+	_ = registry.Register(toolpkg.RuntimeTool{})
+	_ = registry.Register(toolpkg.MobileFileTool{})
+	policy := agentruntime.BuildInteractivePermissionPolicy(s.cfg, s.spec.Workspace, false)
+	s.wireSeatTools(registry, policy)
+	imTool, ok := registry.Get("im")
+	if !ok {
+		t.Fatal("im tool missing")
+	}
+	imT, ok := imTool.(toolpkg.IMTool)
+	if !ok || imT.Manager == nil {
+		t.Fatal("the im tool must carry the process's IM manager")
+	}
+	rt, ok := registry.Get("runtime")
+	if !ok {
+		t.Fatal("runtime tool missing")
+	}
+	rtT, ok := rt.(toolpkg.RuntimeTool)
+	if !ok || rtT.Provider == nil {
+		t.Fatal("the runtime tool must carry the seat's status provider")
+	}
+	if got := rtT.Provider.RuntimeSessionID(); got != ses.ID {
+		t.Fatalf("runtime tool must report the seat's session, got %q", got)
+	}
+	if rtT.Provider.RuntimeVendor() != s.cfg.Vendor {
+		t.Fatalf("runtime tool must report the seat's vendor, got %q", rtT.Provider.RuntimeVendor())
+	}
+	if info := s.seatMobileInfo(); info.Connected {
+		t.Fatal("no share is active in the test")
+	}
+	mft, ok := registry.Get(toolpkg.MobileFileTool{}.Name())
+	if !ok {
+		t.Fatal("send_file_to_mobile missing")
+	}
+	mftT, ok := mft.(toolpkg.MobileFileTool)
+	if !ok || mftT.Sender == nil {
+		t.Fatal("send_file_to_mobile must carry the fleet's broker sender")
+	}
+	if s.seatEtunnelInfo().Active {
+		t.Fatal("no etunnel is active in the test")
+	}
+}
