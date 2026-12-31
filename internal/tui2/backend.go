@@ -542,6 +542,9 @@ type HookInfo struct {
 	Method       string
 	Timeout      string
 	InjectOutput bool
+	// Disabled mirrors hooks.Hook.Disabled: the hook stays configured and
+	// hooks.Dispatch skips it (/hooks disable).
+	Disabled bool
 }
 
 // AutopilotGoalController is implemented by backends that can set the

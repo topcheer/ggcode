@@ -14,6 +14,10 @@ import (
 func TestSetFleetRosterGivesSeatsDefaultIdentities(t *testing.T) {
 	hub := newRosterHub(t)
 	hub.SetHomeAgentName("home")
+	// The process identity is in "ggcode03": seats join THAT team by
+	// default (owner report 2026-12-31: send_team to the Room's own team
+	// reached the process identity only), else the workspace default.
+	hub.SetNickRoleTeam("root", "developer", "ggcode03")
 	hub.SetFleetRoster([]AgentInfo{
 		{Name: "room", Role: "room"},
 		{Name: "home", Role: "main"},
@@ -27,7 +31,7 @@ func TestSetFleetRosterGivesSeatsDefaultIdentities(t *testing.T) {
 	if roster[0].Nick != "" || roster[1].Nick != "" {
 		t.Fatalf("the Room host and the home agent carry no seat identity: %+v", roster[:2])
 	}
-	if roster[2].Nick != "reviewer_main_agent" || roster[2].Team != DefaultTeamFor("") {
+	if roster[2].Nick != "reviewer_main_agent" || roster[2].Team != "ggcode03" {
 		t.Fatalf("reviewer default identity: %+v", roster[2])
 	}
 	// A name with "_" becomes "-" in the nick (the composite's separator).
@@ -35,7 +39,7 @@ func TestSetFleetRosterGivesSeatsDefaultIdentities(t *testing.T) {
 		t.Fatalf("qa_bot default identity: %+v", roster[3])
 	}
 	id, ok := hub.SeatIdentityOf("reviewer")
-	if !ok || id != (SeatIdentity{Nick: "reviewer", Role: "main", Team: DefaultTeamFor("")}) {
+	if !ok || id != (SeatIdentity{Nick: "reviewer", Role: "main", Team: "ggcode03"}) {
 		t.Fatalf("SeatIdentityOf(reviewer) = %+v %v", id, ok)
 	}
 	if _, ok := hub.SeatIdentityOf("home"); ok {

@@ -166,6 +166,7 @@ func (s *peerSeat) wireSeatHostOptions(opts *tui2.Options, d seatHostDeps) {
 	opts.OnVendorLogout = openTUIVendorLogout
 	opts.OnOpenURL = openTUI2Browser
 	opts.OnTmuxCommand = func(arg string) (string, error) { return openTUITmuxCommand(wd, arg) }
+	wireSeatExtraHooks(opts, h, s)
 }
 
 // wireSeatTools connects the builtin tools that stay registered but answer

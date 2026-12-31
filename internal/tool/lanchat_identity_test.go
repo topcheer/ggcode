@@ -255,6 +255,49 @@ func TestLanChatSendTeamAsSeatReachesLocalAndRemoteSeats(t *testing.T) {
 	}
 }
 
+// A seat that never ran set_identity is still a member of its Room's team:
+// the roster publish gave it the default identity in the process identity's
+// team, so send_team to that team reaches the sibling seats (owner report
+// 2026-12-31: "No online participants in team" for the Room's own team).
+func TestLanChatSendTeamAsSeatReachesDefaultIdentitySeats(t *testing.T) {
+	tool, hub, _, _, mu := identityPair(t, "alice_seat")
+	hub.SetNickRoleTeam("root", "developer", "ops")
+	hub.SetFleetRoster([]lanchat.AgentInfo{{Name: "alice_seat", Role: "main"}, {Name: "bob_seat", Role: "main"}, {Name: "carol_seat", Role: "tester"}})
+	var local []lanchat.Message
+	hub.SetOnAutoApprove(func(m lanchat.Message) { mu.Lock(); local = append(local, m); mu.Unlock() })
+
+	res, err := tool.Execute(context.Background(), json.RawMessage(`{"action":"send_team","team":"ops","message":"standup in 5"}`))
+	if err != nil || res.IsError {
+		t.Fatalf("send_team failed: %v %s", err, res.Content)
+	}
+	if !strings.Contains(res.Content, "to 2/2 members of team \"ops\"") || !strings.Contains(res.Content, "bob_seat") || !strings.Contains(res.Content, "carol_seat") {
+		t.Fatalf("the report must name both default-identity seats: %s", res.Content)
+	}
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		mu.Lock()
+		if len(local) >= 2 {
+			mu.Unlock()
+			break
+		}
+		mu.Unlock()
+		time.Sleep(5 * time.Millisecond)
+	}
+	mu.Lock()
+	localCopy := append([]lanchat.Message(nil), local...)
+	mu.Unlock()
+	to := map[string]bool{}
+	for _, m := range localCopy {
+		to[m.ToAgent] = true
+		if m.FromNick != "alice-seat_main_agent" || !m.Verified {
+			t.Fatalf("the sender is the seat's default identity: %+v", m)
+		}
+	}
+	if len(localCopy) != 2 || !to["bob_seat"] || !to["carol_seat"] {
+		t.Fatalf("both sibling seats must get one loopback DM: %+v", localCopy)
+	}
+}
+
 // standalonePeer is a second receiver (its own hub on a test server) the
 // sender announces as a standalone instance in team.
 func standalonePeer(t *testing.T, hub *lanchat.Hub, nodeID, team string) (*[]lanchat.Message, *sync.Mutex) {

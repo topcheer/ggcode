@@ -120,7 +120,7 @@ func (s *Shell) applyToolChunk(tc provider.ToolCallDelta) {
 		}
 		s.refreshEntry(target)
 	}
-	s.syncTodosFromTool(target.Tool.Name, target.Tool.Args)
+	s.syncTodosOnEntry(target)
 	s.SetStatus("Preparing " + toolDisplayLabel(target.Tool.Name, target.Tool.Args) + "\u2026")
 }
 
@@ -162,7 +162,7 @@ func (s *Shell) applyToolCallDone(tc provider.ToolCallDelta) {
 		}
 		s.refreshEntry(target)
 	}
-	s.syncTodosFromTool(target.Tool.Name, target.Tool.Args)
+	s.syncTodosOnEntry(target)
 	s.SetStatus("Running " + toolDisplayLabel(target.Tool.Name, target.Tool.Args) + "\u2026")
 }
 
@@ -242,7 +242,7 @@ func (s *Shell) applyToolResult(tc provider.ToolCallDelta, result string, isErr 
 		s.SetStatus("Tool finished: " + label)
 	}
 	s.detectImagesInEntry(target, true)
-	s.syncTodosFromTool(target.Tool.Name, target.Tool.Args)
+	s.syncTodosOnEntry(target)
 }
 
 // serverToolText extracts a readable description from a server-tool event.

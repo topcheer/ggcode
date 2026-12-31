@@ -810,3 +810,185 @@ func TestSlimMigrationLeavesLockedSessionsForNextStart(t *testing.T) {
 		t.Fatalf("marker not written once nothing is in use: %v", err)
 	}
 }
+
+// A record over the loader's 10 MB line cap (a huge tool result) used to end
+// pass 1 while pass 2 kept counting, so the rewrite always failed with "file
+// changed under the rewrite" and the session never slimmed. The record is kept
+// verbatim, everything after it is classified, and a full load sees the same
+// transcript before and after (the archived copy of the over-long record is
+// read past, not stopped at).
+func TestSlimSessionScansPastOverlongLine(t *testing.T) {
+	s := sa146TestStore(t)
+	ses := &Session{ID: generateID(), CreatedAt: time.Now(), UpdatedAt: time.Now()}
+	saveFullForTest(t, s, ses)
+	path := s.sessionPath(ses.ID)
+	var buf bytes.Buffer
+	write := func(id, role, text string) int {
+		msg := slimMessage(id, role, text)
+		rec := jsonlRecord{Type: "message", SessionID: ses.ID, Message: &msg, Timestamp: time.Now()}
+		start := buf.Len()
+		if err := json.NewEncoder(&buf).Encode(&rec); err != nil {
+			t.Fatal(err)
+		}
+		return buf.Len() - start
+	}
+	for i := 0; i < 300; i++ {
+		write(fmt.Sprintf("p-%03d", i), "user", slimBigText(i))
+	}
+	hugeLen := write("huge", "user", "H"+strings.Repeat("x", 10*1024*1024))
+	for i := 0; i < 300; i++ {
+		write(fmt.Sprintf("q-%03d", i), "assistant", slimBigText(i))
+	}
+	summary := slimMessage("sum", "system", "[Previous conversation summary] s")
+	enc, err := json.Marshal(summary)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fmt.Fprintf(&buf, "%s\n%s\n{\"type\":\"checkpoint\",\"session_id\":%q,\"checkpoint_summary_msg_id\":\"sum\",\"checkpoint_last_msg_id\":\"q-299\"}\n", enc, enc, ses.ID)
+	if err := os.WriteFile(path, buf.Bytes(), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	before := slimTakeSnapshot(t, s, ses.ID, true)
+	res, err := s.SlimSession(ses.ID)
+	if err != nil {
+		t.Fatalf("SlimSession: %v", err)
+	}
+	if res == nil || res.MovedMessages == 0 {
+		t.Fatalf("SlimSession: nothing moved: %+v", res)
+	}
+	if !strings.Contains(res.HistoryPath, "history") {
+		t.Fatalf("history path: %q", res.HistoryPath)
+	}
+	// The over-long record stays in the live file byte for byte (unreadable
+	// lines are kept, never moved), and the records on both sides of it moved
+	// exactly once: the scan no longer stops at it.
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Contains(raw, []byte("\"id\":\"huge\"")) {
+		t.Fatal("over-long record dropped from the live file")
+	}
+	// slimLineByID reports the line without its newline; hugeLen has it.
+	if line := slimLineByID(t, path, "huge") + 1; line != hugeLen {
+		t.Fatalf("over-long record changed length in the live file: %d, want %d", line, hugeLen)
+	}
+	hist, err := os.ReadFile(s.HistoryPath(ses.ID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Contains(hist, []byte("\"id\":\"huge\"")) {
+		t.Fatal("over-long record moved to the history")
+	}
+	// The lead-in is the 16 dialogue messages before the checkpointed one:
+	// q-284..q-299 stay, so q-282 is the last record that moved.
+	for _, id := range []string{"p-000", "p-299", "q-000", "q-282"} {
+		if n := bytes.Count(hist, []byte("\"id\":\""+id+"\"")); n != 1 {
+			t.Fatalf("history holds %d copies of %s, want 1", n, id)
+		}
+	}
+	for _, id := range []string{"q-283", "q-299"} {
+		if bytes.Contains(hist, []byte("\"id\":\""+id+"\"")) {
+			t.Fatalf("transcript lead-in message %s moved to the history", id)
+		}
+	}
+	after := slimTakeSnapshot(t, s, ses.ID, true)
+	slimCompare(t, "full transcript", before.msgs, after.msgs)
+	// A second pass finds nothing to move and leaves the history alone.
+	res2, err := s.SlimSession(ses.ID)
+	if err != nil || res2 != nil {
+		t.Fatalf("second SlimSession: res=%v err=%v", res2, err)
+	}
+	if got := slimFileBytes(t, s.HistoryPath(ses.ID)); got != int64(len(hist)) {
+		t.Fatalf("history grew on a no-op pass: %d -> %d", len(hist), got)
+	}
+}
+
+// A rewrite that sees the file change under it must leave the history file
+// exactly as it was: the moved lines used to be appended during the streaming
+// loop, so every failed attempt left a duplicate prefix behind.
+func TestSlimRewriteMismatchLeavesHistoryUntouched(t *testing.T) {
+	s := sa146TestStore(t)
+	ses := &Session{ID: generateID(), CreatedAt: time.Now(), UpdatedAt: time.Now()}
+	saveFullForTest(t, s, ses)
+	path := s.sessionPath(ses.ID)
+	var buf bytes.Buffer
+	for _, id := range []string{"a", "b", "c"} {
+		msg := slimMessage(id, "user", "text "+id)
+		rec := jsonlRecord{Type: "message", SessionID: ses.ID, Message: &msg, Timestamp: time.Now()}
+		if err := json.NewEncoder(&buf).Encode(&rec); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(path, buf.Bytes(), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	hist := s.HistoryPath(ses.ID)
+	if err := os.MkdirAll(filepath.Dir(hist), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(hist, []byte("existing history\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	// Pass 1 saw two lines, pass 2 reads three: the shape of a concurrent append.
+	lines := []slimLine{{kind: slimKeep}, {kind: slimMove}}
+	if _, err := s.rewriteSlimmed(f, path, hist, lines, ses.ID, 0); err == nil || !strings.Contains(err.Error(), "file changed") {
+		t.Fatalf("rewriteSlimmed with a line mismatch: err = %v, want file changed", err)
+	}
+	got, err := os.ReadFile(hist)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != "existing history\n" {
+		t.Fatalf("history changed under a failed rewrite: %q", got)
+	}
+	entries, err := os.ReadDir(filepath.Dir(hist))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range entries {
+		if strings.HasPrefix(e.Name(), ".slim-history-") {
+			t.Fatalf("history temp file left behind: %s", e.Name())
+		}
+	}
+}
+
+func slimLineByID(t *testing.T, path, id string) int {
+	t.Helper()
+	f, err := os.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	br := bufio.NewReaderSize(f, 1<<20)
+	for {
+		line, err := br.ReadBytes('\n')
+		if bytes.Contains(line, []byte("\"id\":\""+id+"\"")) {
+			n := len(line)
+			if n > 0 && line[n-1] == '\n' {
+				n--
+			}
+			return n
+		}
+		if err != nil {
+			break
+		}
+	}
+	t.Fatalf("record %s not found in %s", id, path)
+	return 0
+}
+
+func slimFileBytes(t *testing.T, path string) int64 {
+	t.Helper()
+	st, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return st.Size()
+}
