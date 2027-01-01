@@ -195,7 +195,7 @@ Quick-send messages to other ggcode instances on your LAN directly from the main
 | `Shift+Tab` | Cycle permission mode (supervised → bypass) |
 | `Alt+Up` / `Alt+K` | Cycle to previous session |
 | `Alt+Down` / `Alt+J` | Cycle to next session |
-| `Esc Esc` (double) | Trigger `/undo` (checkpoint rollback) |
+| `Esc` / `Esc Esc` | Same as `Ctrl+C`: closes an open panel, cancels a running turn (second press within the window), or quits when idle (second press within the window). The checkpoint rollback is the `/undo` command (the legacy double-Esc shortcut was retired with the old TUI). |
 
 > **Note:** The agent can also undo its own edits programmatically via the `undo_edit` tool (actions: `undo`, `list`, `revert`). This shares the same checkpoint store as the user-facing `/undo` command.
 
