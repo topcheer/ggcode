@@ -1,6 +1,7 @@
 package main
 
 import (
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -283,5 +284,73 @@ func TestWireSeatHostOptionsLetsTheSeatChangeItsOwnLANIdentity(t *testing.T) {
 	s.wireSeatHostOptions(&roomOpts, seatHostDeps{})
 	if roomOpts.OnNickChange != nil {
 		t.Fatal("the Room host has no identity of its own to change")
+	}
+}
+
+// A seat's LAN identity is its session's: the seat build and every session
+// activation restore the nick/role/team the session persisted under the
+// lanchat base dir (what a standalone instance in that session restores),
+// and the seat's /nick persists into that session's directory - until this
+// every seat of a Room showed the Room's placeholder and the process team
+// (owner report 2027-01-01: 30 old sessions lost their identities).
+func TestSeatRestoresItsLanIdentityFromItsSession(t *testing.T) {
+	s, ses := newWiringTestSeat(t)
+	hub := lanchat.NewHub("node-me", "tui", "http://node-me", "test-key", lanchat.NewStore(t.TempDir()), lanchat.WorkspaceMeta{})
+	t.Cleanup(hub.Close)
+	hub.SetHomeAgentName("home")
+	s.spec = peers.AgentSpec{Name: "worker", Role: "main", Workspace: "/Volumes/new/ggai/ggcode"}
+	hub.SetFleetRoster([]lanchat.AgentInfo{{Name: "home", Role: "main"}, {Name: "worker", Role: "main", Workspace: "/Volumes/new/ggai/ggcode"}})
+	s.host.deps.lanchat = hub
+	base := t.TempDir()
+	s.identityDir = func() string { return base }
+	dir := filepath.Join(base, "sessions", ses.ID)
+	write := func(file, value string) {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, file), []byte(value), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if id, ok := hub.SeatIdentityOf("worker"); !ok || id.Team != "ggcode" || id.Nick != "worker" {
+		t.Fatalf("before the restore the seat is on its default: %+v %v", id, ok)
+	}
+	write("lanchat-nick", "alice_dev\n")
+	write("lanchat-role", "dev")
+	write("lanchat-team", "platform")
+	write("lanchat-team-explicit", "1")
+	s.restoreLANIdentity()
+	if id, ok := hub.SeatIdentityOf("worker"); !ok || id != (lanchat.SeatIdentity{Nick: "alice", Role: "dev", Team: "platform"}) {
+		t.Fatalf("the seat build restores the session's identity: %+v %v", id, ok)
+	}
+
+	// The activation chain (a session switch) restores too: the files say
+	// bob now, the seat follows on afterSeatActivate.
+	write("lanchat-nick", "bob_qa")
+	write("lanchat-role", "qa")
+	s.afterSeatActivate(ses)
+	if id, _ := hub.SeatIdentityOf("worker"); id.Nick != "bob" || id.Role != "qa" {
+		t.Fatalf("afterSeatActivate must restore the session's identity: %+v", id)
+	}
+
+	// The seat's /nick persists into its session directory.
+	var opts tui2.Options
+	s.wireSeatHostOptions(&opts, seatHostDeps{})
+	if _, err := opts.OnNickChange("carol@ops"); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := lanchat.LoadNick(dir); got != "carol_ops" {
+		t.Fatalf("persisted composite = %q", got)
+	}
+	if got, _ := lanchat.LoadTeam(dir); got != "platform" || !lanchat.LoadTeamExplicit(dir) {
+		t.Fatalf("persisted team = %q", got)
+	}
+
+	// The home agent (the process identity) and the Room host never restore
+	// a seat identity.
+	s.spec = peers.AgentSpec{Name: "home", Role: "main", Home: true}
+	s.restoreLANIdentity()
+	if _, ok := hub.SeatIdentityOf("home"); ok {
+		t.Fatal("the home agent must not take a seat identity")
 	}
 }
