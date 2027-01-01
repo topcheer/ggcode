@@ -40,6 +40,13 @@ type Guard struct {
 	limit   int
 	streak  int
 	tripped bool
+	// refused names the agents whose post, question or reply the tripped
+	// guard sent away (in order, once each) since it tripped: /continue
+	// lifts the guard and the Fleet re-wakes exactly them, so the
+	// conversation that was cut off resumes where it stopped instead of
+	// everyone waiting for everyone (Room audit 2027-01-01, P6). A human
+	// message clears it: their message is the input.
+	refused []string
 }
 
 // NewGuard returns a guard with the given limit (<= 0 disables it).
@@ -89,6 +96,7 @@ func (g *Guard) HumanPost() {
 	defer g.mu.Unlock()
 	g.streak = 0
 	g.tripped = false
+	g.refused = nil
 }
 
 // Tripped reports whether agent posts are currently refused.
@@ -106,11 +114,32 @@ func (g *Guard) Streak() int {
 	return g.streak
 }
 
-// Continue lifts a tripped guard (/continue): the streak restarts and agent
-// posts are accepted again.
-func (g *Guard) Continue() {
+// NoteRefused records that the tripped guard refused agent's post (a post,
+// a question or a reply): /continue re-wakes it. A name is kept once.
+func (g *Guard) NoteRefused(agent string) {
+	if agent == "" {
+		return
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	for _, n := range g.refused {
+		if n == agent {
+			return
+		}
+	}
+	g.refused = append(g.refused, agent)
+}
+
+// Continue lifts a tripped guard (/continue): the streak restarts, agent
+// posts are accepted again, and the agents whose posts were refused since
+// the trip are returned (in refusal order, once each) for the caller to
+// resume.
+func (g *Guard) Continue() []string {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	g.streak = 0
 	g.tripped = false
+	refused := g.refused
+	g.refused = nil
+	return refused
 }

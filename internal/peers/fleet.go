@@ -73,6 +73,7 @@ type Agent struct {
 	Ring         *Ring     `json:"-"`
 	roomWake     bool      // woken by a Room message/digest or /agent: a turn that ends without a Room post gets a notice
 	roomSaid     bool      // posted to the Room since that wake
+	roomWakeHost bool      // the Room host dispatched this turn (its hand-off, ask or assignment woke the seat, or steered it mid-turn): a turn that ends without a Room post is reported back to it (loop.go)
 	remoteFrom   string    // the remote (LAN) member whose post woke the agent this turn: the relay answers it only; "" when a local source did
 	runner       Runner
 }
@@ -586,6 +587,12 @@ func (f *Fleet) Close(name, by string, force bool) (bool, error) {
 		_ = hostRunner.Close()
 		f.notice(f.tr("The room host left"))
 	}
+	// An ask that waits on the one leaving ends now, not at its timeout
+	// (reply.go): the asker hears why and re-plans.
+	f.room.MemberLeft(a.Name, f.trf("closed by %s", by))
+	if hostRunner != nil {
+		f.room.MemberLeft(NameRoom, f.tr("the room host left"))
+	}
 	if f.OnRetired != nil {
 		if hostRunner != nil {
 			f.OnRetired(NameRoom)
@@ -657,12 +664,13 @@ func (f *Fleet) SetStatus(name string, working bool) {
 	}
 	if !working && a.Status == StatusFailed {
 		// The failure is the news of this turn; it stays until the next one.
-		a.roomWake, a.roomSaid = false, false
+		a.roomWake, a.roomSaid, a.roomWakeHost = false, false, false
 		a.WorkingSince = time.Time{}
 		f.mu.Unlock()
 		return
 	}
 	var finished string
+	var report *Agent
 	if working {
 		a.Status = StatusWorking
 		a.Reason = ""
@@ -678,13 +686,23 @@ func (f *Fleet) SetStatus(name string, working bool) {
 		// list just flips back to idle. Say so, once per turn.
 		if a.roomWake && !a.roomSaid {
 			finished = f.trf("%s finished its turn without posting in the Room (Enter opens its panel)", a.Name)
+			// The Room host dispatched it (its hand-off, ask or assignment
+			// woke the seat, or steered it mid-turn): the outcome is only in
+			// the seat's panel, so the coordinator is told as well - once
+			// per seat turn (loop.go).
+			if a.roomWakeHost && !a.IsRoom() {
+				report = a
+			}
 		}
-		a.roomWake, a.roomSaid = false, false
+		a.roomWake, a.roomSaid, a.roomWakeHost = false, false, false
 	}
 	f.mu.Unlock()
 	f.changed()
 	if finished != "" {
 		f.notice(finished)
+	}
+	if report != nil {
+		f.reportSeatFinished(report)
 	}
 }
 
@@ -703,7 +721,7 @@ func (f *Fleet) TurnDone(name string, failed, canceled bool) {
 		if ok && a.Status != StatusUnavailable {
 			a.Status = StatusIdle
 			a.WorkingSince = time.Time{}
-			a.roomWake, a.roomSaid = false, false
+			a.roomWake, a.roomSaid, a.roomWakeHost = false, false, false
 		}
 		f.mu.Unlock()
 		f.changed()
@@ -723,7 +741,7 @@ func (f *Fleet) Fail(name, reason string) {
 	}
 	a.Status, a.Reason = StatusFailed, reason
 	a.WorkingSince = time.Time{}
-	a.roomWake, a.roomSaid = false, false
+	a.roomWake, a.roomSaid, a.roomWakeHost = false, false, false
 	f.mu.Unlock()
 	f.notice(f.trf("%s failed: %s", a.Name, reason))
 	f.changed()
@@ -788,6 +806,7 @@ func (f *Fleet) Guard() *Guard { return f.guard }
 // conversation guard is tripped; the streak itself is counted in onPost.
 func (f *Fleet) Say(agent, text string) (Message, error) {
 	if f.guard.Tripped() {
+		f.guard.NoteRefused(agent)
 		return Message{}, fmt.Errorf("%s", f.trf("guard: human input needed - the agents have been talking without doing anything for %d messages; post in the Room or /continue", f.guard.Streak()))
 	}
 	f.markSaid(agent)
@@ -869,6 +888,13 @@ func (f *Fleet) onPost(msg Message) {
 		// two round trips, then "/continue").
 		if msg.From != NameRoom {
 			f.guard.AgentPost()
+			if f.guard.Tripped() {
+				// The post that reached the limit went out; the next ones will
+				// be refused. Tell the human in the Room log - the terminal
+				// strip shows it, but IM, the WebUI and the phone only see rows
+				// (Room audit 2027-01-01, P6).
+				f.notice(f.trf(guardTrippedRow, f.guard.Limit()))
+			}
 		}
 	} else {
 		f.guard.HumanPost()
@@ -1062,6 +1088,9 @@ func (f *Fleet) wake(a *Agent, msg Message, plain bool) {
 		f.mu.Unlock()
 		f.notice(f.trf("%s could not be woken: %s", a.Name, reason))
 		return
+	}
+	if msg.From == NameRoom {
+		a.roomWakeHost = true // sticky for the turn: a later steer does not un-dispatch it
 	}
 	a.roomWake, a.roomSaid, a.remoteFrom = true, false, remote
 	f.mu.Unlock()

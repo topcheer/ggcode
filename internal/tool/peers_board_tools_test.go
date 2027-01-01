@@ -316,3 +316,76 @@ func TestRoomSayReplyTo(t *testing.T) {
 		t.Fatalf("Reply calls = %+v", f.replies)
 	}
 }
+
+// TestTaskDoneWakesTheCoordinator pins P3 of the Room coordination loop
+// (Room audit 2027-01-01): a delivery used to change the Board silently, so
+// the coordinator - the Room host, or whoever coordinates the plan - never
+// learned that a task was delivered: a human-accepted one never reached the
+// human over IM, a coordinator-accepted one was never accepted. task_done
+// posts a Room row as the owner that mentions the coordinator (it is woken)
+// and names the acceptance mode, so the coordinator knows whether to accept
+// or to present it. A guard refusal keeps the delivery and travels in the
+// result like task_assign's.
+func TestTaskDoneWakesTheCoordinator(t *testing.T) {
+	f, regs := boardRegistries(t, "room", "beta")
+	room, beta := regs["room"], regs["beta"]
+	created := decodeMap(t, runPeersTool(t, room, "plan_create", `{"subject":"ship login","coordinator":"room","tasks":[{"title":"write the form","owner":"beta"}]}`))
+	planID, _ := created["plan_id"].(string)
+	runPeersTool(t, beta, "task_start", `{"plan_id":"`+planID+`","task_id":"t-1"}`)
+	done := decodeMap(t, runPeersTool(t, beta, "task_done", `{"plan_id":"`+planID+`","task_id":"t-1","summary":"form shipped","evidence":"login.go"}`))
+	if done["posted"] != true || done["state"] != "delivered" {
+		t.Fatalf("task_done = %v, want delivered with the row posted", done)
+	}
+	f.mu.Lock()
+	said := append([]sayCall(nil), f.said...)
+	f.mu.Unlock()
+	if len(said) != 2 || said[0].agent != "room" || said[1].agent != "beta" {
+		t.Fatalf("Say calls = %+v, want plan_create's row then the owner's delivery row", said)
+	}
+	want := "@room task t-1 delivered (plan ship login, acceptance human): form shipped"
+	if said[1].text != want {
+		t.Fatalf("delivery row = %q, want %q", said[1].text, want)
+	}
+	// Delegated acceptance: the row says so - the coordinator accepts.
+	created = decodeMap(t, runPeersTool(t, room, "plan_create", `{"subject":"ship logout","coordinator":"room","acceptance":"coordinator","tasks":[{"title":"wire the API","owner":"beta"}]}`))
+	planID, _ = created["plan_id"].(string)
+	runPeersTool(t, beta, "task_start", `{"plan_id":"`+planID+`","task_id":"t-1"}`)
+	done = decodeMap(t, runPeersTool(t, beta, "task_done", `{"plan_id":"`+planID+`","task_id":"t-1","summary":"API wired"}`))
+	if done["posted"] != true {
+		t.Fatalf("task_done = %v", done)
+	}
+	f.mu.Lock()
+	said = append([]sayCall(nil), f.said...)
+	f.mu.Unlock()
+	if got := said[len(said)-1]; got.agent != "beta" || got.text != "@room task t-1 delivered (plan ship logout, acceptance coordinator): API wired" {
+		t.Fatalf("delivery row = %+v", got)
+	}
+	// The owner coordinating its own plan: the row is the record, the mention
+	// of itself wakes nobody (the routing skips the speaker).
+	created = decodeMap(t, runPeersTool(t, beta, "plan_create", `{"subject":"solo","tasks":[{"title":"polish","owner":"beta"}]}`))
+	planID, _ = created["plan_id"].(string)
+	decodeMap(t, runPeersTool(t, beta, "task_done", `{"plan_id":"`+planID+`","task_id":"t-1","summary":"polished"}`))
+	f.mu.Lock()
+	said = append([]sayCall(nil), f.said...)
+	f.mu.Unlock()
+	if got := said[len(said)-1]; got.text != "@beta task t-1 delivered (plan solo, acceptance human): polished" {
+		t.Fatalf("own-plan delivery row = %+v", got)
+	}
+	// The guard refuses the row: the delivery stands, the refusal travels.
+	created = decodeMap(t, runPeersTool(t, beta, "plan_create", `{"subject":"guarded","tasks":[{"title":"under guard","owner":"beta"}]}`))
+	planID, _ = created["plan_id"].(string)
+	runPeersTool(t, beta, "task_start", `{"plan_id":"`+planID+`","task_id":"t-1"}`)
+	f.sayErr = errors.New("guard: human input needed")
+	done = decodeMap(t, runPeersTool(t, beta, "task_done", `{"plan_id":"`+planID+`","task_id":"t-1","summary":"shipped anyway"}`))
+	// posted is omitempty: an absent field is "the row did not go out".
+	if done["state"] != "delivered" || done["posted"] != nil {
+		t.Fatalf("a refused row must not fail the delivery: %v", done)
+	}
+	if wakeErr, _ := done["wake_error"].(string); !strings.Contains(wakeErr, "guard") {
+		t.Fatalf("the refusal must travel in the result: %v", done)
+	}
+	plan, _ := f.board.Plan(planID)
+	if plan.Tasks[0].State != "delivered" {
+		t.Fatalf("the Board must hold the delivery, got %s", plan.Tasks[0].State)
+	}
+}

@@ -1330,7 +1330,7 @@ type TaskDoneTool struct {
 func (t *TaskDoneTool) Name() string { return "task_done" }
 
 func (t *TaskDoneTool) Description() string {
-	return "Deliver a task you own (assigned or active -> delivered): `summary` is what was done, `evidence` how to check it - changed files, the commands you ran and their result, a PR / MR link when there is one. The human (or the plan's coordinator when acceptance was delegated) accepts it from the Board / with task_accept."
+	return "Deliver a task you own (assigned or active -> delivered): `summary` is what was done, `evidence` how to check it - changed files, the commands you ran and their result, a PR / MR link when there is one. Posts a Room row mentioning the plan's coordinator so it is woken (`@coordinator task t-1 delivered (plan <subject>, acceptance human|coordinator): <summary>`): the human (or the plan's coordinator when acceptance was delegated) accepts it from the Board / with task_accept."
 }
 
 func (t *TaskDoneTool) Parameters() json.RawMessage {
@@ -1370,7 +1370,16 @@ func (t *TaskDoneTool) Execute(ctx context.Context, input json.RawMessage) (Resu
 		return Result{IsError: true, Content: err.Error()}, nil
 	}
 	t.fleet.BoardChanged()
-	return peersJSON(newTaskActionResult(p, args.TaskID))
+	out := newTaskActionResult(p, args.TaskID)
+	// The delivery is news for the coordinator (the Room host, or whoever
+	// coordinates the plan): without the row it never learned that a task was
+	// delivered - a human-accepted one never reached the human over IM, a
+	// coordinator-accepted one was never accepted (Room audit 2027-01-01,
+	// P3). The mention wakes it; the acceptance mode tells it whether to
+	// accept or to present. Like task_assign: the Board change stands when
+	// the guard refuses the row, the refusal travels in the result.
+	out.Posted, out.WakeError = postRoom(t.fleet, t.agent, t.fleet.Trf("@%s task %s delivered (plan %s, acceptance %s): %s", p.Coordinator, args.TaskID, p.Subject, p.Acceptance, summary))
+	return peersJSON(out)
 }
 
 // BoardTaskUpdateTool records progress or a note on an owned task of the

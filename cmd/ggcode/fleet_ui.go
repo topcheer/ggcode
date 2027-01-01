@@ -577,14 +577,32 @@ func (ui *fleetUI) boardAccept(planID, taskID string) {
 	ui.boardResult(err, "accepted "+taskID)
 }
 
-// boardReopen reopens a task with the human's note.
+// boardReopen reopens a task with the human's note. The note is for the
+// owner: without the row the owner never learned its delivered task was
+// reopened and the task sat active with nobody working on it (Room audit
+// 2027-01-01, P3). Posted as the human - a human action, so the guard
+// resets - the mention wakes the owner with the note and IM relays it.
 func (ui *fleetUI) boardReopen(planID, taskID, note string) {
 	p, ok := ui.boardPlan(planID)
 	if !ok {
 		return
 	}
-	_, err := ui.fleet.Board().ReopenTask(planID, p.Rev, taskID, peers.Human, note)
-	ui.boardResult(err, "reopened "+taskID)
+	owner := ""
+	for _, t := range p.Tasks {
+		if t.ID == taskID {
+			owner = t.Owner
+		}
+	}
+	if _, err := ui.fleet.Board().ReopenTask(planID, p.Rev, taskID, peers.Human, note); err != nil {
+		ui.boardResult(err, "")
+		return
+	}
+	if owner != "" {
+		if _, err := ui.fleet.HumanSay(ui.trf("@%s task %s was reopened by the human (plan %s): %s", owner, taskID, p.Subject, note)); err != nil {
+			ui.notice(err.Error())
+		}
+	}
+	ui.boardResult(nil, "reopened "+taskID)
 }
 
 // boardReassign hands a task to another agent and wakes it with a mention.
@@ -666,7 +684,9 @@ func (ui *fleetUI) Command(text string) bool {
 		ui.roomCommand(arg)
 		return true
 	case cmd == "/continue":
-		ui.fleet.Guard().Continue()
+		// Lifts the guard and re-wakes the agents whose posts it refused
+		// (loop.go): the stalled conversation resumes, nobody keeps waiting.
+		ui.fleet.Continue()
 		ui.notice(ui.tr("Conversation limit lifted; agents may speak again"))
 		return true
 	case cmd == "/all":

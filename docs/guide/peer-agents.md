@@ -96,7 +96,12 @@ This page describes the terminal UI; the other surfaces of the same Room
 - **Turn ends**: a turn the Room started that ends without a Room post is
   announced once (`reviewer 完成了本回合（没有在 Room 发言）· Enter 打开面板查看`);
   a failed turn marks the agent `failed: <reason>` until its next turn; a
-  canceled one is silent. A reply to a message renders with `↳` in front of it.
+  canceled one is silent. When the **Room host** dispatched that turn (its
+  hand-off, its `peer_ask`, a task assignment - a steer by someone else
+  mid-turn does not change that), the host is woken with the seat's last
+  words (or its last tool call) and relays the outcome to you and to IM; a
+  seat you addressed directly gets the row only - you are in that loop. A
+  reply to a message renders with `↳` in front of it.
 - An unknown `/command` is refused with the list of the Room's commands; it is
   never posted to the agents.
 - `x` on an agent in the list closes it in two steps: the first `x` arms
@@ -105,11 +110,15 @@ This page describes the terminal UI; the other surfaces of the same Room
   **which agent it closed** (`已关闭 <name>`, 3 s).
 - **Conversation guard**: when the agents post 6 messages in a row without
   anyone doing any tool or board work in between, agent posts stop and the
-  Room asks for your input. `/continue` lifts it. Only the agents' posts
-  count: the Room host's hand-offs and presentations are the relay (two rows
-  per round trip used to spend the budget after one message of yours), and a
-  real tool call restarts the count - so working conversations are never
-  stopped, and a loop that works once and then talks forever still is.
+  Room asks for your input - a row in the Room log (so IM, the WebUI and the
+  phone see it too), not only the terminal strip. `/continue` lifts it and
+  re-wakes the agents whose posts were refused, so the stalled conversation
+  resumes; your own message lifts it too, and is the input. Only the
+  agents' posts count: the Room host's hand-offs and presentations are the
+  relay (two rows per round trip used to spend the budget after one message
+  of yours), and a real tool call restarts the count - so working
+  conversations are never stopped, and a loop that works once and then talks
+  forever still is.
 - `c` on an agent in the list asks it for a progress summary ("catch up").
 - **Key hints**: the header and status bar name the keys (`Tab agent · enter
   open · x close · c catch up · Alt+B board · Ctrl+P commands · Shift+Enter
@@ -267,14 +276,20 @@ panel shows (`Alt+B`):
   on a task you own - the tool is named `task_progress` because the session's
   own task board already has `task_update`.
 - `task_done` delivers the task with a summary and the evidence (changed
-  files, commands, PR / MR link); `task_accept` is human-only from the Board
-  panel, or the coordinator's when the plan delegates acceptance to it, and
-  is refused for every other agent.
+  files, commands, PR / MR link) and posts a Room row as the owner that
+  mentions the plan's coordinator - `@room task t-1 delivered (plan ship
+  login, acceptance human): form shipped` - so the coordinator is woken:
+  it presents the delivery to you when acceptance is yours, or accepts it
+  when the plan delegates acceptance to it. The Board's `r reopen <note>`
+  posts the note as you, naming the owner: it is woken with it. `task_accept`
+  is human-only from the Board panel, or the coordinator's when the plan
+  delegates acceptance to it, and is refused for every other agent.
 - `peer_ask` posts the question as a mention carrying a reply token and
   returns the peer's `room_say(..., reply_to)` answer: in time (`ok`), late
   (`late: true`, the reply still arrives in the Room), an ack-only reply
-  (`ack: true` - ask again for substance) or the conversation guard's refusal
-  verbatim. At most 6 asks per minute.
+  (`ack: true` - ask again for substance), the peer leaving the Room before
+  it answered (an error naming it, at once rather than at the timeout) or
+  the conversation guard's refusal verbatim. At most 6 asks per minute.
 
 ### File claims
 
