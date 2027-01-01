@@ -21,7 +21,61 @@ func (s *Shell) handleComposerCancel() {
 		s.clearComposerDraft()
 		return
 	}
+	if s.handleEscapeBack() {
+		return
+	}
 	s.handleInterrupt()
+}
+
+// handleEscapeBack is the Esc state machine of an agent panel under the Room
+// (a back action is wired: the "← Room" button). Two Escapes leave the panel
+// for the Room - the seat keeps working in the background, nothing is
+// cancelled and nothing quits (owner ruling 2027-01-01: double Esc is "back
+// to the Room", never /undo and never quit). An open panel/modal still takes
+// one Esc to close; Ctrl+C keeps its cancel/quit semantics. Shells without a
+// back action - the home screen outside the Room, pickers - fall through to
+// the interrupt machine as before. Returns whether Esc was consumed here.
+func (s *Shell) handleEscapeBack() bool {
+	back := s.backAction()
+	if back == nil {
+		return false
+	}
+	if s.opts.IsVisible != nil && !s.opts.IsVisible() {
+		return false
+	}
+	if s.liveTopLayer() != nil {
+		s.handleInterrupt() // one Esc closes the open layer, as everywhere
+		return true
+	}
+	now := time.Now()
+	if s.confirmAction == "back" && now.Before(s.confirmUntil) {
+		s.confirmAction = ""
+		s.confirmUntil = time.Time{}
+		s.SetStatus("Ready")
+		back()
+		return true
+	}
+	s.confirmAction = "back"
+	s.confirmUntil = now.Add(interruptConfirmWindow)
+	s.toast(s.trUI("Press Esc again to return to the Room"), s.theme.Warning)
+	s.SetStatus("Press Esc again to return to the Room…")
+	return true
+}
+
+// backAction is the "← Room" action the status bar's back button carries:
+// the Options one (a seat panel) or the one SetBackAction installed later
+// (the home shell shown as a panel under the Room, fleet_ui.go landing).
+func (s *Shell) backAction() func() {
+	if s == nil {
+		return nil
+	}
+	if s.opts.OnBack != nil {
+		return s.opts.OnBack
+	}
+	if s.backButton != nil && s.backButton.Node.Visible && s.backButton.OnClick != nil {
+		return s.backButton.OnClick
+	}
+	return nil
 }
 
 // composerHasDraft reports whether the composer has user-entered content that

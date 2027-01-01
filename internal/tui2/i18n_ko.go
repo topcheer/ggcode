@@ -536,6 +536,7 @@ var koUIStrings = map[string]string{
 	"Press Esc or Ctrl+C again to stop the run":                               "Esc 또는 Ctrl+C를 다시 누르면 실행이 중단됩니다",
 	"Press Esc or Ctrl+C again to stop…":                                      "Esc 또는 Ctrl+C를 다시 누르면 중단…",
 	"Press Esc or Ctrl+C again to quit":                                       "Esc 또는 Ctrl+C를 다시 누르면 종료됩니다",
+	"Press Esc again to return to the Room":                                   "Esc를 다시 누르면 Room으로 돌아갑니다",
 	"Auth failed - check your API key or run /model to switch provider.":      "인증 실패 - API 키를 확인하거나 /model을 실행해 공급자를 전환하십시오.",
 	"Rate/quota limited - wait a moment, /model to switch, or /retry.":        "속도/할당량 제한 - 잠시 기다리거나 /model로 전환하거나 /retry를 실행하십시오.",
 	"Context window exceeded - run /compact or start a new session.":          "컨텍스트 창 초과 - /compact를 실행하거나 새 세션을 시작하십시오.",

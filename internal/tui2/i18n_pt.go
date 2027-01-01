@@ -536,6 +536,7 @@ var ptUIStrings = map[string]string{
 	"Press Esc or Ctrl+C again to stop the run":                               "Pressione Esc ou Ctrl+C novamente para parar a execução",
 	"Press Esc or Ctrl+C again to stop…":                                      "Esc ou Ctrl+C novamente para parar…",
 	"Press Esc or Ctrl+C again to quit":                                       "Pressione Esc ou Ctrl+C novamente para sair",
+	"Press Esc again to return to the Room":                                   "Pressione Esc novamente para voltar ao Room",
 	"Auth failed - check your API key or run /model to switch provider.":      "Falha na autenticação - verifique sua chave de API ou execute /model para trocar de provedor.",
 	"Rate/quota limited - wait a moment, /model to switch, or /retry.":        "Limite de taxa/cota - aguarde um momento, /model para trocar, ou /retry.",
 	"Context window exceeded - run /compact or start a new session.":          "Janela de contexto excedida - execute /compact ou inicie uma nova sessão.",

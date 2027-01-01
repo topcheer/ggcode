@@ -25,7 +25,8 @@ This page describes the terminal UI; the other surfaces of the same Room
   mouse wheel when it does not fit, and keeps a blank line between agents.
 - `Enter` (or a click) on an agent opens **its panel**: the same shell as a
   standalone instance (transcript, composer, sessions sidebar, `/model`,
-  settings, approvals) with a `← Room` button in the status bar; the
+  settings, approvals) with a `← Room` button in the status bar - `Esc`
+  twice does the same (the agent keeps working; nothing is cancelled); the
   sidebar's **Usage** row and `/usage` describe the provider that agent's
   session runs on (its own `/model` choice, not the process default), and
   `/cost`, `/stats` report that agent's session. The panel's other commands

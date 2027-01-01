@@ -209,3 +209,84 @@ func TestCtrlCQuitsFromTheRoomWhileTheHostRuns(t *testing.T) {
 		t.Fatal("second ctrl+c did not exit the app from the Room")
 	}
 }
+
+// An agent panel under the Room carries a back action (the "← Room" button):
+// two Escapes leave it for the Room - the seat keeps working in the
+// background, nothing is cancelled and nothing quits (owner ruling
+// 2027-01-01: double Esc is "back to the Room", never /undo, never quit).
+// A draft still takes the first Esc; a hidden shell never leaves.
+func TestEscapeEscapeLeavesASeatPanelForTheRoom(t *testing.T) {
+	sim := newSim(t, 100, 28)
+	app := opentui.New(opentui.Options{Screen: sim, Mouse: true})
+	backend := &fakeBackend{}
+	back := 0
+	visible := true
+	sh := New(Options{App: app, SessionName: "esc-back", Backend: backend,
+		OnBack: func() { back++ }, IsVisible: func() bool { return visible }})
+	startRun(t, app)
+	waitText(t, app, sim, "Ask a question")
+
+	sim.InjectKey(tcell.KeyEsc, 0, 0)
+	waitText(t, app, sim, "Press Esc again to return to the Room")
+	if back != 0 {
+		t.Fatal("one Esc left the panel")
+	}
+	sim.InjectKey(tcell.KeyEsc, 0, 0)
+	waitForUI(t, app, "back to the Room", func() bool { return back == 1 })
+
+	// A draft takes the first Esc; the second pair is needed to leave.
+	sim.InjectKeyBytes([]byte("draft"))
+	waitForUI(t, app, "draft typed", func() bool { return sh.composer.Value() == "draft" })
+	sim.InjectKey(tcell.KeyEsc, 0, 0)
+	waitForUI(t, app, "draft cleared", func() bool { return sh.composer.Value() == "" })
+	if back != 1 {
+		t.Fatal("Esc with a draft left the panel instead of clearing the draft")
+	}
+
+	// A hidden shell (another panel is shown) never leaves on Esc.
+	visible = false
+	sim.InjectKey(tcell.KeyEsc, 0, 0)
+	sim.InjectKey(tcell.KeyEsc, 0, 0)
+	time.Sleep(150 * time.Millisecond)
+	if back != 1 {
+		t.Fatalf("a hidden shell's Esc left the panel (back=%d)", back)
+	}
+}
+
+// Without a back action - the home screen outside the Room - Esc keeps the
+// interrupt machine (idle: arm quit).
+func TestEscapeEscapeWithoutBackActionKeepsTheInterruptMachine(t *testing.T) {
+	sim := newSim(t, 100, 28)
+	app := opentui.New(opentui.Options{Screen: sim, Mouse: true})
+	sh := New(Options{App: app, SessionName: "esc-noback", Backend: &fakeBackend{},
+		IsVisible: func() bool { return true }})
+	startRun(t, app)
+	waitText(t, app, sim, "Ask a question")
+	sim.InjectKey(tcell.KeyEsc, 0, 0)
+	waitText(t, app, sim, "Press Esc or Ctrl+C again to quit")
+	if sh.confirmAction != "quit" {
+		t.Fatalf("confirmAction = %q, want quit", sh.confirmAction)
+	}
+}
+
+// The home shell shown as a panel under the Room gets its back action from
+// SetBackAction (fleet_ui.go landing), not from Options: Esc Esc must use it.
+func TestEscapeEscapeUsesTheBackActionInstalledLater(t *testing.T) {
+	sim := newSim(t, 100, 28)
+	app := opentui.New(opentui.Options{Screen: sim, Mouse: true})
+	back := 0
+	sh := New(Options{App: app, SessionName: "esc-setback", Backend: &fakeBackend{},
+		IsVisible: func() bool { return true }})
+	startRun(t, app)
+	waitText(t, app, sim, "Ask a question")
+	sh.SetBackAction("← Room", func() { back++ })
+	sim.InjectKey(tcell.KeyEsc, 0, 0)
+	waitText(t, app, sim, "Press Esc again to return to the Room")
+	sim.InjectKey(tcell.KeyEsc, 0, 0)
+	waitForUI(t, app, "back to the Room", func() bool { return back == 1 })
+	// Uninstalled (the landing ended): Esc is the interrupt chord again.
+	sh.SetBackAction("", nil)
+	time.Sleep(interruptConfirmWindow + 50*time.Millisecond)
+	sim.InjectKey(tcell.KeyEsc, 0, 0)
+	waitText(t, app, sim, "Press Esc or Ctrl+C again to quit")
+}

@@ -536,6 +536,7 @@ var frUIStrings = map[string]string{
 	"Press Esc or Ctrl+C again to stop the run":                               "Appuyez à nouveau sur Esc ou Ctrl+C pour arrêter l'exécution",
 	"Press Esc or Ctrl+C again to stop…":                                      "Esc ou Ctrl+C à nouveau pour arrêter…",
 	"Press Esc or Ctrl+C again to quit":                                       "Appuyez à nouveau sur Esc ou Ctrl+C pour quitter",
+	"Press Esc again to return to the Room":                                   "Appuyez à nouveau sur Esc pour revenir au Room",
 	"Auth failed - check your API key or run /model to switch provider.":      "Échec de l'authentification - vérifiez votre API key ou exécutez /model pour changer de fournisseur.",
 	"Rate/quota limited - wait a moment, /model to switch, or /retry.":        "Limite de débit/quota atteinte - patientez un instant, /model pour changer, ou /retry.",
 	"Context window exceeded - run /compact or start a new session.":          "Fenêtre de contexte dépassée - exécutez /compact ou démarrez une nouvelle session.",

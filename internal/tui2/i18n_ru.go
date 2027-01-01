@@ -536,6 +536,7 @@ var ruUIStrings = map[string]string{
 	"Press Esc or Ctrl+C again to stop the run":                               "Нажмите Esc или Ctrl+C ещё раз, чтобы остановить выполнение",
 	"Press Esc or Ctrl+C again to stop…":                                      "Esc или Ctrl+C ещё раз — остановка…",
 	"Press Esc or Ctrl+C again to quit":                                       "Нажмите Esc или Ctrl+C ещё раз, чтобы выйти",
+	"Press Esc again to return to the Room":                                   "Нажмите Esc ещё раз, чтобы вернуться в Room",
 	"Auth failed - check your API key or run /model to switch provider.":      "Не удалось выполнить аутентификацию — проверьте API-ключ или выполните /model для смены провайдера.",
 	"Rate/quota limited - wait a moment, /model to switch, or /retry.":        "Превышен лимит запросов/квоты — подождите немного, переключитесь через /model или выполните /retry.",
 	"Context window exceeded - run /compact or start a new session.":          "Контекстное окно переполнено — выполните /compact или начните новую сессию.",
