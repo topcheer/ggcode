@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -1253,25 +1254,101 @@ func roomMentionAt(text string) (at int, ok bool) {
 	return at, true
 }
 
-// mentionCandidates lists the names matching a prefix (case-insensitive): the
-// agents (Room host first, as the sidebar lists them), then "human" and "all".
+// mentionCandidates lists the names matching the typed text (both compared
+// case-insensitively): the agents (Room host first, as the sidebar lists
+// them), then "human" and "all", ranked by mentionRank - prefixes first,
+// then substrings, then subsequences - and in roster order within a rank.
+// Owner report 2027-01-01: the list used to hold prefixes only, so "lanchat"
+// found neither "ggcode-lanchat" nor "lan-chat-from-..." unless typed from the
+// first letter.
 func (v *RoomView) mentionCandidates(prefix string) []string {
 	prefix = strings.ToLower(prefix)
 	seen := make(map[string]bool, len(v.agentsRows)+2)
-	out := make([]string, 0, len(v.agentsRows)+2)
+	type match struct {
+		name string
+		rank int
+	}
+	found := make([]match, 0, len(v.agentsRows)+2)
 	add := func(name string) {
-		if seen[name] || !strings.HasPrefix(strings.ToLower(name), prefix) {
+		if seen[name] {
+			return
+		}
+		rank := mentionRank(name, prefix)
+		if rank < 0 {
 			return
 		}
 		seen[name] = true
-		out = append(out, name)
+		found = append(found, match{name, rank})
 	}
 	for _, a := range v.agentsRows {
 		add(a.Name)
 	}
 	add("human")
 	add("all")
+	sort.SliceStable(found, func(i, j int) bool { return found[i].rank < found[j].rank })
+	out := make([]string, len(found))
+	for i, m := range found {
+		out[i] = m.name
+	}
 	return out
+}
+
+// mentionRank reports how a name matches the typed mention text: 0 a prefix,
+// 1 a substring, 2 a subsequence (its characters in order, not necessarily
+// adjacent), -1 no match. Every character is literal - "_", "-" and "&"
+// included - so "n-ch" hits "lan-chat-..." as a substring while "lanchat"
+// reaches it only as a subsequence.
+func mentionRank(name, prefix string) int {
+	if prefix == "" {
+		return 0
+	}
+	low := strings.ToLower(name)
+	switch {
+	case strings.HasPrefix(low, prefix):
+		return 0
+	case strings.Contains(low, prefix):
+		return 1
+	case isSubsequence(low, prefix):
+		return 2
+	}
+	return -1
+}
+
+// isSubsequence reports whether every rune of sub appears in s in order.
+func isSubsequence(s, sub string) bool {
+	want := []rune(sub)
+	if len(want) == 0 {
+		return true
+	}
+	i := 0
+	for _, r := range s {
+		if r != want[i] {
+			continue
+		}
+		if i++; i == len(want) {
+			return true
+		}
+	}
+	return false
+}
+
+// narrowMentionMatches keeps the names of a list built for a shorter text
+// that still match the text typed on (mentionRank), keeping the highlighted
+// one at its place among the survivors: it returns the kept names and the
+// highlighted index (0 when the highlighted name dropped out).
+func narrowMentionMatches(matches []string, prefix string, idx int) ([]string, int) {
+	kept := make([]string, 0, len(matches))
+	at := 0
+	for i, name := range matches {
+		if mentionRank(name, prefix) < 0 {
+			continue
+		}
+		if i == idx {
+			at = len(kept)
+		}
+		kept = append(kept, name)
+	}
+	return kept, at
 }
 
 // recomputeMention refreshes the mention state from the composer text and
@@ -1293,19 +1370,9 @@ func (v *RoomView) recomputeMention() bool {
 	case m.holding(text) && m.base == base:
 		// The composer shows the highlighted match (Tab / ▲▼ wrote it).
 	case m.active && m.base == base && strings.HasPrefix(prefix, m.prefix):
-		// The human typed on: narrow the list, keeping the highlight when the
-		// selected name still matches.
-		kept := make([]string, 0, len(m.matches))
-		idx := 0
-		for i, name := range m.matches {
-			if !strings.HasPrefix(strings.ToLower(name), prefix) {
-				continue
-			}
-			if i == m.idx {
-				idx = len(kept)
-			}
-			kept = append(kept, name)
-		}
+		// The human typed on: narrow the list with the same rule it was built
+		// by, keeping the highlight when the selected name still matches.
+		kept, idx := narrowMentionMatches(m.matches, prefix, m.idx)
 		m.matches, m.idx, m.prefix, m.active = kept, idx, prefix, len(kept) > 0
 	default:
 		if m.dismissedText == text {

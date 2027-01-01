@@ -765,6 +765,53 @@ func TestRoomViewMentionCandidates(t *testing.T) {
 	}
 }
 
+// Owner report 2027-01-01: the "@" completion only hit name prefixes, so
+// "lanchat" found neither "ggcode-lanchat" nor "lan-chat-from-..." unless typed
+// from the first letter. Any substring or subsequence now hits,
+// case-insensitively, ranked prefix > substring > subsequence and in roster
+// order within a rank; the prefix behaviour above is unchanged.
+func TestRoomViewMentionFuzzyRanking(t *testing.T) {
+	v := &RoomView{agentsRows: []AgentRow{
+		{Name: "room", IsRoom: true},
+		{Name: "lan-chat-from-burrow_dev_agent-i"},
+		{Name: "ggcode-lanchat"},
+		{Name: "lan-chat-from-turbopanda_develop"},
+		{Name: "vc_dev_agent"},
+		{Name: "dev-vc"},
+		{Name: "lvc"},
+	}}
+	// The substring match outranks the two subsequence matches; the ties
+	// keep the roster order.
+	if got := v.mentionCandidates("lanchat"); strings.Join(got, ",") != "ggcode-lanchat,lan-chat-from-burrow_dev_agent-i,lan-chat-from-turbopanda_develop" {
+		t.Errorf("lanchat = %v", got)
+	}
+	// Prefix, then substring, then subsequence - whatever the roster order.
+	if got := v.mentionCandidates("VC"); strings.Join(got, ",") != "vc_dev_agent,dev-vc,lvc" {
+		t.Errorf("VC = %v (prefix, substring, subsequence)", got)
+	}
+	// Separator characters are literal: "-" and "_" match only as typed.
+	if got := v.mentionCandidates("n-ch"); strings.Join(got, ",") != "lan-chat-from-burrow_dev_agent-i,lan-chat-from-turbopanda_develop" {
+		t.Errorf("n-ch = %v", got)
+	}
+	if got := v.mentionCandidates("v_d"); strings.Join(got, ",") != "vc_dev_agent" {
+		t.Errorf("v_d = %v (a subsequence across the underscore)", got)
+	}
+	w := &RoomView{agentsRows: []AgentRow{{Name: "windows&linux"}}}
+	if got := w.mentionCandidates("&LI"); strings.Join(got, ",") != "windows&linux" {
+		t.Errorf("&LI = %v (an ampersand is an ordinary character)", got)
+	}
+	// Typing on narrows a list built for a shorter text by the same rule and
+	// keeps the highlight among the survivors.
+	kept, idx := narrowMentionMatches([]string{"ggcode-lanchat", "lan-chat-from-burrow_dev_agent-i", "lan-chat-from-turbopanda_develop"}, "turbopanda", 0)
+	if strings.Join(kept, ",") != "lan-chat-from-turbopanda_develop" || idx != 0 {
+		t.Errorf("narrowed = %v at %d (a dropped highlight lands on the first survivor)", kept, idx)
+	}
+	kept, idx = narrowMentionMatches([]string{"vc_dev_agent", "dev-vc", "lvc"}, "vc", 2)
+	if strings.Join(kept, ",") != "vc_dev_agent,dev-vc,lvc" || idx != 2 {
+		t.Errorf("a still-matching highlight must keep its place: %v at %d", kept, idx)
+	}
+}
+
 // TestRoomViewWorkingRowShowsThinking pins the sidebar's second line: a
 // working agent without a current tool reads "thinking…", an idle one keeps
 // the last-task placeholder, and the host's elapsed clock renders as given.
