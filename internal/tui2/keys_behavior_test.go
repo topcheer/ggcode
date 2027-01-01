@@ -290,3 +290,41 @@ func TestEscapeEscapeUsesTheBackActionInstalledLater(t *testing.T) {
 	sim.InjectKey(tcell.KeyEsc, 0, 0)
 	waitText(t, app, sim, "Press Esc or Ctrl+C again to quit")
 }
+
+// Owner report 2027-01-01: the home shell's "← Room" sat at the far right of
+// the status bar while every seat's sat at the far left. A seat's button is
+// created while the bar is built (Options.BackLabel); the home's is created
+// later by SetBackAction, which used to append it after every segment. Both
+// must sit right after the status icon.
+func TestBackButtonInstalledLaterSitsWhereTheSeatsDoes(t *testing.T) {
+	position := func(t *testing.T, withLabel bool) (int, bool) {
+		sim := newSim(t, 100, 28)
+		app := opentui.New(opentui.Options{Screen: sim, Mouse: true})
+		opts := Options{App: app, SessionName: "back-position", Backend: &fakeBackend{},
+			IsVisible: func() bool { return true }}
+		if withLabel {
+			opts.BackLabel, opts.OnBack = "← Room", func() {}
+		}
+		sh := New(opts)
+		startRun(t, app)
+		waitText(t, app, sim, "Ask a question")
+		if !withLabel {
+			sh.SetBackAction("← Room", func() {})
+		}
+		if sh.backButton == nil {
+			t.Fatalf("withLabel=%v: no back button", withLabel)
+		}
+		iconFirst := len(sh.statusBar.ChildNodes) > 0 && sh.statusBar.ChildNodes[0] == sh.statusIcon.Node
+		for i, ch := range sh.statusBar.ChildNodes {
+			if ch == sh.backButton.Node {
+				return i, iconFirst
+			}
+		}
+		return -1, iconFirst
+	}
+	seat, seatIconFirst := position(t, true)
+	home, homeIconFirst := position(t, false)
+	if seat != 1 || home != 1 || !seatIconFirst || !homeIconFirst {
+		t.Fatalf("the back button must sit right after the status icon for home and seats alike: seat=%d (icon first %v), home=%d (icon first %v)", seat, seatIconFirst, home, homeIconFirst)
+	}
+}
