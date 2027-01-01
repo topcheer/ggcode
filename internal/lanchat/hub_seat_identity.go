@@ -325,6 +325,11 @@ func (h *Hub) loadSeatIdentityLocked(key, seatName, dir, workspace, role string)
 	if compRole != "" && compRole != r {
 		r = compRole
 	}
+	if r == "" {
+		// A composite without "_" and no role file: the role the seat was
+		// built with, else the default role.
+		r = role
+	}
 	if !explicit {
 		// A team the session never chose follows the seat's workspace, like
 		// a standalone instance's (SetSessionID).
@@ -362,8 +367,10 @@ func (h *Hub) applySeatIdentitiesLocked(agents []AgentInfo) []AgentInfo {
 	for i := range applied {
 		key := strings.ToLower(applied[i].Name)
 		present[key] = true
-		// A restore recorded before the seat joined the roster loads now.
-		if p, ok := h.seatPending[key]; ok {
+		// A restore recorded before the seat joined the roster loads now -
+		// unless the row turns out to be the Room host (the build passed an
+		// empty role): it never carries a seat identity.
+		if p, ok := h.seatPending[key]; ok && applied[i].Role != "room" {
 			delete(h.seatPending, key)
 			if p.dir != "" {
 				if h.seatSessionDir == nil {
