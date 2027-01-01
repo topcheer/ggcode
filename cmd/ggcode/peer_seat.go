@@ -128,6 +128,11 @@ type peerSeat struct {
 	// only): a hidden panel's open question counts like a pending approval.
 	approvalsPending int
 	askPending       bool
+	// identityDir is the lanchat base directory the seat's LAN identity
+	// persists under (restoreLANIdentity reads and set_identity writes
+	// <identityDir>/sessions/<sessionID>/lanchat-*); the config dir's
+	// lanchat/ by default, a temp dir in tests.
+	identityDir func() string
 }
 
 // badgeCount is what the Room shows on the agent: pending approvals plus an
@@ -361,6 +366,9 @@ func (h *peerHost) buildPeerSeat(spec peers.AgentSpec) (*peerSeat, error) {
 	restoreOpenTUITaskBoard(s.taskMgr, ses)
 	startupResumeNote := reconcileOpenTUIResume(resumeNotes, ses, wd)
 	applySessionProvider(ag, cfg, ses, nil)
+	// The seat's LAN identity is its session's (the nick/role/team that
+	// session persisted), not the Room's placeholder.
+	s.restoreLANIdentity()
 	// The head built above predates the session (G12): rebuild it once with the
 	// seat's own session so the persistent-teams section is right from the
 	// first turn.
