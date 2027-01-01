@@ -218,3 +218,54 @@ func TestRestoreSeatIdentityBeforeTheSeatJoinsTheRoster(t *testing.T) {
 		t.Fatal("the Room host never takes a seat identity")
 	}
 }
+
+// TestSeatIdentitySurvivesAPublishWithoutTheSeat pins the drift a seat of
+// the owner's Room showed (2027-01-01: DapperPanda came back as et_dev): a
+// roster publish that leaves a seat out forgets its in-memory identity, and
+// the next publish that lists it again must reload the persisted one, not
+// the default. The session directory stays registered across the gap; a
+// seat whose session persisted nothing is not stuck with a stale identity
+// either - it gets its default back.
+func TestSeatIdentitySurvivesAPublishWithoutTheSeat(t *testing.T) {
+	base := t.TempDir()
+	hub := newRosterHub(t)
+	hub.SetHomeAgentName("home")
+	withVC := []AgentInfo{{Name: "home", Role: "main"}, {Name: "vc", Role: "main", Workspace: "/w"}, {Name: "fresh", Role: "main", Workspace: "/f"}}
+	hub.SetFleetRoster(withVC)
+	if _, ok := hub.RestoreSeatIdentity("vc", base, "s-vc", "/w", "main"); !ok {
+		t.Fatal("restore refused")
+	}
+	// A sibling whose session persisted nothing (its directory registered).
+	hub.RestoreSeatIdentity("fresh", base, "s-fresh", "/f", "main")
+	if _, err := hub.SetSeatIdentity("vc", "DapperPanda", "developer", "et"); err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(base, "sessions", "s-vc")
+	if got, _ := LoadNick(dir); got != "DapperPanda_developer" {
+		t.Fatalf("persisted composite = %q", got)
+	}
+	check := func(what string) {
+		t.Helper()
+		got, ok := hub.LocalRosterAgent("vc")
+		if !ok || got.Nick != "DapperPanda_developer_agent" || got.Team != "et" {
+			t.Fatalf("%s: vc = %+v, want DapperPanda_developer_agent @et", what, got)
+		}
+		if got, _ := LoadNick(dir); got != "DapperPanda_developer" {
+			t.Fatalf("%s: on disk = %q", what, got)
+		}
+	}
+	// Re-publishes that list the seat change nothing.
+	hub.SetFleetRoster([]AgentInfo{{Name: "home", Role: "main"}, {Name: "vc", Role: "main", Status: "busy", Workspace: "/w"}})
+	check("after a status re-publish")
+	// A publish that leaves the seat out (a roster rebuilt, a stale roster).
+	hub.SetFleetRoster([]AgentInfo{{Name: "home", Role: "main"}})
+	// The row comes back: the persisted identity wins over the default.
+	hub.SetFleetRoster(withVC)
+	check("after a publish without the seat")
+
+	// A seat whose session persisted nothing is back on its default after
+	// the same gap - nothing stale sticks.
+	if id, ok := hub.SeatIdentityOf("fresh"); !ok || id.Nick != "fresh" || id.Team != DefaultTeamFor("/f") {
+		t.Fatalf("fresh = %+v %v, want its default", id, ok)
+	}
+}

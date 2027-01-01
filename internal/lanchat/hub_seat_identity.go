@@ -356,9 +356,14 @@ func (h *Hub) seatLANNick(seat string) string {
 }
 
 // applySeatIdentitiesLocked writes every stored seat identity into the
-// roster entries and forgets the ones whose seat left the roster.
+// roster entries and forgets the in-memory identity of a seat that left the
+// roster. Its session directory stays registered (bounded by the seat names
+// of this process; a restore of the same name replaces it): when the row
+// comes back - a roster rebuilt, a publish that left the seat out - the
+// persisted identity is reloaded from there instead of the seat drifting to
+// its default (owner report 2027-01-01: a seat came back as `<team>_dev`).
 func (h *Hub) applySeatIdentitiesLocked(agents []AgentInfo) []AgentInfo {
-	if len(h.seatIdentity) == 0 && len(h.seatPending) == 0 {
+	if len(h.seatIdentity) == 0 && len(h.seatPending) == 0 && len(h.seatSessionDir) == 0 {
 		return agents
 	}
 	applied := make([]AgentInfo, len(agents))
@@ -379,6 +384,13 @@ func (h *Hub) applySeatIdentitiesLocked(agents []AgentInfo) []AgentInfo {
 				h.seatSessionDir[key] = p.dir
 			}
 			h.loadSeatIdentityLocked(key, applied[i].Name, p.dir, p.workspace, p.role)
+		} else if _, ok := h.seatIdentity[key]; !ok && applied[i].Role != "room" {
+			// The row left a publish and came back: its in-memory identity
+			// was forgotten with the row, its session directory stayed - the
+			// persisted one wins over the default.
+			if dir := h.seatSessionDir[key]; dir != "" {
+				h.loadSeatIdentityLocked(key, applied[i].Name, dir, applied[i].Workspace, applied[i].Role)
+			}
 		}
 		if id, ok := h.seatIdentity[key]; ok {
 			applied[i].Nick, applied[i].Team = id.LANNick(), id.Team
@@ -387,11 +399,6 @@ func (h *Hub) applySeatIdentitiesLocked(agents []AgentInfo) []AgentInfo {
 	for key := range h.seatIdentity {
 		if !present[key] {
 			delete(h.seatIdentity, key)
-		}
-	}
-	for key := range h.seatSessionDir {
-		if !present[key] {
-			delete(h.seatSessionDir, key)
 		}
 	}
 	return applied

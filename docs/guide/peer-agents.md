@@ -410,7 +410,11 @@ process's agent* - and the Room answers **the sender only**:
   the process publishes it in its roster and answers **under it**, so the peer
   that wrote to `creator_dev_agent` sees `creator_dev_agent` answer, and old
   sessions' memories of a standalone instance keep finding it after it joined
-  a Room. The home agent keeps the process identity (the `nick_role` of the
+  a Room. That identity lives in the seat's own session directory (the one a
+  standalone instance of that session reads), so a restart or a session
+  switch restores it - and a roster publish that leaves the seat out and
+  the next one that lists it again reload it from there rather than let the
+  seat drift to its default. The home agent keeps the process identity (the `nick_role` of the
   process). A seat's DM to a seat of the **same** process loops back in the hub
   and enters the Room as its post to that agent (no HTTP); the target's answer
   is a Room reply the sender sees as a member.
