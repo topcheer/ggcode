@@ -1018,7 +1018,11 @@ func runOpenTUI(
 			cfg.DefaultMode = in.DefaultMode
 			cfg.MaxIterations = in.MaxIterations
 			cfg.SubAgents.Timeout = timeout
-			return cfg.Save()
+			if err := cfg.Save(); err != nil {
+				return err
+			}
+			refreshOpenTUIPrompt(deps)
+			return nil
 		},
 		OnDiagnostic: func(kind, arg string) (string, error) {
 			return openTUIDiagnostic(ag, backend, store, workingDir, kind, arg, deps.lanchat)
@@ -1044,7 +1048,13 @@ func runOpenTUI(
 		},
 		OnLanguageChange: func(lang string) error {
 			cfg.Language = lang
-			return cfg.Save()
+			if err := cfg.Save(); err != nil {
+				return err
+			}
+			// "## Reply Language" is baked into the prompt: refresh it, as the
+			// legacy TUI rebuilt the prompt after /lang (wiring audit P1-1).
+			refreshOpenTUIPrompt(deps)
+			return nil
 		},
 		OnStyleChange: func(style string) error {
 			normalized := config.NormalizeOutputStyle(style)
@@ -1052,7 +1062,13 @@ func runOpenTUI(
 				return fmt.Errorf("unknown output style %q", style)
 			}
 			cfg.OutputStyle = normalized
-			return cfg.Save()
+			if err := cfg.Save(); err != nil {
+				return err
+			}
+			// The output style guidance lives in the prompt: refresh it, as the
+			// legacy TUI rebuilt the prompt after /style (wiring audit P1-1).
+			refreshOpenTUIPrompt(deps)
+			return nil
 		},
 		OnNickChange: func(input string) (string, error) {
 			if deps.lanchat == nil {
