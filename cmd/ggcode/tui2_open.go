@@ -1740,18 +1740,37 @@ func runOpenTUI(
 	sh.OpenInitPrompt(initPromptTarget)
 	if deps.lanchat != nil {
 		room := deps.fleetLAN.remoteHook()
-		wireOpenTUILanChatTracked(deps.lanchat, func(text string) string {
-			return sh.SubmitExternalFromResult("", text)
-		}, lanSink.noteApproved, room)
+		// A reply, a receipt or an approved message that belongs to a seat of
+		// the Room goes to that seat's panel, never home's (owner ruling
+		// 2027-01-01); the home shell is everything else's - broadcasts,
+		// human-to-human DMs, messages that name no seat.
+		var seatShell func(string) *tui2.Shell
+		if deps.fleetUI != nil && deps.fleetUI.host != nil {
+			seatShell = deps.fleetUI.host.lanSeatShell
+		}
+		seatSubmit := func(seat string) func(string) string {
+			if sh := seatShell(seat); sh != nil {
+				return func(text string) string { return sh.SubmitExternalFromResult("", text) }
+			}
+			return nil
+		}
 		// Only the hub's approval paths deliver into the Room (a message
-		// addressed to our agent); broadcasts and human-to-human DMs stay in
-		// the human's inbox, as before the fleet.
-		wireOpenTUILanChatInbox(deps.lanchat, sh)
+		// addressed to our agent); a message the Room does not take that
+		// names a seat starts that seat's turn, not a home one.
+		wireOpenTUILanChatDispatch(deps.lanchat, lanChatDispatcher{
+			room: room, approved: lanSink.noteApproved,
+			submit:     func(text string) string { return sh.SubmitExternalFromResult("", text) },
+			seatOf:     deps.lanchat.SeatAddressed,
+			seatSubmit: seatSubmit,
+		})
+		wireOpenTUILanChatInboxRouted(deps.lanchat, sh, seatShell)
 		if lanSink != nil {
 			lanSink.submit = func(text string) string {
 				return sh.SubmitExternalFromResult("", text)
 			}
 			lanSink.room = room
+			lanSink.seatOf = deps.lanchat.SeatAddressed
+			lanSink.seatSubmit = seatSubmit
 		}
 	}
 	if deps.imMgr != nil {
@@ -4180,35 +4199,68 @@ func openTUIPluginInfos(mgr *plugin.Manager) []tui2.PluginInfo {
 }
 
 // wireOpenTUILanChat routes auto-approved LAN chat agent messages into the
-// tui2 agent loop. Without this callback the hub accepts and approves the
-// message but nothing starts a local turn, so peer agents never get a reply.
+// tui2 agent loop (the home turn; the fleet's wiring adds the Room relay, the
+// receipt arming and the seat routing through lanChatDispatcher). Without this
+// callback the hub accepts and approves the message but nothing starts a local
+// turn, so peer agents never get a reply.
 func wireOpenTUILanChat(hub *lanchat.Hub, submit func(string)) {
-	wireOpenTUILanChatTracked(hub, func(text string) string {
-		submit(text)
-		return ""
-	}, nil)
+	wireOpenTUILanChatDispatch(hub, lanChatDispatcher{
+		submit: func(text string) string {
+			submit(text)
+			return ""
+		},
+	})
 }
 
-// wireOpenTUILanChatTracked is wireOpenTUILanChat with a hook for the message
-// that started the turn, so the host can send the completion receipt when
-// the run ends (legacy update_done.go did the same for both approval paths).
-//
-// room (optional) is the fleet's LAN relay: a message it takes enters the
-// Room (routed to the Room agent or the mentioned agent) instead of starting
-// a home-agent turn.
-func wireOpenTUILanChatTracked(hub *lanchat.Hub, submit func(string) string, approved func(lanchat.Message), room ...func(lanchat.Message) bool) {
-	if hub == nil || submit == nil {
+// wireOpenTUILanChatDispatch registers the dispatcher an auto-approved peer
+// message (a verified agent's DM, or a policy) runs through. Without this
+// callback the hub accepts and approves the message but nothing starts a
+// turn, so peer agents never get a reply. Reported: a dropped prompt
+// (compaction running) answers Rejected, not the Completed the hub sends
+// after a plain callback returns.
+func wireOpenTUILanChatDispatch(hub *lanchat.Hub, d lanChatDispatcher) {
+	if hub == nil || d.submit == nil {
 		return
 	}
-	var toRoom func(lanchat.Message) bool
-	if len(room) > 0 {
-		toRoom = room[0]
+	hub.SetOnAutoApproveReported(d.dispatch)
+}
+
+// lanChatDispatcher runs an approved peer message to its destination: the
+// Room relay when it takes the message, otherwise a local turn. seatOf names
+// the seat of this process a message addresses (Message.ToAgent; "" for
+// none) and seatSubmit returns that seat's local turn (nil when it has no
+// shell): a message the Room did not take that names a seat starts that
+// seat's turn, never the home agent's (owner ruling 2027-01-01). Without
+// them (a single-agent process, the legacy wiring) every local turn is
+// home's, as before.
+type lanChatDispatcher struct {
+	room       func(lanchat.Message) bool
+	approved   func(lanchat.Message)
+	dropped    func(lanchat.Message)
+	submit     func(string) string
+	seatOf     func(lanchat.Message) string
+	seatSubmit func(string) func(string) string
+}
+
+// dispatch runs msg and reports whether it reached its destination; the
+// receipt id (approved) is armed only then (lanChatDispatchApproved). For a
+// seat's turn nothing is armed: the arm fires on the home agent's run end,
+// not on the seat's own (the hub already answered approved / processing).
+func (d lanChatDispatcher) dispatch(msg lanchat.Message) bool {
+	if d.room != nil && d.room(msg) {
+		if d.approved != nil {
+			d.approved(msg)
+		}
+		return true
 	}
-	// Reported: a dropped prompt (compaction running) answers Rejected, not
-	// the Completed the hub sends after a plain callback returns.
-	hub.SetOnAutoApproveReported(func(msg lanchat.Message) bool {
-		return lanChatDispatchApproved(msg, toRoom, approved, nil, submit)
-	})
+	if d.seatOf != nil && d.seatSubmit != nil {
+		if seat := d.seatOf(msg); seat != "" {
+			if sub := d.seatSubmit(seat); sub != nil {
+				return lanChatDispatchApproved(msg, nil, nil, d.dropped, sub)
+			}
+		}
+	}
+	return lanChatDispatchApproved(msg, nil, d.approved, d.dropped, d.submit)
 }
 
 // lanChatDispatchApproved runs an approved peer message: the Room relays it
@@ -4250,14 +4302,84 @@ func lanChatDispatchApproved(msg lanchat.Message, toRoom func(lanchat.Message) b
 // peer agent's approval request opens the approval dialog instead of expiring
 // unseen (tui2-retirement audit S4#33, S4#35, F7). Nothing here enters the
 // Room: the Room takes only what the hub addressed to this process's agent,
-// through the approval paths (wireOpenTUILanChatTracked, the sink's approve).
+// through the approval paths (wireOpenTUILanChatDispatch, the sink's approve).
+// The home shell is the fallback: a reply or a receipt that belongs to a seat
+// of this process goes to that seat's shell (wireOpenTUILanChatInboxRouted).
 func wireOpenTUILanChatInbox(hub *lanchat.Hub, sh *tui2.Shell) {
+	wireOpenTUILanChatInboxRouted(hub, sh, nil)
+}
+
+// wireOpenTUILanChatInboxRouted is wireOpenTUILanChatInbox with the seat
+// router: seatShell resolves the roster name of a seat of this process to its
+// shell (nil for none), and an inbound message or receipt the hub attributes
+// to a seat (Hub.SeatForInbound / SeatForReceipt) lands on that shell, never
+// on home's human inbox (owner ruling 2027-01-01: in Room mode the home agent
+// is an ordinary seat, and a LAN chat reply goes back to whoever asked).
+// Everything else - broadcasts, human-to-human DMs, messages the approval
+// paths own - is home's, as before. A nil seatShell routes everything home.
+func wireOpenTUILanChatInboxRouted(hub *lanchat.Hub, sh *tui2.Shell, seatShell func(name string) *tui2.Shell) {
 	if hub == nil || sh == nil {
 		return
 	}
 	// SetCallbacks replaces all six slots, so the receipt/presence wiring
 	// registers the message and approval callbacks too.
-	wireOpenTUILanChatEvents(hub, sh)
+	wireOpenTUILanChatEvents(hub, sh, seatShell)
+}
+
+// lanChatSeatShell resolves the shell of the seat an inbound item belongs
+// to: nil when it is home's (no seat named, the home agent named, or no
+// shell for the seat - a retired or not yet built one), so the caller falls
+// back to the home shell.
+func lanChatSeatShell(hub *lanchat.Hub, seatShell func(string) *tui2.Shell, seat string) *tui2.Shell {
+	if hub == nil || seatShell == nil || strings.TrimSpace(seat) == "" {
+		return nil
+	}
+	if strings.EqualFold(strings.TrimSpace(seat), hub.HomeAgentName()) {
+		return nil
+	}
+	return seatShell(seat)
+}
+
+// lanChatInboundMessage is the shell's view of an inbound LAN chat message.
+func lanChatInboundMessage(hub *lanchat.Hub, msg lanchat.Message) tui2.LANChatInboundMessage {
+	return tui2.LANChatInboundMessage{
+		FromNick: lanChatDisplay(msg.FromNick), FromNodeID: msg.FromNodeID, FromRole: msg.FromRole, Content: msg.Content,
+		ToAgent: msg.IsDirectToAgent() && msg.ToNodeID == hub.NodeID(),
+	}
+}
+
+// routeLANChatMessage delivers an inbound message to the shell it belongs
+// to. A reply to a seat's DM (the hub's SeatForInbound) is the answer that
+// seat's question was waiting for: it starts a turn on the seat's agent the
+// way an approved peer message starts one ("[LAN Chat from nick]: text",
+// lanChatDispatchApproved's wording), and home's human inbox never sees it.
+// When the seat's shell cannot take the turn (a compaction running), the
+// reply is filed in the seat's own LAN inbox instead of being lost. Anything
+// else is home's: the transcript row, the unread counter and the "#" reply
+// prefill, as before.
+func routeLANChatMessage(hub *lanchat.Hub, home *tui2.Shell, seatShell func(string) *tui2.Shell, msg lanchat.Message) {
+	inbound := lanChatInboundMessage(hub, msg)
+	if sh := lanChatSeatShell(hub, seatShell, hub.SeatForInbound(msg)); sh != nil {
+		if reason := sh.SubmitExternalFromResult("", fmt.Sprintf("[LAN Chat from %s]: %s", msg.FromNick, msg.Content)); reason != "" {
+			debug.Log("lanchat", "seat reply from %s not started (%s); filed in the seat's LAN inbox", msg.FromNick, reason)
+			sh.InboundLANChat(inbound)
+		}
+		return
+	}
+	home.InboundLANChat(inbound)
+}
+
+// routeLANChatReceipt delivers a receipt line to the panel of the seat whose
+// message it is about (the hub's SeatForReceipt), else to home's - the
+// legacy chat buffer's "[delivered] id from nick" rows (tui2_lan_notices.go).
+func routeLANChatReceipt(hub *lanchat.Hub, home *tui2.Shell, seatShell func(string) *tui2.Shell, r lanchat.Receipt) {
+	sh := home
+	if seat := lanChatSeatShell(hub, seatShell, hub.SeatForReceipt(r)); seat != nil {
+		sh = seat
+	}
+	if tmpl, args := lanChatReceiptEvent(r); tmpl != "" {
+		sh.InboundLANChatEventf(tmpl, args...)
+	}
 }
 
 // lanChatDisplay strips control runes from network-supplied display fields
@@ -4284,19 +4406,10 @@ func lanChatDisplay(s string) string {
 // roster and the status bar's peer count; the hub still tracks joins and
 // leaves (its notifiedJoin / notifiedLeave flags), only the three callback
 // slots are no-ops.
-func wireOpenTUILanChatEvents(hub *lanchat.Hub, sh *tui2.Shell) {
+func wireOpenTUILanChatEvents(hub *lanchat.Hub, sh *tui2.Shell, seatShell func(string) *tui2.Shell) {
 	hub.SetCallbacks(
-		func(msg lanchat.Message) {
-			sh.InboundLANChat(tui2.LANChatInboundMessage{
-				FromNick: msg.FromNick, FromNodeID: msg.FromNodeID, FromRole: msg.FromRole, Content: msg.Content,
-				ToAgent: msg.IsDirectToAgent() && msg.ToNodeID == hub.NodeID(),
-			})
-		},
-		func(r lanchat.Receipt) {
-			if tmpl, args := lanChatReceiptEvent(r); tmpl != "" {
-				sh.InboundLANChatEventf(tmpl, args...)
-			}
-		},
+		func(msg lanchat.Message) { routeLANChatMessage(hub, sh, seatShell, msg) },
+		func(r lanchat.Receipt) { routeLANChatReceipt(hub, sh, seatShell, r) },
 		func(lanchat.Participant) {}, // peer online: not announced
 		func(string, string) {},      // peer offline: not announced
 		func(lanchat.PendingAgentMsg) { sh.RequestLANChatApproval() },
@@ -4326,6 +4439,12 @@ type tui2LanChatSink struct {
 	// is running; it gets a Completed/NotCompleted receipt when the run ends.
 	receiptMu      sync.Mutex
 	pendingReceipt string
+	// seatOf / seatSubmit run an approved message that names a seat of this
+	// process as that seat's turn when the Room does not take it
+	// (lanChatDispatcher); nil without a fleet, so every local turn is
+	// home's.
+	seatOf     func(lanchat.Message) string
+	seatSubmit func(string) func(string) string
 }
 
 // noteApproved records the message that is about to start a local turn.
@@ -4377,6 +4496,10 @@ func (s *tui2LanChatSink) Participants() []tui2.LANChatParticipant {
 	parts := s.hub.Participants()
 	out := make([]tui2.LANChatParticipant, 0, len(parts))
 	for _, p := range parts {
+		agents := make([]tui2.LANChatAgent, 0, len(p.Agents))
+		for _, a := range p.Agents {
+			agents = append(agents, tui2.LANChatAgent{Name: a.Name, Nick: a.Nick})
+		}
 		out = append(out, tui2.LANChatParticipant{
 			NodeID:    p.NodeID,
 			HumanNick: p.HumanNick,
@@ -4384,6 +4507,7 @@ func (s *tui2LanChatSink) Participants() []tui2.LANChatParticipant {
 			Role:      p.Role,
 			Team:      p.Team,
 			Online:    p.Online,
+			Agents:    agents,
 		})
 	}
 	return out
@@ -4401,6 +4525,17 @@ func (s *tui2LanChatSink) SendDirect(nodeID, role, text string) error {
 		return fmt.Errorf("LAN chat unavailable")
 	}
 	return s.hub.SendDirect(context.Background(), nodeID, role, text, nil)
+}
+
+// SendDirectTo names an agent of the recipient's process (a Room seat's
+// roster name, Message.ToAgent) so the reply to a seat's LAN nick reaches
+// that seat's panel: a human's DM to the peer's human inbox role, no approval
+// asked (tui2.LANChatAgentSink).
+func (s *tui2LanChatSink) SendDirectTo(nodeID, role, agent, text string) error {
+	if !s.Available() {
+		return fmt.Errorf("LAN chat unavailable")
+	}
+	return s.hub.SendTo(context.Background(), lanchat.DirectTarget{NodeID: nodeID, Role: role, Agent: agent}, text, false)
 }
 
 // The approval queue (tui2.LANChatInboxSink).
@@ -4431,9 +4566,16 @@ func (s *tui2LanChatSink) ApproveAgentMessage(id string) error {
 	// reach the agent - the Room when the fleet relays LAN chat, otherwise a
 	// local turn, as the legacy TUI did after its popup.
 	if msg != nil {
-		lanChatDispatchApproved(*msg, s.room, s.noteApproved, s.noteDropped, s.submit)
+		s.dispatcher().dispatch(*msg)
 	}
 	return nil
+}
+
+// dispatcher is how this sink runs an approved peer message: the Room
+// relay, else the local turn - home's, or the seat's the message names.
+func (s *tui2LanChatSink) dispatcher() lanChatDispatcher {
+	return lanChatDispatcher{room: s.room, approved: s.noteApproved, dropped: s.noteDropped, submit: s.submit,
+		seatOf: s.seatOf, seatSubmit: s.seatSubmit}
 }
 
 // noteDropped answers an approved peer message whose prompt the shell did

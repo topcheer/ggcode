@@ -6,7 +6,16 @@ import (
 	"github.com/topcheer/go-opentui/widgets"
 )
 
-// LANChatParticipant is the tui2-facing view of a LAN chat peer.
+// LANChatAgent is one agent of a peer's Room roster as its presence announces
+// it: the agent's name (what a DM names with to_agent) and its LAN nick (what
+// its messages carry and a "#" reply addresses).
+type LANChatAgent struct {
+	Name string
+	Nick string
+}
+
+// LANChatParticipant is the tui2-facing view of a LAN chat peer. Agents is
+// the roster of a peer running a Room (empty for a standalone instance).
 type LANChatParticipant struct {
 	NodeID    string
 	HumanNick string
@@ -14,6 +23,7 @@ type LANChatParticipant struct {
 	Role      string
 	Team      string
 	Online    bool
+	Agents    []LANChatAgent
 }
 
 // LANChatSink isolates tui2 from the LAN chat runtime. The real hub adapter
@@ -23,6 +33,16 @@ type LANChatSink interface {
 	Participants() []LANChatParticipant
 	SendBroadcast(text string) error
 	SendDirect(nodeID, role, text string) error
+}
+
+// LANChatAgentSink is a LANChatSink whose direct messages can name an agent
+// of the recipient's process (a Room seat, by roster name) with to_agent, so
+// the reply to a seat's LAN nick reaches that seat's panel and not the
+// process's human inbox (owner ruling 2027-01-01). A sink without it gets the
+// plain SendDirect, as before.
+type LANChatAgentSink interface {
+	LANChatSink
+	SendDirectTo(nodeID, role, agent, text string) error
 }
 
 func (s *Shell) lanChatAvailable() bool {
@@ -48,12 +68,12 @@ func (s *Shell) submitChatMessage(text string) {
 	}
 	target, body := splitLanChatTarget(text)
 	if target != "" {
-		p, ok := s.findLanChatParticipant(target)
+		p, agent, ok := s.findLanChatTarget(target)
 		if !ok {
 			s.appendEntry(&Entry{Kind: EntrySystem, Text: s.trUI("Unknown LAN chat user") + ": @" + target}, true)
 			return
 		}
-		if err := s.lanChat.SendDirect(p.NodeID, lanChatTargetRole(p, target), body); err != nil {
+		if err := s.sendLanChatDirect(p, target, agent, body); err != nil {
 			s.appendEntry(&Entry{Kind: EntryError, Text: "LAN chat send failed: " + err.Error()}, true)
 			return
 		}
@@ -85,7 +105,9 @@ func splitLanChatTarget(text string) (target, body string) {
 // lanChatTargetRole maps the mentioned nickname to the lanchat delivery
 // role. p.Role is the seat's display role (developer, qa, ...), not the
 // message target: an @agent-nick DM must carry toRole=agent so the peer
-// routes it into its agent loop, while an @human-nick DM stays human.
+// routes it into its agent loop, while an @human-nick DM stays human. A seat
+// of the peer's roster is never the participant's agent nick (the nicks win
+// in findLanChatTarget), so it maps to the human inbox role.
 func lanChatTargetRole(p LANChatParticipant, target string) string {
 	target = strings.TrimSpace(strings.TrimPrefix(target, "@"))
 	if target != "" && strings.EqualFold(p.AgentNick, target) {
@@ -94,19 +116,54 @@ func lanChatTargetRole(p LANChatParticipant, target string) string {
 	return lanChatRoleHuman
 }
 
+// sendLanChatDirect sends one "#" DM to participant p: naming agent (a seat
+// of its roster, "" for none) with to_agent when the sink can, so the reply
+// comes back to that seat's panel through the peer's human inbox role - no
+// approval is asked for an answer; a sink without SendDirectTo gets the
+// plain DM as before.
+func (s *Shell) sendLanChatDirect(p LANChatParticipant, target, agent, body string) error {
+	if agent != "" {
+		if to, ok := s.lanChat.(LANChatAgentSink); ok {
+			return to.SendDirectTo(p.NodeID, lanChatRoleHuman, agent, body)
+		}
+	}
+	return s.lanChat.SendDirect(p.NodeID, lanChatTargetRole(p, target), body)
+}
+
+// findLanChatParticipant resolves a mentioned nick to a participant: its
+// human nick, agent nick or node id.
 func (s *Shell) findLanChatParticipant(nick string) (LANChatParticipant, bool) {
+	p, _, ok := s.findLanChatTarget(nick)
+	return p, ok
+}
+
+// findLanChatTarget resolves a mentioned nick to the participant it addresses
+// and, when the nick is a seat of that peer's Room roster (its LAN nick or
+// name), the seat's roster name ("" for the participant's own identity). The
+// participant's nicks win over a roster nick: the process identity is never
+// shadowed by a seat that set the same one.
+func (s *Shell) findLanChatTarget(nick string) (LANChatParticipant, string, bool) {
 	nick = strings.TrimSpace(strings.TrimPrefix(nick, "@"))
 	if nick == "" || s.lanChat == nil {
-		return LANChatParticipant{}, false
+		return LANChatParticipant{}, "", false
 	}
 	for _, p := range s.lanChat.Participants() {
 		if strings.EqualFold(p.HumanNick, nick) || strings.EqualFold(p.AgentNick, nick) || strings.EqualFold(p.NodeID, nick) {
-			return p, true
+			return p, "", true
 		}
 	}
-	return LANChatParticipant{}, false
+	for _, p := range s.lanChat.Participants() {
+		for _, a := range p.Agents {
+			if a.Name != "" && (strings.EqualFold(a.Nick, nick) || strings.EqualFold(a.Name, nick)) {
+				return p, a.Name, true
+			}
+		}
+	}
+	return LANChatParticipant{}, "", false
 }
 
+// lanChatDisplayName is the participant's own name; lanChatAgentLabel names
+// a seat of its roster for the mention picker.
 func lanChatDisplayName(p LANChatParticipant) string {
 	if p.HumanNick != "" {
 		return p.HumanNick
@@ -115,6 +172,18 @@ func lanChatDisplayName(p LANChatParticipant) string {
 		return p.AgentNick
 	}
 	return p.NodeID
+}
+
+func lanChatAgentLabel(p LANChatParticipant, a LANChatAgent) (label, description string) {
+	label = a.Nick
+	if label == "" {
+		label = a.Name
+	}
+	who := lanChatDisplayName(p)
+	if a.Name != "" && !strings.EqualFold(a.Name, label) {
+		return label, a.Name + " · " + who
+	}
+	return label, who
 }
 
 func (s *Shell) openLanChatMentionPicker() {
@@ -140,6 +209,16 @@ func (s *Shell) openLanChatMentionPicker() {
 			Label:       name,
 			Description: strings.TrimSpace(p.Role + " · " + status),
 		})
+		// A Room's seats are addressable too: a reply to one reaches its
+		// panel (to_agent), so the picker offers them under the process.
+		for _, a := range p.Agents {
+			label, who := lanChatAgentLabel(p, a)
+			items = append(items, widgets.SelectItem{
+				ID:          "nick:" + label,
+				Label:       label,
+				Description: strings.TrimSpace(a.Name + " · " + who + " · " + status),
+			})
+		}
 	}
 	s.lanChatMentionPanel = s.openListPanel(listPanelConfig{
 		ID:          "lanchat.mention.panel",

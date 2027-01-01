@@ -181,6 +181,14 @@ type Hub struct {
 
 	onInboundDM func(fromNodeID string)
 
+	// Seat replies (hub_seat_reply.go): the seat that sent a message, by
+	// message id, and the local sender that last wrote each peer, so a
+	// reply or a receipt reaches the seat that asked (owner ruling
+	// 2027-01-01). Sender-local only; nothing of it travels on the wire.
+	seatSents     map[string]string
+	seatSentOrder []string
+	dmSenders     map[string]seatDM
+
 	httpClient *http.Client
 
 	udpTransport *UDPTransport
@@ -1323,10 +1331,15 @@ func (h *Hub) SendAsAgentIdentityMsg(ctx context.Context, identity string, targe
 	// A seat that ran set_identity goes out under its nick_role agent nick -
 	// the shape a standalone agent's messages have - not its bare name.
 	nick := identity
+	// A seat's DM (not the process identity's): its receipts and the peer's
+	// reply belong to the seat's panel (hub_seat_reply.go). Recorded before
+	// delivery so a send whose transport outcome is unknown still routes.
+	seat := ""
 	if !strings.EqualFold(identity, h.AgentNick()) {
 		nick = h.seatLANNick(identity)
+		seat = identity
 	}
-	msg, err := h.directMsgAs(ctx, sender{role: RoleAgent, nick: nick}, target, content)
+	msg, err := h.directMsgAs(ctx, sender{role: RoleAgent, nick: nick, seat: seat}, target, content)
 	if err == nil {
 		h.mu.RLock()
 		cb := h.onAgentSent
@@ -1342,6 +1355,8 @@ func (h *Hub) SendAsAgentIdentityMsg(ctx context.Context, identity string, targe
 // per-recipient delivery receipt record (#5727) in their send report.
 func (h *Hub) SendDirectMsg(ctx context.Context, toNodeID, toRole, content string, attachments []Attachment) (Message, error) {
 	msg := h.newMessage(RoleHuman, h.nickOf(RoleHuman), toNodeID, toRole, content, attachments)
+	// The process identity's DM: a reply to it is home's (hub_seat_reply.go).
+	h.noteProcessSend(msg)
 	return msg, h.deliverMessage(ctx, msg, false)
 }
 
@@ -1353,19 +1368,29 @@ func (h *Hub) directMsg(ctx context.Context, kind string, target DirectTarget, c
 }
 
 // sender is the local identity a direct message goes out as: the role and
-// the nick (the process's, or a Room seat's own - see SendAsAgentIdentityMsg).
+// the nick (the process's, or a Room seat's own - see SendAsAgentIdentityMsg),
+// and for a seat its roster name - the one its replies and receipts belong
+// to (hub_seat_reply.go); "" for the process identity.
 type sender struct {
 	role, nick string
+	seat       string
 }
 
 // directMsgAs is directMsg with the sender chosen by the caller; a seat's
-// identity differs from the process identity only in the nick.
+// identity differs from the process identity only in the nick. The sender is
+// recorded before delivery: a seat's message and the peer's reply belong to
+// the seat's panel, the process identity's to home's.
 func (h *Hub) directMsgAs(ctx context.Context, from sender, target DirectTarget, content string) (Message, error) {
 	if target.Agent != "" {
 		target.Agent = sanitizePeerMeta(target.Agent, peerMetaMaxRunes)
 	}
 	msg := h.newMessage(from.role, from.nick, target.NodeID, target.Role, content, nil)
 	msg.ToAgent = target.Agent
+	if from.seat != "" {
+		h.noteSeatSend(from.seat, msg)
+	} else if from.role != RoleAgent || strings.EqualFold(from.nick, h.AgentNick()) {
+		h.noteProcessSend(msg)
+	}
 	return msg, h.deliverMessage(ctx, msg, false)
 }
 
