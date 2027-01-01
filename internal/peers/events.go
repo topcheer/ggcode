@@ -82,6 +82,9 @@ type RoomPostData struct {
 	InReplyTo int64       `json:"in_reply_to,omitempty"`
 	Task      string      `json:"task,omitempty"`
 	Urgent    bool        `json:"urgent,omitempty"`
+	// Card rides along when the post is a card to the human (card.go); a
+	// client that does not know it ignores the field.
+	Card *RoomCard `json:"card,omitempty"`
 }
 
 // AgentSpawnData is the payload of an agent_spawn event (identity and where
@@ -448,7 +451,7 @@ func boardEvent(f *Fleet, reason string) FleetEvent {
 }
 
 func roomPostData(m Message) RoomPostData {
-	return RoomPostData{From: m.From, Kind: m.Kind, Text: m.Text, Mentions: m.Mentions, InReplyTo: m.InReplyTo, Task: m.Task, Urgent: m.Urgent}
+	return RoomPostData{From: m.From, Kind: m.Kind, Text: m.Text, Mentions: m.Mentions, InReplyTo: m.InReplyTo, Task: m.Task, Urgent: m.Urgent, Card: m.Card}
 }
 
 // SetFocus records which agent panel the human looks at ("" = the Room view)

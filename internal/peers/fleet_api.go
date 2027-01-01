@@ -60,6 +60,10 @@ type FleetAPI interface {
 	// Reply posts the agent's reply to the message inReplyTo (room_say with
 	// reply_to): a waiting Ask receives it.
 	Reply(agent, text string, inReplyTo int64) (Message, error)
+	// SayCard posts text with a card for the human (room_say with `card`,
+	// card.go), threaded under inReplyTo when it is not 0; the guard
+	// refusal is Say's. The card is validated by the tool, not here.
+	SayCard(agent, text string, card *RoomCard, inReplyTo int64) (Message, error)
 }
 
 // *Fleet is the FleetAPI. Say, Subscribe, Agents, Close, Board and BoardChanged

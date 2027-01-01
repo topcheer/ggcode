@@ -43,9 +43,16 @@ func roomTestSnapshot() RoomSnapshot {
 type roomCallbacks struct {
 	mu      sync.Mutex
 	said    []string
+	replies []roomReply
 	opened  []string
 	closed  []string
 	catchUp int
+}
+
+// roomReply is one threaded answer the view handed OnReply.
+type roomReply struct {
+	text      string
+	inReplyTo int64
 }
 
 func (c *roomCallbacks) record(kind, text string) {
@@ -81,6 +88,19 @@ func (c *roomCallbacks) has(kind, text string) bool {
 		}
 	}
 	return false
+}
+
+func (c *roomCallbacks) recordReply(text string, inReplyTo int64) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.replies = append(c.replies, roomReply{text, inReplyTo})
+}
+
+// replies_ is a copy of the threaded answers recorded so far.
+func (c *roomCallbacks) repliesSoFar() []roomReply {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return append([]roomReply(nil), c.replies...)
 }
 
 func (c *roomCallbacks) catchUps() int {
@@ -146,6 +166,7 @@ func newRoomViewAt(t *testing.T, snap RoomSnapshot, w, h int) (*RoomView, *opent
 		App:          app,
 		Tr:           func(text string) string { return trUILang("zh", text) },
 		OnSay:        func(text string) { cb.record("say", text) },
+		OnReply:      func(text string, inReplyTo int64) { cb.recordReply(text, inReplyTo) },
 		OnOpenAgent:  func(name string) { cb.record("open", name) },
 		OnCloseAgent: func(name string) { cb.record("close", name) },
 		OnCatchUp:    func() { cb.mu.Lock(); cb.catchUp++; cb.mu.Unlock() },

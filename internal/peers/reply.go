@@ -59,16 +59,32 @@ type replyWaiter struct {
 // receives it and a client can thread it under its question. An unknown id is
 // refused.
 func (r *Room) PostReply(from, text string, inReplyTo int64) (Message, error) {
-	r.mu.Lock()
-	known := false
-	for i := len(r.msgs) - 1; i >= 0 && !known; i-- {
-		known = r.msgs[i].ID == inReplyTo
-	}
-	r.mu.Unlock()
-	if !known {
+	if !r.hasMessage(inReplyTo) {
 		return Message{}, fmt.Errorf("peers: no message %d to reply to", inReplyTo)
 	}
 	return r.Append(Message{From: from, Kind: KindPost, Text: text, InReplyTo: inReplyTo})
+}
+
+// PostCard appends a post from the member that carries a card for the human
+// (room_say with `card`, card.go). inReplyTo threads it under that message
+// like PostReply (0 = a plain post); an unknown id is refused the same way.
+func (r *Room) PostCard(from, text string, card *RoomCard, inReplyTo int64) (Message, error) {
+	if inReplyTo != 0 && !r.hasMessage(inReplyTo) {
+		return Message{}, fmt.Errorf("peers: no message %d to reply to", inReplyTo)
+	}
+	return r.Append(Message{From: from, Kind: KindPost, Text: text, Card: card, InReplyTo: inReplyTo})
+}
+
+// hasMessage reports whether the log holds a message with that id.
+func (r *Room) hasMessage(id int64) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for i := len(r.msgs) - 1; i >= 0; i-- {
+		if r.msgs[i].ID == id {
+			return true
+		}
+	}
+	return false
 }
 
 // SetOnLateReply installs the hook that receives a reply nobody waits for
