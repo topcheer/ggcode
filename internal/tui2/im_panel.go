@@ -269,6 +269,21 @@ func (s *Shell) imOwnerActivity(info IMAdapterInfo) string {
 // adapters live in one place: create, edit, delete, bind/rebind, pairing code,
 // mute and enable/disable. Per-platform slash commands are focused entry points
 // into this same panel, not separate configuration islands.
+// IsIMPanelCommand reports whether a slash command opens the IM adapters
+// panel: /im or one of its platform aliases (the switch below). The fleet
+// routes these to the agent whose composer typed them - the binding a panel
+// makes belongs to that agent, so a seat's /im is the seat's own and from the
+// Room it is the Room host's - instead of forwarding them to home.
+func IsIMPanelCommand(cmd string) bool {
+	switch strings.ToLower(strings.TrimSpace(cmd)) {
+	case "/im", "/qq", "/telegram", "/tg", "/discord", "/feishu", "/lark", "/slack",
+		"/dingtalk", "/ding", "/wechat", "/wecom", "/matrix", "/mattermost", "/mm",
+		"/signal", "/irc", "/nostr", "/twitch", "/whatsapp", "/wa":
+		return true
+	}
+	return false
+}
+
 func (s *Shell) OpenIM() { s.openIMPanel("") }
 
 // OpenIMFiltered opens the unified IM panel pre-filtered to one platform. It is

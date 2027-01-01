@@ -7,6 +7,7 @@ import (
 
 	"github.com/topcheer/ggcode/internal/cron"
 	"github.com/topcheer/ggcode/internal/debug"
+	"github.com/topcheer/ggcode/internal/peers"
 	"github.com/topcheer/ggcode/internal/restart"
 	toolpkg "github.com/topcheer/ggcode/internal/tool"
 )
@@ -42,6 +43,11 @@ type tui2RestartRequester struct {
 	restartNow func(debugMode bool)
 	hardCap    time.Duration
 	poll       time.Duration
+	// name is the requesting agent ("home" or a seat name): the Room notice
+	// names it, since every agent of the process can request the restart.
+	name string
+	// announce posts the Room notice before the exec (nil: no Room).
+	announce func(from, text string)
 }
 
 // RequestRestart announces the reason in the transcript and arms the exec for
@@ -54,6 +60,14 @@ func (rq *tui2RestartRequester) RequestRestart(reason string, debugMode bool) {
 	debug.Log("restart", "agent-requested restart armed (fires when the turn goes idle, hard cap %s): %s", rq.hardCap, reason)
 	if r := strings.TrimSpace(reason); r != "" {
 		rq.sh.AppendSystemNote("Restarting: " + r + " (your session resumes automatically)")
+	}
+	// The other agents of the process share its fate: tell the Room before
+	// the exec so an in-flight turn elsewhere can wrap up (the hard cap still
+	// cuts it - the restart is not a home privilege, see wireSeatTools).
+	if rq.announce != nil {
+		rq.announce(rq.name, "restart requested by "+rq.name+": "+strings.TrimSpace(reason)+
+			" (execs when "+rq.name+"'s turn goes idle, hard cap "+rq.hardCap.String()+
+			"; other in-flight turns may be interrupted; sessions resume automatically)")
 	}
 	armedAt := time.Now()
 	idle := 0
@@ -96,8 +110,9 @@ func (rq *tui2RestartRequester) ExecTargetRevision() string { return restart.Sel
 // wireOpenTUIRestartTool gives the registry's `restart` builtin the open TUI's
 // requester, the resume-nudge scheduler (nil disables the nudge) and the
 // pre-arm smoke gate (#5553). Without a requester the tool stays hidden
-// (Available() false) and the model has to ask the human to restart.
-func wireOpenTUIRestartTool(registry *toolpkg.Registry, sh tui2RestartShell, nudger *cron.Scheduler, restartNow func(bool)) {
+// (Available() false) and the model has to ask the human to restart. name is
+// the requesting agent and announce its Room notice hook (nil: no Room).
+func wireOpenTUIRestartTool(registry *toolpkg.Registry, sh tui2RestartShell, nudger *cron.Scheduler, restartNow func(bool), name string, announce func(from, text string)) {
 	if registry == nil || sh == nil {
 		return
 	}
@@ -109,9 +124,22 @@ func wireOpenTUIRestartTool(registry *toolpkg.Registry, sh tui2RestartShell, nud
 	if !ok {
 		return
 	}
-	rtt.Requester = &tui2RestartRequester{sh: sh, restartNow: restartNow, hardCap: tui2RestartHardCap, poll: tui2RestartPoll}
+	rtt.Requester = &tui2RestartRequester{sh: sh, restartNow: restartNow, hardCap: tui2RestartHardCap, poll: tui2RestartPoll, name: name, announce: announce}
 	if nudger != nil {
 		rtt.Nudger = nudger
 	}
 	rtt.Smoke = toolpkg.RestartSmoke
+}
+
+// roomNoticePoster returns the Room announcer for restart arms; nil without a
+// fleet (no Room to tell).
+func roomNoticePoster(fleet *peers.Fleet) func(from, text string) {
+	if fleet == nil {
+		return nil
+	}
+	return func(from, text string) {
+		if room := fleet.Room(); room != nil {
+			_, _ = room.Post(from, text, peers.KindNotice)
+		}
+	}
 }

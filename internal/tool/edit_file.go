@@ -175,7 +175,7 @@ func (t EditFile) Execute(ctx context.Context, input json.RawMessage) (Result, e
 
 	writeData := []byte(newContent)
 	writeData, fmtChanged := formatGoBytes(args.FilePath, writeData)
-	if err := atomicWriteFile(args.FilePath, writeData, 0644); err != nil {
+	if err := atomicWriteFile(ctx, args.FilePath, writeData, 0644); err != nil {
 
 		ClearDiagnosticBaseline(args.FilePath)
 		return Result{IsError: true, Content: fmt.Sprintf("error writing file: %v", err)}, nil

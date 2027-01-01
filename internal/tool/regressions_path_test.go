@@ -665,7 +665,7 @@ func TestIssue2318ConcurrentWritesNeverLoseWholeFile(t *testing.T) {
 			if stale, _ := defaultFileTracker.CheckStale(p); stale {
 				return
 			}
-			_ = atomicWriteFile(p, []byte(payload), 0644)
+			_ = atomicWriteFile(context.Background(), p, []byte(payload), 0644)
 			defaultFileTracker.RecordWrite(p)
 		}(pl)
 	}
@@ -755,7 +755,7 @@ func TestIssue2327MultiFileWriteSerializes(t *testing.T) {
 				unlock()
 				return
 			}
-			_ = atomicWriteFile(p, []byte(payload), 0644)
+			_ = atomicWriteFile(context.Background(), p, []byte(payload), 0644)
 			defaultFileTracker.RecordWrite(p)
 			unlock()
 		}(pl)

@@ -137,3 +137,49 @@ func TestShareToolDescriptionsReflectState(t *testing.T) {
 		t.Fatalf("stop description mismatch: %s", d)
 	}
 }
+
+// An unwired start_share/stop_share (the builtin registration every frontend
+// starts from: a seat, the daemon, ACP, a plain run) is hidden from the
+// model's tool list instead of being advertised and refusing every call with
+// "Share control is not available in this frontend" (tui2-tool-wiring audit,
+// P2); a wired one - the home shell wires its controller before the first
+// call - is listed.
+func TestShareToolsHiddenFromDefinitionsWithoutController(t *testing.T) {
+	if (StartShareTool{}).Available() || (StopShareTool{}).Available() {
+		t.Fatal("an unwired share tool must report Available() == false")
+	}
+	fc := &fakeShareController{}
+	if !(StartShareTool{Controller: fc}).Available() || !(StopShareTool{Controller: fc}).Available() {
+		t.Fatal("a wired share tool must report Available() == true")
+	}
+	unwired := NewRegistry()
+	for _, tl := range []Tool{StartShareTool{}, StopShareTool{}} {
+		if err := unwired.Register(tl); err != nil {
+			t.Fatalf("register unwired %s: %v", tl.Name(), err)
+		}
+	}
+	// Still registered (a later wiring finds and replaces it), never advertised.
+	for _, name := range []string{"start_share", "stop_share"} {
+		if _, ok := unwired.Get(name); !ok {
+			t.Fatalf("unwired %s must stay registered for the shells that wire it later", name)
+		}
+	}
+	for _, d := range unwired.ToDefinitions() {
+		if d.Name == "start_share" || d.Name == "stop_share" {
+			t.Fatalf("unwired %s is advertised to the model: %+v", d.Name, d)
+		}
+	}
+	wired := NewRegistry()
+	for _, tl := range []Tool{StartShareTool{Controller: fc}, StopShareTool{Controller: fc}} {
+		if err := wired.Register(tl); err != nil {
+			t.Fatalf("register wired %s: %v", tl.Name(), err)
+		}
+	}
+	advertised := map[string]bool{}
+	for _, d := range wired.ToDefinitions() {
+		advertised[d.Name] = true
+	}
+	if !advertised["start_share"] || !advertised["stop_share"] {
+		t.Fatalf("the wired share tools must be advertised, got %v", advertised)
+	}
+}

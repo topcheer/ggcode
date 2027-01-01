@@ -68,6 +68,20 @@ func newTestRequester(f *fakeRestartShell, hardCap time.Duration) *tui2RestartRe
 	}
 }
 
+// The Room hears about a seat's arm before the exec: the announce callback
+// gets the requesting agent's name and the reason.
+func TestRestartRequesterAnnouncesToTheRoom(t *testing.T) {
+	f := &fakeRestartShell{}
+	rq := newTestRequester(f, time.Minute)
+	rq.name = "vc_dev"
+	var gotFrom, gotText string
+	rq.announce = func(from, text string) { gotFrom, gotText = from, text }
+	rq.RequestRestart("binary updated to fix #123", false)
+	if gotFrom != "vc_dev" || !strings.Contains(gotText, "binary updated to fix #123") || !strings.Contains(gotText, "vc_dev") {
+		t.Fatalf("announce = (%q, %q)", gotFrom, gotText)
+	}
+}
+
 func waitForRestartExec(t *testing.T, f *fakeRestartShell, want int) {
 	t.Helper()
 	deadline := time.Now().Add(3 * time.Second)
@@ -153,7 +167,7 @@ func TestWireOpenTUIRestartTool(t *testing.T) {
 		t.Fatal("an unwired restart tool must stay hidden from the model")
 	}
 	f := &fakeRestartShell{}
-	wireOpenTUIRestartTool(reg, f, nil, func(bool) { f.mu.Lock(); f.execs++; f.mu.Unlock() })
+	wireOpenTUIRestartTool(reg, f, nil, func(bool) { f.mu.Lock(); f.execs++; f.mu.Unlock() }, "home", nil)
 	rt, _ = reg.Get("restart")
 	rtt, ok = rt.(*toolpkg.RestartTool)
 	if !ok {
@@ -174,17 +188,17 @@ func TestWireOpenTUIRestartTool(t *testing.T) {
 
 	sched := cron.NewScheduler(func(string, bool) {}, t.TempDir())
 	t.Cleanup(sched.Shutdown)
-	wireOpenTUIRestartTool(reg, f, sched, func(bool) {})
+	wireOpenTUIRestartTool(reg, f, sched, func(bool) {}, "home", nil)
 	rt, _ = reg.Get("restart")
 	if rtt = rt.(*toolpkg.RestartTool); rtt.Nudger == nil {
 		t.Fatal("a scheduler must arm the resume nudge")
 	}
 
 	empty := toolpkg.NewRegistry()
-	wireOpenTUIRestartTool(empty, f, sched, func(bool) {})
+	wireOpenTUIRestartTool(empty, f, sched, func(bool) {}, "home", nil)
 	if _, present := empty.Get("restart"); present {
 		t.Fatal("wiring must not register the tool where the host has none")
 	}
-	wireOpenTUIRestartTool(nil, f, sched, func(bool) {})
-	wireOpenTUIRestartTool(reg, nil, sched, func(bool) {})
+	wireOpenTUIRestartTool(nil, f, sched, func(bool) {}, "home", nil)
+	wireOpenTUIRestartTool(reg, nil, sched, func(bool) {}, "home", nil)
 }

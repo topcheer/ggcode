@@ -1,6 +1,7 @@
 package tool
 
 import (
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -32,7 +33,7 @@ func TestAddPreWriteHookFanOut(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := atomicWriteFile(path, []byte("new"), 0644); err != nil {
+	if err := atomicWriteFile(context.Background(), path, []byte("new"), 0644); err != nil {
 		t.Fatalf("atomicWriteFile: %v", err)
 	}
 	mu.Lock()
@@ -43,7 +44,7 @@ func TestAddPreWriteHookFanOut(t *testing.T) {
 	}
 
 	removeA()
-	if err := atomicWriteFile(path, []byte("newer"), 0644); err != nil {
+	if err := atomicWriteFile(context.Background(), path, []byte("newer"), 0644); err != nil {
 		t.Fatalf("atomicWriteFile: %v", err)
 	}
 	mu.Lock()
@@ -68,7 +69,7 @@ func TestAddPreWriteHookAbortsOnError(t *testing.T) {
 	if err := os.WriteFile(path, []byte("old"), 0644); err != nil {
 		t.Fatal(err)
 	}
-	if err := atomicWriteFile(path, []byte("new"), 0644); err == nil {
+	if err := atomicWriteFile(context.Background(), path, []byte("new"), 0644); err == nil {
 		t.Fatal("expected write to be aborted by hook error")
 	}
 	if got, _ := os.ReadFile(path); string(got) != "old" {

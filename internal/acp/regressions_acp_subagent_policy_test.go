@@ -5,6 +5,8 @@ package acp
 import (
 	"context"
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -12,6 +14,7 @@ import (
 	"time"
 
 	"github.com/topcheer/ggcode/internal/agent"
+	"github.com/topcheer/ggcode/internal/checkpoint"
 	"github.com/topcheer/ggcode/internal/permission"
 	"github.com/topcheer/ggcode/internal/provider"
 	"github.com/topcheer/ggcode/internal/subagent"
@@ -180,6 +183,129 @@ func TestACPSubAgentWithoutPolicyProviderKeepsLegacyBehavior(t *testing.T) {
 	}
 	if child.ApprovalHandler() != nil {
 		t.Fatal("a child must never get an approval handler")
+	}
+}
+
+// #6377 follow-up: the checkpoint sink provider is the runtime's second
+// hand-over point between the loop and the sub-agent factory - the loop owns
+// the session's checkpoint manager, the factory hands it to a child as the
+// stack its edits record on. Like the policy provider it is nil-safe,
+// replaceable and read on every spawn.
+func TestSessionRuntimeCheckpointSinkProvider(t *testing.T) {
+	var nilRuntime *SessionRuntime
+	nilRuntime.SetCheckpointSinkProvider(func() *checkpoint.Manager {
+		t.Error("a nil runtime must not store or call a provider")
+		return nil
+	})
+	if got := nilRuntime.checkpointSink(); got != nil {
+		t.Fatalf("nil runtime sink = %v, want nil", got)
+	}
+
+	rt := &SessionRuntime{}
+	if got := rt.checkpointSink(); got != nil {
+		t.Fatalf("runtime without a provider resolves %v, want nil", got)
+	}
+
+	first, second := checkpoint.NewManager(50), checkpoint.NewManager(50)
+	rt.SetCheckpointSinkProvider(func() *checkpoint.Manager { return first })
+	if got := rt.checkpointSink(); got != first {
+		t.Fatalf("sink = %v, want the provider's manager", got)
+	}
+	rt.SetCheckpointSinkProvider(func() *checkpoint.Manager { return second })
+	if got := rt.checkpointSink(); got != second {
+		t.Fatalf("replaced sink = %v, want the new provider's manager", got)
+	}
+}
+
+// acpEditProbeProvider scripts one edit_file call on path, then ends the run.
+type acpEditProbeProvider struct {
+	path  string
+	calls int32
+}
+
+func (*acpEditProbeProvider) Name() string { return "acp-edit-probe" }
+
+func (p *acpEditProbeProvider) Chat(context.Context, []provider.Message, []provider.ToolDefinition) (*provider.ChatResponse, error) {
+	return &provider.ChatResponse{}, nil
+}
+
+func (p *acpEditProbeProvider) CountTokens(context.Context, []provider.Message) (int, error) {
+	return 1, nil
+}
+
+func (p *acpEditProbeProvider) ChatStream(_ context.Context, _ []provider.Message, _ []provider.ToolDefinition) (<-chan provider.StreamEvent, error) {
+	ch := make(chan provider.StreamEvent, 4)
+	if atomic.AddInt32(&p.calls, 1) == 1 {
+		args, _ := json.Marshal(map[string]string{"file_path": p.path, "old_text": "session edits", "new_text": "sub-agent edits"})
+		ch <- provider.StreamEvent{
+			Type: provider.StreamEventToolCallDone,
+			Tool: provider.ToolCallDelta{ID: "call-1", Name: "edit_file", Arguments: args},
+		}
+		ch <- provider.StreamEvent{Type: provider.StreamEventDone}
+	} else {
+		ch <- provider.StreamEvent{Type: provider.StreamEventText, Text: "edited"}
+		ch <- provider.StreamEvent{Type: provider.StreamEventDone}
+	}
+	close(ch)
+	return ch, nil
+}
+
+// #6377 follow-up: a session that has a loop gives its sub-agents that loop's
+// checkpoint stack as their record sink - their edits used to reach it through
+// the global saver the loop registered. A real edit_file by the child lands on
+// the session's stack, so the session's undo_edit can revert it, while the
+// child owns no manager and keeps no undo rights of its own. Before the first
+// turn there is no sink and a child records nowhere.
+func TestACPSubAgentRecordsOnSessionCheckpointStack(t *testing.T) {
+	w := newParityWire(t, parityConfig(), &parityProvider{})
+	rt := w.session().Runtime()
+	if got := rt.checkpointSink(); got != nil {
+		t.Fatalf("a session that has not started a turn already resolves a sink %v", got)
+	}
+
+	loop := w.h.agentLoopForSession(w.session())
+	t.Cleanup(loop.Dispose)
+	sessionMgr := loop.agent.CheckpointManager()
+	if sessionMgr == nil {
+		t.Fatal("the session's main agent has no checkpoint manager")
+	}
+	if got := rt.checkpointSink(); got != sessionMgr {
+		t.Fatalf("the runtime resolves %v, want the session agent's manager", got)
+	}
+	// The edit must go through ungated: the child has no approval channel.
+	rt.SetPermissionPolicyProvider(func() permission.PermissionPolicy {
+		return permission.NewConfigPolicyWithMode(nil, nil, permission.BypassMode)
+	})
+
+	fp := filepath.Join(t.TempDir(), "subagent.txt")
+	if err := os.WriteFile(fp, []byte("session edits\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	reg := tool.NewRegistry()
+	if err := reg.Register(tool.EditFile{}); err != nil {
+		t.Fatal(err)
+	}
+	child := childAgentOf(t, subAgentFactoryOf(t, rt), &acpEditProbeProvider{path: fp}, reg)
+	if child.CheckpointManager() != nil {
+		t.Fatal("an ACP sub-agent must not own a checkpoint manager: the sink grants no undo rights")
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if err := child.RunStream(ctx, "edit the file", func(provider.StreamEvent) {}); err != nil {
+		t.Fatalf("RunStream: %v", err)
+	}
+	if data, _ := os.ReadFile(fp); string(data) != "sub-agent edits\n" {
+		t.Fatalf("the sub-agent's edit must land, file=%q", data)
+	}
+	recorded := 0
+	for _, cp := range sessionMgr.List() {
+		if cp.FilePath == fp {
+			recorded++
+		}
+	}
+	if recorded == 0 {
+		t.Fatal("the sub-agent's edit must record on the session's checkpoint stack")
 	}
 }
 

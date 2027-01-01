@@ -235,6 +235,9 @@ func (h *peerHost) buildPeerSeat(spec peers.AgentSpec) (*peerSeat, error) {
 	skillAgentFactory := func(prov provider.Provider, tools interface{}, systemPrompt string, maxTurns int) subagent.AgentRunner {
 		a := agent.NewAgent(prov, tools.(*toolpkg.Registry), systemPrompt, maxTurns)
 		a.SetWorkingDir(s.ag.WorkingDir())
+		// #6377 follow-up: a child records its edits on the seat's own stack
+		// (never the home's - the seat is this child's parent).
+		a.InheritCheckpointRecordSink(s.ag)
 		return a
 	}
 	skillTool := agentruntime.NewSkillTool(commandMgr, mcpMgr, prov, registry, skillAgentFactory, wd, nil, nil, nil)
@@ -308,7 +311,6 @@ func (h *peerHost) buildPeerSeat(spec peers.AgentSpec) (*peerSeat, error) {
 	// generic "check project memory files" line (tui2 wiring audit P1-3).
 	_, _ = agentruntime.ApplyProjectMemoryToAgent(ag, wd)
 	ag.SetCheckpointManager(checkpoint.NewPersistentManager(50, wd))
-	toolpkg.AddPreWriteHook(toolpkg.CheckpointSaver(ag.CheckpointManager()))
 	ag.SetSupportsVision(resolved.SupportsVision)
 
 	store, err := session.NewDefaultStore()
@@ -732,15 +734,6 @@ func (h *peerHost) buildPeerSeat(spec peers.AgentSpec) (*peerSeat, error) {
 		if h.homeShell != nil {
 			if home := h.homeShell(); home != nil {
 				opts.IMProvider, opts.OnWebUIURL, opts.OnShareStatus, opts.OnETunnelStatus = home.StatusProviders()
-				// The IM panel's actions act on the process's manager: the
-				// human unmutes or unbinds a loaded agent's chat from its
-				// panel as from the home's (it used to answer "IM actions
-				// are unavailable").
-				home.CopyIMHooksTo(&opts)
-				// The panel's "here" is this agent's workspace, not the home's.
-				opts.IMProvider = func() []tui2.IMAdapterInfo {
-					return openTUIIMInfos(cfg, h.deps.imMgr, wd, store.Dir())
-				}
 			}
 		}
 		// The per-session host callbacks (tasks, cron, MCP, tags, pin,
@@ -749,6 +742,15 @@ func (h *peerHost) buildPeerSeat(spec peers.AgentSpec) (*peerSeat, error) {
 		s.wireSeatHostOptions(&opts, seatHostDeps{
 			mcpMgr: mcpMgr, pluginMgr: rt.PluginManager, commandMgr: commandMgr, summaries: summaries,
 		})
+		// The IM panel acts on THIS agent's own config and workspace: a binding
+		// made from a seat's panel is the seat's (BindAdapterToWorkspace lands in
+		// its workspace, the chat routes to its session through imBridge), not
+		// home's - in Room mode home is just the seat the process was started
+		// with (owner rule 2027-01-01). The sidebar's status rows above still
+		// mirror the process's services from the home shell.
+		if s.imEmitter != nil {
+			wireOpenTUIIMPanel(&opts, openTUIIMPanelDeps{cfg: cfg, imMgr: h.deps.imMgr, imEmitter: s.imEmitter, workingDir: wd, storeDir: store.Dir()})
+		}
 		sh := tui2.New(opts)
 		s.shell = sh
 		if h.deps.imMgr != nil && s.imEmitter != nil {
@@ -777,8 +779,20 @@ func (h *peerHost) buildPeerSeat(spec peers.AgentSpec) (*peerSeat, error) {
 					SwitchMode:       func(mode string) error { return sh.SetPermissionModeExternal(mode) },
 					ApplyModelSwitch: s.applyModelSwitch,
 					UIPost:           func(fn func()) { sh.Post(fn) },
-					OnRestart: func(bool) (string, error) {
-						return "", errors.New("restart the TUI from the home panel")
+					OnRestart: func(debugMode bool) (string, error) {
+						// The process restart is not a home privilege: the seat's
+						// `restart` tool requester arms the same exec (wired by
+						// wireSeatTools below; looked up at call time).
+						if rt, ok := registry.Get("restart"); ok {
+							if rtt, ok := rt.(*toolpkg.RestartTool); ok && rtt.Requester != nil {
+								rtt.Requester.RequestRestart("IM /restart", debugMode)
+								if debugMode {
+									return "Restarting with debug logging (GGCODE_DEBUG=1)...", nil
+								}
+								return "Restarting...", nil
+							}
+						}
+						return "", errors.New("restart is not available in this host")
 					},
 				}),
 			}
@@ -793,6 +807,12 @@ func (h *peerHost) buildPeerSeat(spec peers.AgentSpec) (*peerSeat, error) {
 			taskMgr: s.taskMgr, cronScheduler: s.cron, configPath: h.cfgFile, core: rt, acpMgr: s.acpMgr,
 			refreshSystemPrompt: refreshAgentSystemPrompt,
 			lanchat:             h.deps.lanchat,
+			// The host's active mobile share (fleet_tunnel_hooks.go), so the
+			// sub-agent/teammate mirror wireOpenTUIRuntime installs on the
+			// seat's manager reaches the phone from a seat too (D4). Without
+			// it the projection's broker() was nil and every callback returned
+			// before pushing (tui2-tool-wiring audit, P3).
+			shareBroker: h.tunnelBroker,
 		}
 		wireOpenTUIAskUser(registry, sh)
 		installOpenTUICronEnqueue(sh, s.cron)
@@ -818,7 +838,7 @@ func (h *peerHost) buildPeerSeat(spec peers.AgentSpec) (*peerSeat, error) {
 		}
 		// The host-dependent builtin tools (im, runtime, send_file_to_mobile)
 		// answer from this seat's own session and the process's services.
-		s.wireSeatTools(registry, policy)
+		s.wireSeatTools(registry, policy, sh)
 		h.rememberSeat(name, s)
 		if stop := startTUI2CommandReload(commandMgr, refreshAgentSystemPrompt); stop != nil {
 			s.stops = append(s.stops, stop)

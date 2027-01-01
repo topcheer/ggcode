@@ -770,6 +770,179 @@ func TestIssue3512_UndoRestoresOverwrittenFile(t *testing.T) {
 	}
 }
 
+// Checkpoint recording is scoped to the acting agent. The saver used to be a
+// process-global pre-write hook closed over ONE manager yet fired for every
+// agent's write, so with a home agent and N seats in one process each write
+// was recorded in all 1+N managers and undo_edit on a seat listed and undid
+// the home's (or another seat's) edits, even across workspaces. Two agents,
+// each with its own manager, drive the real edit_file dispatch: the seat's
+// edit lands in the seat's manager alone and the home has nothing of it.
+func TestCheckpointRecordingScopedToActingAgent(t *testing.T) {
+	dir := t.TempDir()
+	fp := filepath.Join(dir, "scoped.txt")
+	if err := os.WriteFile(fp, []byte("home edits\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	home, homeMgr := newIssue3512Agent(t)
+	seat, seatMgr := newIssue3512Agent(t)
+
+	input, _ := json.Marshal(map[string]string{"file_path": fp, "old_text": "home edits", "new_text": "seat edits"})
+	res := seat.executeFileTool(context.Background(), tool.EditFile{},
+		provider.ToolCallDelta{Name: "edit_file", Arguments: json.RawMessage(input)},
+		hooks.HookEnv{})
+	if res.IsError {
+		t.Fatalf("seat edit_file failed: %s", res.Content)
+	}
+	if n := len(seatMgr.List()); n == 0 {
+		t.Fatal("the seat's own manager must record its edit")
+	}
+	if n := len(homeMgr.List()); n != 0 {
+		t.Fatalf("the home's manager must not record the seat's edit, got %d checkpoints: %+v", n, homeMgr.List())
+	}
+
+	undo := func(a *Agent, args map[string]string) tool.Result {
+		raw, _ := json.Marshal(args)
+		return a.executeUndoEditInner(context.Background(),
+			provider.ToolCallDelta{Name: "undo_edit", Arguments: json.RawMessage(raw)})
+	}
+
+	// The seat lists its own edit; the home's undo_edit has nothing of it.
+	if got := undo(seat, map[string]string{"action": "list"}).Content; !strings.Contains(got, fp) {
+		t.Fatalf("undo_edit list on the seat must show its edit, got: %s", got)
+	}
+	if got := undo(home, map[string]string{"action": "list"}).Content; strings.Contains(got, fp) || !strings.Contains(got, "No checkpoints available") {
+		t.Fatalf("undo_edit list on the home must not show the seat's edit, got: %s", got)
+	}
+	if got := undo(home, map[string]string{"action": "undo"}); !got.IsError || !strings.Contains(got.Content, "Nothing to undo") {
+		t.Fatalf("undo_edit undo on the home must find nothing to revert, got: %s", got.Content)
+	}
+	if data, _ := os.ReadFile(fp); string(data) != "seat edits\n" {
+		t.Fatalf("the home's undo must not revert the seat's edit, file=%q", data)
+	}
+}
+
+// A child agent (spawn_agent, a skill fork, a named agent, an A2A task child, a
+// swarm teammate) owns no checkpoint manager, so once the global saver went
+// away its edits recorded nowhere - a regression against main, where they
+// reached the parent's stack through that global. The record sink restores the
+// capability without the bleed (#6377 follow-up): the parent's factory hands
+// the child its manager as a record destination only. The child's real
+// edit_file lands on the parent's stack and the parent's undo_edit reverts it;
+// the child gains no undo rights (its undo_edit still reads its own, absent,
+// manager); a child without a sink records nowhere; and a child that owns a
+// manager (a teammate with its own) records - and lists - there, not on the
+// parent.
+func TestCheckpointRecordSinkRecordsChildEditsOnParentStack(t *testing.T) {
+	dir := t.TempDir()
+	fp := filepath.Join(dir, "child.txt")
+	if err := os.WriteFile(fp, []byte("parent edits\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	newChild := func() *Agent {
+		return &Agent{
+			contextManager: ctxpkg.NewManager(200000),
+			tools:          tool.NewRegistry(),
+		}
+	}
+	parent, parentMgr := newIssue3512Agent(t)
+	child := newChild()
+	child.InheritCheckpointRecordSink(parent)
+	orphan := newChild()
+
+	editUnder := func(ctx context.Context, a *Agent, oldText, newText string) {
+		t.Helper()
+		input, _ := json.Marshal(map[string]string{"file_path": fp, "old_text": oldText, "new_text": newText})
+		res := a.executeFileTool(ctx, tool.EditFile{},
+			provider.ToolCallDelta{Name: "edit_file", Arguments: json.RawMessage(input)},
+			hooks.HookEnv{})
+		if res.IsError {
+			t.Fatalf("edit_file failed: %s", res.Content)
+		}
+	}
+	edit := func(a *Agent, oldText, newText string) {
+		t.Helper()
+		editUnder(context.Background(), a, oldText, newText)
+	}
+	undo := func(a *Agent, args map[string]string) tool.Result {
+		t.Helper()
+		raw, _ := json.Marshal(args)
+		return a.executeUndoEditInner(context.Background(),
+			provider.ToolCallDelta{Name: "undo_edit", Arguments: json.RawMessage(raw)})
+	}
+	recorded := func(m *checkpoint.Manager) int {
+		n := 0
+		for _, cp := range m.List() {
+			if cp.FilePath == fp {
+				n++
+			}
+		}
+		return n
+	}
+
+	// The child's edit lands on the parent's stack ...
+	edit(child, "parent edits", "child edits")
+	if recorded(parentMgr) == 0 {
+		t.Fatal("a child with a record sink must record its edit on the parent's stack")
+	}
+	// ... and the child gained no undo rights over it.
+	if got := undo(child, map[string]string{"action": "list"}); !got.IsError || !strings.Contains(got.Content, "not initialized") {
+		t.Fatalf("the child's undo_edit list must stay empty (no manager of its own), got: %s", got.Content)
+	}
+	if got := undo(child, map[string]string{"action": "undo"}); !got.IsError {
+		t.Fatalf("the child's undo_edit undo must find nothing to revert, got: %s", got.Content)
+	}
+	if data, _ := os.ReadFile(fp); string(data) != "child edits\n" {
+		t.Fatalf("the child's undo must not touch the parent's stack, file=%q", data)
+	}
+	// The parent lists the child's edit and reverts it.
+	if got := undo(parent, map[string]string{"action": "list"}).Content; !strings.Contains(got, fp) {
+		t.Fatalf("undo_edit list on the parent must show the child's edit, got: %s", got)
+	}
+	if got := undo(parent, map[string]string{"action": "undo"}); got.IsError {
+		t.Fatalf("undo_edit undo on the parent must revert the child's edit, got: %s", got.Content)
+	}
+	if data, _ := os.ReadFile(fp); string(data) != "parent edits\n" {
+		t.Fatalf("the parent's undo must revert the child's edit, file=%q", data)
+	}
+
+	// A child without a record sink records nowhere - and its write still
+	// lands: the sink only decides where the change is recorded.
+	before := recorded(parentMgr)
+	edit(orphan, "parent edits", "orphan edits")
+	if after := recorded(parentMgr); after != before {
+		t.Fatalf("a child without a record sink must record nowhere, parent stack grew %d -> %d", before, after)
+	}
+	if data, _ := os.ReadFile(fp); string(data) != "orphan edits\n" {
+		t.Fatalf("file=%q, want the orphan's edit on disk", data)
+	}
+	// Nor does a ctx inherited from the parent's tool call (it carries the
+	// parent's manager) leak the child's write onto the parent's stack: the
+	// acting agent is the child, and it has no manager to record in.
+	editUnder(checkpoint.WithManager(context.Background(), parentMgr), orphan, "orphan edits", "orphan edits again")
+	if after := recorded(parentMgr); after != before {
+		t.Fatalf("an inherited parent manager must be masked for a child without a sink, parent stack grew %d -> %d", before, after)
+	}
+	if data, _ := os.ReadFile(fp); string(data) != "orphan edits again\n" {
+		t.Fatalf("file=%q, want the orphan's second edit on disk", data)
+	}
+
+	// A child that owns a manager (a teammate with its own) records - and
+	// lists - there: the sink never replaces a manager the agent owns.
+	peer, peerMgr := newIssue3512Agent(t)
+	peer.InheritCheckpointRecordSink(parent)
+	before = recorded(parentMgr)
+	edit(peer, "orphan edits", "peer edits")
+	if recorded(peerMgr) == 0 {
+		t.Fatal("a child with its own manager must record in it")
+	}
+	if after := recorded(parentMgr); after != before {
+		t.Fatalf("a child with its own manager must not record on the parent's stack, grew %d -> %d", before, after)
+	}
+	if got := undo(peer, map[string]string{"action": "list"}).Content; !strings.Contains(got, fp) {
+		t.Fatalf("a child with its own manager must list its own edit, got: %s", got)
+	}
+}
+
 // ---- from zz_issue3547_test.go ----
 
 func TestIssue3547_MultiFileWriteTargetExtracted(t *testing.T) {
