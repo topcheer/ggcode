@@ -1724,6 +1724,10 @@ func (v *RoomView) buildStatus(root *core.Node) {
 // limit), or the human-input-needed notice once the guard tripped.
 func (v *RoomView) guardText() string {
 	s := v.snap
+	if s.GuardLimit <= 0 {
+		// The guard is off (the default): no meter, nothing to lift.
+		return ""
+	}
 	if s.GuardTripped {
 		return v.tr(roomGuardTrippedText)
 	}

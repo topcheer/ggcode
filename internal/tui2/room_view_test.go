@@ -591,8 +591,12 @@ func TestRoomViewFrameIsOneUnparentedRoot(t *testing.T) {
 	}
 	NewScreens(app).Show(frame)
 	roomRunAtSize(t, app, sim, frame)
-	// A blank Room: title, empty AGENTS sidebar, placeholder, guard 0/0.
-	roomWantAll(t, roomStripped(t, app, sim), "Room · 0 agents", "AGENTS", "guard 0/0")
+	// A blank Room: title, empty AGENTS sidebar, placeholder. No guard meter:
+	// the snapshot's GuardLimit is 0, the guard off (its default).
+	roomWantAll(t, roomStripped(t, app, sim), "Room · 0 agents", "AGENTS")
+	if roomStripped(t, app, sim) != "" && strings.Contains(roomStripped(t, app, sim), "guard") {
+		t.Fatalf("the guard meter must not show with the guard off: %q", roomStripped(t, app, sim))
+	}
 }
 
 // TestRoomViewMentionCompletion pins Tab completion of the @mention being
@@ -1257,5 +1261,17 @@ func TestWelcomeHintsNameRoomMode(t *testing.T) {
 	}
 	if !found {
 		t.Fatal("the /room hint must survive a narrow pane")
+	}
+}
+
+// With the guard off (limit 0, the default) the status bar shows no meter.
+func TestRoomGuardMeterHiddenWhenOff(t *testing.T) {
+	v := &RoomView{snap: RoomSnapshot{GuardStreak: 0, GuardLimit: 0}}
+	if got := v.guardText(); got != "" {
+		t.Fatalf("guardText with the guard off = %q", got)
+	}
+	v.snap = RoomSnapshot{GuardStreak: 4, GuardLimit: 6}
+	if got := v.guardText(); got != "guard ▮▮▮▮▯▯ 4/6" {
+		t.Fatalf("guardText with the guard on = %q", got)
 	}
 }

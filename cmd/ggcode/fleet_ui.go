@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 
@@ -104,11 +105,24 @@ type consoleLine struct {
 // consoleMax bounds the Room stream's local console tail.
 const consoleMax = 100
 
+// talkGuardLimit is the conversation guard's limit in posts: off (0) by
+// default - owner decision 2027-01-01: a Room of cooperating agents must not
+// be silenced after six posts without the human ("这个限制让agents怎么协
+// 作"). GGCODE_TALK_GUARD=<n> brings the guard back with n consecutive agent
+// posts as its limit (peers.Guard, /continue lifts it).
+func talkGuardLimit() int {
+	n, err := strconv.Atoi(strings.TrimSpace(os.Getenv("GGCODE_TALK_GUARD")))
+	if err != nil || n < 0 {
+		return 0
+	}
+	return n
+}
+
 // startFleet wires the fleet into a running home shell: the fleet on the host
 // workspace, the UI (screens, Room view, keys), the home agent and the roster
 // restore. It returns the fleet (also stored in deps for the tools).
 func startFleet(sh *tui2.Shell, ag *agent.Agent, cfg *config.Config, store session.Store, workingDir string, registry *toolpkg.Registry, deps *tui2RuntimeDeps, bypass bool) (*peers.Fleet, error) {
-	fleet, err := peers.NewFleet(peers.FleetConfig{HostWorkspace: workingDir, TalkGuard: 6})
+	fleet, err := peers.NewFleet(peers.FleetConfig{HostWorkspace: workingDir, TalkGuard: talkGuardLimit()})
 	if err != nil {
 		return nil, err
 	}

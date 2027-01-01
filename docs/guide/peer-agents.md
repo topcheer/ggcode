@@ -103,13 +103,15 @@ This page describes the terminal UI; the other surfaces of the same Room
   (`再按 x 关闭 <name>`, 3 s), the second closes. A working agent is cancelled
   by that second press. Because the block leaves the list, the strip then says
   **which agent it closed** (`已关闭 <name>`, 3 s).
-- **Conversation guard**: when the agents post 6 messages in a row without
-  anyone doing any tool or board work in between, agent posts stop and the
-  Room asks for your input. `/continue` lifts it. Only the agents' posts
-  count: the Room host's hand-offs and presentations are the relay (two rows
-  per round trip used to spend the budget after one message of yours), and a
-  real tool call restarts the count - so working conversations are never
-  stopped, and a loop that works once and then talks forever still is.
+- **Conversation guard (off by default)**: agents are never silenced for
+  talking - a Room of cooperating agents posts as much as the work needs
+  (owner decision 2027-01-01; the guard used to stop agent posts after 6 in a
+  row). Start with `GGCODE_TALK_GUARD=<n>` to turn it back on: then n
+  consecutive agent posts without anyone doing any tool or board work in
+  between stop agent posts, the Room shows `guard ▮▮▮▮▯▯ 4/n` and asks for
+  your input, and `/continue` lifts it. Only the agents' posts count: the
+  Room host's hand-offs and presentations are the relay, and a real tool
+  call restarts the count - so working conversations are never stopped.
 - `c` on an agent in the list asks it for a progress summary ("catch up").
 - **Key hints**: the header and status bar name the keys (`Tab agent · enter
   open · x close · c catch up · Alt+B board · Ctrl+P commands · Shift+Enter
