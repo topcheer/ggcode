@@ -16,6 +16,86 @@ import (
 	toolpkg "github.com/topcheer/ggcode/internal/tool"
 )
 
+// TestFleetLANLocalDMToADepartedSeatIsNACKed: a seat's DM to a seat that left
+// THIS Room is answered the way a remote sender would be - the NACK loops
+// back through the hub into the sender's own panel (hub_nack.go), the
+// sender's delivery receipt records the refusal, nobody is woken; the post
+// stays in the Room as the record.
+func TestFleetLANLocalDMToADepartedSeatIsNACKed(t *testing.T) {
+	fleet, l, hub, tester := identityFleet(t)
+	var mu sync.Mutex
+	var got []lanchat.Message
+	hub.SetCallbacks(func(m lanchat.Message) { mu.Lock(); got = append(got, m); mu.Unlock() },
+		func(lanchat.Receipt) {}, func(lanchat.Participant) {}, func(string, string) {}, func(lanchat.PendingAgentMsg) {}, func(string, string, string) {})
+	msg := lanchat.Message{ID: "dm-local", FromNick: "tester", FromNodeID: "node-me", FromRole: lanchat.RoleAgent,
+		ToNodeID: "node-me", ToRole: lanchat.RoleAgent, ToAgent: "ghost", Content: "are you there?"}
+	if !l.room(msg) {
+		t.Fatal("a local DM must enter the Room")
+	}
+	deadline := time.Now().Add(3 * time.Second)
+	var nack lanchat.Message
+	for time.Now().Before(deadline) {
+		mu.Lock()
+		for _, m := range got {
+			if lanchat.IsNACK(m) {
+				nack = m
+			}
+		}
+		mu.Unlock()
+		if nack.ID != "" {
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	if nack.ID == "" {
+		t.Fatal("the sender never got the NACK")
+	}
+	at := procNick(hub.AgentNick())
+	if nack.ToNodeID != "node-me" || nack.ToRole != lanchat.RoleAgent || nack.ToAgent != "tester" || nack.FromRole != lanchat.RoleAgent {
+		t.Fatalf("the NACK must come back to the sending seat's agent role naming it: %+v", nack)
+	}
+	n, sentence, ok := lanchat.ParseNACK(nack.Content)
+	if !ok || n.ID != "dm-local" || n.Agent != "ghost" || n.At != at || strings.Join(n.Roster, ",") != homeAgentName+",tester,room" {
+		t.Fatalf("NACK head = %+v (%v), sentence %q", n, ok, sentence)
+	}
+	if seat := hub.SeatForInbound(nack); seat != "tester" {
+		t.Fatalf("the NACK belongs to the sending seat, got %q", seat)
+	}
+	if rs := hub.DeliveryReceipts("dm-local"); len(rs) != 1 || rs[0].Status != lanchat.StatusFailed || rs[0].Reason != "no agent ghost at "+at {
+		t.Fatalf("the sender's receipt must record the refusal, got %+v", rs)
+	}
+	if got := runnerTexts(tester); len(got) != 0 {
+		t.Fatalf("nobody is woken by a DM to a departed seat, got %#v", got)
+	}
+	hist := fleet.Room().Since(0)
+	if last := hist[len(hist)-1]; last.From != "tester" || len(last.Mentions) != 1 || last.Mentions[0] != "ghost" {
+		t.Fatalf("the post stays in the Room as the record: %+v", last)
+	}
+	// A DM to a seat that exists is routed, not refused.
+	if !l.room(lanchat.Message{ID: "dm-live", FromNick: homeAgentName, FromNodeID: "node-me", FromRole: lanchat.RoleAgent,
+		ToNodeID: "node-me", ToRole: lanchat.RoleAgent, ToAgent: "tester", Content: "still there?"}) {
+		t.Fatal("a DM to a live seat must enter the Room")
+	}
+	deadline = time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) && len(runnerTexts(tester)) == 0 {
+		time.Sleep(5 * time.Millisecond)
+	}
+	if got := runnerTexts(tester); len(got) != 1 || !strings.Contains(got[0], "still there?") {
+		t.Fatalf("the live seat must be woken once, got %#v", got)
+	}
+	mu.Lock()
+	nacks := 0
+	for _, m := range got {
+		if lanchat.IsNACK(m) {
+			nacks++
+		}
+	}
+	mu.Unlock()
+	if nacks != 1 {
+		t.Fatalf("only the departed seat's DM is NACKed, got %d", nacks)
+	}
+}
+
 func TestProcNickIsTheNameWithoutRole(t *testing.T) {
 	for nick, want := range map[string]string{"alice_dev": "alice", "alice": "alice", " bob_qa ": "bob", "": ""} {
 		if got := procNick(nick); got != want {

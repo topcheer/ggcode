@@ -188,6 +188,10 @@ type Hub struct {
 	seatSents     map[string]string
 	seatSentOrder []string
 	dmSenders     map[string]seatDM
+	// nackFinal remembers, per DM and per recipient, that a NACK settled it
+	// (hub_nack.go): its failed delivery record is final - a later ACK for the
+	// same DM and recipient is dropped, never undoing the refusal.
+	nackFinal map[string]map[string]bool
 
 	httpClient *http.Client
 
@@ -1753,7 +1757,12 @@ func (h *Hub) HandleIncomingMessage(msg Message) {
 		debug.Log("lanchat", "message from %s failed signature verification: %v", msg.FromNodeID, err)
 	}
 
-	needsApproval := msg.IsDirectToAgent() && msg.ToNodeID == h.nodeID
+	// A NACK (hub_nack.go) is an answer about a DM we sent, never a prompt:
+	// it takes none of the approval paths, so no turn starts for it.
+	needsApproval := msg.IsDirectToAgent() && msg.ToNodeID == h.nodeID && !IsNACK(msg)
+	if IsNACK(msg) && msg.ToNodeID == h.nodeID {
+		h.noteNACKLocked(msg)
+	}
 
 	if !needsApproval {
 		h.messages = append(h.messages, msg)
@@ -2711,6 +2720,9 @@ func (h *Hub) handleNickChangeData(nc NickChange) {
 }
 
 func (h *Hub) storeReceiptLocked(r Receipt) {
+	if h.nackFinal[r.MessageID][r.FromNodeID] {
+		return // a NACK settled this DM for this recipient: its failed record is final
+	}
 	if h.receipts == nil {
 		h.receipts = make(map[string]Receipt)
 	}
@@ -2778,6 +2790,19 @@ func receiptAdvances(stored, next string) bool {
 // storeDeliveryReceiptLocked files one per-recipient receipt under
 // (messageID, recipientNodeID), creating and capping the message-id order.
 func (h *Hub) storeDeliveryReceiptLocked(messageID, recipientNodeID string, r Receipt) {
+	if h.nackFinal[messageID][recipientNodeID] {
+		return // a NACK settled this DM for this recipient: its failed record is final
+	}
+	if !receiptAdvances(h.deliveryReceipts[messageID][recipientNodeID].Status, r.Status) {
+		return
+	}
+	h.putDeliveryReceiptLocked(messageID, recipientNodeID, r)
+}
+
+// putDeliveryReceiptLocked files one per-recipient receipt without the
+// no-regress rule: the record a NACK writes for the DM it settles
+// (noteNACKLocked), which replaces whatever ACK the DM collected.
+func (h *Hub) putDeliveryReceiptLocked(messageID, recipientNodeID string, r Receipt) {
 	if h.deliveryReceipts == nil {
 		h.deliveryReceipts = make(map[string]map[string]Receipt)
 	}
@@ -2785,14 +2810,12 @@ func (h *Hub) storeDeliveryReceiptLocked(messageID, recipientNodeID string, r Re
 		h.deliveryReceipts[messageID] = make(map[string]Receipt)
 		h.deliveryOrder = append(h.deliveryOrder, messageID)
 	}
-	if !receiptAdvances(h.deliveryReceipts[messageID][recipientNodeID].Status, r.Status) {
-		return
-	}
 	h.deliveryReceipts[messageID][recipientNodeID] = r
 	if len(h.deliveryOrder) > receiptCap {
 		evict := h.deliveryOrder[0]
 		h.deliveryOrder = h.deliveryOrder[1:]
 		delete(h.deliveryReceipts, evict)
+		delete(h.nackFinal, evict)
 	}
 }
 

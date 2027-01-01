@@ -4245,6 +4245,10 @@ func lanChatInboundMessage(hub *lanchat.Hub, msg lanchat.Message) tui2.LANChatIn
 // else is home's: the transcript row, the unread counter and the "#" reply
 // prefill, as before.
 func routeLANChatMessage(hub *lanchat.Hub, home *tui2.Shell, seatShell func(string) *tui2.Shell, msg lanchat.Message) {
+	if lanchat.IsNACK(msg) {
+		routeLANChatNACK(hub, home, seatShell, msg)
+		return
+	}
 	inbound := lanChatInboundMessage(hub, msg)
 	if sh := lanChatSeatShell(hub, seatShell, hub.SeatForInbound(msg)); sh != nil {
 		if reason := sh.SubmitExternalFromResult("", fmt.Sprintf("[LAN Chat from %s]: %s", msg.FromNick, msg.Content)); reason != "" {
@@ -4254,6 +4258,26 @@ func routeLANChatMessage(hub *lanchat.Hub, home *tui2.Shell, seatShell func(stri
 		return
 	}
 	home.InboundLANChat(inbound)
+}
+
+// routeLANChatNACK files a NACK - the answer of a process that has none of
+// the agents our DM named (lanchat.NACK) - in the panel of the seat that sent
+// it (the hub's SeatForInbound: ToAgent names the seat), home's otherwise, as
+// a system row through the catalog: the unknown agent, the nick of the process
+// that lacks it and its roster, in the reader's language. It never starts a
+// turn: the seat's agent learns the refusal from the delivery receipt the hub
+// recorded for its DM (lanchat receipt), the human from this row (owner
+// ruling 2027-01-01). A head that does not parse shows the content as is.
+func routeLANChatNACK(hub *lanchat.Hub, home *tui2.Shell, seatShell func(string) *tui2.Shell, msg lanchat.Message) {
+	sh := home
+	if seat := lanChatSeatShell(hub, seatShell, hub.SeatForInbound(msg)); seat != nil {
+		sh = seat
+	}
+	if n, _, ok := lanchat.ParseNACK(msg.Content); ok {
+		sh.InboundLANChatEventf(lanchat.NACKRowKey, n.Agent, n.At, strings.Join(n.Roster, ", "))
+		return
+	}
+	sh.InboundLANChatEvent(lanChatDisplay(strings.TrimPrefix(msg.Content, lanchat.NACKPrefix)))
 }
 
 // routeLANChatReceipt delivers a receipt line to the panel of the seat whose
