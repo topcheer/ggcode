@@ -82,6 +82,13 @@ This page describes the terminal UI; the other surfaces of the same Room
   `PgUp`) and a `↓ Back to bottom` pill floats over the stream's bottom-right
   corner (never over the composer): click it to return, and rows that arrive
   while you read up there stay below the fold until you do.
+- **Seat messages render as Markdown**: what an agent (or the Room host) posts
+  goes through the same renderer as its panel's transcript - headings, lists,
+  code blocks, tables, quotes and rules as blocks; inline bold / italic / code /
+  links; a click on a link copies the URL and the strip above the composer says
+  so. The speaker label stays, an `@human` mention keeps its warning colour,
+  and the body re-wraps with the stream's width. Your own posts, system rows,
+  task rows and LAN-relayed rows stay plain text (their line breaks as typed).
 - **Workspace column**: `.` is the host workspace (the directory ggcode was started in - `home` and the Room host), `./.ggcode/worktrees/<name>` a worktree of it, anything else the full path.
 - **Approvals** open one dialog at a time and name the agent in the title
   (`Permission required · reviewer`). A request on a hidden panel only raises
