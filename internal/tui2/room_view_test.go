@@ -765,6 +765,53 @@ func TestRoomViewMentionCandidates(t *testing.T) {
 	}
 }
 
+// Owner report 2027-01-01: the "@" completion only hit name prefixes, so
+// "lanchat" found neither "ggcode-lanchat" nor "lan-chat-from-..." unless typed
+// from the first letter. Any substring or subsequence now hits,
+// case-insensitively, ranked prefix > substring > subsequence and in roster
+// order within a rank; the prefix behaviour above is unchanged.
+func TestRoomViewMentionFuzzyRanking(t *testing.T) {
+	v := &RoomView{agentsRows: []AgentRow{
+		{Name: "room", IsRoom: true},
+		{Name: "lan-chat-from-burrow_dev_agent-i"},
+		{Name: "ggcode-lanchat"},
+		{Name: "lan-chat-from-turbopanda_develop"},
+		{Name: "vc_dev_agent"},
+		{Name: "dev-vc"},
+		{Name: "lvc"},
+	}}
+	// The substring match outranks the two subsequence matches; the ties
+	// keep the roster order.
+	if got := v.mentionCandidates("lanchat"); strings.Join(got, ",") != "ggcode-lanchat,lan-chat-from-burrow_dev_agent-i,lan-chat-from-turbopanda_develop" {
+		t.Errorf("lanchat = %v", got)
+	}
+	// Prefix, then substring, then subsequence - whatever the roster order.
+	if got := v.mentionCandidates("VC"); strings.Join(got, ",") != "vc_dev_agent,dev-vc,lvc" {
+		t.Errorf("VC = %v (prefix, substring, subsequence)", got)
+	}
+	// Separator characters are literal: "-" and "_" match only as typed.
+	if got := v.mentionCandidates("n-ch"); strings.Join(got, ",") != "lan-chat-from-burrow_dev_agent-i,lan-chat-from-turbopanda_develop" {
+		t.Errorf("n-ch = %v", got)
+	}
+	if got := v.mentionCandidates("v_d"); strings.Join(got, ",") != "vc_dev_agent" {
+		t.Errorf("v_d = %v (a subsequence across the underscore)", got)
+	}
+	w := &RoomView{agentsRows: []AgentRow{{Name: "windows&linux"}}}
+	if got := w.mentionCandidates("&LI"); strings.Join(got, ",") != "windows&linux" {
+		t.Errorf("&LI = %v (an ampersand is an ordinary character)", got)
+	}
+	// Typing on narrows a list built for a shorter text by the same rule and
+	// keeps the highlight among the survivors.
+	kept, idx := narrowMentionMatches([]string{"ggcode-lanchat", "lan-chat-from-burrow_dev_agent-i", "lan-chat-from-turbopanda_develop"}, "turbopanda", 0)
+	if strings.Join(kept, ",") != "lan-chat-from-turbopanda_develop" || idx != 0 {
+		t.Errorf("narrowed = %v at %d (a dropped highlight lands on the first survivor)", kept, idx)
+	}
+	kept, idx = narrowMentionMatches([]string{"vc_dev_agent", "dev-vc", "lvc"}, "vc", 2)
+	if strings.Join(kept, ",") != "vc_dev_agent,dev-vc,lvc" || idx != 2 {
+		t.Errorf("a still-matching highlight must keep its place: %v at %d", kept, idx)
+	}
+}
+
 // TestRoomViewWorkingRowShowsThinking pins the sidebar's second line: a
 // working agent without a current tool reads "thinking…", an idle one keeps
 // the last-task placeholder, and the host's elapsed clock renders as given.
@@ -1219,6 +1266,92 @@ func TestRoomViewAgentsListScrollsAndSeparatesBlocks(t *testing.T) {
 	}
 	if roomRowContaining(text, "room · host") >= 0 || v.top <= 2 {
 		t.Fatalf("the window must follow the selection: top=%d\n%s", v.top, text)
+	}
+}
+
+// Owner report 2027-01-01 (30+ seats working): every roster refresh scrolled
+// the AGENTS list back to the top, so the list could not be scrolled and the
+// keyboard selection was sent back with it. The window is pinned to the block
+// at its top edge across refreshes: a status change keeps the same block on
+// top, a seat inserted above it does not displace it, the seat's neighbour
+// takes the pin when it leaves, and a selection in view stays in view.
+func TestRoomViewAgentsWindowPinnedAcrossRefreshes(t *testing.T) {
+	snap := roomTestSnapshot()
+	agents := []AgentRow{{Name: "room", Role: peers.RoleRoom, Status: peers.StatusIdle, Workspace: "/ws/host", IsRoom: true}}
+	for i := 1; i <= 30; i++ {
+		agents = append(agents, AgentRow{Name: fmt.Sprintf("dev-%02d", i), Role: "dev", Status: peers.StatusIdle, Workspace: fmt.Sprintf("/ws/dev-%02d", i)})
+	}
+	snap.Agents = agents
+	v, app, sim, _ := newRoomViewAt(t, snap, roomTestW, roomTestH)
+	text := waitText(t, app, sim, "dev-01")
+	x, y := roomSidebarInX+8, roomRowContaining(text, "○ 空闲  dev-03")
+	sim.InjectMouse(x, y, tcell.WheelDown, 0)
+	waitForUI(t, app, "window scrolled", func() bool { return v.top == 2 })
+	topName, sel := v.agentsRows[v.top].Name, v.SelectedAgent()
+	if topName == "room" || v.top == 0 {
+		t.Fatalf("the test needs a scrolled window: top=%d %q", v.top, topName)
+	}
+
+	// N status-only refreshes keep the pinned block on top and the selection.
+	for n := 0; n < 5; n++ {
+		refreshed := snap
+		refreshed.Agents = append([]AgentRow(nil), agents...)
+		for i := range refreshed.Agents {
+			if i%2 == n%2 {
+				refreshed.Agents[i].Status = peers.StatusWorking
+			} else {
+				refreshed.Agents[i].Status = peers.StatusIdle
+			}
+		}
+		v.Update(refreshed)
+		if got := v.agentsRows[v.top].Name; got != topName || v.SelectedAgent() != sel {
+			t.Fatalf("refresh %d moved the window: top=%d %q (want %q), sel=%q (want %q)", n, v.top, got, topName, v.SelectedAgent(), sel)
+		}
+	}
+
+	// A seat joined above the pin: the same seat stays on top (its index moved).
+	joined := append([]AgentRow(nil), agents...)
+	joined = append(joined[:1], append([]AgentRow{{Name: "newcomer", Role: "dev", Status: peers.StatusIdle, Workspace: "/ws/new"}}, joined[1:]...)...)
+	v.Update(func() RoomSnapshot { s := snap; s.Agents = joined; return s }())
+	if got := v.agentsRows[v.top].Name; got != topName || v.top != 3 {
+		t.Fatalf("a seat joining above the pin must not displace it: top=%d %q (want %q at 3)", v.top, got, topName)
+	}
+
+	// The pinned seat left: its neighbour (the next block in the old list)
+	// takes the pin; the window does not jump back to the top.
+	next := v.agentsRows[v.top+1].Name
+	left := make([]AgentRow, 0, len(joined)-1)
+	for _, a := range joined {
+		if a.Name != topName {
+			left = append(left, a)
+		}
+	}
+	v.Update(func() RoomSnapshot { s := snap; s.Agents = left; return s }())
+	if v.top == 0 || v.agentsRows[v.top].Name != next {
+		t.Fatalf("the neighbour must take the pin: top=%d %q (want %q)", v.top, v.agentsRows[v.top].Name, next)
+	}
+
+	// A keyboard-moved selection stays put and in view across a refresh.
+	sim.InjectKey(tcell.KeyTab, 0, 0)
+	waitForUI(t, app, "Tab focuses the agents list", func() bool { return app.Focused() == v.agents })
+	time.Sleep(150 * time.Millisecond)
+	for i := 0; i < 6; i++ {
+		sim.InjectKey(tcell.KeyDown, 0, 0)
+		time.Sleep(5 * time.Millisecond)
+	}
+	waitForUI(t, app, "selection moved", func() bool { return v.SelectedAgent() != "room" })
+	sel, topName = v.SelectedAgent(), v.agentsRows[v.top].Name
+	statusChanged := snap
+	statusChanged.Agents = append([]AgentRow(nil), left...)
+	for i := range statusChanged.Agents {
+		statusChanged.Agents[i].Status = peers.StatusWorking
+	}
+	v.Update(statusChanged)
+	if v.SelectedAgent() != sel || v.agentsRows[v.top].Name != topName {
+		t.Fatalf("a refresh must not move a keyboard selection: sel=%q (want %q), top block %q (want %q)", v.SelectedAgent(), sel, v.agentsRows[v.top].Name, topName)
+	}
+	if idx := roomRowIndex(v.agentsRows, sel); idx < v.top || idx >= v.top+max(v.agentsVis, 1) {
+		t.Fatalf("the selection must stay in view: sel index %d, window %d..%d", idx, v.top, v.top+max(v.agentsVis, 1))
 	}
 }
 

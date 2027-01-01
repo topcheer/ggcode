@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -331,11 +332,18 @@ func (v *RoomView) SelectedAgent() string {
 }
 
 // Update applies a new snapshot: the stream re-renders (following its newest
-// message unless the reader scrolled up) and the AGENTS selection stays on the
-// same agent name, falling back to the first block (the Room host) when that
-// agent is gone.
+// message unless the reader scrolled up); the AGENTS selection stays on the
+// same agent name (falling back to the first block, the Room host, when that
+// agent is gone) and the list's window stays pinned to the block at its top
+// edge. Owner report 2027-01-01: with 30+ seats working, every roster refresh
+// scrolled the list back to the top, so it could not be scrolled and a
+// keyboard selection was sent back with it.
 func (v *RoomView) Update(snap RoomSnapshot) {
 	prev := v.SelectedAgent()
+	// The pin: the block on top, else its next then previous neighbour in the
+	// old list; whether the selection was in the old window.
+	pin, next, prevRow := roomRowNameAt(v.agentsRows, v.top), roomRowNameAt(v.agentsRows, v.top+1), roomRowNameAt(v.agentsRows, v.top-1)
+	oldTop, oldSel, oldVis := v.top, v.sel, v.agentsVis
 	v.snap = snap
 	v.snap.Messages = append([]RoomRow(nil), snap.Messages...)
 	v.snap.Agents = append([]AgentRow(nil), snap.Agents...)
@@ -355,7 +363,22 @@ func (v *RoomView) Update(snap RoomSnapshot) {
 	if v.hover >= len(v.agentsRows) {
 		v.hover = -1
 	}
-	v.top = 0
+	v.top = oldTop
+	for _, name := range []string{pin, next, prevRow} {
+		if i := roomRowIndex(v.agentsRows, name); i >= 0 {
+			v.top = i
+			break
+		}
+	}
+	if oldSel >= 0 && oldSel >= oldTop && oldSel < oldTop+max(oldVis, 1) && v.sel >= 0 {
+		// A selection that was in view stays in view when the roster moved
+		// around it (agentWindow clamps the window to the roster on render).
+		if visible := max(v.agentsVis, 1); v.sel < v.top {
+			v.top = v.sel
+		} else if v.sel >= v.top+visible {
+			v.top = v.sel - visible + 1
+		}
+	}
 	if v.armedName != "" && v.SelectedAgent() != v.armedName {
 		v.disarmClose()
 	}
@@ -634,6 +657,27 @@ func (v *RoomView) speakerColor(name string) core.Color {
 	h := fnv.New32a()
 	_, _ = h.Write([]byte(name))
 	return palette[h.Sum32()%uint32(len(palette))]
+}
+
+// roomRowIndex returns the index of the named block, -1 when absent.
+func roomRowIndex(rows []AgentRow, name string) int {
+	if name == "" {
+		return -1
+	}
+	for i := range rows {
+		if rows[i].Name == name {
+			return i
+		}
+	}
+	return -1
+}
+
+// roomRowNameAt returns the name of the block at idx, "" when out of range.
+func roomRowNameAt(rows []AgentRow, idx int) string {
+	if idx < 0 || idx >= len(rows) {
+		return ""
+	}
+	return rows[idx].Name
 }
 
 // roomAgentsInOrder puts the Room host first and keeps the snapshot order for
@@ -1253,25 +1297,101 @@ func roomMentionAt(text string) (at int, ok bool) {
 	return at, true
 }
 
-// mentionCandidates lists the names matching a prefix (case-insensitive): the
-// agents (Room host first, as the sidebar lists them), then "human" and "all".
+// mentionCandidates lists the names matching the typed text (both compared
+// case-insensitively): the agents (Room host first, as the sidebar lists
+// them), then "human" and "all", ranked by mentionRank - prefixes first,
+// then substrings, then subsequences - and in roster order within a rank.
+// Owner report 2027-01-01: the list used to hold prefixes only, so "lanchat"
+// found neither "ggcode-lanchat" nor "lan-chat-from-..." unless typed from the
+// first letter.
 func (v *RoomView) mentionCandidates(prefix string) []string {
 	prefix = strings.ToLower(prefix)
 	seen := make(map[string]bool, len(v.agentsRows)+2)
-	out := make([]string, 0, len(v.agentsRows)+2)
+	type match struct {
+		name string
+		rank int
+	}
+	found := make([]match, 0, len(v.agentsRows)+2)
 	add := func(name string) {
-		if seen[name] || !strings.HasPrefix(strings.ToLower(name), prefix) {
+		if seen[name] {
+			return
+		}
+		rank := mentionRank(name, prefix)
+		if rank < 0 {
 			return
 		}
 		seen[name] = true
-		out = append(out, name)
+		found = append(found, match{name, rank})
 	}
 	for _, a := range v.agentsRows {
 		add(a.Name)
 	}
 	add("human")
 	add("all")
+	sort.SliceStable(found, func(i, j int) bool { return found[i].rank < found[j].rank })
+	out := make([]string, len(found))
+	for i, m := range found {
+		out[i] = m.name
+	}
 	return out
+}
+
+// mentionRank reports how a name matches the typed mention text: 0 a prefix,
+// 1 a substring, 2 a subsequence (its characters in order, not necessarily
+// adjacent), -1 no match. Every character is literal - "_", "-" and "&"
+// included - so "n-ch" hits "lan-chat-..." as a substring while "lanchat"
+// reaches it only as a subsequence.
+func mentionRank(name, prefix string) int {
+	if prefix == "" {
+		return 0
+	}
+	low := strings.ToLower(name)
+	switch {
+	case strings.HasPrefix(low, prefix):
+		return 0
+	case strings.Contains(low, prefix):
+		return 1
+	case isSubsequence(low, prefix):
+		return 2
+	}
+	return -1
+}
+
+// isSubsequence reports whether every rune of sub appears in s in order.
+func isSubsequence(s, sub string) bool {
+	want := []rune(sub)
+	if len(want) == 0 {
+		return true
+	}
+	i := 0
+	for _, r := range s {
+		if r != want[i] {
+			continue
+		}
+		if i++; i == len(want) {
+			return true
+		}
+	}
+	return false
+}
+
+// narrowMentionMatches keeps the names of a list built for a shorter text
+// that still match the text typed on (mentionRank), keeping the highlighted
+// one at its place among the survivors: it returns the kept names and the
+// highlighted index (0 when the highlighted name dropped out).
+func narrowMentionMatches(matches []string, prefix string, idx int) ([]string, int) {
+	kept := make([]string, 0, len(matches))
+	at := 0
+	for i, name := range matches {
+		if mentionRank(name, prefix) < 0 {
+			continue
+		}
+		if i == idx {
+			at = len(kept)
+		}
+		kept = append(kept, name)
+	}
+	return kept, at
 }
 
 // recomputeMention refreshes the mention state from the composer text and
@@ -1293,19 +1413,9 @@ func (v *RoomView) recomputeMention() bool {
 	case m.holding(text) && m.base == base:
 		// The composer shows the highlighted match (Tab / ▲▼ wrote it).
 	case m.active && m.base == base && strings.HasPrefix(prefix, m.prefix):
-		// The human typed on: narrow the list, keeping the highlight when the
-		// selected name still matches.
-		kept := make([]string, 0, len(m.matches))
-		idx := 0
-		for i, name := range m.matches {
-			if !strings.HasPrefix(strings.ToLower(name), prefix) {
-				continue
-			}
-			if i == m.idx {
-				idx = len(kept)
-			}
-			kept = append(kept, name)
-		}
+		// The human typed on: narrow the list with the same rule it was built
+		// by, keeping the highlight when the selected name still matches.
+		kept, idx := narrowMentionMatches(m.matches, prefix, m.idx)
 		m.matches, m.idx, m.prefix, m.active = kept, idx, prefix, len(kept) > 0
 	default:
 		if m.dismissedText == text {

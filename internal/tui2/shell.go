@@ -2019,13 +2019,32 @@ func (s *Shell) SetBackAction(label string, fn func()) {
 		back.Node.Style.FlexShrink = 0
 		back.Node.Style.Margin = core.Insets{Right: 1}
 		back.Node.Visible = false
-		s.statusBar.AddChild(back.Node)
+		s.insertStatusLeading(back.Node)
 		s.backButton = back
 	}
 	s.backButton.SetLabel(label)
 	s.backButton.OnClick = fn
 	s.backButton.Node.Visible = label != "" && fn != nil
 	s.backButton.Node.MarkDirty()
+}
+
+// insertStatusLeading puts a node right after the status icon - the leading
+// position the back button takes when a shell is built with a BackLabel - so
+// a button shown later through SetBackAction (the home shell, whose label
+// arrives with the first roster refresh) lands where every seat's does.
+// Owner report 2027-01-01: the home's "← Room" sat at the far right of the
+// status bar while every seat's sat at the far left.
+func (s *Shell) insertStatusLeading(child *core.Node) {
+	if child.ParentNode != nil {
+		child.ParentNode.RemoveChild(child)
+	}
+	child.ParentNode = s.statusBar
+	nodes := make([]*core.Node, 0, len(s.statusBar.ChildNodes)+1)
+	nodes = append(nodes, s.statusBar.ChildNodes...)
+	at := min(1, len(nodes))
+	nodes = append(nodes[:at], append([]*core.Node{child}, nodes[at:]...)...)
+	s.statusBar.ChildNodes = nodes
+	s.statusBar.MarkDirty()
 }
 
 // BindKeys re-registers this shell's shortcuts on the shared App keymap. With
