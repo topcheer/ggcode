@@ -98,6 +98,9 @@ type LANRelay struct {
 	pending map[string]int64
 	// sent counts outbound items (tests).
 	sent int
+	// ResolveAgent, when set by SetSender, maps a LAN nick a sender named in
+	// to_agent to the seat carrying it (canonicalAgent); nil keeps names as is.
+	resolveAgent func(string) string
 	// Send, when set, receives every outbound item: where, the content and
 	// whether it is an agent's post. nil disables the outbound side.
 	Send func(ctx context.Context, target LANTarget, content string, asAgent bool) error
@@ -159,16 +162,45 @@ func (r *LANRelay) chainOnce() {
 }
 
 // SetSender wires the outbound side: the hub and this process's nick (the
-// asker half of a reply token). A nil hub disables the outbound side.
+// asker half of a reply token). A nil hub disables the outbound side. A hub
+// that also resolves LAN nicks (LocalSeatNameByNick) lets an inbound to_agent
+// name a seat by its nick_role, the way a peer reads it in the roster, instead
+// of only by its roster name (owner 2027-01-01: seat id and lanchat id are
+// to converge; a sender may use either).
 func (r *LANRelay) SetSender(hub LANSender, nick string) {
 	r.mu.Lock()
 	r.self = nick
 	if hub == nil {
 		r.Send = nil
+		r.resolveAgent = nil
 	} else {
 		r.Send = hub.SendTo
+		if res, ok := hub.(interface{ LocalSeatNameByNick(string) string }); ok {
+			r.resolveAgent = res.LocalSeatNameByNick
+		} else {
+			r.resolveAgent = nil
+		}
 	}
 	r.mu.Unlock()
+}
+
+// canonicalAgent maps a to_agent that names a seat by its LAN nick (the
+// nick_role the roster announces) to that seat's roster name; a roster name,
+// or an unknown name, is returned as is.
+func (r *LANRelay) canonicalAgent(name string) string {
+	if name == "" {
+		return ""
+	}
+	r.mu.Lock()
+	resolve := r.resolveAgent
+	r.mu.Unlock()
+	if resolve == nil {
+		return name
+	}
+	if seat := resolve(name); seat != "" {
+		return seat
+	}
+	return name
 }
 
 // reset forgets every remote member, origin and pending question: the Room
@@ -259,7 +291,7 @@ type LANInbound struct {
 // Room agent, an @mention wakes that agent (local names and remote aliases
 // both).
 func (r *LANRelay) Inbound(ctx context.Context, in LANInbound) (Message, error) {
-	nick, nodeID, role, content, toAgent := strings.TrimSpace(in.Nick), strings.TrimSpace(in.NodeID), in.Role, in.Content, strings.TrimSpace(in.ToAgent)
+	nick, nodeID, role, content, toAgent := strings.TrimSpace(in.Nick), strings.TrimSpace(in.NodeID), in.Role, in.Content, strings.TrimSpace(r.canonicalAgent(in.ToAgent))
 	if nick == "" {
 		return Message{}, fmt.Errorf("peers: LAN message without a nick")
 	}

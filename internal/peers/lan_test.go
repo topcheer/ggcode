@@ -569,3 +569,49 @@ func TestLANRelayNACKNeedsAnOutboundSide(t *testing.T) {
 		t.Fatalf("both DMs stay in the Room log, got %d rows", n)
 	}
 }
+
+// nickResolver is a LANSender whose hub also resolves LAN nicks to seats
+// (LocalSeatNameByNick), the way the real hub does.
+type nickResolver struct {
+	lan   *fakeLAN
+	nicks map[string]string
+}
+
+func (s nickResolver) SendTo(ctx context.Context, target LANTarget, content string, asAgent bool) error {
+	return s.lan.send(ctx, target, content, asAgent)
+}
+
+func (s nickResolver) LocalSeatNameByNick(nick string) string {
+	return s.nicks[strings.ToLower(strings.TrimSpace(nick))]
+}
+
+// TestLANRelayToAgentAcceptsASeatLANNick: a sender may name a seat by its LAN
+// nick (the nick_role the roster announces); the hub resolves it to the seat
+// and the post routes there without a NACK. A name that is neither a roster
+// name nor a nick is still NACKed, under the name the sender used (owner
+// 2027-01-01: seat id and lanchat id converge - either must address a seat).
+func TestLANRelayToAgentAcceptsASeatLANNick(t *testing.T) {
+	_, runners, lan, r := lanFleet(t, "me")
+	r.SetSender(nickResolver{lan: lan, nicks: map[string]string{"bob_dev": "bob"}}, "me")
+	in(t, r, "zoe", "n-zoe", RoleHuman, "status?", "bob_dev")
+	if got := waitSubmitted(t, runners["bob"], 1); !strings.Contains(got[0], "status?") {
+		t.Fatalf("bob must get the post named by his LAN nick, got %q", got[0])
+	}
+	if lan.count() != 0 {
+		t.Fatalf("a to_agent that names a seat by its nick must not be NACKed: %v", lan.items)
+	}
+	// Case-insensitive like the routing: "BOB_DEV" is bob_dev.
+	in(t, r, "zoe", "n-zoe", RoleHuman, "again?", "BOB_DEV")
+	waitSubmitted(t, runners["bob"], 2)
+	if lan.count() != 0 {
+		t.Fatalf("a nick in another case must route too, not NACK: %v", lan.items)
+	}
+	// Neither a roster name nor a nick: NACKed under the given name.
+	in(t, r, "zoe", "n-zoe", RoleHuman, "status?", "ghost_dev")
+	if lan.count() != 1 {
+		t.Fatalf("an unknown to_agent must still be NACKed once, got %v", lan.items)
+	}
+	if n, _, ok := lanchat.ParseNACK(lan.last().content); !ok || n.Agent != "ghost_dev" {
+		t.Fatalf("the NACK must name the agent the sender wrote: %+v ok=%v", n, ok)
+	}
+}

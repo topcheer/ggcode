@@ -86,6 +86,18 @@ func (s hubSender) SendTo(ctx context.Context, target peers.LANTarget, content s
 	return s.hub.SendTo(ctx, dt, content, asAgent)
 }
 
+// LocalSeatNameByNick lets the relay accept a to_agent that names one of our
+// seats by its LAN nick (the nick_role the roster announces) and route the
+// post to that seat instead of NACKing it (owner 2027-01-01: seat id and
+// lanchat id converge - either addresses a seat).
+func (s hubSender) LocalSeatNameByNick(nick string) string {
+	return s.hub.LocalSeatNameByNick(nick)
+}
+
+// The relay's nick resolution is an optional capability of its LANSender
+// (peers.LANRelay.SetSender): pin that the host's sender carries it.
+var _ interface{ LocalSeatNameByNick(string) string } = hubSender{}
+
 // procNick is the process's LAN name: the nick without its _role suffix.
 func procNick(nick string) string {
 	return strings.TrimSpace(strings.SplitN(nick, "_", 2)[0])
@@ -197,6 +209,8 @@ func (l *fleetLAN) room(msg lanchat.Message) bool {
 		}
 		if to == "" {
 			to = l.hub.HomeAgentName() // addressed the process identity: its owner
+		} else if seat := l.hub.LocalSeatNameByNick(to); seat != "" {
+			to = seat // named by its LAN nick (nick_role): the seat that carries it
 		}
 		if to == "" || from == "" {
 			return false

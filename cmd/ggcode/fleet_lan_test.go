@@ -484,3 +484,47 @@ func TestFleetLANTwoProcessesOldPeerFindsTheRoom(t *testing.T) {
 		t.Fatalf("a local DM must not reach the LAN: %+v", answered)
 	}
 }
+
+// TestFleetLANLocalDMAcceptsASeatLANNick: a to_agent may name one of our seats
+// by its LAN nick (the nick_role the roster announces): the host's sender
+// resolves it, the post routes to the seat under its roster name and no NACK
+// goes out (owner 2027-01-01: seat id and lanchat id converge - either must
+// address a seat).
+func TestFleetLANLocalDMAcceptsASeatLANNick(t *testing.T) {
+	fleet, l, hub, tester := identityFleet(t)
+	id, err := hub.SetSeatIdentity("tester", "qa", "dev", "gg")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var mu sync.Mutex
+	var got []lanchat.Message
+	hub.SetCallbacks(func(m lanchat.Message) { mu.Lock(); got = append(got, m); mu.Unlock() },
+		func(lanchat.Receipt) {}, func(lanchat.Participant) {}, func(string, string) {}, func(lanchat.PendingAgentMsg) {}, func(string, string, string) {})
+	msg := lanchat.Message{ID: "dm-nick", FromNick: homeAgentName, FromNodeID: "node-me", FromRole: lanchat.RoleAgent,
+		ToNodeID: "node-me", ToRole: lanchat.RoleAgent, ToAgent: id.LANNick(), Content: "check the login form"}
+	if !l.room(msg) {
+		t.Fatal("a DM naming a seat by its LAN nick must enter the Room")
+	}
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) && len(runnerTexts(tester)) == 0 {
+		time.Sleep(5 * time.Millisecond)
+	}
+	if got := runnerTexts(tester); len(got) == 0 || !strings.Contains(got[0], "check the login form") {
+		t.Fatalf("the seat must be woken by the DM naming its LAN nick, got %#v", got)
+	}
+	hist := fleet.Room().Since(0)
+	if last := hist[len(hist)-1]; last.From != homeAgentName || len(last.Mentions) != 1 || last.Mentions[0] != "tester" {
+		t.Fatalf("the post must mention the seat by its roster name: %+v", last)
+	}
+	mu.Lock()
+	nacks := 0
+	for _, m := range got {
+		if lanchat.IsNACK(m) {
+			nacks++
+		}
+	}
+	mu.Unlock()
+	if nacks != 0 {
+		t.Fatalf("a DM naming a seat by its LAN nick must not be NACKed, got %d", nacks)
+	}
+}
