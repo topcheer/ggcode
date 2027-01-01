@@ -869,7 +869,6 @@ func run(cfg *config.Config, cfgFile, resumeID string, bypass, plain bool) error
 	ag.SetAuxModel(resolved, cfg.AuxModel)
 	ag.SetWorkingDir(workingDir)
 	ag.SetCheckpointManager(checkpoint.NewPersistentManager(50, workingDir))
-	tool.SetPreWriteHook(tool.CheckpointSaver(ag.CheckpointManager()))
 	ag.SetSupportsVision(resolved.SupportsVision)
 	trace.Mark("setup agent")
 

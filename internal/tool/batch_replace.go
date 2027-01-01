@@ -289,7 +289,7 @@ func (t BatchReplace) Execute(ctx context.Context, input json.RawMessage) (Resul
 		}
 		CaptureDiagnosticBaseline(t.WorkingDir, pr.path)
 		writeData, _ := formatGoBytes(pr.path, []byte(pr.newContent))
-		if err := atomicWriteFile(pr.path, writeData, 0644); err != nil {
+		if err := atomicWriteFile(ctx, pr.path, writeData, 0644); err != nil {
 
 			ClearDiagnosticBaseline(pr.path)
 			out.Results[i].Status = "error"

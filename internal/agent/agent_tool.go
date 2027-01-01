@@ -966,6 +966,23 @@ func (a *Agent) runPostWriteWarnings(result *tool.Result, plans []tool.PlannedFi
 	}
 }
 
+// toolExecContext returns ctx carrying the agent's checkpoint manager, so a
+// write tool records its change in the manager of the agent that is acting
+// (tool.CheckpointSaver reads it back) - never in a process-global one. The
+// saver used to be a global pre-write hook closed over a single manager, so
+// with a home agent and N seats every seat's write landed in all 1+N
+// managers and undo_edit on one agent listed and undid another's edits. With
+// no manager attached the ctx is left as is and the write records nothing.
+func (a *Agent) toolExecContext(ctx context.Context) context.Context {
+	a.mu.RLock()
+	m := a.checkpoints
+	a.mu.RUnlock()
+	if m == nil {
+		return ctx
+	}
+	return checkpoint.WithManager(ctx, m)
+}
+
 func (a *Agent) safeExecute(t tool.Tool, ctx context.Context, args json.RawMessage) (result tool.Result, err error) {
 	startTime := time.Now()
 
@@ -1012,7 +1029,7 @@ func (a *Agent) safeExecute(t tool.Tool, ctx context.Context, args json.RawMessa
 				}, nil}
 			}
 		}()
-		r, e := t.Execute(ctx, args)
+		r, e := t.Execute(a.toolExecContext(ctx), args)
 		ch <- execResult{r, e}
 	})
 

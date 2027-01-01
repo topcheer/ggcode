@@ -313,7 +313,6 @@ func runDaemon(cfg *config.Config, cfgFile string, bypass bool, followActive boo
 	ag.SetWorkingDir(workingDir)
 	ag.SetSupportsVision(resolved.SupportsVision)
 	ag.SetCheckpointManager(checkpoint.NewPersistentManager(50, workingDir))
-	tool.SetPreWriteHook(tool.CheckpointSaver(ag.CheckpointManager()))
 
 	ag.SetApprovalHandler(func(_ context.Context, toolName string, input string) permission.Decision {
 		return permission.Allow

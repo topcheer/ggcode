@@ -179,7 +179,6 @@ func RunPipe(cfg *config.Config, cfgPath, prompt string, allowedTools, allowedDi
 
 	ag.SetSessionID(fmt.Sprintf("pipe-%d", os.Getpid()))
 	ag.SetCheckpointManager(checkpoint.NewPersistentManager(50, workingDir))
-	tool.SetPreWriteHook(tool.CheckpointSaver(ag.CheckpointManager()))
 	ag.SetSupportsVision(resolved.SupportsVision)
 	saveMemoryTool.SetAfterSave(func() {
 		systemPrompt = buildCurrentSystemPrompt()

@@ -746,7 +746,7 @@ func NewLSPTools(WorkingDir string, readSandbox, writeSandbox AllowedPathChecker
 					}
 					return "No rename edits returned.", nil
 				}
-				return applyLSPFileEdits(edits, writeSandbox)
+				return applyLSPFileEdits(ctx, edits, writeSandbox)
 			},
 		},
 		lspPositionTool{
@@ -863,7 +863,7 @@ func NewLSPTools(WorkingDir string, readSandbox, writeSandbox AllowedPathChecker
 
 const renameBlastRadiusThreshold = 3
 
-func applyLSPFileEdits(edits []lsp.FileEdit, sandboxCheck AllowedPathChecker) (string, error) {
+func applyLSPFileEdits(ctx context.Context, edits []lsp.FileEdit, sandboxCheck AllowedPathChecker) (string, error) {
 	summaries := make([]string, 0, len(edits))
 	totalEdits := 0
 	for _, fileEdit := range edits {
@@ -881,7 +881,7 @@ func applyLSPFileEdits(edits []lsp.FileEdit, sandboxCheck AllowedPathChecker) (s
 		if err != nil {
 			return "", fmt.Errorf("%s: %w", fileEdit.Path, err)
 		}
-		if err := atomicWriteFile(fileEdit.Path, []byte(next), 0o644); err != nil {
+		if err := atomicWriteFile(ctx, fileEdit.Path, []byte(next), 0o644); err != nil {
 			return "", err
 		}
 		totalEdits += count

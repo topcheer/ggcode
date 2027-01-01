@@ -445,9 +445,6 @@ func (al *AgentLoop) ExecutePrompt(ctx context.Context, prompt []ContentBlock) e
 		cancel()
 	}()
 
-	removePreWriteHook := tool.AddPreWriteHook(tool.CheckpointSaver(al.agent.CheckpointManager()))
-	defer removePreWriteHook()
-
 	providerContent := acpToProviderContent(prompt)
 
 	al.session.AddMessage("user", prompt)

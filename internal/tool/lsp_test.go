@@ -243,7 +243,7 @@ func TestApplyLSPFileEdits_NoWarningForSingleFile(t *testing.T) {
 	}}
 
 	allow := func(p string) bool { return strings.HasPrefix(p, dir) }
-	result, err := applyLSPFileEdits(edits, allow)
+	result, err := applyLSPFileEdits(context.Background(), edits, allow)
 	if err != nil {
 		t.Fatalf("applyLSPFileEdits error = %v", err)
 	}
@@ -305,7 +305,7 @@ func TestApplyLSPFileEdits_BlastRadiusWarning(t *testing.T) {
 	}
 
 	allow := func(p string) bool { return strings.HasPrefix(p, dir) }
-	result, err := applyLSPFileEdits(edits, allow)
+	result, err := applyLSPFileEdits(context.Background(), edits, allow)
 	if err != nil {
 		t.Fatalf("applyLSPFileEdits error = %v", err)
 	}

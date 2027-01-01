@@ -770,6 +770,57 @@ func TestIssue3512_UndoRestoresOverwrittenFile(t *testing.T) {
 	}
 }
 
+// Checkpoint recording is scoped to the acting agent. The saver used to be a
+// process-global pre-write hook closed over ONE manager yet fired for every
+// agent's write, so with a home agent and N seats in one process each write
+// was recorded in all 1+N managers and undo_edit on a seat listed and undid
+// the home's (or another seat's) edits, even across workspaces. Two agents,
+// each with its own manager, drive the real edit_file dispatch: the seat's
+// edit lands in the seat's manager alone and the home has nothing of it.
+func TestCheckpointRecordingScopedToActingAgent(t *testing.T) {
+	dir := t.TempDir()
+	fp := filepath.Join(dir, "scoped.txt")
+	if err := os.WriteFile(fp, []byte("home edits\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	home, homeMgr := newIssue3512Agent(t)
+	seat, seatMgr := newIssue3512Agent(t)
+
+	input, _ := json.Marshal(map[string]string{"file_path": fp, "old_text": "home edits", "new_text": "seat edits"})
+	res := seat.executeFileTool(context.Background(), tool.EditFile{},
+		provider.ToolCallDelta{Name: "edit_file", Arguments: json.RawMessage(input)},
+		hooks.HookEnv{})
+	if res.IsError {
+		t.Fatalf("seat edit_file failed: %s", res.Content)
+	}
+	if n := len(seatMgr.List()); n == 0 {
+		t.Fatal("the seat's own manager must record its edit")
+	}
+	if n := len(homeMgr.List()); n != 0 {
+		t.Fatalf("the home's manager must not record the seat's edit, got %d checkpoints: %+v", n, homeMgr.List())
+	}
+
+	undo := func(a *Agent, args map[string]string) tool.Result {
+		raw, _ := json.Marshal(args)
+		return a.executeUndoEditInner(context.Background(),
+			provider.ToolCallDelta{Name: "undo_edit", Arguments: json.RawMessage(raw)})
+	}
+
+	// The seat lists its own edit; the home's undo_edit has nothing of it.
+	if got := undo(seat, map[string]string{"action": "list"}).Content; !strings.Contains(got, fp) {
+		t.Fatalf("undo_edit list on the seat must show its edit, got: %s", got)
+	}
+	if got := undo(home, map[string]string{"action": "list"}).Content; strings.Contains(got, fp) || !strings.Contains(got, "No checkpoints available") {
+		t.Fatalf("undo_edit list on the home must not show the seat's edit, got: %s", got)
+	}
+	if got := undo(home, map[string]string{"action": "undo"}); !got.IsError || !strings.Contains(got.Content, "Nothing to undo") {
+		t.Fatalf("undo_edit undo on the home must find nothing to revert, got: %s", got.Content)
+	}
+	if data, _ := os.ReadFile(fp); string(data) != "seat edits\n" {
+		t.Fatalf("the home's undo must not revert the seat's edit, file=%q", data)
+	}
+}
+
 // ---- from zz_issue3547_test.go ----
 
 func TestIssue3547_MultiFileWriteTargetExtracted(t *testing.T) {

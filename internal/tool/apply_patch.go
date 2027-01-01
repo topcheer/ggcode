@@ -104,7 +104,7 @@ func (t ApplyPatch) Execute(ctx context.Context, input json.RawMessage) (Result,
 		}
 	}
 
-	summary, err := applyV4ASection(resolved, sec)
+	summary, err := applyV4ASection(ctx, resolved, sec)
 	if err != nil {
 		return Result{IsError: true, Content: "Error: " + err.Error()}, nil
 	}
@@ -223,7 +223,7 @@ type v4aHunk struct {
 	lines []v4aLine
 }
 
-func applyV4ASection(root string, sec v4aSection) (string, error) {
+func applyV4ASection(ctx context.Context, root string, sec v4aSection) (string, error) {
 	// Same write pipeline as write_file/edit_file (#5026 class): per-path lock,
 	// pre-write hook (checkpoint, so undo_edit can revert), atomic replace.
 	// apply_patch used to os.WriteFile/os.Remove directly, which left every
@@ -243,7 +243,7 @@ func applyV4ASection(root string, sec v4aSection) (string, error) {
 		if err := os.MkdirAll(filepath.Dir(root), 0o755); err != nil {
 			return "", fmt.Errorf("create_file: %v", err)
 		}
-		if err := atomicWriteFileAs(root, []byte(b.String()), 0o644, "apply_patch:create_file"); err != nil {
+		if err := atomicWriteFileAs(ctx, root, []byte(b.String()), 0o644, "apply_patch:create_file"); err != nil {
 			return "", fmt.Errorf("create_file: %v", err)
 		}
 		defaultFileTracker.RecordWrite(root)
@@ -254,7 +254,7 @@ func applyV4ASection(root string, sec v4aSection) (string, error) {
 			return "", fmt.Errorf("delete_file: %s not found", sec.path)
 		}
 		// Checkpoint the content first (old -> ""): undo_edit restores it.
-		if err := runPreWriteHooks(root, nil, "apply_patch:delete_file"); err != nil {
+		if err := runPreWriteHooks(ctx, root, nil, "apply_patch:delete_file"); err != nil {
 			return "", fmt.Errorf("delete_file: %v", err)
 		}
 		if err := os.Remove(root); err != nil {
@@ -289,7 +289,7 @@ func applyV4ASection(root string, sec v4aSection) (string, error) {
 			unlockTarget := LockWritePath(target)
 			defer unlockTarget()
 		}
-		if err := atomicWriteFileAs(target, []byte(updated), mode, "apply_patch:update_file"); err != nil {
+		if err := atomicWriteFileAs(ctx, target, []byte(updated), mode, "apply_patch:update_file"); err != nil {
 			return "", fmt.Errorf("update_file: %v", err)
 		}
 		defaultFileTracker.RecordWrite(target)

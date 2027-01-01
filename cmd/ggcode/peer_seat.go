@@ -281,7 +281,6 @@ func (h *peerHost) buildPeerSeat(spec peers.AgentSpec) (*peerSeat, error) {
 	ag.SetAuxModel(resolved, cfg.AuxModel)
 	ag.SetWorkingDir(wd)
 	ag.SetCheckpointManager(checkpoint.NewPersistentManager(50, wd))
-	toolpkg.AddPreWriteHook(toolpkg.CheckpointSaver(ag.CheckpointManager()))
 	ag.SetSupportsVision(resolved.SupportsVision)
 
 	store, err := session.NewDefaultStore()
