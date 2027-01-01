@@ -79,8 +79,17 @@ type Hub struct {
 	// ToAgent is its (SetHomeAgentName, "" without a fleet).
 	homeAgent string
 	// seatIdentity is each seat's LAN identity (nick/role/team) by lower-case
-	// roster name; the roster entries carry it (AgentInfo.Nick/Team).
-	seatIdentity         map[string]SeatIdentity
+	// roster name - the one its session persisted or it set with
+	// set_identity; a seat without an entry sends under the default computed
+	// from its roster row (seatDefaultIdentity). The roster entries carry it
+	// (AgentInfo.Nick/Team).
+	seatIdentity map[string]SeatIdentity
+	// seatSessionDir is the lanchat session directory each seat's identity
+	// persists in (<baseDir>/sessions/<sessionID>, the files a standalone
+	// instance in that session would use), by lower-case roster name; a seat
+	// whose session is not known has none and its set_identity stays in
+	// memory until the next restore.
+	seatSessionDir       map[string]string
 	consecRateLimitFails int
 	healthProber         HealthProber
 	probeCancel          context.CancelFunc

@@ -262,7 +262,9 @@ func TestLanChatSendTeamAsSeatReachesLocalAndRemoteSeats(t *testing.T) {
 func TestLanChatSendTeamAsSeatReachesDefaultIdentitySeats(t *testing.T) {
 	tool, hub, _, _, mu := identityPair(t, "alice_seat")
 	hub.SetNickRoleTeam("root", "developer", "ops")
-	hub.SetFleetRoster([]lanchat.AgentInfo{{Name: "alice_seat", Role: "main"}, {Name: "bob_seat", Role: "main"}, {Name: "carol_seat", Role: "tester"}})
+	// The sibling seats run in the "ops" workspace: their default team is
+	// that workspace's (not the process identity's).
+	hub.SetFleetRoster([]lanchat.AgentInfo{{Name: "alice_seat", Role: "main", Workspace: "/work/ops"}, {Name: "bob_seat", Role: "main", Workspace: "/work/ops"}, {Name: "carol_seat", Role: "tester", Workspace: "/work/ops"}})
 	var local []lanchat.Message
 	hub.SetOnAutoApprove(func(m lanchat.Message) { mu.Lock(); local = append(local, m); mu.Unlock() })
 
