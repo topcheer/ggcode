@@ -1249,7 +1249,7 @@ var koUIStrings = map[string]string{
 	"Conversation limit lifted; agents may speak again": "대화 제한이 해제되었습니다. agent가 다시 말할 수 있습니다",
 	"Usage: /all <message for every agent>":             "사용법: /all <모든 agent에게 전할 내용>",
 	"Room commands: /room · /room close · /room setname <name> · /agent · /all <message> · /continue":                                                                 "Room 명령: /room · /room close · /room setname <이름> · /agent · /all <내용> · /continue",
-	"Other commands (/webui /share /et /im /model /effort …) run on the home agent":                                                                                   "나머지 명령(/webui /share /et /im /model /effort …)은 home agent가 실행합니다",
+	"Other commands (/webui /share /et /model /effort …) run on the home agent; /im opens on the Room host":                                                           "나머지 명령(/webui /share /et /model /effort …)은 home agent가 실행합니다；/im은 Room host에서 열립니다",
 	"Lines starting with ⌂ are home's output; commands that open a panel (/model) switch to the home panel, Alt+R returns":                                            "⌂로 시작하는 줄은 home의 출력입니다. 패널을 여는 명령(/model 등)은 home 패널로 전환되며 Alt+R로 돌아갑니다",
 	"Usage: /agent spawn <role> [--workspace W|--worktree] [--model M] [--session ID|--new] [--charter C] · /agent close <name> · /agent list · /agent <name> <text>": "사용법: /agent spawn <role> [--workspace W|--worktree] [--model M] [--session ID|--new] [--charter C] · /agent close <name> · /agent list · /agent <name> <text>",
 	"--workspace . = the home directory; empty = a fresh worktree at .ggcode/worktrees/<role>":                                                                        "--workspace . = home과 같은 디렉터리. 비워 두면 .ggcode/worktrees/<role>에 새 worktree",

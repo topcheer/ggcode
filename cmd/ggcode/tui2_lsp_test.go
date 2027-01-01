@@ -3,6 +3,7 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strings"
 	"testing"
@@ -153,7 +154,10 @@ func TestLSPInstallRejectsUnknownOptions(t *testing.T) {
 // deleting either line leaves every test green while /lsp loses its engine.
 func TestOpenTUIWiresLSPPanel(t *testing.T) {
 	body := runOpenTUISource(t)
-	for _, line := range []string{"LSPProvider:               lspProvider,", "OnLSPInstall:              lspInstall,"} {
+	// gofmt realigns a literal's values whenever a neighbouring field changes;
+	// the pin is about the wiring, not the column width.
+	body = regexp.MustCompile(`[ \t]+`).ReplaceAllString(body, " ")
+	for _, line := range []string{"LSPProvider: lspProvider,", "OnLSPInstall: lspInstall,"} {
 		if !strings.Contains(body, line) {
 			t.Fatalf("runOpenTUI must wire the /lsp panel: %s missing", strings.TrimSpace(line))
 		}

@@ -1249,7 +1249,7 @@ var jaUIStrings = map[string]string{
 	"Conversation limit lifted; agents may speak again": "発言制限を解除しました。agent は再び話せます",
 	"Usage: /all <message for every agent>":             "使い方：/all <全 agent に伝える内容>",
 	"Room commands: /room · /room close · /room setname <name> · /agent · /all <message> · /continue":                                                                 "Room コマンド：/room · /room close · /room setname <名前> · /agent · /all <内容> · /continue",
-	"Other commands (/webui /share /et /im /model /effort …) run on the home agent":                                                                                   "他のコマンド（/webui /share /et /im /model /effort …）は home agent が実行します",
+	"Other commands (/webui /share /et /model /effort …) run on the home agent; /im opens on the Room host":                                                           "他のコマンド（/webui /share /et /model /effort …）は home agent が実行します；/im は Room host で開きます",
 	"Lines starting with ⌂ are home's output; commands that open a panel (/model) switch to the home panel, Alt+R returns":                                            "⌂ で始まる行は home の出力です。パネルを開くコマンド（/model など）は home パネルへ切り替わり、Alt+R で戻ります",
 	"Usage: /agent spawn <role> [--workspace W|--worktree] [--model M] [--session ID|--new] [--charter C] · /agent close <name> · /agent list · /agent <name> <text>": "使い方：/agent spawn <role> [--workspace W|--worktree] [--model M] [--session ID|--new] [--charter C] · /agent close <name> · /agent list · /agent <name> <text>",
 	"--workspace . = the home directory; empty = a fresh worktree at .ggcode/worktrees/<role>":                                                                        "--workspace . = home と同じディレクトリ。空欄 = .ggcode/worktrees/<role> に新しい worktree",
