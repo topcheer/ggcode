@@ -1269,6 +1269,92 @@ func TestRoomViewAgentsListScrollsAndSeparatesBlocks(t *testing.T) {
 	}
 }
 
+// Owner report 2027-01-01 (30+ seats working): every roster refresh scrolled
+// the AGENTS list back to the top, so the list could not be scrolled and the
+// keyboard selection was sent back with it. The window is pinned to the block
+// at its top edge across refreshes: a status change keeps the same block on
+// top, a seat inserted above it does not displace it, the seat's neighbour
+// takes the pin when it leaves, and a selection in view stays in view.
+func TestRoomViewAgentsWindowPinnedAcrossRefreshes(t *testing.T) {
+	snap := roomTestSnapshot()
+	agents := []AgentRow{{Name: "room", Role: peers.RoleRoom, Status: peers.StatusIdle, Workspace: "/ws/host", IsRoom: true}}
+	for i := 1; i <= 30; i++ {
+		agents = append(agents, AgentRow{Name: fmt.Sprintf("dev-%02d", i), Role: "dev", Status: peers.StatusIdle, Workspace: fmt.Sprintf("/ws/dev-%02d", i)})
+	}
+	snap.Agents = agents
+	v, app, sim, _ := newRoomViewAt(t, snap, roomTestW, roomTestH)
+	text := waitText(t, app, sim, "dev-01")
+	x, y := roomSidebarInX+8, roomRowContaining(text, "○ 空闲  dev-03")
+	sim.InjectMouse(x, y, tcell.WheelDown, 0)
+	waitForUI(t, app, "window scrolled", func() bool { return v.top == 2 })
+	topName, sel := v.agentsRows[v.top].Name, v.SelectedAgent()
+	if topName == "room" || v.top == 0 {
+		t.Fatalf("the test needs a scrolled window: top=%d %q", v.top, topName)
+	}
+
+	// N status-only refreshes keep the pinned block on top and the selection.
+	for n := 0; n < 5; n++ {
+		refreshed := snap
+		refreshed.Agents = append([]AgentRow(nil), agents...)
+		for i := range refreshed.Agents {
+			if i%2 == n%2 {
+				refreshed.Agents[i].Status = peers.StatusWorking
+			} else {
+				refreshed.Agents[i].Status = peers.StatusIdle
+			}
+		}
+		v.Update(refreshed)
+		if got := v.agentsRows[v.top].Name; got != topName || v.SelectedAgent() != sel {
+			t.Fatalf("refresh %d moved the window: top=%d %q (want %q), sel=%q (want %q)", n, v.top, got, topName, v.SelectedAgent(), sel)
+		}
+	}
+
+	// A seat joined above the pin: the same seat stays on top (its index moved).
+	joined := append([]AgentRow(nil), agents...)
+	joined = append(joined[:1], append([]AgentRow{{Name: "newcomer", Role: "dev", Status: peers.StatusIdle, Workspace: "/ws/new"}}, joined[1:]...)...)
+	v.Update(func() RoomSnapshot { s := snap; s.Agents = joined; return s }())
+	if got := v.agentsRows[v.top].Name; got != topName || v.top != 3 {
+		t.Fatalf("a seat joining above the pin must not displace it: top=%d %q (want %q at 3)", v.top, got, topName)
+	}
+
+	// The pinned seat left: its neighbour (the next block in the old list)
+	// takes the pin; the window does not jump back to the top.
+	next := v.agentsRows[v.top+1].Name
+	left := make([]AgentRow, 0, len(joined)-1)
+	for _, a := range joined {
+		if a.Name != topName {
+			left = append(left, a)
+		}
+	}
+	v.Update(func() RoomSnapshot { s := snap; s.Agents = left; return s }())
+	if v.top == 0 || v.agentsRows[v.top].Name != next {
+		t.Fatalf("the neighbour must take the pin: top=%d %q (want %q)", v.top, v.agentsRows[v.top].Name, next)
+	}
+
+	// A keyboard-moved selection stays put and in view across a refresh.
+	sim.InjectKey(tcell.KeyTab, 0, 0)
+	waitForUI(t, app, "Tab focuses the agents list", func() bool { return app.Focused() == v.agents })
+	time.Sleep(150 * time.Millisecond)
+	for i := 0; i < 6; i++ {
+		sim.InjectKey(tcell.KeyDown, 0, 0)
+		time.Sleep(5 * time.Millisecond)
+	}
+	waitForUI(t, app, "selection moved", func() bool { return v.SelectedAgent() != "room" })
+	sel, topName = v.SelectedAgent(), v.agentsRows[v.top].Name
+	statusChanged := snap
+	statusChanged.Agents = append([]AgentRow(nil), left...)
+	for i := range statusChanged.Agents {
+		statusChanged.Agents[i].Status = peers.StatusWorking
+	}
+	v.Update(statusChanged)
+	if v.SelectedAgent() != sel || v.agentsRows[v.top].Name != topName {
+		t.Fatalf("a refresh must not move a keyboard selection: sel=%q (want %q), top block %q (want %q)", v.SelectedAgent(), sel, v.agentsRows[v.top].Name, topName)
+	}
+	if idx := roomRowIndex(v.agentsRows, sel); idx < v.top || idx >= v.top+max(v.agentsVis, 1) {
+		t.Fatalf("the selection must stay in view: sel index %d, window %d..%d", idx, v.top, v.top+max(v.agentsVis, 1))
+	}
+}
+
 // A zero counter is not shown: the header carries the agent count and only
 // the counters that are not zero (owner report 2026-12-31: "◆ 1 working ·
 // ① 0 unread · ⚠ 0 approvals" on every seat header was noise).

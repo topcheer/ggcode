@@ -332,11 +332,18 @@ func (v *RoomView) SelectedAgent() string {
 }
 
 // Update applies a new snapshot: the stream re-renders (following its newest
-// message unless the reader scrolled up) and the AGENTS selection stays on the
-// same agent name, falling back to the first block (the Room host) when that
-// agent is gone.
+// message unless the reader scrolled up); the AGENTS selection stays on the
+// same agent name (falling back to the first block, the Room host, when that
+// agent is gone) and the list's window stays pinned to the block at its top
+// edge. Owner report 2027-01-01: with 30+ seats working, every roster refresh
+// scrolled the list back to the top, so it could not be scrolled and a
+// keyboard selection was sent back with it.
 func (v *RoomView) Update(snap RoomSnapshot) {
 	prev := v.SelectedAgent()
+	// The pin: the block on top, else its next then previous neighbour in the
+	// old list; whether the selection was in the old window.
+	pin, next, prevRow := roomRowNameAt(v.agentsRows, v.top), roomRowNameAt(v.agentsRows, v.top+1), roomRowNameAt(v.agentsRows, v.top-1)
+	oldTop, oldSel, oldVis := v.top, v.sel, v.agentsVis
 	v.snap = snap
 	v.snap.Messages = append([]RoomRow(nil), snap.Messages...)
 	v.snap.Agents = append([]AgentRow(nil), snap.Agents...)
@@ -356,7 +363,22 @@ func (v *RoomView) Update(snap RoomSnapshot) {
 	if v.hover >= len(v.agentsRows) {
 		v.hover = -1
 	}
-	v.top = 0
+	v.top = oldTop
+	for _, name := range []string{pin, next, prevRow} {
+		if i := roomRowIndex(v.agentsRows, name); i >= 0 {
+			v.top = i
+			break
+		}
+	}
+	if oldSel >= 0 && oldSel >= oldTop && oldSel < oldTop+max(oldVis, 1) && v.sel >= 0 {
+		// A selection that was in view stays in view when the roster moved
+		// around it (agentWindow clamps the window to the roster on render).
+		if visible := max(v.agentsVis, 1); v.sel < v.top {
+			v.top = v.sel
+		} else if v.sel >= v.top+visible {
+			v.top = v.sel - visible + 1
+		}
+	}
 	if v.armedName != "" && v.SelectedAgent() != v.armedName {
 		v.disarmClose()
 	}
@@ -635,6 +657,27 @@ func (v *RoomView) speakerColor(name string) core.Color {
 	h := fnv.New32a()
 	_, _ = h.Write([]byte(name))
 	return palette[h.Sum32()%uint32(len(palette))]
+}
+
+// roomRowIndex returns the index of the named block, -1 when absent.
+func roomRowIndex(rows []AgentRow, name string) int {
+	if name == "" {
+		return -1
+	}
+	for i := range rows {
+		if rows[i].Name == name {
+			return i
+		}
+	}
+	return -1
+}
+
+// roomRowNameAt returns the name of the block at idx, "" when out of range.
+func roomRowNameAt(rows []AgentRow, idx int) string {
+	if idx < 0 || idx >= len(rows) {
+		return ""
+	}
+	return rows[idx].Name
 }
 
 // roomAgentsInOrder puts the Room host first and keeps the snapshot order for
