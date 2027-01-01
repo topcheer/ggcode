@@ -3082,7 +3082,7 @@ func terminateTornTail(f *os.File) error {
 	if _, err := f.Write([]byte{'\n'}); err != nil {
 		return err
 	}
-	debug.Log("session", "appendRecordLines: terminated torn trailing line (crash residue) in %s", f.Name())
+	debug.Log("session", "terminated torn trailing line (crash residue) in %s", f.Name())
 	return nil
 }
 
