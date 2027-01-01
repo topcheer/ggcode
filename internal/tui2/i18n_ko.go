@@ -1231,7 +1231,12 @@ var koUIStrings = map[string]string{
 	"Closed %s":                                                                                           "%s 닫음",
 	"guard: human input needed — /continue":                                                               "guard: 사람의 입력 필요 — /continue",
 	// The Room stream's back-to-bottom pill (owner report 2027-01-01)
-	"↓ Back to bottom":       "↓ 맨 아래로",
+	"↓ Back to bottom": "↓ 맨 아래로",
+	// The inbox of cards to the human (owner clarification 2027-01-01)
+	"Awaiting your reply (%d)":                "답변을 기다리는 항목 (%d)",
+	"Dismiss all":                             "모두 지우기",
+	"Alt+Q inbox · click an option to answer": "Alt+Q 수신함 · 선택지를 클릭하면 답변합니다",
+	"↑↓ card · ←→ option · enter reply · d dismiss all · Alt+Q back": "↑↓ 카드 · ←→ 선택지 · enter 답변 · d 모두 지우기 · Alt+Q 뒤로",
 	"working":                "작업 중",
 	"↑↓ task · enter accept": "↑↓ 작업 · enter 수락",
 	"a accept · r reopen · o reassign · p drop plan · d delegate acceptance · Alt+B back": "a 수락 · r 다시 열기 · o 재배정 · p 계획 삭제 · d 승인 위임 · Alt+B 뒤로",

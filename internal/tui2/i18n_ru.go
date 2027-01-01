@@ -1231,7 +1231,12 @@ var ruUIStrings = map[string]string{
 	"Closed %s":                                                                                           "%s закрыт",
 	"guard: human input needed — /continue":                                                               "guard: нужен ввод человека — /continue",
 	// The Room stream's back-to-bottom pill (owner report 2027-01-01)
-	"↓ Back to bottom":       "↓ Вниз",
+	"↓ Back to bottom": "↓ Вниз",
+	// The inbox of cards to the human (owner clarification 2027-01-01)
+	"Awaiting your reply (%d)":                "Ждём вашего ответа (%d)",
+	"Dismiss all":                             "Скрыть все",
+	"Alt+Q inbox · click an option to answer": "Alt+Q входящие · нажмите вариант, чтобы ответить",
+	"↑↓ card · ←→ option · enter reply · d dismiss all · Alt+Q back": "↑↓ карточка · ←→ вариант · enter ответить · d скрыть все · Alt+Q назад",
 	"working":                "работают",
 	"↑↓ task · enter accept": "↑↓ задача · enter принять",
 	"a accept · r reopen · o reassign · p drop plan · d delegate acceptance · Alt+B back": "a принять · r открыть снова · o переназначить · p отбросить план · d делегировать приёмку · Alt+B назад",

@@ -71,6 +71,21 @@ func (f *fakeFleet) Reply(agent, text string, inReplyTo int64) (peers.Message, e
 	return f.sayMsg, f.sayErr
 }
 
+// sayCardCall is one room_say with a card the fake recorded.
+type sayCardCall struct {
+	agent, text string
+	card        *peers.RoomCard
+	inReplyTo   int64
+}
+
+func (f *fakeFleet) SayCard(agent, text string, card *peers.RoomCard, inReplyTo int64) (peers.Message, error) {
+	f.mu.Lock()
+	f.sayCards = append(f.sayCards, sayCardCall{agent: agent, text: text, card: card, inReplyTo: inReplyTo})
+	msg, err := f.sayMsg, f.sayErr
+	f.mu.Unlock()
+	return msg, err
+}
+
 // --- Board tools -------------------------------------------------------------
 
 // boardRegistries builds a fake fleet with a real Board and one registry per

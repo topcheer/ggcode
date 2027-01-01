@@ -46,6 +46,7 @@ type fakeFleet struct {
 	askOut       peers.AskOutcome
 	askErr       error
 	replies      []replyCall
+	sayCards     []sayCardCall
 	transcript   map[string][]peers.TranscriptItem
 }
 

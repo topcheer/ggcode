@@ -445,6 +445,11 @@ func (r *LANRelay) posted(m Message) {
 		return
 	}
 	text := m.Text
+	if m.Card != nil {
+		// A text-only surface gets the card's one line after the post; the
+		// structured card stays in the Room log (card.go).
+		text = strings.TrimSpace(text + "\n" + m.Card.Flatten())
+	}
 	if agent {
 		text = "<" + m.From + "> " + text
 	}

@@ -49,7 +49,10 @@ import (
 // from the bottom a "↓ Back to bottom" pill floats over the stream's
 // bottom-right corner - a click scrolls back down (owner report 2027-01-01).
 // A seat's post renders as markdown (room_view_markdown.go); the human's own
-// rows, system rows, task rows and LAN-relayed rows stay plain text.
+// rows, system rows, task rows and LAN-relayed rows stay plain text. A seat's
+// card to the human pins in an "awaiting your reply" inbox between the stream
+// and the composer (room_view_inbox.go): Alt+Q hands the keys to it, Enter or
+// a click on an option answers.
 
 const (
 	// The AGENTS column takes roomSidebarPercent of the terminal width,
@@ -123,6 +126,11 @@ type RoomViewOptions struct {
 	Tr func(string) string
 	// OnSay receives the composer's submitted text.
 	OnSay func(text string)
+	// OnReply receives the composer's submitted answer to a card (the
+	// inbox's Enter or an option click prefilled it): the host threads the
+	// post under the card's row (in_reply_to). nil keeps OnSay for every
+	// submit.
+	OnReply func(text string, inReplyTo int64)
 	// OnSlashSuggest completes a composer text that starts with "/" (the
 	// host asks its shell: command names, then the host's argument
 	// completions); nil leaves the strip to mentions only. Name is the text
@@ -146,6 +154,9 @@ type RoomViewOptions struct {
 
 // RoomRow is one line of the Room stream.
 type RoomRow struct {
+	// ID is the Room message's id (0 for rows the host makes up: console
+	// lines, test rows): the reply target of a card the human answers.
+	ID   int64
 	From string
 	Text string
 	At   time.Time
@@ -155,6 +166,9 @@ type RoomRow struct {
 	// InReplyTo is the sequence number of the message this one replies to
 	// (0 = not a reply); the stream prefixes such rows with "↳".
 	InReplyTo int64
+	// Card is the structured card a seat addressed to the human (room_say
+	// with `card`); the view pins it in the inbox (room_view_inbox.go).
+	Card *peers.RoomCard
 }
 
 // AgentRow is one block of the AGENTS sidebar.
@@ -248,6 +262,24 @@ type RoomView struct {
 	// only; room_view_markdown.go).
 	mdRows map[int]*roomMarkdown
 
+	// The "awaiting your reply" inbox (room_view_inbox.go): the cards the
+	// seats addressed to the human, pinned between the stream and the
+	// composer until the human answers or dismisses them.
+	inbox             *core.Node
+	inboxCards        []roomInboxCard
+	inboxSeen         map[string]bool
+	inboxSel          int  // selected card index into inboxCards; -1 when none
+	inboxActive       bool // the inbox mode is on: the composer's keys navigate the inbox
+	inboxOpt          int  // chosen option of the selected card's first ask; -1 = its default
+	inboxHover        int  // hovered card index; -1 when none
+	inboxHoverDismiss bool // the mouse is on the Dismiss button
+	inboxW            int  // content width at the last layout
+	inboxVer          int  // bumped on every change the plan depends on
+	inboxPlan         *roomInboxPlan
+	inboxBodies       map[string]*roomInboxBody
+	inboxShownBody    *roomInboxBody // the selected card's body, attached to the inbox
+	replyTarget       int64          // the card row the composer's next submit answers (0 = none)
+
 	// flashKey is the hint key the human just used ("tab", "x", "alt+b");
 	// every hint draws it bold on the hover background until flashUntil.
 	flashKey   string
@@ -294,11 +326,14 @@ func NewRoomView(opts RoomViewOptions) *RoomView {
 		th = *opts.Theme
 	}
 	v := &RoomView{
-		opts:  opts,
-		app:   opts.App,
-		theme: th,
-		sel:   -1,
-		hover: -1,
+		opts:       opts,
+		app:        opts.App,
+		theme:      th,
+		sel:        -1,
+		hover:      -1,
+		inboxSel:   -1,
+		inboxHover: -1,
+		inboxOpt:   -1,
 	}
 
 	root := core.NewNode("tui2.room")
@@ -313,6 +348,7 @@ func NewRoomView(opts RoomViewOptions) *RoomView {
 
 	v.buildHeader(root)
 	v.buildMain(root)
+	v.buildInbox(root)
 	v.buildStrip(root)
 	v.buildComposer(root)
 	v.buildStatus(root)
@@ -405,6 +441,8 @@ func (v *RoomView) Update(snap RoomSnapshot) {
 	}
 	v.reloadStream()
 	v.pruneMarkdownBodies()
+	v.syncInbox()
+	v.refreshInbox()
 	if v.mention.active {
 		// The roster may have changed the candidates.
 		v.recomputeMention()
@@ -1351,6 +1389,14 @@ func (v *RoomView) key(ev *core.KeyEvent) bool {
 		}
 		return true
 	}
+	// Alt+Q turns the inbox mode on while cards wait (the composer keeps the
+	// focus and its key hook routes the navigation keys to the inbox; the
+	// chord ends the mode again) - a free chord: the shell's Alt+arrows are
+	// bound to session cycling and never reach the Room.
+	if roomIsInboxChord(ev) && len(v.inboxCards) > 0 {
+		v.inboxEnter()
+		return true
+	}
 	switch ev.Key {
 	case core.KeyTab, core.KeyBacktab:
 		if v.app == nil {
@@ -1855,8 +1901,15 @@ func (v *RoomView) buildComposer(root *core.Node) {
 		MinLines:     1,
 		MaxLines:     4,
 		EnterSubmits: true,
-		OnChange:     func(string) { v.recomputeMention(); v.recomputeSlash() },
-		OnSubmit:     v.submit,
+		OnChange: func(s string) {
+			// A composer emptied by hand is no longer a card's answer.
+			if strings.TrimSpace(s) == "" {
+				v.replyTarget = 0
+			}
+			v.recomputeMention()
+			v.recomputeSlash()
+		},
+		OnSubmit: v.submit,
 	})
 	v.composer.Node.Style.FlexGrow = 1
 	v.composer.Node.Style.FlexShrink = 1
@@ -1869,6 +1922,10 @@ func (v *RoomView) buildComposer(root *core.Node) {
 	orig := v.composer.Node.KeyFunc
 	v.composer.Node.KeyFunc = func(n *core.Node, ev *core.KeyEvent) bool {
 		v.disarmClose()
+		// The inbox mode claims the navigation keys first (room_view_inbox.go).
+		if v.inboxKey(ev) {
+			return true
+		}
 		if v.paletteKey(ev) {
 			return true
 		}
@@ -1911,11 +1968,20 @@ func (v *RoomView) paletteKey(ev *core.KeyEvent) bool {
 // jump comes first so a host that refreshes inside OnSay finds the list
 // following again.
 func (v *RoomView) submit(text string) {
+	// Read the target before Clear: the empty composer is no longer an answer.
+	target := v.replyTarget
+	v.replyTarget = 0
 	v.composer.Clear()
 	v.recomputeMention()
 	v.backToLatest()
 	text = strings.TrimSpace(text)
 	if text == "" {
+		return
+	}
+	// An answer prefilled by the inbox is threaded under the card's row so
+	// the seat sees what it answers; the host falls back to a plain post.
+	if target != 0 && v.opts.OnReply != nil {
+		v.opts.OnReply(text, target)
 		return
 	}
 	if fn := v.opts.OnSay; fn != nil {

@@ -453,6 +453,41 @@ func roomPosts(f *Fleet) []Message {
 	return out
 }
 
+// TestLANRelayFlattensACard (cards to the human, 2027-01-01): a seat's card
+// post that goes out to a remote member is flattened to its one text line
+// after the post - the DM never drops the post, and the Room keeps the
+// structured card for the local view.
+func TestLANRelayFlattensACard(t *testing.T) {
+	f, runners, lan, r := lanFleet(t, "me")
+	in(t, r, "zoe", "n-zoe", RoleHuman, "@alice which branch do we ship?", "")
+	waitSubmitted(t, runners["alice"], 1)
+	card := &RoomCard{Kind: CardQuestion, Title: "Which branch?", Body: "**main** is green\nor dev",
+		Asks: []CardAsk{{Q: "Branch?", Options: []string{"main", "dev"}, Default: "main"}}, Ref: "PR 42", Deadline: "Fri"}
+	if _, err := f.SayCard("alice", "@zoe please pick", card, 0); err != nil {
+		t.Fatal(err)
+	}
+	dm := lan.last()
+	if dm.target.Node != "n-zoe" || !dm.asAgent {
+		t.Fatalf("the card post must reach zoe's node as alice's DM: %+v", dm)
+	}
+	want := "<alice> @zoe please pick\n[card] Which branch? - **main** is green or dev - asks: Branch? [main | dev] - due Fri - PR 42"
+	if dm.content != want {
+		t.Fatalf("relayed text = %q, want %q", dm.content, want)
+	}
+	// The Room keeps the structured card; a post without one is relayed as before.
+	posts := roomPosts(f)
+	last := posts[len(posts)-1]
+	if last.Card == nil || last.Card.Title != "Which branch?" {
+		t.Fatalf("the Room post must keep the card: %+v", last)
+	}
+	if _, err := f.Say("alice", "plain words for zoe"); err != nil {
+		t.Fatal(err)
+	}
+	if got := lan.last().content; got != "<alice> plain words for zoe" {
+		t.Fatalf("a post without a card is unchanged: %q", got)
+	}
+}
+
 // TestLANRosterListsTheAgents pins what the host publishes in the process's
 // presence: every agent in roster order with its announced fields.
 func TestLANRosterListsTheAgents(t *testing.T) {

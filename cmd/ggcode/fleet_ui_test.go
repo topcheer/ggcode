@@ -21,6 +21,39 @@ func newTestFleet(t *testing.T, hostWs string) *peers.Fleet {
 	return f
 }
 
+func TestRoomRowOfCarriesTheCard(t *testing.T) {
+	card := &peers.RoomCard{Kind: peers.CardQuestion, Title: "Which branch?",
+		Asks: []peers.CardAsk{{Q: "Branch?", Options: []string{"main", "dev"}, Default: "main"}}}
+	// A seat's card post through the fleet (room_say's path) lands in the
+	// Room log with its card, and the row the host hands the Room view
+	// carries everything the inbox needs: the row id (the reply target), the
+	// card and the @human highlight.
+	f := newTestFleet(t, t.TempDir())
+	m, err := f.SayCard("alpha", "@human which branch?", card, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	row := roomRowOf(m)
+	if row.ID == 0 || row.ID != m.ID || row.From != "alpha" || row.Text != m.Text || row.InReplyTo != 0 || !row.Mentioned || row.Kind != peers.KindPost {
+		t.Fatalf("row = %+v, want the message's id / sender / text / highlight", row)
+	}
+	if row.Card == nil || !row.Card.Equal(card) {
+		t.Fatalf("row.Card = %+v, want the card", row.Card)
+	}
+	// The human's threaded answer keeps its target and carries no card; a
+	// plain message maps to a row without one.
+	ans, err := f.Room().PostReply(peers.Human, "@alpha main", m.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r := roomRowOf(ans); r.InReplyTo != m.ID || r.Card != nil || r.Mentioned {
+		t.Fatalf("answer row = %+v", r)
+	}
+	if plain := roomRowOf(peers.Message{ID: 9, From: "beta", Kind: peers.KindPost, Text: "fyi"}); plain.Card != nil || plain.ID != 9 || plain.Mentioned {
+		t.Fatalf("plain row = %+v", plain)
+	}
+}
+
 func TestSplitArgsHonoursQuotes(t *testing.T) {
 	got := splitArgs(`reviewer --charter "review PRs and tests" --model glm-5.3`)
 	want := []string{"reviewer", "--charter", "review PRs and tests", "--model", "glm-5.3"}

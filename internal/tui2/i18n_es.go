@@ -1231,7 +1231,12 @@ var esUIStrings = map[string]string{
 	"Closed %s":                                                                                           "%s cerrado",
 	"guard: human input needed — /continue":                                                               "guard: se necesita tu intervención — /continue",
 	// The Room stream's back-to-bottom pill (owner report 2027-01-01)
-	"↓ Back to bottom":       "↓ Volver abajo",
+	"↓ Back to bottom": "↓ Volver abajo",
+	// The inbox of cards to the human (owner clarification 2027-01-01)
+	"Awaiting your reply (%d)":                "Esperando tu respuesta (%d)",
+	"Dismiss all":                             "Descartar todo",
+	"Alt+Q inbox · click an option to answer": "Alt+Q bandeja · pulsa una opción para responder",
+	"↑↓ card · ←→ option · enter reply · d dismiss all · Alt+Q back": "↑↓ tarjeta · ←→ opción · enter responder · d descartar todo · Alt+Q volver",
 	"working":                "trabajando",
 	"↑↓ task · enter accept": "↑↓ tarea · enter aceptar",
 	"a accept · r reopen · o reassign · p drop plan · d delegate acceptance · Alt+B back": "a aceptar · r reabrir · o reasignar · p abandonar plan · d delegar aceptación · Alt+B volver",
