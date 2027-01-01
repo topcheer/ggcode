@@ -154,8 +154,12 @@ func TestVolatileOneShotNotPersisted(t *testing.T) {
 	store := filepath.Join(t.TempDir(), "cron.json")
 	s := NewScheduler(nil, store)
 
-	// A normal one-shot created via the cron-expression path.
-	if _, err := s.Create("0 0 1 1 *", "ordinary one-shot", false, false); err != nil {
+	// A normal one-shot created via the cron-expression path. The date is a
+	// few days ahead rather than a fixed month/day: on 2027-01-01 the fixed
+	// "0 0 1 1 *" had just passed and rolled to next year, which the far-future
+	// guard refuses (the one-shot path is what is under test, not the date).
+	at := time.Now().AddDate(0, 0, 3)
+	if _, err := s.Create(fmt.Sprintf("0 0 %d %d *", at.Day(), int(at.Month())), "ordinary one-shot", false, false); err != nil {
 		t.Fatalf("Create: %v", err)
 	}
 	// A volatile-only store is REMOVED entirely (save with zero persistable
