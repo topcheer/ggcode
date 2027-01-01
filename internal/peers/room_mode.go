@@ -225,6 +225,11 @@ func (f *Fleet) CloseRoom() error {
 	f.mu.Unlock()
 
 	if f.room != nil {
+		// Every ask that waited on a leaving agent ends with the reason before
+		// the log goes (reply.go): home stays and may be the asker.
+		for _, name := range left {
+			f.room.MemberLeft(name, f.tr("the Room was closed"))
+		}
 		err = errors.Join(err, f.room.Reset())
 	}
 	if f.board != nil {

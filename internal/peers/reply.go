@@ -49,6 +49,9 @@ type replyWaiter struct {
 	id          int64 // the question's message id - the reply token
 	asker, peer string
 	ch          chan Message
+	// gone carries why the awaited peer left the Room (MemberLeft): the Ask
+	// returns it as an error instead of waiting for an answer nobody can give.
+	gone chan string
 }
 
 // PostReply posts a reply from the given member to the message with id
@@ -82,7 +85,8 @@ func (r *Room) SetOnLateReply(fn func(asker string, reply Message)) {
 // that has not adopted reply_to, a plain post of peer that addresses the
 // asker. The question is returned in every case; a ctx cancellation returns
 // the ctx error with no reply, a timeout returns Reply nil (a reply that
-// comes later reaches the asker through OnLateReply).
+// comes later reaches the asker through OnLateReply), and the peer leaving
+// the Room (MemberLeft) returns an error naming it at once.
 func (r *Room) Ask(ctx context.Context, from, peer, text string, timeout time.Duration) (AskOutcome, error) {
 	if ctx == nil {
 		ctx = context.Background()
@@ -102,7 +106,7 @@ func (r *Room) Ask(ctx context.Context, from, peer, text string, timeout time.Du
 	if timeout > MaxAskTimeout {
 		timeout = MaxAskTimeout
 	}
-	w := &replyWaiter{asker: from, peer: peer, ch: make(chan Message, 1)}
+	w := &replyWaiter{asker: from, peer: peer, ch: make(chan Message, 1), gone: make(chan string, 1)}
 	start := time.Now()
 	q, err := r.appendWith(func(id int64) Message {
 		w.id = id
@@ -119,6 +123,11 @@ func (r *Room) Ask(ctx context.Context, from, peer, text string, timeout time.Du
 	select {
 	case m := <-w.ch:
 		out.Reply = &m
+	case reason := <-w.gone:
+		r.dropWaiter(q.ID)
+		if out.Reply = drainReply(w); out.Reply == nil {
+			return out, fmt.Errorf("peers: %s left the Room before answering (%s)", peer, reason)
+		}
 	case <-ctx.Done():
 		r.dropWaiter(q.ID)
 		if out.Reply = drainReply(w); out.Reply == nil {
@@ -227,6 +236,31 @@ func (r *Room) dropWaiter(id int64) {
 	}
 }
 
+// MemberLeft ends every pending question whose awaited peer is member: the
+// waiter receives the reason (the Ask returns it as an error) instead of
+// sitting until its timeout with the peer gone. It returns how many asks
+// ended. A reply that was already in flight still reaches its asker through
+// OnLateReply: the question carries its token in the log.
+func (r *Room) MemberLeft(member, reason string) int {
+	r.mu.Lock()
+	kept := r.waiters[:0]
+	ended := 0
+	for _, w := range r.waiters {
+		if w.peer != member {
+			kept = append(kept, w)
+			continue
+		}
+		select {
+		case w.gone <- reason:
+		default:
+		}
+		ended++
+	}
+	r.waiters = kept
+	r.mu.Unlock()
+	return ended
+}
+
 // drainReply returns a reply that reached the waiter right as it stopped
 // waiting: the router removed the waiter and delivered before dropWaiter ran.
 func drainReply(w *replyWaiter) *Message {
@@ -258,7 +292,7 @@ func (f *Fleet) Ask(ctx context.Context, agent, peer, text string, timeout time.
 			return AskOutcome{}, fmt.Errorf("peers: agent %q not found", name)
 		}
 	}
-	if err := f.guardRefusal(); err != nil {
+	if err := f.guardRefusal(agent); err != nil {
 		return AskOutcome{}, err
 	}
 	f.room.SetOnLateReply(f.lateReply)
@@ -271,7 +305,7 @@ func (f *Fleet) Reply(agent, text string, inReplyTo int64) (Message, error) {
 	if _, ok := f.Agent(agent); !ok {
 		return Message{}, fmt.Errorf("peers: agent %q not found", agent)
 	}
-	if err := f.guardRefusal(); err != nil {
+	if err := f.guardRefusal(agent); err != nil {
 		return Message{}, err
 	}
 	f.markSaid(agent)
@@ -279,11 +313,13 @@ func (f *Fleet) Reply(agent, text string, inReplyTo int64) (Message, error) {
 }
 
 // guardRefusal is Say's refusal (fleet.go), shared by the question and reply
-// paths so a tripped guard stops them the same way.
-func (f *Fleet) guardRefusal() error {
+// paths so a tripped guard stops them the same way; the refused agent is
+// remembered for /continue (Guard.NoteRefused).
+func (f *Fleet) guardRefusal(agent string) error {
 	if !f.guard.Tripped() {
 		return nil
 	}
+	f.guard.NoteRefused(agent)
 	return fmt.Errorf("%s", f.trf("guard: human input needed - the agents have been talking without doing anything for %d messages; post in the Room or /continue", f.guard.Streak()))
 }
 
