@@ -297,6 +297,20 @@ in the Room before editing`). The claims live in `claims.json` of the Room dir
 with a revision, so two agents (also two processes) never overwrite each
 other's claims.
 
+### Checkpoint stacks
+
+Each agent has its own checkpoint stack: `undo_edit` (`list`, `undo`, `revert`)
+only ever sees the edits the calling agent made itself. A seat's edits are
+recorded on that seat's stack, never on `home`'s, so one agent cannot undo
+another's work (before, the saver was process-global and any seat's
+`undo_edit` could revert a neighbour's edit). Child agents - in-process
+sub-agents, skill forks, named agents, A2A task agents, ACP sub-agents and
+swarm teammates without their own stack - record their edits on the parent's
+stack, so the parent's `/undo` can revert a child's edit; they gain no undo
+rights over it. Edits made by a child with neither its own stack nor a parent
+(for example an `a2a_remote` / `delegate` child, which runs in another
+process and keeps its stack there) are not recorded on this side.
+
 ## LAN chat: remote members
 
 The Room belongs to the process and never leaves it: **no Room post is
