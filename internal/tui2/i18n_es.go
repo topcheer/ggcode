@@ -1230,6 +1230,8 @@ var esUIStrings = map[string]string{
 	"Press x again to close %s":                                                                           "Pulsa x de nuevo para cerrar %s",
 	"Closed %s":                                                                                           "%s cerrado",
 	"guard: human input needed — /continue":                                                               "guard: se necesita tu intervención — /continue",
+	// The Room stream's back-to-bottom pill (owner report 2027-01-01)
+	"↓ Back to bottom":       "↓ Volver abajo",
 	"working":                "trabajando",
 	"↑↓ task · enter accept": "↑↓ tarea · enter aceptar",
 	"a accept · r reopen · o reassign · p drop plan · d delegate acceptance · Alt+B back": "a aceptar · r reabrir · o reasignar · p abandonar plan · d delegar aceptación · Alt+B volver",

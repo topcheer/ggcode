@@ -76,6 +76,12 @@ This page describes the terminal UI; the other surfaces of the same Room
   (the browser's panel click) moves the TUI to that panel too - never off the
   Board you opened, nor off a panel with a draft or a dialog.
 - **Badges**: `① N` on an agent is output you have not seen - one count per item (a streamed reply is one item, however many chunks it arrives in; each tool call, result and reasoning block is one) while its panel was not the one open; opening the panel or the agent's own Room post clears it. `⚠ N` is open approvals. A working row shows `thinking…` until its first tool call, then the tool name and a running clock (`m:ss`); a failed or unavailable row shows the reason. `PgUp` / `PgDn` scroll the stream.
+- **The stream follows its newest row**: `Enter` in the composer returns the
+  stream to the bottom at once - the message you send is in view when the Room
+  echoes it, and `Enter` on an empty line just jumps down. Scroll up (wheel,
+  `PgUp`) and a `↓ Back to bottom` pill floats over the stream's bottom-right
+  corner (never over the composer): click it to return, and rows that arrive
+  while you read up there stay below the fold until you do.
 - **Workspace column**: `.` is the host workspace (the directory ggcode was started in - `home` and the Room host), `./.ggcode/worktrees/<name>` a worktree of it, anything else the full path.
 - **Approvals** open one dialog at a time and name the agent in the title
   (`Permission required · reviewer`). A request on a hidden panel only raises

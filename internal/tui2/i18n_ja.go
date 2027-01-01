@@ -1230,6 +1230,8 @@ var jaUIStrings = map[string]string{
 	"Press x again to close %s":                                                                           "もう一度 x で %s を閉じる",
 	"Closed %s":                                                                                           "%s を閉じました",
 	"guard: human input needed — /continue":                                                               "guard: 人間の入力が必要 — /continue",
+	// The Room stream's back-to-bottom pill (owner report 2027-01-01)
+	"↓ Back to bottom":       "↓ 最新へ戻る",
 	"working":                "実行中",
 	"↑↓ task · enter accept": "↑↓ タスク · enter 承認",
 	"a accept · r reopen · o reassign · p drop plan · d delegate acceptance · Alt+B back": "a 承認 · r 再開 · o 再割り当て · p 計画を破棄 · d 承認を委任 · Alt+B 戻る",

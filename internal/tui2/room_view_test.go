@@ -969,7 +969,7 @@ func TestRoomViewTrLocalizesStrings(t *testing.T) {
 		// The header counts are composed per counter, each through Tr.
 		"«·3agents»«·◆1working»«·①2unread»«·⚠1approvals»",
 	)
-	for _, key := range []string{roomComposerPlaceholder, roomHeaderHint, roomStatusHint, roomThinkingPlaceholder,
+	for _, key := range []string{roomComposerPlaceholder, roomHeaderHint, roomStatusHint, roomThinkingPlaceholder, roomBackToBottomLabel,
 		" · %d agents", " · ◆ %d working", " · ① %d unread", " · ⚠ %d approvals"} {
 		if !seen[key] {
 			t.Errorf("fixed string %q never went through Tr", key)
@@ -1034,6 +1034,7 @@ func TestRoomViewZhCatalogMatchesTheOldScreen(t *testing.T) {
 		roomMentionHint:         "Tab 切换 · Enter 补全 · Esc 关闭",
 		roomCloseArmNotice:      "再按 x 关闭 %s",
 		roomGuardTrippedText:    "guard: 需要人类输入 — /continue",
+		roomBackToBottomLabel:   "↓ 回到底部",
 		" · %d agents":          " · %d 个代理",
 		" · ◆ %d working":       " · ◆ %d 工作中",
 		" · ① %d unread":        " · ① %d 未读",
