@@ -7,6 +7,9 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+
+	"github.com/topcheer/ggcode/internal/debug"
+	"github.com/topcheer/ggcode/internal/lanchat"
 )
 
 // LAN relay of the Room (design §3.7, tasks.md #22 - addressed only).
@@ -95,6 +98,9 @@ type LANRelay struct {
 	pending map[string]int64
 	// sent counts outbound items (tests).
 	sent int
+	// ResolveAgent, when set by SetSender, maps a LAN nick a sender named in
+	// to_agent to the seat carrying it (canonicalAgent); nil keeps names as is.
+	resolveAgent func(string) string
 	// Send, when set, receives every outbound item: where, the content and
 	// whether it is an agent's post. nil disables the outbound side.
 	Send func(ctx context.Context, target LANTarget, content string, asAgent bool) error
@@ -156,16 +162,45 @@ func (r *LANRelay) chainOnce() {
 }
 
 // SetSender wires the outbound side: the hub and this process's nick (the
-// asker half of a reply token). A nil hub disables the outbound side.
+// asker half of a reply token). A nil hub disables the outbound side. A hub
+// that also resolves LAN nicks (LocalSeatNameByNick) lets an inbound to_agent
+// name a seat by its nick_role, the way a peer reads it in the roster, instead
+// of only by its roster name (owner 2027-01-01: seat id and lanchat id are
+// to converge; a sender may use either).
 func (r *LANRelay) SetSender(hub LANSender, nick string) {
 	r.mu.Lock()
 	r.self = nick
 	if hub == nil {
 		r.Send = nil
+		r.resolveAgent = nil
 	} else {
 		r.Send = hub.SendTo
+		if res, ok := hub.(interface{ LocalSeatNameByNick(string) string }); ok {
+			r.resolveAgent = res.LocalSeatNameByNick
+		} else {
+			r.resolveAgent = nil
+		}
 	}
 	r.mu.Unlock()
+}
+
+// canonicalAgent maps a to_agent that names a seat by its LAN nick (the
+// nick_role the roster announces) to that seat's roster name; a roster name,
+// or an unknown name, is returned as is.
+func (r *LANRelay) canonicalAgent(name string) string {
+	if name == "" {
+		return ""
+	}
+	r.mu.Lock()
+	resolve := r.resolveAgent
+	r.mu.Unlock()
+	if resolve == nil {
+		return name
+	}
+	if seat := resolve(name); seat != "" {
+		return seat
+	}
+	return name
 }
 
 // reset forgets every remote member, origin and pending question: the Room
@@ -241,6 +276,10 @@ type LANInbound struct {
 	// ToAgent = that name, so the sender - not its process's human inbox, not
 	// another agent - receives it.
 	Agent string
+	// MsgID is the LAN message's id on the sender's hub: rides back in the NACK
+	// when the agent it names is not one of ours (lanchat.NACK), so the
+	// sender's delivery receipt for this DM records the refusal.
+	MsgID string
 }
 
 // Inbound routes one LAN message into the Room. The hub delivers a message
@@ -252,7 +291,7 @@ type LANInbound struct {
 // Room agent, an @mention wakes that agent (local names and remote aliases
 // both).
 func (r *LANRelay) Inbound(ctx context.Context, in LANInbound) (Message, error) {
-	nick, nodeID, role, content, toAgent := strings.TrimSpace(in.Nick), strings.TrimSpace(in.NodeID), in.Role, in.Content, strings.TrimSpace(in.ToAgent)
+	nick, nodeID, role, content, toAgent := strings.TrimSpace(in.Nick), strings.TrimSpace(in.NodeID), in.Role, in.Content, strings.TrimSpace(r.canonicalAgent(in.ToAgent))
 	if nick == "" {
 		return Message{}, fmt.Errorf("peers: LAN message without a nick")
 	}
@@ -338,7 +377,72 @@ func (r *LANRelay) Inbound(ctx context.Context, in LANInbound) (Message, error) 
 		r.origins[msg.ID] = token
 	}
 	r.mu.Unlock()
+	if toAgent != "" && !r.HasAgent(toAgent) {
+		// The sender named an agent this process does not have (a seat that
+		// left, a rename, a typo): the post above wakes nobody. Answer the
+		// sender - owner ruling 2027-01-01, a DM to a departed seat must not
+		// end in silence - at its node and role.
+		to := LANTarget{Node: nodeID, Role: RoleHuman}
+		if agentPost {
+			to = LANTarget{Node: nodeID, Role: RoleAgent, Agent: agentName}
+		}
+		r.nack(ctx, to, in, toAgent)
+	}
 	return msg, nil
+}
+
+// HasAgent reports whether name is an agent of this process, the way the
+// Room routes (case-insensitive).
+func (r *LANRelay) HasAgent(name string) bool {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return false
+	}
+	for _, a := range r.fleet.Agents() {
+		if a != nil && strings.EqualFold(a.Name, name) {
+			return true
+		}
+	}
+	return false
+}
+
+// Roster is this process's agent names in roster order (the NACK's roster).
+func (r *LANRelay) Roster() []string {
+	var out []string
+	for _, a := range r.fleet.Agents() {
+		if a != nil {
+			out = append(out, a.Name)
+		}
+	}
+	return out
+}
+
+// nack answers a DM that named no agent of this process with a NACK
+// (lanchat.NACK): to the sender's node and role (to: the agent role naming
+// the sending seat when it is one, so the NACK lands in that seat's panel,
+// #6382; the human's inbox for a human) as the process agent identity.
+// Without an outbound side or the sender's node there is nothing to answer
+// on; the post stays in the Room log as before, nobody woken.
+func (r *LANRelay) nack(ctx context.Context, to LANTarget, in LANInbound, unknown string) {
+	r.mu.Lock()
+	send := r.Send
+	r.mu.Unlock()
+	if send == nil || to.Node == "" {
+		debug.Log("peers", "LAN DM for unknown agent %q from %s: no NACK path (send wired: %v, node %q)", unknown, in.Nick, send != nil, to.Node)
+		return
+	}
+	n := lanchat.NACK{ID: in.MsgID, Agent: unknown, At: r.self, Roster: r.Roster()}
+	if err := send(ctx, to, r.NackContent(n), true); err != nil {
+		debug.Log("peers", "LAN NACK for agent %q to %s: %v", unknown, to.Node, err)
+	}
+}
+
+// NackContent is the LAN content of the NACK n: the machine head
+// (lanchat.NACK) and the sentence in the host's language (lanchat.NACKRowKey,
+// the ten catalogs) - the row the sender's panel shows in its own language
+// through the head's fields.
+func (r *LANRelay) NackContent(n lanchat.NACK) string {
+	return n.Content(r.fleet.Trf(lanchat.NACKRowKey, n.Agent, n.At, strings.Join(n.Roster, ", ")))
 }
 
 // RoleHuman / RoleAgent name the LAN roles the relay answers to (lanchat's).

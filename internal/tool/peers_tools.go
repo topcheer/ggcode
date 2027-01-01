@@ -1059,11 +1059,14 @@ func (t *PlanCreateTool) Execute(ctx context.Context, input json.RawMessage) (Re
 	for _, tk := range p.Tasks {
 		res.TaskIDs = append(res.TaskIDs, tk.ID)
 		if tk.Owner != "" {
-			rows = append(rows, fmt.Sprintf("@%s 任务 %s 已分配（plan %s）", tk.Owner, tk.Title, p.Subject))
+			// The row the owner is woken with, in the host's language like every
+			// other Room row (owner directive 2027-01-01: the hardcoded Chinese
+			// row showed in every language).
+			rows = append(rows, t.fleet.Trf("@%s task %s assigned (plan %s)", tk.Owner, tk.Title, p.Subject))
 		}
 	}
 	if len(rows) > 0 {
-		res.Posted, res.WakeError = postRoom(t.fleet, t.agent, strings.Join(rows, "；"))
+		res.Posted, res.WakeError = postRoom(t.fleet, t.agent, strings.Join(rows, "; "))
 	}
 	return peersJSON(res)
 }
@@ -1152,7 +1155,7 @@ type TaskAssignTool struct {
 func (t *TaskAssignTool) Name() string { return "task_assign" }
 
 func (t *TaskAssignTool) Description() string {
-	return "Assign a task of a plan to an agent (the task must be unassigned or declined, and its dependencies accepted). Without `task_id` a new task is created from `title` and `depends_on`. Posts a Room row mentioning the owner so it is woken (`@owner 任务 <title> 已分配（plan <subject>）`). Returns the task as the Board holds it now and the plan's new rev."
+	return "Assign a task of a plan to an agent (the task must be unassigned or declined, and its dependencies accepted). Without `task_id` a new task is created from `title` and `depends_on`. Posts a Room row mentioning the owner so it is woken (`@owner task <title> assigned (plan <subject>)`, in the host's language). Returns the task as the Board holds it now and the plan's new rev."
 }
 
 func (t *TaskAssignTool) Parameters() json.RawMessage {
@@ -1312,7 +1315,7 @@ type TaskDeclineTool struct {
 func (t *TaskDeclineTool) Name() string { return "task_decline" }
 
 func (t *TaskDeclineTool) Description() string {
-	return "Decline a task assigned to you: it goes back to unassigned (task_assign or task_take again) and the reason is kept on the task and posted in the Room for the plan's coordinator."
+	return "Decline a task assigned to you: it goes back to unassigned (task_assign or task_take again) and the reason is kept on the task and posted in the Room for the plan's coordinator (`task <title> declined (plan <subject>): <reason>`, mentioning the coordinator when it is not you, in the host's language)."
 }
 
 func (t *TaskDeclineTool) Parameters() json.RawMessage {
@@ -1351,7 +1354,9 @@ func (t *TaskDeclineTool) Execute(ctx context.Context, input json.RawMessage) (R
 	}
 	t.fleet.BoardChanged()
 	out := newTaskActionResult(p, args.TaskID)
-	text := fmt.Sprintf("任务 %s 已拒绝（plan %s）：%s", out.Title, p.Subject, reason)
+	// The row the coordinator reads, in the host's language (owner directive
+	// 2027-01-01).
+	text := t.fleet.Trf("task %s declined (plan %s): %s", out.Title, p.Subject, reason)
 	if p.Coordinator != "" && p.Coordinator != t.agent {
 		text = "@" + p.Coordinator + " " + text
 	}

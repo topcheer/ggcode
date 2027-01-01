@@ -86,6 +86,18 @@ func (s hubSender) SendTo(ctx context.Context, target peers.LANTarget, content s
 	return s.hub.SendTo(ctx, dt, content, asAgent)
 }
 
+// LocalSeatNameByNick lets the relay accept a to_agent that names one of our
+// seats by its LAN nick (the nick_role the roster announces) and route the
+// post to that seat instead of NACKing it (owner 2027-01-01: seat id and
+// lanchat id converge - either addresses a seat).
+func (s hubSender) LocalSeatNameByNick(nick string) string {
+	return s.hub.LocalSeatNameByNick(nick)
+}
+
+// The relay's nick resolution is an optional capability of its LANSender
+// (peers.LANRelay.SetSender): pin that the host's sender carries it.
+var _ interface{ LocalSeatNameByNick(string) string } = hubSender{}
+
 // procNick is the process's LAN name: the nick without its _role suffix.
 func procNick(nick string) string {
 	return strings.TrimSpace(strings.SplitN(nick, "_", 2)[0])
@@ -197,9 +209,17 @@ func (l *fleetLAN) room(msg lanchat.Message) bool {
 		}
 		if to == "" {
 			to = l.hub.HomeAgentName() // addressed the process identity: its owner
+		} else if seat := l.hub.LocalSeatNameByNick(to); seat != "" {
+			to = seat // named by its LAN nick (nick_role): the seat that carries it
 		}
 		if to == "" || from == "" {
 			return false
+		}
+		if !l.relay.HasAgent(to) {
+			// A seat's DM to a seat that left this Room: the post wakes nobody,
+			// so the sender gets the same NACK a remote sender would - through
+			// the hub's loopback, into its own panel as a row (hub_nack.go).
+			l.nackLocal(from, to, msg.ID)
 		}
 		if _, err := l.relay.InboundLocal(from, to, msg.Content); err != nil {
 			debug.Log("peers", "local lan inbound from %s: %v", msg.FromNick, err)
@@ -208,7 +228,7 @@ func (l *fleetLAN) room(msg lanchat.Message) bool {
 		return true
 	}
 	in := peers.LANInbound{
-		Nick: procNick(msg.FromNick), NodeID: msg.FromNodeID, Role: msg.FromRole, Content: msg.Content, ToAgent: msg.ToAgent,
+		Nick: procNick(msg.FromNick), NodeID: msg.FromNodeID, Role: msg.FromRole, Content: msg.Content, ToAgent: msg.ToAgent, MsgID: msg.ID,
 	}
 	if msg.FromRole == lanchat.RoleAgent && l.hub != nil {
 		// A seat of another process answers under its own name: name it back.
@@ -219,6 +239,22 @@ func (l *fleetLAN) room(msg lanchat.Message) bool {
 		return false
 	}
 	return true
+}
+
+// nackLocal answers a local seat's DM to an agent this process does not have
+// (lanchat.NACK): a DM from the process agent identity to the sender's own
+// node and role naming the sender, which the hub loops back through its
+// inbound path - the NACK lands in the sender's panel as a row and its
+// delivery receipt records the refusal; no turn starts (hub_nack.go).
+func (l *fleetLAN) nackLocal(from, to, msgID string) {
+	if l == nil || l.hub == nil || l.relay == nil {
+		return
+	}
+	n := lanchat.NACK{ID: msgID, Agent: to, At: procNick(l.hub.AgentNick()), Roster: l.relay.Roster()}
+	target := lanchat.DirectTarget{NodeID: l.hub.NodeID(), Role: lanchat.RoleAgent, Agent: from}
+	if _, err := l.hub.SendToMsg(context.Background(), target, l.relay.NackContent(n), true); err != nil {
+		debug.Log("peers", "local lan NACK for %q to %s: %v", to, from, err)
+	}
 }
 
 // publishRoster announces the fleet's agents in this process's LAN presence
