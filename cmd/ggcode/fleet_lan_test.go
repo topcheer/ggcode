@@ -55,8 +55,16 @@ func TestFleetLANLocalDMToADepartedSeatIsNACKed(t *testing.T) {
 		t.Fatalf("the NACK must come back to the sending seat's agent role naming it: %+v", nack)
 	}
 	n, sentence, ok := lanchat.ParseNACK(nack.Content)
-	if !ok || n.ID != "dm-local" || n.Agent != "ghost" || n.At != at || strings.Join(n.Roster, ",") != homeAgentName+",tester,room" {
+	// The roster names every seat by its id (its LAN identity): the sender
+	// reads the ids it may address (seat ids, owner ruling 2027-01-01).
+	if !ok || n.ID != "dm-local" || n.Agent != "ghost" || n.At != at || strings.Join(n.Roster, ",") != fleet.SeatID(homeAgentName)+",tester_tester_agent,room" {
 		t.Fatalf("NACK head = %+v (%v), sentence %q", n, ok, sentence)
+	}
+	if fleet.SeatID(homeAgentName) != hub.AgentNick() {
+		t.Fatalf("the home agent's id is the process agent nick, got %q", fleet.SeatID(homeAgentName))
+	}
+	if !strings.Contains(sentence, "(agents here: "+strings.Join([]string{hub.AgentNick(), "tester_tester_agent", "room"}, ", ")+")") {
+		t.Fatalf("the NACK sentence lists the seat ids: %q", sentence)
 	}
 	if seat := hub.SeatForInbound(nack); seat != "tester" {
 		t.Fatalf("the NACK belongs to the sending seat, got %q", seat)
@@ -447,13 +455,16 @@ func TestFleetLANTwoProcessesOldPeerFindsTheRoom(t *testing.T) {
 		t.Fatal(err)
 	}
 	m := waitAnswered(1)[0]
-	if m.ToNodeID != "node-a" || m.ToRole != lanchat.RoleAgent || m.FromNodeID != "node-b" || m.FromNick != "asc_dev_agent" || !strings.HasPrefix(m.Content, "<home> processing") {
+	// The wire prefix is the speaking seat's id: the process agent nick for
+	// home (seat ids), so the peer's Room names it back and its human reads
+	// the id to address.
+	if m.ToNodeID != "node-a" || m.ToRole != lanchat.RoleAgent || m.FromNodeID != "node-b" || m.FromNick != "asc_dev_agent" || !strings.HasPrefix(m.Content, "<asc_dev_agent> processing") {
 		t.Fatalf("the answer must reach node-a's AGENT role from the process identity: %+v", m)
 	}
 
 	// 2. The old peer addresses a seat by name: the seat answers as itself,
 	// under its default identity (name_role, given when the roster was
-	// published).
+	// published), the wire prefix naming it by that id.
 	if _, err := hubA.SendToMsg(context.Background(), lanchat.DirectTarget{NodeID: "node-b", Role: lanchat.RoleAgent, Agent: "tester"}, "tester, is the API up?", true); err != nil {
 		t.Fatal(err)
 	}
@@ -462,7 +473,7 @@ func TestFleetLANTwoProcessesOldPeerFindsTheRoom(t *testing.T) {
 		t.Fatal(err)
 	}
 	m = waitAnswered(2)[1]
-	if m.ToAgent != "agent" || m.FromNick != "tester_tester_agent" || !strings.HasPrefix(m.Content, "<tester> yes") {
+	if m.ToAgent != "agent" || m.FromNick != "tester_tester_agent" || !strings.HasPrefix(m.Content, "<tester_tester_agent> yes") {
 		t.Fatalf("the seat's answer must come from the seat's identity: %+v", m)
 	}
 

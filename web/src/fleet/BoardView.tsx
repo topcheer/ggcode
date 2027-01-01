@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { useFleet, agentNames, type BoardPlan, type BoardTask } from "@/store/fleet";
+import { useFleet, agentLabel, agentNames, type BoardPlan, type BoardTask } from "@/store/fleet";
 import { btn, btnDanger, btnPrimary, inputCls, PLAN_LABEL, TASK_LABEL } from "./styles";
 
 /** 放弃计划 asks first (P2): the drop is irreversible for the plan's tasks, so a
@@ -133,9 +133,11 @@ export default function BoardView() {
                       <div className="mt-2 flex items-center gap-2">
                         <select className={inputCls} value={owner} onChange={(e) => setOwner(e.target.value)}>
                           <option value="">选择 agent…</option>
+                          {/* Named by its seat id (what the list shows) and sent as
+                              such: the server resolves it to the seat. */}
                           {names.map((n) => (
-                            <option key={n} value={n}>
-                              @{n}
+                            <option key={n} value={agents[n]?.seat_id || n}>
+                              @{agentLabel(agents[n])}
                             </option>
                           ))}
                         </select>

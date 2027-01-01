@@ -275,9 +275,12 @@ func (h *peerHost) buildPeerSeat(spec peers.AgentSpec) (*peerSeat, error) {
 	ag := agent.NewAgent(prov, registry, systemPrompt, cfg.MaxIterations)
 	s.ag = ag
 	// The charter is the one thing that tells this agent who it is in the fleet.
+	// The name it reads is its seat id (the LAN identity every surface shows
+	// for it, owner ruling 2027-01-01) - read per turn, so a set_identity
+	// renames it in the prompt too.
 	if c := strings.TrimSpace(spec.Charter); c != "" {
 		ag.AddTurnContextSection("fleet-charter", func() string {
-			return "Fleet charter: you are main agent \"" + spec.Name + "\" (role " + spec.Role + ") in workspace " + wd + ". " + c
+			return "Fleet charter: you are main agent \"" + h.seatID(spec.Name) + "\" (role " + spec.Role + ") in workspace " + wd + ". " + c
 		})
 	}
 	agentruntime.RegisterCompactContextTool(registry, ag)
@@ -391,8 +394,9 @@ func (h *peerHost) buildPeerSeat(spec peers.AgentSpec) (*peerSeat, error) {
 	startupResumeNote := reconcileOpenTUIResume(resumeNotes, ses, wd)
 	applySessionProvider(ag, cfg, ses, nil)
 	// The seat's LAN identity is its session's (the nick/role/team that
-	// session persisted), not the Room's placeholder.
-	s.restoreLANIdentity()
+	// session persisted), not the Room's placeholder - loaded before the
+	// fleet adds the seat, so its first roster row carries the id.
+	s.preloadLANIdentity()
 	// The head built above predates the session (G12): rebuild it once with the
 	// seat's own session so the persistent-teams section is right from the
 	// first turn.
@@ -691,7 +695,7 @@ func (h *peerHost) buildPeerSeat(spec peers.AgentSpec) (*peerSeat, error) {
 			h.ui.ToggleBoard()
 			return true
 		},
-		AgentLabel:      name,
+		AgentLabel:      h.seatID(name),
 		OnSkillsChanged: refreshAgentSystemPrompt,
 	}
 	// The seat's session stays resumable: its meta record carries the

@@ -18,7 +18,7 @@ import FleetConsole from "../src/fleet/FleetConsole";
 import { SEARCH_DEBOUNCE_MS, searchWanted } from "../src/fleet/SpawnDialog";
 import { ARM_CLOSE_MS, closeCopy, closeStep } from "../src/fleet/closeConfirm";
 import { NewMessagesPill, STICK_PX } from "../src/fleet/useStick";
-import { FLEET_CURSOR_KEY, consolePresent, readCursor, useFleet, type AgentRow } from "../src/store/fleet";
+import { FLEET_CURSOR_KEY, agentAddress, agentLabel, agentLabelOf, consolePresent, readCursor, useFleet, type AgentRow } from "../src/store/fleet";
 import { escLayers, pushEscLayer } from "../src/utils/escStack";
 import { isMac, modKey, newlineLabel, sendLabel } from "../src/utils/keys";
 
@@ -206,6 +206,43 @@ const base = (over: Partial<ToolInvocation>): ToolInvocation => ({
   useFleet.getState().applyMsg({ type: "room_post", agent: "human", cursor: 2, text: "m2" });
   const cursors = useFleet.getState().posts.map((p) => p.cursor);
   check("fleet: room posts dedupe by cursor and stay ordered", cursors.join() === "1,2,3", JSON.stringify(cursors));
+}
+
+// Seat ids (owner ruling 2027-01-01): a roster row carries seat_id - the agent's
+// LAN identity, what every surface shows - the helpers name the agent by it (the
+// roster name only without one), a status frame without seat_id keeps the spawn
+// frame's, the agents list row shows the id, and an addressed post sends the id
+// (the server resolves it to the seat).
+{
+  const noop = () => {};
+  useFleet.setState({ present: true, agents: {}, order: [], posts: [], transcripts: {}, ws: null, ack: null, error: null, focus: "" });
+  const st0 = useFleet.getState();
+  st0.applyMsg({ type: "agent_spawn", agent: "init-4", name: "init-4", seat_id: "DapperPanda_developer_agent", role: "main", workspace: "/ws/init-4", status: "idle" });
+  st0.applyMsg({ type: "agent_status", agent: "init-4", status: "working", inflight: "read_file" });
+  const row = useFleet.getState().agents["init-4"];
+  check("seat ids: the spawn frame's seat_id is kept through a status frame", !!row && row.seat_id === "DapperPanda_developer_agent" && row.status === "working", JSON.stringify(row));
+  const plain: AgentRow = { name: "bob", role: "dev", status: "idle", workspace: "/ws/bob", unread: 0, approvals: 0 };
+  check(
+    "seat ids: helpers name the agent by its id, the name without one",
+    agentLabel(row) === "DapperPanda_developer_agent" && agentLabelOf({ "init-4": row! }, "init-4") === "DapperPanda_developer_agent" && agentLabelOf({}, "human") === "human" &&
+      agentAddress(row, "init-4") === "DapperPanda_developer_agent" && agentLabel(plain) === "bob" && agentAddress(plain, "bob") === "bob" && agentAddress(undefined, "x") === "x",
+  );
+  const html = renderToStaticMarkup(<AgentRowView a={row!} armedClose={false} onOpen={noop} onCatchUp={noop} onClose={noop} />);
+  must("seat ids: the agents list row shows the seat id", html, "DapperPanda_developer_agent", "打开 DapperPanda_developer_agent 的面板");
+  mustNot("seat ids: the roster name does not show in the row", html, ">init-4<");
+  const sent: unknown[] = [];
+  useFleet.setState({ ws: { sendFleetAction: (a: unknown) => sent.push(a) } as never });
+  useFleet.getState().post("status?", "init-4");
+  useFleet.getState().post("by id", "DapperPanda_developer_agent");
+  check(
+    "seat ids: an addressed post sends the seat id (the roster name resolves to it)",
+    JSON.stringify(sent) === JSON.stringify([
+      { type: "room_post", text: "status?", agent: "DapperPanda_developer_agent" },
+      { type: "room_post", text: "by id", agent: "DapperPanda_developer_agent" },
+    ]),
+    JSON.stringify(sent),
+  );
+  useFleet.setState({ ws: null });
 }
 
 // Room UX review fixes (peer-agents P1/P2). The store-driven parts run through

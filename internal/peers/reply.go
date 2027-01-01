@@ -124,10 +124,21 @@ func (r *Room) Ask(ctx context.Context, from, peer, text string, timeout time.Du
 	}
 	w := &replyWaiter{asker: from, peer: peer, ch: make(chan Message, 1), gone: make(chan string, 1)}
 	start := time.Now()
+	// The mention the Room reads is the peer's seat id (what humans and models
+	// see for it); a text that already addresses the peer - by any of its ids -
+	// is left alone, routing resolves the mention back (ResolveSeat).
+	mention := peer
+	if r.SeatID != nil {
+		mention = r.SeatID(peer)
+	}
 	q, err := r.appendWith(func(id int64) Message {
 		w.id = id
 		r.waiters = append(r.waiters, w)
-		return Message{From: from, Kind: KindPost, Text: mentionFirst(text, peer) + fmt.Sprintf(replyTokenFormat, id)}
+		body := text
+		if !r.addressed(Message{Text: text}, peer) {
+			body = "@" + mention + " " + text
+		}
+		return Message{From: from, Kind: KindPost, Text: body + fmt.Sprintf(replyTokenFormat, id)}
 	})
 	if err != nil {
 		r.dropWaiter(w.id)
@@ -199,7 +210,7 @@ func (r *Room) routeLocked(m Message) (w *replyWaiter, late string) {
 		return nil, "" // a question is never the answer to another question
 	}
 	for i, w := range r.waiters {
-		if w.peer == m.From && Addressed(m, w.asker) {
+		if w.peer == m.From && r.addressed(m, w.asker) {
 			r.waiters = append(r.waiters[:i], r.waiters[i+1:]...)
 			return w, ""
 		}
@@ -288,21 +299,13 @@ func drainReply(w *replyWaiter) *Message {
 	}
 }
 
-// mentionFirst puts @peer in front of the text unless it already mentions it.
-func mentionFirst(text, peer string) string {
-	for _, n := range ParseMentions(text) {
-		if n == peer {
-			return text
-		}
-	}
-	return "@" + peer + " " + text
-}
-
 // Ask implements FleetAPI: the question goes through the conversation guard
-// like every agent post, the asker and the peer must be roster agents, and the
-// late-reply hook is installed (idempotent) so a reply that comes after the
-// wait still reaches the asker.
+// like every agent post, the asker and the peer must be roster agents (either
+// named by its roster name or its seat id - ResolveSeat), and the late-reply
+// hook is installed (idempotent) so a reply that comes after the wait still
+// reaches the asker.
 func (f *Fleet) Ask(ctx context.Context, agent, peer, text string, timeout time.Duration) (AskOutcome, error) {
+	agent, peer = f.resolveName(agent), f.resolveName(peer)
 	for _, name := range []string{agent, peer} {
 		if _, ok := f.Agent(name); !ok {
 			return AskOutcome{}, fmt.Errorf("peers: agent %q not found", name)
@@ -318,6 +321,7 @@ func (f *Fleet) Ask(ctx context.Context, agent, peer, text string, timeout time.
 // Reply implements FleetAPI: the agent's reply to the message inReplyTo goes
 // through the conversation guard like every agent post.
 func (f *Fleet) Reply(agent, text string, inReplyTo int64) (Message, error) {
+	agent = f.resolveName(agent)
 	if _, ok := f.Agent(agent); !ok {
 		return Message{}, fmt.Errorf("peers: agent %q not found", agent)
 	}
@@ -343,7 +347,7 @@ func (f *Fleet) guardRefusal(agent string) error {
 // the notice that carries a reply nobody waits for to its asker - the asker
 // is mentioned (woken) and the text says the reply is late.
 func (f *Fleet) lateReply(asker string, reply Message) {
-	if _, err := f.Say(reply.From, f.trf("@%s late reply: %s", asker, reply.Text)); err != nil {
+	if _, err := f.Say(reply.From, f.trf("@%s late reply: %s", f.SeatID(asker), reply.Text)); err != nil {
 		debug.Log("peers", "late reply notice to %s from %s not posted: %v", asker, reply.From, err)
 	}
 }

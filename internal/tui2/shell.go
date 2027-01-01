@@ -2000,6 +2000,13 @@ func (s *Shell) TunnelRunState() (busy bool, status string) {
 }
 
 // App returns the underlying opentui application.
+// SetAgentLabel renames the agent in the dialog titles ("Permission required
+// · x"): a Room seat's id (its LAN identity) changes with set_identity, and
+// the panel's title follows (seat ids, owner ruling 2027-01-01).
+func (s *Shell) SetAgentLabel(label string) {
+	s.opts.AgentLabel = strings.TrimSpace(label)
+}
+
 // SetBackAction shows (label non-empty) or hides the status-bar back button
 // that returns to the fleet screen. The fleet host calls it when the fleet
 // grows to several agents or shrinks back to one.

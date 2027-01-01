@@ -46,8 +46,10 @@ import (
 // RemoteSep joins nick and agent / role in a remote member's name.
 const RemoteSep = "/"
 
-// remoteAgentRE matches an inbound agent post: "<agent> text".
-var remoteAgentRE = regexp.MustCompile(`^<([a-z0-9][a-z0-9-]{0,31})> (.*)$`)
+// remoteAgentRE matches an inbound agent post: "<agent> text". The agent is
+// the sender's seat id on a current build (its LAN identity: letters, digits,
+// "-" and "_"), a roster name on an older one.
+var remoteAgentRE = regexp.MustCompile(`^<([A-Za-z0-9][A-Za-z0-9_-]{0,63})> (.*)$`)
 
 // remoteTokenRE finds the cross-process reply token in a LAN text.
 var remoteTokenRE = regexp.MustCompile(`\[reply_to=([^\]\s]+)#(\d+)\]`)
@@ -184,12 +186,16 @@ func (r *LANRelay) SetSender(hub LANSender, nick string) {
 	r.mu.Unlock()
 }
 
-// canonicalAgent maps a to_agent that names a seat by its LAN nick (the
-// nick_role the roster announces) to that seat's roster name; a roster name,
-// or an unknown name, is returned as is.
+// canonicalAgent maps a to_agent to the roster name of the seat it addresses:
+// the fleet's resolver (seat_id.go - the roster name, the nick_role composite
+// or the LAN agent nick, case-insensitively), else the hub's own nick lookup
+// for a seat the fleet does not know yet. An unknown name is returned as is.
 func (r *LANRelay) canonicalAgent(name string) string {
-	if name == "" {
+	if name = strings.TrimSpace(name); name == "" {
 		return ""
+	}
+	if seat, ok := r.fleet.ResolveSeat(name); ok {
+		return seat
 	}
 	r.mu.Lock()
 	resolve := r.resolveAgent
@@ -392,26 +398,31 @@ func (r *LANRelay) Inbound(ctx context.Context, in LANInbound) (Message, error) 
 }
 
 // HasAgent reports whether name is an agent of this process, the way the
-// Room routes (case-insensitive).
+// Room routes: by roster name or by seat id (ResolveSeat), case-insensitive.
 func (r *LANRelay) HasAgent(name string) bool {
-	name = strings.TrimSpace(name)
-	if name == "" {
+	if strings.TrimSpace(name) == "" {
 		return false
 	}
+	_, ok := r.fleet.ResolveSeat(name)
+	if ok {
+		return true
+	}
 	for _, a := range r.fleet.Agents() {
-		if a != nil && strings.EqualFold(a.Name, name) {
+		if a != nil && strings.EqualFold(a.Name, strings.TrimSpace(name)) {
 			return true
 		}
 	}
 	return false
 }
 
-// Roster is this process's agent names in roster order (the NACK's roster).
+// Roster is this process's agents in roster order, named the way humans and
+// models address them (their seat ids - seat_id.go): the NACK's roster, so the
+// sender reads the ids it may use.
 func (r *LANRelay) Roster() []string {
 	var out []string
 	for _, a := range r.fleet.Agents() {
 		if a != nil {
-			out = append(out, a.Name)
+			out = append(out, r.fleet.SeatID(a.Name))
 		}
 	}
 	return out
@@ -555,7 +566,10 @@ func (r *LANRelay) posted(m Message) {
 		text = strings.TrimSpace(text + "\n" + m.Card.Flatten())
 	}
 	if agent {
-		text = "<" + m.From + "> " + text
+		// The agent prefix is the speaker's seat id (its LAN identity): the
+		// peer's Room names it back on the reply (ToAgent), which resolves
+		// through the same ids, and its humans read the id they address.
+		text = "<" + r.fleet.SeatID(m.From) + "> " + text
 	}
 	var to LANTarget
 	switch {

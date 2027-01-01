@@ -161,15 +161,19 @@ func (h *Hub) SeatForInbound(msg Message) string {
 }
 
 // localSeatByAnyName maps a name or LAN nick to the roster name of the seat
-// of this process it identifies; false for the home agent (its panel is
-// home's), the Room host and a name outside the roster.
+// of this process it identifies - its roster name, its LAN agent nick or its
+// nick_role composite; false for the home agent (its panel is home's), the
+// Room host and a name outside the roster.
 func (h *Hub) localSeatByAnyName(name string) (string, bool) {
-	lower := strings.ToLower(name)
+	lower := strings.ToLower(strings.TrimSpace(name))
+	if lower == "" {
+		return "", false
+	}
 	home := strings.ToLower(h.homeAgent)
 	h.mu.RLock()
 	defer h.mu.RUnlock()
 	for _, a := range h.agents {
-		if strings.ToLower(a.Name) != lower && strings.ToLower(a.Nick) != lower {
+		if !h.rosterRowMatchesLocked(a, lower) {
 			continue
 		}
 		if a.Role == "room" || strings.ToLower(a.Name) == home {

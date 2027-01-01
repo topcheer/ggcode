@@ -11,7 +11,11 @@ import type { BoardPlanDigest, ChatWS, SessionRow, StreamMsg } from "@/ws/client
  *  while this tab was offline never lingers as a ghost (P1-1). */
 
 export type AgentRow = {
-  name: string;
+  name: string; // the roster name: the key the client addresses the agent by
+  // seat_id: the id humans read for the agent - its LAN identity (e.g.
+  // DapperPanda_developer_agent), what every surface shows (seat ids, owner
+  // ruling 2027-01-01); absent on an older host, then the name shows.
+  seat_id?: string;
   role: string;
   status: string; // idle | working | failed | unavailable
   reason?: string;
@@ -232,7 +236,7 @@ export const useFleet = create<FleetStore>((set, get) => ({
         }
         case "agent_spawn": {
           const row: AgentRow = {
-            name: m.name || m.agent, role: m.role, status: m.status, model: m.model, workspace: m.workspace,
+            name: m.name || m.agent, seat_id: m.seat_id, role: m.role, status: m.status, model: m.model, workspace: m.workspace,
             session_id: m.session_id, charter: m.charter, spawned_by: m.spawned_by, home: m.home, at: m.at,
             // the live state follows in an agent_status frame; keep what we had
             unread: st.agents[m.agent]?.unread ?? 0, approvals: st.agents[m.agent]?.approvals ?? 0,
@@ -258,6 +262,7 @@ export const useFleet = create<FleetStore>((set, get) => ({
           const prev = st.agents[m.agent] ?? { name: m.agent, role: m.role ?? "", status: m.status, workspace: m.workspace ?? "", unread: 0, approvals: 0 };
           const row: AgentRow = {
             ...prev,
+            seat_id: m.seat_id || prev.seat_id,
             status: m.status,
             reason: m.reason,
             inflight: m.inflight,
@@ -373,7 +378,10 @@ export const useFleet = create<FleetStore>((set, get) => ({
   post: (text, agent) => {
     const t = text.trim();
     if (!t) return;
-    get().ws?.sendFleetAction({ type: "room_post", text: t, ...(agent ? { agent } : {}) });
+    // An addressed post names the agent by what the human picked: its seat id
+    // when the host sent one (the server resolves it), the roster name otherwise.
+    const who = agent ? agentAddress(get().agents[agent], agent) : undefined;
+    get().ws?.sendFleetAction({ type: "room_post", text: t, ...(who ? { agent: who } : {}) });
   },
 
   setFocus: (agent) => {
@@ -417,4 +425,24 @@ export const useFleet = create<FleetStore>((set, get) => ({
 /** The roster names in order (home first, then spawn order), skipping names without a row. */
 export function agentNames(order: string[], agents: Record<string, AgentRow>): string[] {
   return order.filter((n) => !!agents[n]);
+}
+
+/** The label a human reads for an agent row: its seat id when the host sent one,
+ *  its roster name otherwise. */
+export function agentLabel(a: AgentRow | undefined): string {
+  return a?.seat_id || a?.name || "";
+}
+
+/** The label for a roster name a frame or the Board carried (a Room speaker, an
+ *  owner, a spawner): the roster row's seat id when the name is a roster agent,
+ *  the name itself otherwise (the human, system, a remote member, an unknown). */
+export function agentLabelOf(agents: Record<string, AgentRow>, name: string | undefined): string {
+  if (!name) return "";
+  return agents[name]?.seat_id || name;
+}
+
+/** What an action names the agent by: the seat id when the host sent one (the
+ *  server resolves it - peers.Fleet.ResolveSeat), the roster name otherwise. */
+export function agentAddress(a: AgentRow | undefined, name: string): string {
+  return a?.seat_id || name;
 }

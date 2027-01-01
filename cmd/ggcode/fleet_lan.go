@@ -44,6 +44,9 @@ type fleetLAN struct {
 	hub   *lanchat.Hub
 	fleet *peers.Fleet
 	relay *peers.LANRelay
+	// onSeatIdentity, when set (startFleet), hears of a seat's set_identity
+	// after the fleet re-read its ids: the host renames the seat's panel.
+	onSeatIdentity func(seat string)
 }
 
 // newFleetLAN wires the relay's outbound side to the hub. nil when either
@@ -54,6 +57,25 @@ func newFleetLAN(hub *lanchat.Hub, fleet *peers.Fleet) *fleetLAN {
 	}
 	l := &fleetLAN{hub: hub, fleet: fleet, relay: fleet.LAN()}
 	l.relay.SetSender(hubSender{hub: hub, identity: fleet.LANIdentityOf}, procNick(hub.AgentNick()))
+	// Seat ids (owner ruling 2027-01-01): every surface shows a seat by its
+	// LAN identity and accepts it to address the seat - the fleet reads the
+	// identities from the hub (SeatIdentityOf), the home agent's is the process
+	// agent nick, and a set_identity rebuilds them at once.
+	fleet.SetLANIdentity(func(agent string) (string, string, bool) {
+		id, ok := hub.SeatIdentityOf(agent)
+		if !ok {
+			return "", "", false
+		}
+		return id.Nick, id.Role, true
+	})
+	fleet.SetProcessIdentity(hub.AgentNick)
+	hub.SetOnSeatIdentity(func(seat string) {
+		fleet.RefreshSeatIDs()
+		debug.Log("peers", "seat %s: seat ids refreshed after set_identity", seat)
+		if l.onSeatIdentity != nil {
+			l.onSeatIdentity(seat)
+		}
+	})
 	// An agent that answered the LAN itself (a DM under its own identity) is
 	// not relayed a second time for the same wake (peers.LANRelay.explicit).
 	// The process identity is the home agent's: its Room name, not its nick.
@@ -86,10 +108,9 @@ func (s hubSender) SendTo(ctx context.Context, target peers.LANTarget, content s
 	return s.hub.SendTo(ctx, dt, content, asAgent)
 }
 
-// LocalSeatNameByNick lets the relay accept a to_agent that names one of our
-// seats by its LAN nick (the nick_role the roster announces) and route the
-// post to that seat instead of NACKing it (owner 2027-01-01: seat id and
-// lanchat id converge - either addresses a seat).
+// LocalSeatNameByNick lets the relay fall back to the hub's own nick lookup
+// for a to_agent naming a seat the fleet does not know yet (the fleet's
+// resolver - seat ids - comes first: either addresses a seat).
 func (s hubSender) LocalSeatNameByNick(nick string) string {
 	return s.hub.LocalSeatNameByNick(nick)
 }
@@ -200,17 +221,20 @@ func (l *fleetLAN) room(msg lanchat.Message) bool {
 	if l.hub != nil && msg.FromNodeID == l.hub.NodeID() {
 		// A seat's DM to a seat of this process (its identity resolved to this
 		// node): a Room post from the sender to the target, nothing remote.
+		// Both are named by whatever the sender used - the roster name, the
+		// seat id (its LAN identity), its composite - and resolve to roster
+		// names (seat ids).
 		to := strings.TrimSpace(msg.ToAgent)
 		from := msg.FromNick
 		if strings.EqualFold(from, l.hub.AgentNick()) {
 			from = l.hub.HomeAgentName() // the process identity is the home agent's
-		} else if seat := l.hub.LocalSeatNameByNick(from); seat != "" {
-			from = seat // a seat's set identity: its nick_role names it back
+		} else if seat := l.seatName(from); seat != "" {
+			from = seat // a seat's identity: its id names it back
 		}
 		if to == "" {
 			to = l.hub.HomeAgentName() // addressed the process identity: its owner
-		} else if seat := l.hub.LocalSeatNameByNick(to); seat != "" {
-			to = seat // named by its LAN nick (nick_role): the seat that carries it
+		} else if seat := l.seatName(to); seat != "" {
+			to = seat // named by its id (its LAN identity): the seat that carries it
 		}
 		if to == "" || from == "" {
 			return false
@@ -241,6 +265,24 @@ func (l *fleetLAN) room(msg lanchat.Message) bool {
 	return true
 }
 
+// seatName maps an identity a LAN message named (a roster name, a seat's LAN
+// agent nick or its nick_role composite) to the roster name of the seat of
+// this process it addresses ("" for none): the fleet's resolver first (seat
+// ids), the hub's own lookup for a seat the fleet does not know yet.
+func (l *fleetLAN) seatName(identity string) string {
+	identity = strings.TrimSpace(identity)
+	if identity == "" {
+		return ""
+	}
+	if seat, ok := l.fleet.ResolveSeat(identity); ok {
+		return seat
+	}
+	if l.hub != nil {
+		return l.hub.LocalSeatNameByNick(identity)
+	}
+	return ""
+}
+
 // nackLocal answers a local seat's DM to an agent this process does not have
 // (lanchat.NACK): a DM from the process agent identity to the sender's own
 // node and role naming the sender, which the hub loops back through its
@@ -250,7 +292,7 @@ func (l *fleetLAN) nackLocal(from, to, msgID string) {
 	if l == nil || l.hub == nil || l.relay == nil {
 		return
 	}
-	n := lanchat.NACK{ID: msgID, Agent: to, At: procNick(l.hub.AgentNick()), Roster: l.relay.Roster()}
+	n := lanchat.NACK{ID: msgID, Agent: l.fleet.SeatID(to), At: procNick(l.hub.AgentNick()), Roster: l.relay.Roster()}
 	target := lanchat.DirectTarget{NodeID: l.hub.NodeID(), Role: lanchat.RoleAgent, Agent: from}
 	if _, err := l.hub.SendToMsg(context.Background(), target, l.relay.NackContent(n), true); err != nil {
 		debug.Log("peers", "local lan NACK for %q to %s: %v", to, from, err)
@@ -274,6 +316,10 @@ func (l *fleetLAN) publishRoster() {
 	// named before the roster so the roster's default seat identities skip it.
 	l.hub.SetHomeAgentName(l.fleet.HomeAgentName())
 	l.hub.SetFleetRoster(agents)
+	// The hub completes a seat's default identity at publish time: the ids
+	// the fleet read before (a spawn's first frame) follow without another
+	// announcement (the refresh this publish rides in already runs).
+	l.fleet.ReloadSeatIDs()
 }
 
 // remoteHook is the room function the LAN wiring consults (nil without a

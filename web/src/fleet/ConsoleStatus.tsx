@@ -1,12 +1,13 @@
 import { useEffect } from "react";
-import { useFleet, type FleetError } from "@/store/fleet";
+import { agentLabelOf, useFleet, type AgentRow, type FleetError } from "@/store/fleet";
 
 /** How long the latest action error stays in the strip before it dismisses itself. */
 export const ERROR_DISMISS_MS = 8000;
 
-/** One line for an action error: the agent it addressed (if any) and the fleet's words. */
-export function errorLine(e: FleetError): string {
-  const who = e.agent ? `@${e.agent} ` : "";
+/** One line for an action error: the agent it addressed (if any - named by its
+ *  seat id when the roster knows it) and the fleet's words. */
+export function errorLine(e: FleetError, agents: Record<string, AgentRow> = {}): string {
+  const who = e.agent ? `@${agentLabelOf(agents, e.agent)} ` : "";
   return `${who}${e.error}`;
 }
 
@@ -18,6 +19,7 @@ export function errorLine(e: FleetError): string {
 export default function ConsoleStatus() {
   const conn = useFleet((s) => s.conn);
   const error = useFleet((s) => s.error);
+  const agents = useFleet((s) => s.agents);
   const dismissError = useFleet((s) => s.dismissError);
 
   useEffect(() => {
@@ -33,8 +35,8 @@ export default function ConsoleStatus() {
         <span className="shrink-0 text-[var(--color-warning-surface-fg)]">{conn === "connecting" ? "连接断开,正在重连…" : "连接断开,自动重连中…"}</span>
       )}
       {error && (
-        <span className="min-w-0 flex-1 truncate text-[var(--color-destructive)]" title={errorLine(error)}>
-          {errorLine(error)}
+        <span className="min-w-0 flex-1 truncate text-[var(--color-destructive)]" title={errorLine(error, agents)}>
+          {errorLine(error, agents)}
         </span>
       )}
     </div>

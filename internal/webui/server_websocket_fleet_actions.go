@@ -590,7 +590,9 @@ func (s *Server) fleetBoardAction(src FleetSource, msgBytes []byte, send func(in
 			_, err = board.ReopenTask(planID, rev, taskID, peers.Human, strings.TrimSpace(act.Note))
 		}
 	case "reassign":
-		owner := strings.TrimSpace(act.Owner)
+		// The browser may name the new owner by its seat id (the id it shows):
+		// the Board keeps the roster name, the wake row shows the id.
+		owner := peers.ResolveSeatFrom(src, strings.TrimSpace(act.Owner))
 		if taskID == "" || owner == "" {
 			send(fleetErrorFrame(wsActBoardAction, "", "task_id and owner are required"))
 			return
@@ -609,7 +611,8 @@ func (s *Server) fleetBoardAction(src FleetSource, msgBytes []byte, send func(in
 		if _, _, err = board.AssignTask(planID, rev, taskID, title, owner, deps); err == nil {
 			// Wake the new owner with a Room mention, as the TUI does. Bilingual
 			// (P2): the Room is read by agents of any language and by the human.
-			if _, sayErr := src.HumanSay(fmt.Sprintf("@%s task %s reassigned to you / 任务 %s 改派给你（plan %s）", owner, title, title, plan.Subject)); sayErr != nil {
+			seat := peers.SeatIDFrom(src, owner)
+			if _, sayErr := src.HumanSay(fmt.Sprintf("@%s task %s reassigned to you / 任务 %s 改派给你（plan %s）", seat, title, title, plan.Subject)); sayErr != nil {
 				debug.Log("webui", "board reassign mention for %s: %v", owner, sayErr)
 			}
 		}
@@ -764,5 +767,18 @@ func (s *Server) handleFleetBoard(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "board not available")
 		return
 	}
-	writeJSON(w, map[string]interface{}{"plans": fb.Board().Plans()})
+	// Owners and coordinators show as their seat ids (what humans and models
+	// read for them, seat ids); the Board keeps the roster names, and the
+	// reassign action resolves whichever the browser sends back.
+	plans := fb.Board().Plans()
+	for i := range plans {
+		plans[i].Coordinator = peers.SeatIDFrom(src, plans[i].Coordinator)
+		tasks := append([]peers.Task(nil), plans[i].Tasks...)
+		for j := range tasks {
+			tasks[j].Owner = peers.SeatIDFrom(src, tasks[j].Owner)
+			tasks[j].ReassignedFrom = peers.SeatIDFrom(src, tasks[j].ReassignedFrom)
+		}
+		plans[i].Tasks = tasks
+	}
+	writeJSON(w, map[string]interface{}{"plans": plans})
 }

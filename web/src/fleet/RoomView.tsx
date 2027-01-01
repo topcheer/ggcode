@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from "react";
-import { useFleet, agentNames } from "@/store/fleet";
+import { useFleet, agentLabel, agentNames } from "@/store/fleet";
 import { newlineLabel, sendLabel } from "@/utils/keys";
 import { AgentsList, RoomRow } from "./AgentsList";
 import { btnPrimary, inputCls } from "./styles";
@@ -40,9 +40,11 @@ export default function RoomView({ chat, single }: { chat: (o: ChatSlotOpts) => 
         <div className="flex items-center gap-2">
           <select value={address} onChange={(e) => setAddress(e.target.value)} className={`${inputCls} max-w-[45%] shrink`} title="发给谁:Room 由主持人路由,选 agent 则变成 @mention">
             <option value="">发给 Room</option>
+            {/* Each option names the agent by its seat id (its LAN identity) and
+                sends it: the server resolves it to the seat (peers.Fleet.ResolveSeat). */}
             {names.map((n) => (
-              <option key={n} value={n}>
-                @{n}
+              <option key={n} value={agents[n]?.seat_id || n}>
+                @{agentLabel(agents[n])}
               </option>
             ))}
           </select>

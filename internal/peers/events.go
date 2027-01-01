@@ -88,9 +88,12 @@ type RoomPostData struct {
 }
 
 // AgentSpawnData is the payload of an agent_spawn event (identity and where
-// the agent runs; the live state follows in an agent_status event).
+// the agent runs; the live state follows in an agent_status event). Name is
+// the roster name (the key clients address the agent by); SeatID is the id
+// humans and models read for it (peers.Fleet.SeatID, its LAN identity).
 type AgentSpawnData struct {
 	Name      string `json:"name"`
+	SeatID    string `json:"seat_id,omitempty"`
 	Role      string `json:"role"`
 	Model     string `json:"model,omitempty"`
 	Workspace string `json:"workspace"`
@@ -103,9 +106,11 @@ type AgentSpawnData struct {
 
 // AgentStatusData is the payload of an agent_status event. Inflight is the
 // agent's current tool: the latest open tool call of its ring ("" when idle
-// or when the last call already returned).
+// or when the last call already returned). SeatID is the id humans and models
+// read for the agent (peers.Fleet.SeatID).
 type AgentStatusData struct {
 	Status    string `json:"status"`
+	SeatID    string `json:"seat_id,omitempty"`
 	Reason    string `json:"reason,omitempty"`
 	Inflight  string `json:"inflight,omitempty"`
 	Unread    int    `json:"unread"`
@@ -358,12 +363,12 @@ func (st *fleetSink) rosterChanged(f *Fleet) {
 		w := watchOf(s)
 		prev, known := st.known[s.name]
 		if !known {
-			out = append(out, spawnEvent(s), statusEvent(s))
+			out = append(out, spawnEvent(f, s), statusEvent(f, s))
 			st.known[s.name] = w
 			continue
 		}
 		if prev != w {
-			out = append(out, statusEvent(s))
+			out = append(out, statusEvent(f, s))
 			st.known[s.name] = w
 		}
 	}
@@ -414,16 +419,26 @@ func watchOf(s agentSnap) agentWatch {
 		unread: s.unread, approvals: s.approvals}
 }
 
-func spawnEvent(s agentSnap) FleetEvent {
+func spawnEvent(f *Fleet, s agentSnap) FleetEvent {
 	return FleetEvent{Kind: EventAgentSpawn, Agent: s.name, At: s.createdAt, Data: AgentSpawnData{
-		Name: s.name, Role: s.role, Model: s.model, Workspace: s.workspace, SessionID: s.sessionID,
+		Name: s.name, SeatID: seatIDOrEmpty(f, s.name), Role: s.role, Model: s.model, Workspace: s.workspace, SessionID: s.sessionID,
 		Charter: s.charter, SpawnedBy: s.spawnedBy, Home: s.home, Status: s.status}}
 }
 
-func statusEvent(s agentSnap) FleetEvent {
+func statusEvent(f *Fleet, s agentSnap) FleetEvent {
 	return FleetEvent{Kind: EventAgentStatus, Agent: s.name, Data: AgentStatusData{
-		Status: s.status, Reason: s.reason, Inflight: currentTool(&Agent{Ring: s.ring}, s.status),
+		Status: s.status, SeatID: seatIDOrEmpty(f, s.name), Reason: s.reason, Inflight: currentTool(&Agent{Ring: s.ring}, s.status),
 		Unread: s.unread, Approvals: s.approvals, Role: s.role, Model: s.model, Workspace: s.workspace}}
+}
+
+// seatIDOrEmpty is the seat id of a roster name when it differs from the
+// name (the frames' seat_id is omitempty: a seat without an identity shows as
+// its name).
+func seatIDOrEmpty(f *Fleet, name string) string {
+	if id := f.SeatID(name); id != name {
+		return id
+	}
+	return ""
 }
 
 func closedEvent(name string, w agentWatch) FleetEvent {
@@ -459,6 +474,8 @@ func roomPostData(m Message) RoomPostData {
 func (f *Fleet) SetFocus(name string) error {
 	name = strings.TrimSpace(name)
 	if name != "" {
+		// A client may name the agent by its seat id (the id it shows).
+		name = f.resolveName(name)
 		if _, ok := f.Agent(name); !ok {
 			return fmt.Errorf("peers: agent %q not found", name)
 		}
@@ -651,7 +668,7 @@ func (f *Fleet) Replay(cursor FleetCursor, maxRoom, maxText int) []FleetEvent {
 	// was closed while it was offline).
 	out = append(out, f.roomMetaEvent(false))
 	for _, s := range snaps {
-		out = append(out, spawnEvent(s), statusEvent(s))
+		out = append(out, spawnEvent(f, s), statusEvent(f, s))
 	}
 	msgs := f.room.Since(cursor.Room)
 	if len(msgs) > maxRoom {

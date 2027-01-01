@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { useChat } from "@/store/chat";
+import { agentLabelOf, useFleet } from "@/store/fleet";
 import type { ChatWS, InteractionAnswer } from "@/ws/client";
 
 /** 待应答的 ask-type gate 横幅 (#5865):工具审批 或 ask_user 问卷。
@@ -35,9 +36,13 @@ function pretty(input: string): string {
   }
 }
 
+/** The card's agent tag: the agent's seat id (its LAN identity) when the fleet
+ *  roster knows it, the name the host stamped otherwise. The response still
+ *  names the agent by the stamp (the key the host resolves the card by). */
 function AgentTag({ agent }: { agent?: string }) {
+  const agents = useFleet((s) => s.agents);
   if (!agent) return null;
-  return <span className="text-ui-xs mr-2 rounded bg-[var(--color-surface)] px-1.5 py-0.5 font-[family-name:var(--font-mono)] text-foreground-subtle">{agent}</span>;
+  return <span className="text-ui-xs mr-2 rounded bg-[var(--color-surface)] px-1.5 py-0.5 font-[family-name:var(--font-mono)] text-foreground-subtle">{agentLabelOf(agents, agent)}</span>;
 }
 
 function ApprovalCard({

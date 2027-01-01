@@ -201,6 +201,16 @@ func startFleet(sh *tui2.Shell, ag *agent.Agent, cfg *config.Config, store sessi
 	// knows which agent to address. nil without LAN chat: the legacy path stays.
 	deps.fleetLAN = newFleetLAN(deps.lanchat, fleet)
 	if deps.fleetLAN != nil {
+		// A seat's set_identity renames it everywhere at once (seat ids): the
+		// panel's dialog titles follow through the seat's label.
+		deps.fleetLAN.onSeatIdentity = func(seat string) {
+			name := fleet.SeatName(seat)
+			sh.App().Post(func() {
+				if s := host.seat(name); s != nil && s.shell != nil {
+					s.shell.SetAgentLabel(fleet.SeatID(name))
+				}
+			})
+		}
 		// The Room and the seat's LAN identity share one name: a /nick or
 		// set_identity change renames the Room (/room setname sets both).
 		deps.lanchat.SetOnSelfNick(func(name string) {
@@ -442,11 +452,13 @@ func (ui *fleetUI) ShowRoom() {
 }
 
 // ShowAgent makes the agent's panel the visible screen and marks the Room
-// read for it.
-func (ui *fleetUI) ShowAgent(name string) {
+// read for it. The agent may be named by its roster name or by the id the
+// Room shows for it (its seat id).
+func (ui *fleetUI) ShowAgent(id string) {
+	name := ui.fleet.SeatName(id)
 	sh, frame, ok := ui.panel(name)
 	if !ok {
-		ui.notice(ui.trf("agent %s has no panel to show", name))
+		ui.notice(ui.trf("agent %s has no panel to show", id))
 		return
 	}
 	ui.last = name
@@ -537,21 +549,38 @@ func (ui *fleetUI) panelNameOf(frame *core.Node) string {
 	return ""
 }
 
-// refreshBoard pushes the plans and the roster names into the Board view.
+// refreshBoard pushes the plans and the roster ids into the Board view: the
+// plans as the human reads them (owners and coordinators by their seat ids;
+// the Board keeps the roster names), the agents list as the ids to reassign
+// to (boardReassign resolves them back).
 func (ui *fleetUI) refreshBoard() {
 	if ui.board == nil {
 		return
 	}
 	snap := tui2.BoardSnapshot{Agents: []string{}}
 	if b := ui.fleet.Board(); b != nil {
-		snap.Plans = append(snap.Plans, b.Plans()...)
+		for _, p := range b.Plans() {
+			snap.Plans = append(snap.Plans, ui.displayPlan(p))
+		}
 	}
 	for _, a := range ui.fleet.Agents() {
 		if !a.IsRoom() {
-			snap.Agents = append(snap.Agents, a.Name)
+			snap.Agents = append(snap.Agents, ui.fleet.SeatID(a.Name))
 		}
 	}
 	ui.board.Update(snap)
+}
+
+// displayPlan is the plan as the Board view shows it: owners and the
+// coordinator by their seat ids (what every surface shows), the rest as the
+// Board holds it.
+func (ui *fleetUI) displayPlan(p peers.Plan) peers.Plan {
+	p.Coordinator = ui.fleet.SeatID(p.Coordinator)
+	p.Tasks = append([]peers.Task(nil), p.Tasks...)
+	for i := range p.Tasks {
+		p.Tasks[i].Owner = ui.fleet.SeatID(p.Tasks[i].Owner)
+	}
+	return p
 }
 
 // boardPlan loads a plan with its current rev for a CAS action.
@@ -614,19 +643,22 @@ func (ui *fleetUI) boardReopen(planID, taskID, note string) {
 		return
 	}
 	if owner != "" {
-		if _, err := ui.fleet.HumanSay(ui.trf("@%s task %s was reopened by the human (plan %s): %s", owner, taskID, p.Subject, note)); err != nil {
+		if _, err := ui.fleet.HumanSay(ui.trf("@%s task %s was reopened by the human (plan %s): %s", ui.fleet.SeatID(owner), taskID, p.Subject, note)); err != nil {
 			ui.notice(err.Error())
 		}
 	}
 	ui.boardResult(nil, "reopened "+taskID)
 }
 
-// boardReassign hands a task to another agent and wakes it with a mention.
+// boardReassign hands a task to another agent and wakes it with a mention. The
+// owner comes from the Board view's list - a seat id - and resolves to the
+// roster name the Board keeps.
 func (ui *fleetUI) boardReassign(planID, taskID, owner string) {
 	p, ok := ui.boardPlan(planID)
 	if !ok {
 		return
 	}
+	owner = ui.fleet.SeatName(owner)
 	var title string
 	var deps []string
 	for _, t := range p.Tasks {
@@ -638,8 +670,8 @@ func (ui *fleetUI) boardReassign(planID, taskID, owner string) {
 		ui.boardResult(err, "")
 		return
 	}
-	_, _ = ui.fleet.Say(peers.Human, ui.trf("@%s task %s is reassigned to you (plan %s)", owner, title, p.Subject))
-	ui.boardResult(nil, "reassigned "+taskID+" to "+owner)
+	_, _ = ui.fleet.Say(peers.Human, ui.trf("@%s task %s is reassigned to you (plan %s)", ui.fleet.SeatID(owner), title, p.Subject))
+	ui.boardResult(nil, "reassigned "+taskID+" to "+ui.fleet.SeatID(owner))
 }
 
 // boardDropPlan drops the selected task's plan.
@@ -659,7 +691,7 @@ func (ui *fleetUI) boardDelegate(planID string) {
 		return
 	}
 	_, err := ui.fleet.Board().SetAcceptance(planID, p.Rev, "coordinator")
-	ui.boardResult(err, "acceptance delegated to "+p.Coordinator)
+	ui.boardResult(err, "acceptance delegated to "+ui.fleet.SeatID(p.Coordinator))
 }
 
 // setFocus tells the fleet (and through it the clients) which agent the human
@@ -798,7 +830,7 @@ func (ui *fleetUI) mentionAll(text string) string {
 		if a.IsRoom() {
 			continue
 		}
-		names = append(names, "@"+a.Name)
+		names = append(names, "@"+ui.fleet.SeatID(a.Name))
 	}
 	return strings.Join(names, " ") + " " + text
 }
@@ -830,7 +862,7 @@ func (ui *fleetUI) agentCommand(arg string) {
 	case "list", "ls":
 		var b strings.Builder
 		for _, a := range ui.fleet.Agents() {
-			b.WriteString(fmt.Sprintf("- %s · %s · %s · %s\n", a.Name, a.Status, workspaceLabel(a.Workspace), modelOr(a.Model)))
+			b.WriteString(fmt.Sprintf("- %s · %s · %s · %s\n", ui.fleet.SeatID(a.Name), a.Status, workspaceLabel(a.Workspace), modelOr(a.Model)))
 		}
 		ui.notice(strings.TrimRight(b.String(), "\n"))
 	case "subscribe":
@@ -842,15 +874,15 @@ func (ui *fleetUI) agentCommand(arg string) {
 			ui.notice(err.Error())
 			return
 		}
-		ui.notice(ui.trf("%s's wake rule is now %s", fields[1], fields[2]))
+		ui.notice(ui.trf("%s's wake rule is now %s", ui.fleet.SeatID(ui.fleet.SeatName(fields[1])), fields[2]))
 	default:
-		name := fields[0]
-		rest := strings.TrimSpace(arg[len(name):])
+		id := fields[0]
+		rest := strings.TrimSpace(arg[len(id):])
 		if rest == "" {
-			ui.ShowAgent(name)
+			ui.ShowAgent(id)
 			return
 		}
-		if err := ui.fleet.Direct(name, rest); err != nil {
+		if err := ui.fleet.Direct(id, rest); err != nil {
 			ui.notice(err.Error())
 		}
 	}
@@ -1046,14 +1078,17 @@ func (ui *fleetUI) agentCompletions(args []string, partial string) []tui2.SlashS
 }
 
 // agentNames lists the roster for completion, skipping except (home cannot
-// be closed) and the Room host (closed with /room close).
+// be closed) and the Room host (closed with /room close). The suggestions are
+// the ids every surface shows (seat ids): what the human types is what the
+// Room resolves.
 func (ui *fleetUI) agentNames(except string) []tui2.SlashSuggestion {
+	except = ui.fleet.SeatName(except)
 	var out []tui2.SlashSuggestion
 	for _, a := range ui.fleet.Agents() {
 		if a.Name == except || a.IsRoom() {
 			continue
 		}
-		out = append(out, tui2.SlashSuggestion{Name: a.Name, Desc: a.Role + " · " + a.Status})
+		out = append(out, tui2.SlashSuggestion{Name: ui.fleet.SeatID(a.Name), Desc: a.Role + " · " + a.Status})
 	}
 	return out
 }
@@ -1368,7 +1403,7 @@ func (ui *fleetUI) batchSettled(spec peers.AgentSpec, a *peers.Agent, err error)
 		b.failed = append(b.failed, spec.Name+" ("+ui.spawnFailure(spec.Name, err)+")")
 		return
 	}
-	b.joined = append(b.joined, a.Name)
+	b.joined = append(b.joined, ui.fleet.SeatID(a.Name))
 	ui.afterSpawn(a)
 }
 
@@ -1535,23 +1570,25 @@ func (ui *fleetUI) afterSpawn(a *peers.Agent) {
 	ui.refresh()
 }
 
-// closeAgent closes an agent from the UI (its seat is released).
-func (ui *fleetUI) closeAgent(name string, force bool) {
-	if name == homeAgentName {
+// closeAgent closes an agent from the UI (its seat is released). The agent may
+// be named by its roster name or by the id the Room shows for it.
+func (ui *fleetUI) closeAgent(id string, force bool) {
+	id = ui.fleet.SeatName(id)
+	if id == homeAgentName {
 		ui.notice(ui.tr("The home agent cannot be closed"))
 		return
 	}
-	pending, err := ui.fleet.Close(name, "human", force)
+	pending, err := ui.fleet.Close(id, "human", force)
 	if err != nil {
 		ui.notice(err.Error())
 		return
 	}
 	if pending {
-		ui.notice(ui.trf("%s is working; asked it - add force to close now", name))
+		ui.notice(ui.trf("%s is working; asked it - add force to close now", ui.fleet.SeatID(id)))
 		return
 	}
-	ui.retirePanel(name)
-	if ui.last == name || ui.last == peers.NameRoom {
+	ui.retirePanel(id)
+	if ui.last == id || ui.last == peers.NameRoom {
 		ui.last = ""
 	}
 	ui.refresh()
@@ -1955,22 +1992,24 @@ func (ui *fleetUI) withConsole(rows []tui2.RoomRow) []tui2.RoomRow {
 		return rows
 	}
 	out := make([]tui2.RoomRow, 0, len(rows)+len(console))
+	// The console rows are home's output ("⌂"), labelled by home's id like its posts.
+	home := ui.fleet.SeatID(homeAgentName)
 	i := 0
 	for _, r := range rows {
 		for i < len(console) && !console[i].at.After(r.At) {
-			out = append(out, consoleRow(console[i]))
+			out = append(out, consoleRow(console[i], home))
 			i++
 		}
 		out = append(out, r)
 	}
 	for ; i < len(console); i++ {
-		out = append(out, consoleRow(console[i]))
+		out = append(out, consoleRow(console[i], home))
 	}
 	return out
 }
 
-func consoleRow(c consoleLine) tui2.RoomRow {
-	return tui2.RoomRow{From: homeAgentName, Kind: peers.KindNotice, Text: "⌂ " + c.text, At: c.at}
+func consoleRow(c consoleLine, from string) tui2.RoomRow {
+	return tui2.RoomRow{From: from, Kind: peers.KindNotice, Text: "⌂ " + c.text, At: c.at}
 }
 
 // notice appends a system row to the Room (shown in the stream) and redraws:
@@ -2066,14 +2105,27 @@ func (ui *fleetUI) refresh() {
 	}
 	rows := make([]tui2.RoomRow, 0, len(msgs)-start)
 	for _, m := range msgs[start:] {
-		rows = append(rows, roomRowOf(m))
+		// The speaker label is the seat's id (its LAN identity): rows persisted
+		// under a roster name render the same way as new ones. The card and
+		// the row id come from roomRowOf (#6388).
+		row := roomRowOf(m)
+		row.From = ui.fleet.SeatID(m.From)
+		rows = append(rows, row)
 	}
 	rows = ui.withConsole(rows)
 	agentRows := make([]tui2.AgentRow, 0, len(agents))
 	working, unread, approvals := 0, 0, 0
 	hostWs := ui.fleet.HostWorkspace()
 	for _, a := range agents {
-		row := tui2.AgentRow{Name: a.Name, Role: a.Role, Status: a.Status, Model: modelOr(a.Model), Workspace: displayWorkspace(hostWs, a.Workspace),
+		// The AGENTS list names every agent by its seat id. The id already
+		// carries a seat's identity role (nick_role), so the stream's
+		// "name_role" label adds the roster role only when the id is the
+		// roster name.
+		id, role := ui.fleet.SeatID(a.Name), a.Role
+		if id != a.Name {
+			role = ""
+		}
+		row := tui2.AgentRow{Name: id, Role: role, Status: a.Status, Model: modelOr(a.Model), Workspace: displayWorkspace(hostWs, a.Workspace),
 			Reason: a.Reason, Unread: a.Unread, Approvals: a.Approvals, IsRoom: a.IsRoom()}
 		if a.Ring != nil {
 			row.Tool = currentToolLabel(a.Ring)
@@ -2341,6 +2393,16 @@ func (h *peerHost) retireSeat(name string) {
 }
 
 // rememberSeat records a built seat so close can release it.
+// seatID is the id every surface shows for the roster agent name - its seat
+// id (the LAN identity) - for the panel's dialog titles and the charter; the
+// name as it is without a fleet.
+func (h *peerHost) seatID(name string) string {
+	if h == nil || h.fleet == nil {
+		return name
+	}
+	return h.fleet.SeatID(name)
+}
+
 func (h *peerHost) rememberSeat(name string, seat *peerSeat) {
 	h.seatsMu.Lock()
 	if h.seats == nil {
@@ -2348,4 +2410,11 @@ func (h *peerHost) rememberSeat(name string, seat *peerSeat) {
 	}
 	h.seats[name] = seat
 	h.seatsMu.Unlock()
+}
+
+// seat returns the built seat of the roster agent name (nil without one).
+func (h *peerHost) seat(name string) *peerSeat {
+	h.seatsMu.Lock()
+	defer h.seatsMu.Unlock()
+	return h.seats[name]
 }

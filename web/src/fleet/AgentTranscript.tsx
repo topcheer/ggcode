@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { useFleet, type AgentTextItem } from "@/store/fleet";
+import { agentLabel, useFleet, type AgentTextItem } from "@/store/fleet";
 import type { ToolInvocation } from "@/store/chat";
 import { MarkdownLite } from "@/chat/MessageBubble";
 import ReasoningBlock from "@/chat/ReasoningBlock";
@@ -139,13 +139,14 @@ export function TranscriptBlocks({ blocks }: { blocks: Block[] }) {
  *  directly (never through the Room). */
 export default function AgentTranscript({ agent }: { agent: string }) {
   const items = useFleet((s) => s.transcripts[agent]);
+  const label = useFleet((s) => agentLabel(s.agents[agent]) || agent);
   const blocks = useMemo(() => foldTranscript(items ?? []), [items]);
   const tail = items && items.length ? items[items.length - 1].cursor : 0;
   const { ref: elRef, unread, onScroll, jump } = useStickToBottom(tail);
   if (blocks.length === 0) {
     return (
       <div className="text-ui-sm mt-24 text-center text-foreground-subtlest">
-        {agent} 还没有输出——在下面发一条消息,或回到 Room @它
+        {label} 还没有输出——在下面发一条消息,或回到 Room @它
       </div>
     );
   }

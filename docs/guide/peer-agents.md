@@ -202,6 +202,33 @@ is pending.
   field; their card views are not built yet, they show the post's text). An
   older ggcode ignores the field.
 
+### Seat ids
+
+Every agent of the Room (a **seat**) is known - to you and to the models - by
+its **LAN identity**: the `nick_role` agent nick its messages go out as and
+its roster row announces, e.g. `DapperPanda_developer_agent` (a seat that
+never ran `set_identity` carries the default derived from its name and role,
+`init-4_main_agent`). That id is what every surface **shows** - the Room
+stream's speaker labels, the AGENTS list, the join / left / failed / finished
+rows, `fleet_summary`, the Board's owners and coordinators, `peer_ask` and
+`peer_context` results, `agent_spawn`'s result, the IM lines of the human's
+inbox, the NACK's roster, the WebUI's agents list, Room rows, agent panel,
+Board and approval cards - and what every surface **accepts** to address a
+seat: `@<id>` in a Room post, `/agent <id> …`, `peer_ask`, `peer_context`,
+`agent_close`, `task_assign`'s `owner`, `plan_create`'s `coordinator`, the
+Board view's reassign, the WebUI and phone actions, a LAN DM's `to_agent`.
+The roster name (`init-4`) stays what the fleet keys on internally - the roster
+file, the Board's owner fields, the hub's identity map - and is never shown;
+it still addresses the seat (what every earlier surface and memory sends),
+and so do the bare `nick_role` composite (`DapperPanda_developer`) and the
+LAN nick, case-insensitively. `set_identity` (or the seat's `/nick`) renames
+the displayed id everywhere at once: the summary, the Room labels and the
+AGENTS list follow, a mention of the **new** id wakes the seat and the old
+one no longer does. A seat spawned or restored from a session that persisted
+an identity is known by it before its first roster publish, so the first
+frame already shows the right id. Rows persisted by an earlier build under a
+roster name render through the id at display time.
+
 ## Commands
 
 Typed in the Room's compose box or in any agent panel. **`Tab` completes** the command names and, for `/agent` and `/room`, their words too - in a panel's slash bar and in the Room's strip alike: `/agent ` offers `spawn` / `close` / `list` / `subscribe` and the agent names, `/agent spawn -` the flags, `/agent close ` the closable agents, `/room ` `close` / `setname` (arrows choose, `Tab` applies, `Esc` closes the list).

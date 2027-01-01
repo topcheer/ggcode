@@ -39,6 +39,9 @@ type fakeFleet struct {
 	closePending bool
 	closeErr     error
 	summary      string
+	// ids are the fake's seat ids (roster name -> the id every surface shows);
+	// nil: names are their own ids (SeatID / ResolveSeat below).
+	ids map[string]string
 
 	board        *peers.Board
 	boardChanged int
@@ -136,6 +139,47 @@ func (f *fakeFleet) Summary(forAgent string) string {
 	defer f.mu.Unlock()
 	f.sumFor = append(f.sumFor, forAgent)
 	return f.summary
+}
+
+// The fake has no seat ids of its own: a test that needs them sets ids (a
+// roster name -> the id every surface shows, the seat's LAN agent nick) and
+// the fake resolves the way the fleet does (seat_id.go): the roster name, the
+// id, or the nick_role composite (the id without its _agent tail). Without
+// ids a name is its own id and an unknown id resolves to nothing.
+func (f *fakeFleet) SeatID(name string) string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if id, ok := f.ids[name]; ok {
+		return id
+	}
+	return name
+}
+
+func (f *fakeFleet) ResolveSeat(id string) (string, bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for name, seat := range f.ids {
+		if strings.EqualFold(name, id) || strings.EqualFold(seat, id) || strings.EqualFold(strings.TrimSuffix(seat, "_agent"), id) {
+			return name, true
+		}
+	}
+	return "", false
+}
+
+func (f *fakeFleet) Addressed(msg peers.Message, member string) bool {
+	mentions := msg.Mentions
+	if mentions == nil {
+		mentions = peers.ParseMentions(msg.Text)
+	}
+	for _, n := range mentions {
+		if strings.EqualFold(n, member) || strings.EqualFold(n, peers.AllMention) {
+			return true
+		}
+		if name, ok := f.ResolveSeat(n); ok && name == member {
+			return true
+		}
+	}
+	return false
 }
 
 // fakeSessions is a SessionLister with canned answers; hitsByQuery, when set,
