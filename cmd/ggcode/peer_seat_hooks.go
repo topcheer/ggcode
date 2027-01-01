@@ -56,7 +56,13 @@ func wireSeatExtraHooks(opts *tui2.Options, h *peerHost, s *peerSeat) *tui2Notif
 	}
 	opts.OnLanguageChange = func(lang string) error {
 		cfg.Language = lang
-		return cfg.Save()
+		if err := cfg.Save(); err != nil {
+			return err
+		}
+		// "## Reply Language" is baked into the prompt: refresh it, as the
+		// legacy TUI rebuilt the prompt after /lang.
+		s.refreshPrompt()
+		return nil
 	}
 	opts.OnStyleChange = func(style string) error {
 		normalized := config.NormalizeOutputStyle(style)
@@ -64,7 +70,13 @@ func wireSeatExtraHooks(opts *tui2.Options, h *peerHost, s *peerSeat) *tui2Notif
 			return fmt.Errorf("unknown output style %q", style)
 		}
 		cfg.OutputStyle = normalized
-		return cfg.Save()
+		if err := cfg.Save(); err != nil {
+			return err
+		}
+		// The output style guidance lives in the prompt: refresh it, as the
+		// legacy TUI rebuilt the prompt after /style.
+		s.refreshPrompt()
+		return nil
 	}
 	opts.OnNotifyChange = func(arg string) (string, error) { return openTUINotifyChange(cfg, arg) }
 	opts.OnImpersonateReport = func() string {

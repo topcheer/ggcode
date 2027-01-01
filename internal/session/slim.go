@@ -742,9 +742,10 @@ func (s *JSONLStore) rewriteSlimmed(f *os.File, path, historyPath string, lines 
 	if err := tmp.Close(); err != nil {
 		return 0, fmt.Errorf("closing history temp file: %w", err)
 	}
-	// History first, live file second: a crash between the two duplicates the
-	// moved prefix in a full load (the history is only ever prepended), never
-	// loses it.
+	// History first, live file second: a crash between the two leaves the moved
+	// prefix in both files, so a full load (which prepends the history) shows
+	// those records twice - never loses them. A crash mid-append leaves a torn
+	// tail in the history; the next append terminates it before writing.
 	if err := appendFileTo(historyPath, tmpName); err != nil {
 		return 0, err
 	}
@@ -759,19 +760,25 @@ func (s *JSONLStore) rewriteSlimmed(f *os.File, path, historyPath string, lines 
 	return int64(main.Len()), nil
 }
 
-// appendFileTo appends src to dst (created on demand) and syncs dst. The
-// caller removes src.
+// appendFileTo appends src to dst (created on demand) and syncs dst. A
+// history whose last line lacks its newline (a crash mid-append) is terminated
+// first, so the staged records never fuse onto the torn tail. The caller
+// removes src.
 func appendFileTo(dst, src string) error {
 	in, err := os.Open(src)
 	if err != nil {
 		return fmt.Errorf("opening history temp file: %w", err)
 	}
 	defer in.Close()
-	out, err := os.OpenFile(dst, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600) // codeql[go/path-injection] dst is the validated history path rewriteSlimmed passed in
+	// O_RDWR, not O_WRONLY: terminateTornTail reads the last byte with ReadAt.
+	out, err := os.OpenFile(dst, os.O_CREATE|os.O_RDWR|os.O_APPEND, 0o600) // codeql[go/path-injection] dst is the validated history path rewriteSlimmed passed in
 	if err != nil {
 		return fmt.Errorf("opening history file: %w", err)
 	}
 	defer out.Close()
+	if err := terminateTornTail(out); err != nil {
+		return fmt.Errorf("terminating torn history tail: %w", err)
+	}
 	if _, err := io.Copy(out, in); err != nil {
 		return fmt.Errorf("writing history file: %w", err)
 	}

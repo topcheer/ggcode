@@ -134,7 +134,8 @@ func TestSetSeatIdentityPublishesAndAnnounces(t *testing.T) {
 }
 
 // TestSetSeatIdentityRejectsUnknownSeatAndUnderscores: the seat must be an
-// agent of this process, and no part may carry the composite's "_".
+// agent of this process, and the nick and role (the composite's parts) may
+// not carry "_".
 func TestSetSeatIdentityRejectsUnknownSeatAndUnderscores(t *testing.T) {
 	hub := NewHub("node-me", "tui", "http://node-me", "test-key", NewStore(t.TempDir()), WorkspaceMeta{})
 	t.Cleanup(hub.Close)
@@ -147,9 +148,6 @@ func TestSetSeatIdentityRejectsUnknownSeatAndUnderscores(t *testing.T) {
 	}
 	if _, err := hub.SetSeatIdentity("alice_seat", "alice", "back_end", ""); err == nil {
 		t.Fatal("a role with '_' must be refused")
-	}
-	if _, err := hub.SetSeatIdentity("alice_seat", "alice", "developer", "in_fra"); err == nil {
-		t.Fatal("a team with '_' must be refused")
 	}
 	// Empty parts keep the current identity - the default the roster publish
 	// gave the seat (its name, its roster role, the workspace team).
@@ -167,6 +165,11 @@ func TestSetSeatIdentityRejectsUnknownSeatAndUnderscores(t *testing.T) {
 	hub.SetFleetRoster([]AgentInfo{{Name: "bob_seat", Role: "main"}})
 	if _, ok := hub.SeatIdentityOf("alice_seat"); ok {
 		t.Fatal("a seat that left the roster must not keep an identity")
+	}
+	// The team is not part of the composite, so it may carry "_" (a
+	// workspace-derived team does: "Other_Proj").
+	if id, err := hub.SetSeatIdentity("bob_seat", "bob", "developer", "in_fra"); err != nil || id.Team != "in_fra" {
+		t.Fatalf("a team with '_' is a team like any other: %+v %v", id, err)
 	}
 }
 

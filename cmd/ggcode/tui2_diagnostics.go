@@ -364,8 +364,12 @@ func openTUILanChatSeatNick(hub *lanchat.Hub, seat, input string) (string, error
 		return fmt.Sprintf("Current: %s (role: %s, team: %s, agent: %s)", id.Nick, id.Role, id.Team, id.LANNick()), nil
 	}
 	nick, role, team := lanchat.ParseNickRoleTeam(input)
+	// A seat's /nick without a team segment keeps ITS current team (the one
+	// its session persisted or it set); the process workspace's default is
+	// not the seat's (owner report 2027-01-01: "/nick carol@ops" moved a seat
+	// of team platform to the process default).
 	if !lanchat.HasTeamSegment(input) {
-		team = hub.WorkspaceDefaultTeam()
+		team = ""
 	}
 	if nick == "" {
 		return "", fmt.Errorf("nickname cannot be empty (format: /nick name[@role][@team])")
