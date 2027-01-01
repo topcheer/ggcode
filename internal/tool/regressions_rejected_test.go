@@ -259,13 +259,32 @@ func TestIssue5594EarlierTodayRejected(t *testing.T) {
 // cross midnight; tomorrow otherwise) is legitimate and must create.
 
 // explicitDateExpr mints a 5-field cron with an explicit single day+month
-// (the #5594 scope) at 09:05 local, offset by daysAgo days from now.
+// (the #5594 scope) at 09:05 local, offset by daysAgo days from now. Only a
+// same-year date names a past date: in the first days of January the fixture
+// falls into the previous year and the rejection correctly reads it as this
+// year's upcoming date - see skipIfPastDateCrossesYear.
 func explicitDateExpr(daysAgo int) string {
 	target := time.Now().AddDate(0, 0, -daysAgo)
 	return fmt.Sprintf("5 9 %d %d *", target.Day(), int(target.Month()))
 }
 
+// skipIfPastDateCrossesYear skips the end-to-end past-date tests on the first
+// three days of the year: explicitDateExpr(3) then names a date of the
+// previous year, which oneShotPastDateRejection (correctly) reads as this
+// year's upcoming fire - with day+month alone there is no same-year past
+// date to express yet. The pinned TestIssue5594StaleDateBeyondHorizonStillRejected
+// covers the verdict itself on every day of the year.
+func skipIfPastDateCrossesYear(t *testing.T) {
+	t.Helper()
+	now := time.Now()
+	if now.AddDate(0, 0, -3).Year() != now.Year() {
+		t.Skipf("past-date fixture %q lies in the previous year on %s; no same-year past date exists yet",
+			explicitDateExpr(3), now.Format("2006-01-02"))
+	}
+}
+
 func TestIssue5594PastDateOneShotRejected(t *testing.T) {
+	skipIfPastDateCrossesYear(t)
 	s := cron.NewScheduler(func(string, bool) {}, "")
 	defer s.Shutdown()
 	tool := CronCreateTool{Scheduler: s}
@@ -293,6 +312,7 @@ func TestIssue5594PastDateOneShotRejected(t *testing.T) {
 }
 
 func TestIssue5594FarFlagDoesNotBypassPastDate(t *testing.T) {
+	skipIfPastDateCrossesYear(t)
 	s := cron.NewScheduler(func(string, bool) {}, "")
 	defer s.Shutdown()
 	tool := CronCreateTool{Scheduler: s}
