@@ -2,6 +2,7 @@ package lanchat
 
 import (
 	"fmt"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -55,8 +56,11 @@ func (h *Hub) SetSeatIdentity(seat, nick, role, team string) (SeatIdentity, erro
 		return SeatIdentity{}, fmt.Errorf("%q is not an agent of this process", seat)
 	}
 	key := strings.ToLower(seatName)
+	// A seat that never set one completes from its default (its name, roster
+	// role and its own workspace's team), so set_identity("boss") keeps the
+	// rest.
 	h.mu.RLock()
-	cur := h.seatIdentity[key]
+	cur, _ := h.seatIdentityForLocked(key)
 	h.mu.RUnlock()
 
 	nick, role, team, err := completeSeatIdentity(cur, seatName, nick, role, team)
@@ -73,6 +77,7 @@ func (h *Hub) SetSeatIdentity(seat, nick, role, team string) (SeatIdentity, erro
 		h.seatIdentity = make(map[string]SeatIdentity)
 	}
 	h.seatIdentity[key] = next
+	h.persistSeatIdentityLocked(key, next)
 	// Copy-on-write: a presence goroutine may be marshalling the roster it
 	// read under the lock, so the published slice is never mutated in place.
 	agents := make([]AgentInfo, len(h.agents))
@@ -113,23 +118,232 @@ func completeSeatIdentity(cur SeatIdentity, seatName, nick, role, team string) (
 		role = DefaultRole
 	}
 	if team = strings.TrimSpace(team); team != "" {
-		if team, err = identityPart("team", team); err != nil {
-			return "", "", "", err
-		}
+		// The team is not part of the nick_role composite, so it may carry
+		// "_" (a workspace-derived team does: "Other_Proj"); it is bounded
+		// like every self-reported field.
+		team = sanitizePeerMeta(team, peerMetaMaxRunes)
 	} else {
 		team = cur.Team
 	}
 	return nick, role, team, nil
 }
 
-// SeatIdentityOf returns the LAN identity a seat of this process set (ok
-// false when it never did: it then sends under its bare name).
+// SeatIdentityOf returns the LAN identity a seat of this process sends
+// under: the one its session persisted or it set, else its default (its
+// name, roster role and its own workspace's team). ok is false for the home
+// agent (the process identity is its), the Room host and a name outside the
+// roster.
 func (h *Hub) SeatIdentityOf(seat string) (SeatIdentity, bool) {
 	key := strings.ToLower(strings.TrimSpace(seat))
 	h.mu.RLock()
 	defer h.mu.RUnlock()
-	id, ok := h.seatIdentity[key]
+	return h.seatIdentityForLocked(key)
+}
+
+// seatDefaultIdentity is the identity a seat without one sends under: its
+// name as the nick ("_" -> "-"), its roster role, and the team derived from
+// ITS OWN workspace - the team a standalone instance started in that
+// directory would join (owner report 2027-01-01: every seat of a Room got
+// the process's team "ggcode", whatever directory the seat actually ran
+// in). The process workspace is the fallback for a roster row without one.
+func seatDefaultIdentity(name, role, workspace, fallbackWorkspace string) (SeatIdentity, bool) {
+	if workspace == "" {
+		workspace = fallbackWorkspace
+	}
+	team := DefaultTeamFor(workspace)
+	nick, r, tm, err := completeSeatIdentity(SeatIdentity{}, name, "", role, team)
+	if err != nil {
+		// A roster role the composite cannot carry ("_"): the default role.
+		nick, r, tm, err = completeSeatIdentity(SeatIdentity{}, name, "", "", team)
+		if err != nil {
+			return SeatIdentity{}, false
+		}
+	}
+	return SeatIdentity{Nick: nick, Role: r, Team: tm}, true
+}
+
+// seatIdentityForLocked is SeatIdentityOf under the lock.
+func (h *Hub) seatIdentityForLocked(key string) (SeatIdentity, bool) {
+	if id, ok := h.seatIdentity[key]; ok {
+		return id, true
+	}
+	if key == "" || key == strings.ToLower(h.homeAgent) {
+		return SeatIdentity{}, false
+	}
+	for i := range h.agents {
+		if strings.ToLower(h.agents[i].Name) != key {
+			continue
+		}
+		if h.agents[i].Role == "room" {
+			return SeatIdentity{}, false
+		}
+		return seatDefaultIdentity(h.agents[i].Name, h.agents[i].Role, h.agents[i].Workspace, h.workspace)
+	}
+	return SeatIdentity{}, false
+}
+
+// persistSeatIdentityLocked writes a seat's identity into the lanchat
+// session directory it restores from (RestoreSeatIdentity): the same files
+// a standalone instance's set_identity writes, so the identity survives a
+// restart or a session switch. A seat whose session directory is not known
+// keeps it in memory only.
+func (h *Hub) persistSeatIdentityLocked(key string, id SeatIdentity) {
+	dir := h.seatSessionDir[key]
+	if dir == "" {
+		return
+	}
+	if err := SaveNick(dir, id.Composite()); err != nil {
+		debug.Log("lanchat", "seat %s: persist nick in %s: %v", key, dir, err)
+	}
+	if err := SaveRole(dir, id.Role); err != nil {
+		debug.Log("lanchat", "seat %s: persist role in %s: %v", key, dir, err)
+	}
+	if err := SaveTeam(dir, id.Team); err != nil {
+		debug.Log("lanchat", "seat %s: persist team in %s: %v", key, dir, err)
+	}
+	if err := SaveTeamExplicit(dir); err != nil {
+		debug.Log("lanchat", "seat %s: persist team marker in %s: %v", key, dir, err)
+	}
+}
+
+// RestoreSeatIdentity loads a seat's LAN identity from the session it now
+// runs: the files a standalone instance in that session restores by
+// (SetSessionID) - lanchat-nick (the nick_role composite), lanchat-role,
+// lanchat-team and the explicit-team marker under <baseDir>/sessions/
+// <sessionID>. The same rules apply: the persisted nick and role win, the
+// persisted team wins only when it was set explicitly, else the team
+// follows the seat's own workspace. From then on the seat's set_identity
+// persists there too (persistSeatIdentityLocked). A session that never
+// persisted an identity leaves the seat on its default and forgets what the
+// previous session left (a seat switching sessions must not carry the old
+// one's identity). Nothing is announced beyond the presence. ok is false
+// for the home agent, the Room host and a name outside the roster.
+func (h *Hub) RestoreSeatIdentity(seat, baseDir, sessionID, workspace, role string) (SeatIdentity, bool) {
+	seatName := sanitizePeerMeta(seat, peerMetaMaxRunes)
+	if seatName == "" {
+		return SeatIdentity{}, false
+	}
+	key := strings.ToLower(seatName)
+	dir := ""
+	if baseDir != "" && sessionID != "" && !strings.ContainsAny(sessionID, `\/`) && !strings.Contains(sessionID, "..") {
+		dir = filepath.Join(baseDir, "sessions", sessionID)
+	}
+
+	h.mu.Lock()
+	if key == strings.ToLower(h.homeAgent) || role == "room" {
+		h.mu.Unlock()
+		return SeatIdentity{}, false
+	}
+	if h.seatPending == nil {
+		h.seatPending = make(map[string]seatPending)
+	}
+	if h.seatSessionDir == nil {
+		h.seatSessionDir = make(map[string]string)
+	}
+	if h.seatIdentity == nil {
+		h.seatIdentity = make(map[string]SeatIdentity)
+	}
+	if !h.rosterAgentLocked(key) {
+		// Not in the roster yet: the seat build runs before the fleet adds
+		// it (Fleet.Restore / Spawn build, then Add), so remember where to
+		// load from; the roster publish that follows the Add applies it
+		// (applySeatIdentitiesLocked). Pending entries are kept while the
+		// seat is absent - a status change of another seat publishes the
+		// roster in between - and never pruned by absence: a seat that is
+		// never added leaves one small entry.
+		h.seatPending[key] = seatPending{dir: dir, workspace: workspace, role: role}
+		h.mu.Unlock()
+		return SeatIdentity{}, false
+	}
+	delete(h.seatPending, key)
+	if dir != "" {
+		h.seatSessionDir[key] = dir
+	}
+	h.loadSeatIdentityLocked(key, seatName, dir, workspace, role)
+	agents := make([]AgentInfo, len(h.agents))
+	copy(agents, h.agents)
+	for i := range agents {
+		if strings.ToLower(agents[i].Name) != key {
+			continue
+		}
+		agents[i].Nick, agents[i].Team = "", ""
+		if id, ok := h.seatIdentityForLocked(key); ok {
+			agents[i].Nick, agents[i].Team = id.LANNick(), id.Team
+		}
+	}
+	changed := !rosterEqual(h.agents, agents)
+	h.agents = agents
+	id, ok := h.seatIdentityForLocked(key)
+	h.mu.Unlock()
+	if changed {
+		h.broadcastPresence()
+	}
+	debug.Log("lanchat", "seat %s identity restored from %s: nick=%s role=%s team=%s", seatName, dir, id.Nick, id.Role, id.Team)
 	return id, ok
+}
+
+// seatPending is a restore waiting for its seat to join the roster.
+type seatPending struct {
+	dir, workspace, role string
+}
+
+// rosterAgentLocked reports whether a roster row carries the key.
+func (h *Hub) rosterAgentLocked(key string) bool {
+	for i := range h.agents {
+		if strings.ToLower(h.agents[i].Name) == key {
+			return true
+		}
+	}
+	return false
+}
+
+// loadSeatIdentityLocked reads a seat's identity from its session
+// directory into h.seatIdentity (the rules of RestoreSeatIdentity); a
+// session without persisted files clears the stored one so the default
+// applies. dir "" is a seat without a session yet.
+func (h *Hub) loadSeatIdentityLocked(key, seatName, dir, workspace, role string) {
+	var nick, r, team string
+	explicit := false
+	if dir != "" {
+		nick, _ = LoadNick(dir)
+		r, _ = LoadRole(dir)
+		team, _ = LoadTeam(dir)
+		explicit = LoadTeamExplicit(dir)
+	}
+	if nick == "" && r == "" && !explicit {
+		// Nothing persisted: the default, recomputed from the roster row.
+		delete(h.seatIdentity, key)
+		return
+	}
+	// The composite's tail is the role it was announced with: the role file
+	// wins when the two agree, the composite keeps its LAN nick when they do
+	// not (creator_dev2 with role "dev" stays creator_dev2).
+	compRole := ""
+	if i := strings.LastIndex(nick, "_"); i >= 0 {
+		nick, compRole = nick[:i], nick[i+1:]
+	}
+	if compRole != "" && compRole != r {
+		r = compRole
+	}
+	if r == "" {
+		// A composite without "_" and no role file: the role the seat was
+		// built with, else the default role.
+		r = role
+	}
+	if !explicit {
+		// A team the session never chose follows the seat's workspace, like
+		// a standalone instance's (SetSessionID).
+		if workspace == "" {
+			workspace = h.workspace
+		}
+		team = DefaultTeamFor(workspace)
+	}
+	if n, ro, tm, err := completeSeatIdentity(SeatIdentity{}, seatName, nick, r, team); err == nil {
+		h.seatIdentity[key] = SeatIdentity{Nick: n, Role: ro, Team: tm}
+	} else {
+		debug.Log("lanchat", "seat %s: persisted identity %q/%q/%q unusable: %v", seatName, nick, r, team, err)
+		delete(h.seatIdentity, key)
+	}
 }
 
 // seatLANNick is the FromNick a seat sends under: its identity's agent nick
@@ -144,7 +358,7 @@ func (h *Hub) seatLANNick(seat string) string {
 // applySeatIdentitiesLocked writes every stored seat identity into the
 // roster entries and forgets the ones whose seat left the roster.
 func (h *Hub) applySeatIdentitiesLocked(agents []AgentInfo) []AgentInfo {
-	if len(h.seatIdentity) == 0 {
+	if len(h.seatIdentity) == 0 && len(h.seatPending) == 0 {
 		return agents
 	}
 	applied := make([]AgentInfo, len(agents))
@@ -153,6 +367,19 @@ func (h *Hub) applySeatIdentitiesLocked(agents []AgentInfo) []AgentInfo {
 	for i := range applied {
 		key := strings.ToLower(applied[i].Name)
 		present[key] = true
+		// A restore recorded before the seat joined the roster loads now -
+		// unless the row turns out to be the Room host (the build passed an
+		// empty role): it never carries a seat identity.
+		if p, ok := h.seatPending[key]; ok && applied[i].Role != "room" {
+			delete(h.seatPending, key)
+			if p.dir != "" {
+				if h.seatSessionDir == nil {
+					h.seatSessionDir = make(map[string]string)
+				}
+				h.seatSessionDir[key] = p.dir
+			}
+			h.loadSeatIdentityLocked(key, applied[i].Name, p.dir, p.workspace, p.role)
+		}
 		if id, ok := h.seatIdentity[key]; ok {
 			applied[i].Nick, applied[i].Team = id.LANNick(), id.Team
 		}
@@ -160,6 +387,11 @@ func (h *Hub) applySeatIdentitiesLocked(agents []AgentInfo) []AgentInfo {
 	for key := range h.seatIdentity {
 		if !present[key] {
 			delete(h.seatIdentity, key)
+		}
+	}
+	for key := range h.seatSessionDir {
+		if !present[key] {
+			delete(h.seatSessionDir, key)
 		}
 	}
 	return applied
@@ -217,24 +449,18 @@ func (h *Hub) broadcastSeatNickChange(seat string, id SeatIdentity) {
 	}
 }
 
-// ensureSeatIdentitiesLocked gives every roster agent that has no identity
-// yet the default one: its name as the nick ("_" -> "-", the composite's
-// separator), its roster role else DefaultRole, the workspace default team.
+// ensureSeatIdentitiesLocked gives every roster row without an identity the
+// default one in the published roster: its name as the nick ("_" -> "-"),
+// its roster role, the team of ITS OWN workspace (seatDefaultIdentity).
 // Before this, a seat had an identity only once its own model happened to
 // run set_identity, so a Room of 24 seats showed two nicks and the rest sent
 // under bare names (owner report 2026-12-31). The home agent (the process
-// identity) and the Room host get none. A default is not a rename: nothing
-// is announced beyond the presence that follows, and a later set_identity /
-// SetSeatIdentity still overrides it.
+// identity) and the Room host get none. The default is computed per publish
+// and never stored: it follows the row (a seat that switches workspace or
+// session changes team with it), a later set_identity / RestoreSeatIdentity
+// replaces it, and nothing is announced beyond the presence that follows.
 func (h *Hub) ensureSeatIdentitiesLocked(agents []AgentInfo) []AgentInfo {
 	home := strings.ToLower(h.homeAgent)
-	// The team a seat joins by default is the one the process identity is
-	// in (its /nick or persisted team) - what "send_team to my team" means
-	// in that Room - else the workspace default.
-	team := strings.TrimSpace(h.team)
-	if team == "" {
-		team = DefaultTeamFor(h.workspace)
-	}
 	missing := false
 	for i := range agents {
 		key := strings.ToLower(agents[i].Name)
@@ -249,27 +475,20 @@ func (h *Hub) ensureSeatIdentitiesLocked(agents []AgentInfo) []AgentInfo {
 	if !missing {
 		return agents
 	}
-	if h.seatIdentity == nil {
-		h.seatIdentity = make(map[string]SeatIdentity)
-	}
 	applied := make([]AgentInfo, len(agents))
 	copy(applied, agents)
 	for i := range applied {
 		key := strings.ToLower(applied[i].Name)
-		if _, ok := h.seatIdentity[key]; ok || key == home || applied[i].Role == "room" {
+		if key == home || applied[i].Role == "room" {
 			continue
 		}
-		nick, role, tm, err := completeSeatIdentity(SeatIdentity{}, applied[i].Name, "", applied[i].Role, team)
-		if err != nil {
-			// A roster role the composite cannot carry ("_"): the default role.
-			nick, role, tm, err = completeSeatIdentity(SeatIdentity{}, applied[i].Name, "", "", team)
-			if err != nil {
-				continue
-			}
+		if id, ok := h.seatIdentity[key]; ok {
+			applied[i].Nick, applied[i].Team = id.LANNick(), id.Team
+			continue
 		}
-		id := SeatIdentity{Nick: nick, Role: role, Team: tm}
-		h.seatIdentity[key] = id
-		applied[i].Nick, applied[i].Team = id.LANNick(), id.Team
+		if id, ok := seatDefaultIdentity(applied[i].Name, applied[i].Role, applied[i].Workspace, h.workspace); ok {
+			applied[i].Nick, applied[i].Team = id.LANNick(), id.Team
+		}
 	}
 	return applied
 }

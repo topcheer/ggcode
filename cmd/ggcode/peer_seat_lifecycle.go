@@ -1,6 +1,9 @@
 package main
 
 import (
+	"path/filepath"
+
+	"github.com/topcheer/ggcode/internal/config"
 	"github.com/topcheer/ggcode/internal/session"
 )
 
@@ -45,8 +48,31 @@ func (s *peerSeat) afterSeatActivate(ses *session.Session) {
 			s.shell.AppendSystemNote(note)
 		}
 	}
+	s.restoreLANIdentity()
 	rebindOpenTUISwarm(s.swarmMgr, ses.ID)
 	if s.shell != nil {
 		s.shell.ResetAgents()
 	}
+}
+
+// restoreLANIdentity loads the seat's LAN identity from the session it now
+// runs: the lanchat-nick / lanchat-role / lanchat-team files under
+// <identityDir>/sessions/<sessionID> - what a standalone instance in that
+// session would restore (SetSessionID) - else the default from the seat's
+// own workspace. Until this, every seat of a Room got the Room's
+// placeholder identity and the process's team whatever directory the seat
+// ran in (owner report 2027-01-01: 30 old sessions lost their identities).
+// From here on the seat's set_identity persists there too. The home agent
+// (the process identity) and the Room host keep theirs.
+func (s *peerSeat) restoreLANIdentity() {
+	if s == nil || s.host == nil || s.host.deps.lanchat == nil || s.ag == nil || seatLANIdentity(s.spec) == "" {
+		return
+	}
+	baseDir := ""
+	if s.identityDir != nil {
+		baseDir = s.identityDir()
+	} else {
+		baseDir = filepath.Join(config.ConfigDir(), "lanchat")
+	}
+	s.host.deps.lanchat.RestoreSeatIdentity(s.spec.Name, baseDir, s.ag.SessionID(), s.spec.Workspace, s.spec.Role)
 }
