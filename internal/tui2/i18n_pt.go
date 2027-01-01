@@ -1230,6 +1230,13 @@ var ptUIStrings = map[string]string{
 	"Press x again to close %s":                                                                           "Pressione x de novo para fechar %s",
 	"Closed %s":                                                                                           "%s fechado",
 	"guard: human input needed — /continue":                                                               "guard: entrada humana necessária — /continue",
+	// The Room stream's back-to-bottom pill (owner report 2027-01-01)
+	"↓ Back to bottom": "↓ Voltar ao fim",
+	// The inbox of cards to the human (owner clarification 2027-01-01)
+	"Awaiting your reply (%d)":                "Aguardando sua resposta (%d)",
+	"Dismiss all":                             "Descartar tudo",
+	"Alt+Q inbox · click an option to answer": "Alt+Q caixa · clique uma opção para responder",
+	"↑↓ card · ←→ option · enter reply · d dismiss all · Alt+Q back": "↑↓ cartão · ←→ opção · enter responder · d descartar tudo · Alt+Q voltar",
 	"working":                "trabalhando",
 	"↑↓ task · enter accept": "↑↓ tarefa · enter aceitar",
 	"a accept · r reopen · o reassign · p drop plan · d delegate acceptance · Alt+B back": "a aceitar · r reabrir · o reatribuir · p descartar plano · d delegar aceitação · Alt+B voltar",

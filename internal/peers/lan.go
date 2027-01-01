@@ -560,6 +560,11 @@ func (r *LANRelay) posted(m Message) {
 		return
 	}
 	text := m.Text
+	if m.Card != nil {
+		// A text-only surface gets the card's one line after the post; the
+		// structured card stays in the Room log (card.go).
+		text = strings.TrimSpace(text + "\n" + m.Card.Flatten())
+	}
 	if agent {
 		// The agent prefix is the speaker's seat id (its LAN identity): the
 		// peer's Room names it back on the reply (ToAgent), which resolves

@@ -44,6 +44,15 @@ import (
 // a second x within roomCloseArmTTL closes). While an @mention is being typed
 // the strip above the composer claims ▲/▼ (highlight), Tab (cycle), Enter
 // (complete instead of submit) and Esc (close); PgUp/PgDn page the stream.
+// Enter in the composer returns the stream to its newest row at once (the
+// message is sent, or an empty line just jumps), and while the reader is away
+// from the bottom a "↓ Back to bottom" pill floats over the stream's
+// bottom-right corner - a click scrolls back down (owner report 2027-01-01).
+// A seat's post renders as markdown (room_view_markdown.go); the human's own
+// rows, system rows, task rows and LAN-relayed rows stay plain text. A seat's
+// card to the human pins in an "awaiting your reply" inbox between the stream
+// and the composer (room_view_inbox.go): Alt+Q hands the keys to it, Enter or
+// a click on an option answers.
 
 const (
 	// The AGENTS column takes roomSidebarPercent of the terminal width,
@@ -70,6 +79,10 @@ const (
 
 	roomTitle       = "Room"
 	roomAgentsTitle = "AGENTS"
+	// roomBackToBottomLabel is the pill over the stream's bottom-right corner
+	// while the reader is away from the newest row (owner report 2027-01-01:
+	// 当主界面不在底部的时候增加回到底部浮层，点击回到底部).
+	roomBackToBottomLabel = "↓ Back to bottom"
 	// The keys are English and go through tr (the host's catalog): zhUIStrings
 	// carries today's Chinese for each, the other catalogs their own (owner
 	// question 2026-12-29: Room mode had the translator wired but Chinese
@@ -115,6 +128,11 @@ type RoomViewOptions struct {
 	Tr func(string) string
 	// OnSay receives the composer's submitted text.
 	OnSay func(text string)
+	// OnReply receives the composer's submitted answer to a card (the
+	// inbox's Enter or an option click prefilled it): the host threads the
+	// post under the card's row (in_reply_to). nil keeps OnSay for every
+	// submit.
+	OnReply func(text string, inReplyTo int64)
 	// OnSlashSuggest completes a composer text that starts with "/" (the
 	// host asks its shell: command names, then the host's argument
 	// completions); nil leaves the strip to mentions only. Name is the text
@@ -138,6 +156,9 @@ type RoomViewOptions struct {
 
 // RoomRow is one line of the Room stream.
 type RoomRow struct {
+	// ID is the Room message's id (0 for rows the host makes up: console
+	// lines, test rows): the reply target of a card the human answers.
+	ID   int64
 	From string
 	Text string
 	At   time.Time
@@ -147,6 +168,9 @@ type RoomRow struct {
 	// InReplyTo is the sequence number of the message this one replies to
 	// (0 = not a reply); the stream prefixes such rows with "↳".
 	InReplyTo int64
+	// Card is the structured card a seat addressed to the human (room_say
+	// with `card`); the view pins it in the inbox (room_view_inbox.go).
+	Card *peers.RoomCard
 }
 
 // AgentRow is one block of the AGENTS sidebar.
@@ -187,17 +211,21 @@ type RoomSnapshot struct {
 // RoomView is the Room screen: header, stream, AGENTS sidebar, mention strip,
 // composer and status bar under one root node (Frame).
 type RoomView struct {
-	opts     RoomViewOptions
-	app      *opentui.App
-	theme    Theme
-	root     *core.Node
-	header   *core.Node
-	stream   *widgets.VirtualList
-	agents   *core.Node
-	strip    *core.Node
-	stripH   int
-	composer *widgets.Textarea
-	status   *core.Node
+	opts   RoomViewOptions
+	app    *opentui.App
+	theme  Theme
+	root   *core.Node
+	header *core.Node
+	stream *widgets.VirtualList
+	// streamWrap is the stream's own box so backToBottom can float over its
+	// bottom-right corner without covering the composer.
+	streamWrap   *core.Node
+	backToBottom *widgets.Button
+	agents       *core.Node
+	strip        *core.Node
+	stripH       int
+	composer     *widgets.Textarea
+	status       *core.Node
 
 	snap       RoomSnapshot
 	agentsRows []AgentRow // Room host first, then the snapshot order
@@ -224,10 +252,35 @@ type RoomView struct {
 	armTimer   *time.Timer
 
 	// closedName is the agent the second x closed, shown in the strip until
-	// closedUntil (noticeTimer clears it on the UI thread).
+	// closedUntil; copiedURL is the link a click on a seat row's link copied
+	// ("Copied <url>"). One strip notice at a time - a new one replaces the
+	// old - and noticeTimer clears whichever shows on the UI thread.
 	closedName  string
 	closedUntil time.Time
+	copiedURL   string
 	noticeTimer *time.Timer
+
+	// mdRows caches each seat row's markdown body across refreshes (UI thread
+	// only; room_view_markdown.go).
+	mdRows map[int]*roomMarkdown
+
+	// The "awaiting your reply" inbox (room_view_inbox.go): the cards the
+	// seats addressed to the human, pinned between the stream and the
+	// composer until the human answers or dismisses them.
+	inbox             *core.Node
+	inboxCards        []roomInboxCard
+	inboxSeen         map[string]bool
+	inboxSel          int  // selected card index into inboxCards; -1 when none
+	inboxActive       bool // the inbox mode is on: the composer's keys navigate the inbox
+	inboxOpt          int  // chosen option of the selected card's first ask; -1 = its default
+	inboxHover        int  // hovered card index; -1 when none
+	inboxHoverDismiss bool // the mouse is on the Dismiss button
+	inboxW            int  // content width at the last layout
+	inboxVer          int  // bumped on every change the plan depends on
+	inboxPlan         *roomInboxPlan
+	inboxBodies       map[string]*roomInboxBody
+	inboxShownBody    *roomInboxBody // the selected card's body, attached to the inbox
+	replyTarget       int64          // the card row the composer's next submit answers (0 = none)
 
 	// flashKey is the hint key the human just used ("tab", "x", "alt+b");
 	// every hint draws it bold on the hover background until flashUntil.
@@ -275,11 +328,14 @@ func NewRoomView(opts RoomViewOptions) *RoomView {
 		th = *opts.Theme
 	}
 	v := &RoomView{
-		opts:  opts,
-		app:   opts.App,
-		theme: th,
-		sel:   -1,
-		hover: -1,
+		opts:       opts,
+		app:        opts.App,
+		theme:      th,
+		sel:        -1,
+		hover:      -1,
+		inboxSel:   -1,
+		inboxHover: -1,
+		inboxOpt:   -1,
 	}
 
 	root := core.NewNode("tui2.room")
@@ -294,6 +350,7 @@ func NewRoomView(opts RoomViewOptions) *RoomView {
 
 	v.buildHeader(root)
 	v.buildMain(root)
+	v.buildInbox(root)
 	v.buildStrip(root)
 	v.buildComposer(root)
 	v.buildStatus(root)
@@ -385,6 +442,9 @@ func (v *RoomView) Update(snap RoomSnapshot) {
 		v.disarmClose()
 	}
 	v.reloadStream()
+	v.pruneMarkdownBodies()
+	v.syncInbox()
+	v.refreshInbox()
 	if v.mention.active {
 		// The roster may have changed the candidates.
 		v.recomputeMention()
@@ -418,6 +478,34 @@ func (v *RoomView) reloadStream() {
 	if first > 0 {
 		v.stream.ScrollToIndex(first)
 	}
+}
+
+// syncBackToBottom toggles the "back to bottom" pill: it is visible whenever
+// the stream is scrolled away from its newest row - the wheel, a scrollbar
+// drag, PgUp, or rows that arrived while the reader was up there - and hidden
+// again once the list follows the bottom. Called after every stream event and
+// layout (the layout after Update's reload included), after the page keys and
+// after a submit.
+func (v *RoomView) syncBackToBottom() {
+	if v.backToBottom == nil || v.stream == nil {
+		return
+	}
+	away := v.stream.MaxOffset() > 0 && v.stream.Offset() < v.stream.MaxOffset()
+	if v.backToBottom.Node.Visible == away {
+		return
+	}
+	v.backToBottom.Node.Visible = away
+	v.backToBottom.Node.MarkDirty()
+}
+
+// backToLatest scrolls the stream to its newest row, resumes following it and
+// hides the pill (the pill's click and the composer's Enter both land here).
+func (v *RoomView) backToLatest() {
+	if v.stream == nil {
+		return
+	}
+	v.stream.ScrollToBottom()
+	v.syncBackToBottom()
 }
 
 // --- Header ---------------------------------------------------------------------
@@ -517,7 +605,48 @@ func (v *RoomView) buildMain(root *core.Node) {
 	v.stream.Node.Style.FlexShrink = 1
 	v.stream.Node.Style.MinWidth = core.Px(0)
 	v.stream.Node.Style.Padding = core.Insets{Left: 1, Right: 1}
-	row.AddChild(v.stream.Node)
+
+	// The stream gets its own box so the "back to bottom" pill can float over
+	// the transcript's bottom-right corner without covering the composer (the
+	// home shell's "↓ Latest" hotspot, owner report 2027-01-01). It is hidden
+	// while the list follows the bottom; syncBackToBottom toggles it.
+	v.streamWrap = core.NewNode("tui2.room.stream.wrap")
+	v.streamWrap.Style.Direction = core.Column
+	v.streamWrap.Style.FlexGrow = 1
+	v.streamWrap.Style.FlexShrink = 1
+	v.streamWrap.Style.MinWidth = core.Px(0)
+	v.streamWrap.AddChild(v.stream.Node)
+	v.backToBottom = widgets.NewButton("tui2.room.backToBottom", widgets.ButtonOptions{
+		Label:   v.tr(roomBackToBottomLabel),
+		Style:   core.Style{Fg: th.Accent, Bg: th.Panel, Bold: true},
+		Hover:   core.Style{Fg: th.Panel, Bg: th.Accent, Bold: true},
+		Padding: core.Symmetric(0, 1),
+		OnClick: v.backToLatest,
+	})
+	// Not focusable: a click must not pull the keyboard out of the composer
+	// (Enter there is the keyboard path to the same action).
+	v.backToBottom.Node.Focusable = false
+	v.backToBottom.Node.Style.Position = core.PositionAbsolute
+	v.backToBottom.Node.Style.Bottom = core.Px(0)
+	v.backToBottom.Node.Style.Right = core.Px(2)
+	v.backToBottom.Node.Z = 1
+	v.backToBottom.Node.Visible = false
+	v.streamWrap.AddChild(v.backToBottom.Node)
+	row.AddChild(v.streamWrap)
+
+	// The list handles the wheel and scrollbar drags inside itself and
+	// re-clamps its offset at every layout (a resize, a reload), so the pill is
+	// synced after each of its events and layouts rather than polled.
+	listEvent, listLayout := v.stream.Node.EventFunc, v.stream.Node.OnLayoutFunc
+	v.stream.Node.EventFunc = func(n *core.Node, ev *core.Event) bool {
+		handled := listEvent(n, ev)
+		v.syncBackToBottom()
+		return handled
+	}
+	v.stream.Node.OnLayoutFunc = func(n *core.Node) {
+		listLayout(n)
+		v.syncBackToBottom()
+	}
 
 	v.agents = core.NewNode("tui2.room.agents")
 	// 35% of the width clamped to [24, 40] cells (roomSidebarWidthFor).
@@ -540,10 +669,15 @@ func roomSidebarWidthFor(w int) int {
 }
 
 // buildMessageRow returns the node of one stream row; the text is drawn
-// live from the snapshot so Update never has to touch cached rows.
+// live from the snapshot so Update never has to touch cached rows. A seat
+// row's markdown body is its cached node (markdownBody), re-attached to the
+// fresh row: Reload drops the row nodes, never the bodies.
 func (v *RoomView) buildMessageRow(index int) *core.Node {
 	row := core.NewNode(fmt.Sprintf("tui2.room.msg.%d", index))
 	row.DrawFunc = func(n *core.Node, ctx *core.DrawContext) { v.drawMessage(n, ctx, index) }
+	if index >= 0 && index < len(v.snap.Messages) && roomRowIsMarkdown(v.snap.Messages[index]) {
+		row.AddChild(v.markdownBody(index).body)
+	}
 	return row
 }
 
@@ -569,13 +703,19 @@ func (v *RoomView) messageLines(m RoomRow, textW int) []string {
 }
 
 // heightFor is the VirtualList's row height: as many lines as the wrapped
-// text takes at the stream width (never less than one).
+// text takes at the stream width (never less than one). A seat row's body is
+// measured by its markdown widgets at the text column's width - the width
+// they draw at (markdownBody).
 func (v *RoomView) heightFor(index, width int) int {
 	if index < 0 || index >= len(v.snap.Messages) {
 		return 1
 	}
-	_, textW := v.rowColumns(v.snap.Messages[index].From, width)
-	return max(1, len(v.messageLines(v.snap.Messages[index], textW)))
+	m := v.snap.Messages[index]
+	_, textW := v.rowColumns(m.From, width)
+	if roomRowIsMarkdown(m) && textW >= 1 {
+		return v.markdownBody(index).heightFor(textW)
+	}
+	return max(1, len(v.messageLines(m, textW)))
 }
 
 // messageText is a stream row's rendered text: line ends are normalised to
@@ -604,7 +744,8 @@ func messageText(m RoomRow) string {
 // drawMessage paints one message as "name_role  text" over as many lines as
 // the wrapped text takes (continuation lines start at the text column): the
 // speaker in its palette colour, system rows dim, @mentioned text in the
-// warning colour.
+// warning colour. A seat row's markdown body (the row's child node) draws the
+// text column itself, in the same colours.
 func (v *RoomView) drawMessage(n *core.Node, ctx *core.DrawContext, index int) {
 	th := v.theme
 	ctx.Fill(n.Bounds, core.Style{Bg: th.Bg})
@@ -625,6 +766,9 @@ func (v *RoomView) drawMessage(n *core.Node, ctx *core.DrawContext, index int) {
 		textStyle = core.Style{Fg: th.Warning, Bg: th.Bg}
 	}
 	ctx.Text(x, y, name, nameStyle, "")
+	if roomRowIsMarkdown(m) {
+		return
+	}
 	if textW <= 2 {
 		return
 	}
@@ -1142,35 +1286,49 @@ func (v *RoomView) armOrCloseSelected() {
 
 // showClosed keeps "Closed name" in the strip for roomCloseDoneTTL.
 func (v *RoomView) showClosed(name string) {
+	v.copiedURL = ""
 	v.closedName, v.closedUntil = name, time.Now().Add(roomCloseDoneTTL)
 	v.refreshStrip()
-	if v.app != nil {
-		if v.noticeTimer != nil {
-			v.noticeTimer.Stop()
-		}
-		v.noticeTimer = time.AfterFunc(roomCloseDoneTTL, func() {
-			v.app.Post(v.clearClosed)
-		})
-	}
+	v.armNotice(roomCloseDoneTTL)
 }
 
-// clearClosed drops the "Closed name" notice (its timer, or the next x).
-func (v *RoomView) clearClosed() {
-	if v.closedName == "" {
+// showCopied keeps "Copied <url>" in the strip for roomCloseDoneTTL: the
+// feedback a link click gives, where the transcript's status line would.
+func (v *RoomView) showCopied(url string) {
+	v.closedName, v.closedUntil = "", time.Time{}
+	v.copiedURL = url
+	v.refreshStrip()
+	v.armNotice(roomCloseDoneTTL)
+}
+
+// armNotice schedules the strip notice's expiry on the UI thread.
+func (v *RoomView) armNotice(d time.Duration) {
+	if v.app == nil {
 		return
 	}
 	if v.noticeTimer != nil {
 		v.noticeTimer.Stop()
+	}
+	v.noticeTimer = time.AfterFunc(d, func() {
+		v.app.Post(v.clearNotice)
+	})
+}
+
+// clearNotice drops the strip's transient notice ("Closed name" / "Copied
+// url"): its timer, or the next x.
+func (v *RoomView) clearNotice() {
+	if v.noticeTimer != nil {
+		v.noticeTimer.Stop()
 		v.noticeTimer = nil
 	}
-	v.closedName, v.closedUntil = "", time.Time{}
+	v.closedName, v.closedUntil, v.copiedURL = "", time.Time{}, ""
 	v.refreshStrip()
 }
 
 // armClose arms the close of name for roomCloseArmTTL and schedules the
 // disarm on the UI thread.
 func (v *RoomView) armClose(name string) {
-	v.clearClosed()
+	v.clearNotice()
 	if v.armTimer != nil {
 		v.armTimer.Stop()
 	}
@@ -1233,6 +1391,14 @@ func (v *RoomView) key(ev *core.KeyEvent) bool {
 		}
 		return true
 	}
+	// Alt+Q turns the inbox mode on while cards wait (the composer keeps the
+	// focus and its key hook routes the navigation keys to the inbox; the
+	// chord ends the mode again) - a free chord: the shell's Alt+arrows are
+	// bound to session cycling and never reach the Room.
+	if roomIsInboxChord(ev) && len(v.inboxCards) > 0 {
+		v.inboxEnter()
+		return true
+	}
 	switch ev.Key {
 	case core.KeyTab, core.KeyBacktab:
 		if v.app == nil {
@@ -1272,6 +1438,7 @@ func (v *RoomView) scrollStream(down bool) bool {
 	} else {
 		v.stream.ScrollBy(-page)
 	}
+	v.syncBackToBottom()
 	return true
 }
 
@@ -1622,7 +1789,7 @@ func (v *RoomView) refreshStrip() {
 		return
 	}
 	h := 0
-	if v.mention.active || v.slash.active || v.armedName != "" || v.closedName != "" {
+	if v.mention.active || v.slash.active || v.armedName != "" || v.closedName != "" || v.copiedURL != "" {
 		h = 1
 	}
 	if h == 0 && v.stripH == 0 {
@@ -1634,8 +1801,9 @@ func (v *RoomView) refreshStrip() {
 }
 
 // drawStrip paints the strip: the pending-close notice first (warning
-// colour), else the "@name" candidates with the highlighted one in the accent
-// colour and the key hint right-aligned when it fits.
+// colour), else the "Closed name" / "Copied url" notice, else the "@name"
+// candidates with the highlighted one in the accent colour and the key hint
+// right-aligned when it fits.
 func (v *RoomView) drawStrip(n *core.Node, ctx *core.DrawContext) {
 	th := v.theme
 	if n.Bounds.W <= 0 || n.Bounds.H <= 0 {
@@ -1654,6 +1822,10 @@ func (v *RoomView) drawStrip(n *core.Node, ctx *core.DrawContext) {
 			text, style = v.trf(roomCloseArmNotice, v.armedName), core.Style{Fg: th.Warning, Bold: true, Bg: th.Panel}
 		}
 		ctx.Text(x, y, textutil.Truncate(text, w, "…"), style, "")
+		return
+	}
+	if v.copiedURL != "" {
+		ctx.Text(x, y, textutil.Truncate(v.trf("Copied %s", v.copiedURL), w, "…"), core.Style{Fg: th.Success, Bg: th.Panel}, "")
 		return
 	}
 	if v.slash.active && len(v.slash.matches) > 0 {
@@ -1731,8 +1903,15 @@ func (v *RoomView) buildComposer(root *core.Node) {
 		MinLines:     1,
 		MaxLines:     4,
 		EnterSubmits: true,
-		OnChange:     func(string) { v.recomputeMention(); v.recomputeSlash() },
-		OnSubmit:     v.submit,
+		OnChange: func(s string) {
+			// A composer emptied by hand is no longer a card's answer.
+			if strings.TrimSpace(s) == "" {
+				v.replyTarget = 0
+			}
+			v.recomputeMention()
+			v.recomputeSlash()
+		},
+		OnSubmit: v.submit,
 	})
 	v.composer.Node.Style.FlexGrow = 1
 	v.composer.Node.Style.FlexShrink = 1
@@ -1745,6 +1924,10 @@ func (v *RoomView) buildComposer(root *core.Node) {
 	orig := v.composer.Node.KeyFunc
 	v.composer.Node.KeyFunc = func(n *core.Node, ev *core.KeyEvent) bool {
 		v.disarmClose()
+		// The inbox mode claims the navigation keys first (room_view_inbox.go).
+		if v.inboxKey(ev) {
+			return true
+		}
 		if v.paletteKey(ev) {
 			return true
 		}
@@ -1780,12 +1963,27 @@ func (v *RoomView) paletteKey(ev *core.KeyEvent) bool {
 }
 
 // submit clears the composer and hands the text to OnSay (blank input is
-// dropped, matching the Shell's Submit).
+// dropped, matching the Shell's Submit). Either way Enter returns the stream
+// to its newest row at once (owner report 2027-01-01: 输入框回车自动滚动到底部):
+// the sent message lands in view when the host's snapshot arrives, and
+// Enter on an empty composer is the keyboard way back to the bottom. The
+// jump comes first so a host that refreshes inside OnSay finds the list
+// following again.
 func (v *RoomView) submit(text string) {
+	// Read the target before Clear: the empty composer is no longer an answer.
+	target := v.replyTarget
+	v.replyTarget = 0
 	v.composer.Clear()
 	v.recomputeMention()
+	v.backToLatest()
 	text = strings.TrimSpace(text)
 	if text == "" {
+		return
+	}
+	// An answer prefilled by the inbox is threaded under the card's row so
+	// the seat sees what it answers; the host falls back to a plain post.
+	if target != 0 && v.opts.OnReply != nil {
+		v.opts.OnReply(text, target)
 		return
 	}
 	if fn := v.opts.OnSay; fn != nil {

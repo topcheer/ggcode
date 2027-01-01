@@ -72,6 +72,10 @@ type FleetAPI interface {
 	// Addressed reports whether msg addresses the roster agent member the way
 	// the Room routes it (@all, its roster name, its seat id).
 	Addressed(msg Message, member string) bool
+	// SayCard posts text with a card for the human (room_say with `card`,
+	// card.go), threaded under inReplyTo when it is not 0; the guard
+	// refusal is Say's. The card is validated by the tool, not here.
+	SayCard(agent, text string, card *RoomCard, inReplyTo int64) (Message, error)
 }
 
 // *Fleet is the FleetAPI. Say, Subscribe, Agents, Close, Board and BoardChanged

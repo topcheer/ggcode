@@ -834,6 +834,17 @@ func (f *Fleet) Say(agent, text string) (Message, error) {
 	return f.room.Post(agent, text, KindPost)
 }
 
+// SayCard posts text with a card for the human (room_say with `card`,
+// card.go): the guard refusal is Say's and the card rides on the message;
+// inReplyTo threads the post under that message (0 = a plain post).
+func (f *Fleet) SayCard(agent, text string, card *RoomCard, inReplyTo int64) (Message, error) {
+	if err := f.guardRefusal(agent); err != nil {
+		return Message{}, err
+	}
+	f.markSaid(agent)
+	return f.room.PostCard(agent, text, card, inReplyTo)
+}
+
 // markSaid records that the agent spoke in the Room: the turn the Room
 // started is answered (no "said nothing" notice) and its words are read
 // (the badge was for output the human had not seen).

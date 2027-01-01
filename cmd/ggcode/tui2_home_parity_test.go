@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/topcheer/ggcode/internal/util"
 	"image"
 	"image/png"
 	"net/http"
@@ -431,11 +432,9 @@ func TestActivateTUISessionBindsTheSwarmProcessOwnerSession(t *testing.T) {
 
 func parityHomeDir(t *testing.T) string {
 	t.Helper()
-	home, err := os.UserHomeDir()
-	if err != nil {
-		t.Fatal(err)
-	}
-	return home
+	// util.HomeDir honours the HOME override the way production code does
+	// (os.UserHomeDir bypasses it - TestNoDirectOsUserHomeDirOutsideUtil).
+	return util.HomeDir()
 }
 
 // ---- item 7: A2A task lifecycle events ----

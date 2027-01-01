@@ -76,6 +76,19 @@ This page describes the terminal UI; the other surfaces of the same Room
   (the browser's panel click) moves the TUI to that panel too - never off the
   Board you opened, nor off a panel with a draft or a dialog.
 - **Badges**: `① N` on an agent is output you have not seen - one count per item (a streamed reply is one item, however many chunks it arrives in; each tool call, result and reasoning block is one) while its panel was not the one open; opening the panel or the agent's own Room post clears it. `⚠ N` is open approvals. A working row shows `thinking…` until its first tool call, then the tool name and a running clock (`m:ss`); a failed or unavailable row shows the reason. `PgUp` / `PgDn` scroll the stream.
+- **The stream follows its newest row**: `Enter` in the composer returns the
+  stream to the bottom at once - the message you send is in view when the Room
+  echoes it, and `Enter` on an empty line just jumps down. Scroll up (wheel,
+  `PgUp`) and a `↓ Back to bottom` pill floats over the stream's bottom-right
+  corner (never over the composer): click it to return, and rows that arrive
+  while you read up there stay below the fold until you do.
+- **Seat messages render as Markdown**: what an agent (or the Room host) posts
+  goes through the same renderer as its panel's transcript - headings, lists,
+  code blocks, tables, quotes and rules as blocks; inline bold / italic / code /
+  links; a click on a link copies the URL and the strip above the composer says
+  so. The speaker label stays, an `@human` mention keeps its warning colour,
+  and the body re-wraps with the stream's width. Your own posts, system rows,
+  task rows and LAN-relayed rows stay plain text (their line breaks as typed).
 - **Workspace column**: `.` is the host workspace (the directory ggcode was started in - `home` and the Room host), `./.ggcode/worktrees/<name>` a worktree of it, anything else the full path.
 - **Approvals** open one dialog at a time and name the agent in the title
   (`Permission required · reviewer`). A request on a hidden panel only raises
@@ -134,6 +147,60 @@ This page describes the terminal UI; the other surfaces of the same Room
   mouse highlight the list the same way: `Tab` into the list (the AGENTS title
   turns accent) selects the first block at once, and a selected block has the
   hover background plus the accent bar and a bold name.
+
+### Cards to the human
+
+A seat that needs something from **you** - an answer, a decision, a sign-off -
+posts it as a **card** with `room_say`'s `card` object instead of a wall of
+text. The Room pins every card that waits for you in an inbox between the
+stream and the composer, titled `待你回复 (N)` / *Awaiting your reply (N)*;
+it takes no space while nothing waits and never hides on its own while a card
+is pending.
+
+```json
+{"text": "@human which branch do we ship?",
+ "card": {"kind": "question", "title": "Which branch?",
+          "body": "**main** is green; dev has the fix.",
+          "asks": [{"q": "Branch?", "options": ["main", "dev"], "default": "main"}],
+          "ref": "PR 42", "deadline": "Fri"}}
+```
+
+- `kind` is one of `question` `decision` `report` `blocked` `done` (shown as
+  `?` `!` `=` `x` `v`; the default is `question`). `title` is the one line
+  you read first (required, up to 120 characters); `body` is markdown detail
+  (up to 4000); `ref` a PR / file / link (up to 200); `deadline` free text
+  (up to 40).
+- `asks` (up to 8) each carry `q`, up to 6 `options` (80 characters each) and
+  `default`, one of the options, that a plain `Enter` sends. The tool refuses
+  the post - nothing is posted - when a bound is broken, when an ask has no
+  `q`, or when its `default` is not one of its options. A card is only
+  accepted on a post that mentions `@human`: a card is addressed to you by
+  name.
+- **The inbox** lists one line per pending card - sender, kind marker, title,
+  deadline - oldest first, and shows the selected card's body as markdown
+  with its asks as numbered options (the default marked `*`). **Answer** with
+  `Enter` on the card (the highlighted option, else the default) or by
+  **clicking an option**: the composer reads `@<sender> <option>` for you to
+  edit and send, and the post is threaded under the card's row (the seat sees
+  what you answer). A card with no options prefills `@<sender> ` for a free
+  reply. That card leaves the inbox; the others stay.
+- **Only you clear it.** `d` or the **Dismiss all** button (`忽略全部`)
+  removes every pending card; nothing auto-clears. The inbox also trims a
+  card when your own later post answers it - a reply threaded to it
+  (`in_reply_to`) or a post that mentions its sender - whichever surface you
+  typed it on (TUI, WebUI, phone, IM). New cards accumulate.
+- **Keys.** The composer keeps the keys. `Alt+Q` turns the inbox mode on:
+  `↑`/`↓` (or `j`/`k`) move between cards, `←`/`→` cycle the chosen option,
+  `Enter` answers, `d` dismisses all, `Esc` or `Alt+Q` return to the
+  composer, and any other character is simply typed (the mode ends). A click
+  needs no chord: an option answers, a card line shows its detail. (`Alt+Q`
+  is a free chord; the panels' `Alt+↑`/`Alt+↓` are session cycling.)
+- A **LAN** member sees a card as one text line after the post
+  (`[card] Which branch? - main is green - asks: Branch? [main | dev] - due
+  Fri - PR 42`); the structured card stays in the Room log and rides the
+  `room_post` event to the clients (the WebUI and the phone receive the
+  field; their card views are not built yet, they show the post's text). An
+  older ggcode ignores the field.
 
 ### Seat ids
 

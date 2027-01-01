@@ -43,9 +43,16 @@ func roomTestSnapshot() RoomSnapshot {
 type roomCallbacks struct {
 	mu      sync.Mutex
 	said    []string
+	replies []roomReply
 	opened  []string
 	closed  []string
 	catchUp int
+}
+
+// roomReply is one threaded answer the view handed OnReply.
+type roomReply struct {
+	text      string
+	inReplyTo int64
 }
 
 func (c *roomCallbacks) record(kind, text string) {
@@ -81,6 +88,19 @@ func (c *roomCallbacks) has(kind, text string) bool {
 		}
 	}
 	return false
+}
+
+func (c *roomCallbacks) recordReply(text string, inReplyTo int64) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.replies = append(c.replies, roomReply{text, inReplyTo})
+}
+
+// replies_ is a copy of the threaded answers recorded so far.
+func (c *roomCallbacks) repliesSoFar() []roomReply {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return append([]roomReply(nil), c.replies...)
 }
 
 func (c *roomCallbacks) catchUps() int {
@@ -146,6 +166,7 @@ func newRoomViewAt(t *testing.T, snap RoomSnapshot, w, h int) (*RoomView, *opent
 		App:          app,
 		Tr:           func(text string) string { return trUILang("zh", text) },
 		OnSay:        func(text string) { cb.record("say", text) },
+		OnReply:      func(text string, inReplyTo int64) { cb.recordReply(text, inReplyTo) },
 		OnOpenAgent:  func(name string) { cb.record("open", name) },
 		OnCloseAgent: func(name string) { cb.record("close", name) },
 		OnCatchUp:    func() { cb.mu.Lock(); cb.catchUp++; cb.mu.Unlock() },
@@ -884,7 +905,7 @@ func TestRoomViewPageKeysScrollStream(t *testing.T) {
 func TestRoomViewReplyThreading(t *testing.T) {
 	snap := roomTestSnapshot()
 	snap.Messages = []RoomRow{
-		{From: "human", Text: "please check the build", Kind: peers.KindPost},
+		{From: "human", Text: "please check the build,\nthen the tests", Kind: peers.KindPost},
 		{From: "alpha", Text: "[reply_to=1] on it,\nrunning go test now", Kind: peers.KindPost, InReplyTo: 1},
 		{From: "beta", Text: "[reply_to=1] plain token, no threading field", Kind: peers.KindPost},
 		{From: "room", Text: "not a reply", Kind: peers.KindNotice},
@@ -892,14 +913,16 @@ func TestRoomViewReplyThreading(t *testing.T) {
 	v, app, sim, _ := newRoomView(t, snap)
 	text := waitText(t, app, sim, "AGENTS")
 	got := strings.ReplaceAll(text, " ", "")
-	// A newline inside the text breaks the row: the second line starts at the
-	// text column (room view audit 2026-12-28: rows wrap instead of being
-	// cut to one line).
+	// A seat row renders as markdown (room_view_markdown.go): its reply keeps
+	// the ↳ arrow, and the single newline inside the paragraph is joined the
+	// way the transcript renders it. A newline inside the human's plain row
+	// still breaks the line: the second line starts at the text column (room
+	// view audit 2026-12-28: rows wrap instead of being cut to one line).
 	roomWantAll(t, got,
-		"alpha_dev↳onit,",
-		"runninggotestnow",
+		"alpha_dev↳onit,runninggotestnow",
 		"beta_dev↳plaintoken,nothreadingfield",
-		"humanpleasecheckthebuild",
+		"humanpleasecheckthebuild,",
+		"thenthetests",
 		"room_hostnotareply",
 	)
 	if strings.Contains(got, "reply_to") {
@@ -910,19 +933,25 @@ func TestRoomViewReplyThreading(t *testing.T) {
 	if r, _ := roomCellColor(sim, strings.Index(line, "↳"), y); r != '↳' {
 		t.Fatalf("reply row must start with ↳, got %q:\n%s", r, text)
 	}
-	lines := strings.Split(text, "\n")
-	if y+1 >= len(lines) {
-		t.Fatalf("the reply must continue on the next row:\n%s", text)
+	if !strings.Contains(roomStreamLine(t, v, app, text, y), "↳ on it, running go test now") {
+		t.Fatalf("the seat's reply paragraph must render joined on its row:\n%s", text)
 	}
-	trimmed := strings.TrimLeft(lines[y+1], " ")
-	if !strings.HasPrefix(trimmed, "running go test now") || len(trimmed) == len(lines[y+1]) {
+	lines := strings.Split(text, "\n")
+	h := roomRowContaining(text, "please check the build,")
+	if h < 0 || h+1 >= len(lines) {
+		t.Fatalf("the human's two-line row must continue on the next row:\n%s", text)
+	}
+	trimmed := strings.TrimLeft(lines[h+1], " ")
+	if !strings.HasPrefix(trimmed, "then the tests") || len(trimmed) == len(lines[h+1]) {
 		t.Fatalf("the continuation line must sit at the text column:\n%s", text)
 	}
 	// The model text is untouched.
 	if v.snap.Messages[1].Text != "[reply_to=1] on it,\nrunning go test now" {
 		t.Fatalf("Update must keep the message text verbatim, got %q", v.snap.Messages[1].Text)
 	}
-	// The pure helper: arrow from InReplyTo, from the token, never for a plain row.
+	// The pure helpers: arrow from InReplyTo, from the token, never for a plain
+	// row; and a seat row's markdown text keeps the arrow off a block's first
+	// line (a reply that opens with a list or a fence still opens as written).
 	for _, tc := range []struct {
 		row  RoomRow
 		want string
@@ -934,6 +963,21 @@ func TestRoomViewReplyThreading(t *testing.T) {
 	} {
 		if got := messageText(tc.row); got != tc.want {
 			t.Errorf("messageText(%q) = %q, want %q", tc.row.Text, got, tc.want)
+		}
+	}
+	for _, tc := range []struct {
+		text    string
+		inReply int64
+		want    string
+	}{
+		{"plain", 0, "plain"},
+		{"on it,\nrunning", 1, "↳ on it,\nrunning"},
+		{"- a\n- b", 1, "↳\n- a\n- b"},
+		{"```go\nx()\n```", 1, "↳\n```go\nx()\n```"},
+	} {
+		row := RoomRow{Text: tc.text, InReplyTo: tc.inReply}
+		if got := roomMarkdownText(row); got != tc.want {
+			t.Errorf("roomMarkdownText(%q) = %q, want %q", tc.text, got, tc.want)
 		}
 	}
 }
@@ -969,7 +1013,7 @@ func TestRoomViewTrLocalizesStrings(t *testing.T) {
 		// The header counts are composed per counter, each through Tr.
 		"«·3agents»«·◆1working»«·①2unread»«·⚠1approvals»",
 	)
-	for _, key := range []string{roomComposerPlaceholder, roomHeaderHint, roomStatusHint, roomThinkingPlaceholder,
+	for _, key := range []string{roomComposerPlaceholder, roomHeaderHint, roomStatusHint, roomThinkingPlaceholder, roomBackToBottomLabel,
 		" · %d agents", " · ◆ %d working", " · ① %d unread", " · ⚠ %d approvals"} {
 		if !seen[key] {
 			t.Errorf("fixed string %q never went through Tr", key)
@@ -1034,6 +1078,7 @@ func TestRoomViewZhCatalogMatchesTheOldScreen(t *testing.T) {
 		roomMentionHint:         "Tab 切换 · Enter 补全 · Esc 关闭",
 		roomCloseArmNotice:      "再按 x 关闭 %s",
 		roomGuardTrippedText:    "guard: 需要人类输入 — /continue",
+		roomBackToBottomLabel:   "↓ 回到底部",
 		" · %d agents":          " · %d 个代理",
 		" · ◆ %d working":       " · ◆ %d 工作中",
 		" · ① %d unread":        " · ① %d 未读",

@@ -44,6 +44,10 @@ type Message struct {
 	InReplyTo int64       `json:"in_reply_to,omitempty"`
 	Task      string      `json:"task,omitempty"`
 	Urgent    bool        `json:"urgent,omitempty"`
+	// Card is the structured part of a post addressed to the human (a
+	// seat's room_say with `card`, card.go); nil on every other message. A
+	// node that does not know the field ignores it.
+	Card *RoomCard `json:"card,omitempty"`
 }
 
 // Subscription is which Room messages wake an agent.

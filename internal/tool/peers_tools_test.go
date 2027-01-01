@@ -49,6 +49,7 @@ type fakeFleet struct {
 	askOut       peers.AskOutcome
 	askErr       error
 	replies      []replyCall
+	sayCards     []sayCardCall
 	transcript   map[string][]peers.TranscriptItem
 	// translate, when set, stands in for the host's catalog: every key the
 	// tools pass through Tr / Trf is recorded (trKeys), so a test can tell a

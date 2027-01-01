@@ -332,6 +332,8 @@ func newFleetUI(app *opentui.App, fleet *peers.Fleet, host *peerHost, cfg *confi
 		Tr:    ui.tr,
 		Theme: &theme,
 		OnSay: ui.onSay,
+		// An answer prefilled from a card is threaded under the card's row.
+		OnReply: ui.onReply,
 		// The Room composer completes commands like a panel's: the home
 		// shell's suggestions (names, then the fleet's argument words).
 		OnSlashSuggest: func(text string) []tui2.SlashSuggestion {
@@ -1779,6 +1781,17 @@ func (ui *fleetUI) onSay(text string) {
 	}
 }
 
+// onReply receives the Room composer's answer to a card (room_view_inbox.go):
+// threaded under the card's row (in_reply_to) so the seat sees what it
+// answers. A card whose row is gone (the Room was closed meanwhile) is
+// answered with a plain post - the human's words are never dropped.
+func (ui *fleetUI) onReply(text string, inReplyTo int64) {
+	if _, err := ui.fleet.Room().PostReply(peers.Human, text, inReplyTo); err != nil {
+		ui.notice(err.Error())
+		ui.onSay(text)
+	}
+}
+
 // processCommands are the home shell's commands a spawned agent's panel
 // cannot run itself (they need the lifecycle hooks only the home shell has:
 // slash.go falls through to "not available in this session"). Typed in an
@@ -2093,8 +2106,11 @@ func (ui *fleetUI) refresh() {
 	rows := make([]tui2.RoomRow, 0, len(msgs)-start)
 	for _, m := range msgs[start:] {
 		// The speaker label is the seat's id (its LAN identity): rows persisted
-		// under a roster name render the same way as new ones.
-		rows = append(rows, tui2.RoomRow{From: ui.fleet.SeatID(m.From), Text: m.Text, At: m.At, Kind: m.Kind, Mentioned: mentionsHuman(m.Text), InReplyTo: m.InReplyTo})
+		// under a roster name render the same way as new ones. The card and
+		// the row id come from roomRowOf (#6388).
+		row := roomRowOf(m)
+		row.From = ui.fleet.SeatID(m.From)
+		rows = append(rows, row)
 	}
 	rows = ui.withConsole(rows)
 	agentRows := make([]tui2.AgentRow, 0, len(agents))
@@ -2216,6 +2232,13 @@ func currentToolLabel(r *peers.Ring) string {
 		}
 	}
 	return ""
+}
+
+// roomRowOf is the Room view's row of a Room message: the message's id (the
+// reply target of a card the human answers), the speaker, the text, the
+// @human highlight, the reply target and the card itself.
+func roomRowOf(m peers.Message) tui2.RoomRow {
+	return tui2.RoomRow{ID: m.ID, From: m.From, Text: m.Text, At: m.At, Kind: m.Kind, Mentioned: mentionsHuman(m.Text), InReplyTo: m.InReplyTo, Card: m.Card}
 }
 
 // mentionsHuman reports whether a message @mentions the human.

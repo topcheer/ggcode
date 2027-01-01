@@ -213,18 +213,108 @@ func hasMarkdownTables(segs []mdSegment) bool {
 	return false
 }
 
-func (s *Shell) tableNode(id string, tbl *mdTable) *core.Node {
-	th := s.theme
-	t := widgets.NewTextTable(id, widgets.TextTableOptions{
+// tableOptions is the one option set a GFM table split out of a markdown body
+// renders with (headers in the accent colour, cells in the text colour, gap
+// 2). The measure (markdownHeightWithTablesOpts) and the draw
+// (markdownTableNode, mdPart) both build their TextTable from it.
+func tableOptions(tbl *mdTable, th Theme) widgets.TextTableOptions {
+	return widgets.TextTableOptions{
 		Headers:     tbl.headers,
 		Rows:        tbl.rows,
 		Style:       core.Style{Fg: th.Text},
 		HeaderStyle: core.Style{Fg: th.Accent, Bold: true},
 		Align:       tbl.align,
 		Gap:         2,
-	})
+	}
+}
+
+// markdownTableNode builds a table's node at its parent's full width.
+func markdownTableNode(id string, tbl *mdTable, th Theme) *core.Node {
+	t := widgets.NewTextTable(id, tableOptions(tbl, th))
 	t.Node.Style.Width = core.Percent(100)
 	return t.Node
+}
+
+// mdPart is one rendered piece of a markdown body: a Markdown widget over a
+// text segment, or a TextTable for a GFM table split out of the text. A part
+// measures with the widget it draws with, so a body's height model and its
+// rendered height cannot disagree. The transcript builds its parts per row
+// (newMarkdownNodeWith); the Room stream keeps a row's parts across refreshes
+// (room_view_markdown.go).
+type mdPart struct {
+	md    *widgets.Markdown
+	table *widgets.TextTable
+}
+
+// node is the part's node.
+func (p mdPart) node() *core.Node {
+	if p.table != nil {
+		return p.table.Node
+	}
+	return p.md.Node
+}
+
+// heightFor is the part's rendered height at width: the widget's own layout
+// (a Markdown widget keeps its parsed blocks and its last layout, so an
+// unchanged width is a cache hit).
+func (p mdPart) heightFor(width int) int {
+	if p.table != nil {
+		return p.table.HeightFor(width)
+	}
+	return p.md.HeightFor(width)
+}
+
+// markdownParts splits text into its rendered parts: GFM tables become
+// TextTables, every other segment a Markdown widget (newMarkdownWidget, the
+// cached-measure builder) over opts(segment); blank text segments render
+// nothing and get no part. A text without tables is one Markdown widget over
+// the whole text.
+func markdownParts(id, text string, opts func(string) widgets.MarkdownOptions, th Theme) []mdPart {
+	segs := splitMarkdownTables(text)
+	if !hasMarkdownTables(segs) {
+		return []mdPart{{md: newMarkdownWidget(id, opts(text))}}
+	}
+	var parts []mdPart
+	for i, seg := range segs {
+		if seg.table != nil {
+			parts = append(parts, mdPart{table: widgets.NewTextTable(fmt.Sprintf("%s.table.%d", id, i), tableOptions(seg.table, th))})
+			continue
+		}
+		if strings.TrimSpace(seg.text) == "" {
+			continue
+		}
+		parts = append(parts, mdPart{md: newMarkdownWidget(fmt.Sprintf("%s.md.%d", id, i), opts(seg.text))})
+	}
+	if len(parts) == 0 {
+		return []mdPart{{md: newMarkdownWidget(id, opts(text))}}
+	}
+	return parts
+}
+
+// markdownPartsNode assembles parts under one column node with every part at
+// its full width; a single part is its own node, with no wrapper.
+func markdownPartsNode(id string, parts []mdPart) *core.Node {
+	if len(parts) == 1 {
+		return parts[0].node()
+	}
+	root := core.NewNode(id)
+	root.Style.Direction = core.Column
+	for _, p := range parts {
+		n := p.node()
+		n.Style.Width = core.Percent(100)
+		root.AddChild(n)
+	}
+	return root
+}
+
+// markdownHeightOfParts is the height a body built from parts renders to at
+// width (never less than one line): the sum of the parts' own layouts.
+func markdownHeightOfParts(parts []mdPart, width int) int {
+	total := 0
+	for _, p := range parts {
+		total += p.heightFor(width)
+	}
+	return max(total, 1)
 }
 
 // newMarkdownNode builds a markdown widget, splitting GFM tables into aligned
@@ -236,32 +326,12 @@ func (s *Shell) newMarkdownNode(id, text string) *core.Node {
 // newMarkdownNodeWith is newMarkdownNode with a custom options builder, so a
 // thinking block renders markdown in its muted base style.
 func (s *Shell) newMarkdownNodeWith(id, text string, opts func(string) widgets.MarkdownOptions) *core.Node {
-	segs := splitMarkdownTables(text)
-	if !hasMarkdownTables(segs) {
-		return s.newMarkdown(id, opts(text)).Node
+	parts := markdownParts(id, text, opts, s.theme)
+	node := markdownPartsNode(id, parts)
+	if len(parts) > 1 {
+		node.Style.Width = core.Percent(100)
 	}
-	root := core.NewNode(id)
-	root.Style.Direction = core.Column
-	root.Style.Width = core.Percent(100)
-	added := 0
-	for i, seg := range segs {
-		if seg.table != nil {
-			root.AddChild(s.tableNode(fmt.Sprintf("%s.table.%d", id, i), seg.table))
-			added++
-			continue
-		}
-		if strings.TrimSpace(seg.text) == "" {
-			continue
-		}
-		md := s.newMarkdown(fmt.Sprintf("%s.md.%d", id, i), opts(seg.text))
-		md.Node.Style.Width = core.Percent(100)
-		root.AddChild(md.Node)
-		added++
-	}
-	if added == 0 {
-		return s.newMarkdown(id, opts(text)).Node
-	}
-	return root
+	return node
 }
 
 // markdownHeightWithTables returns the rendered height at width, matching
@@ -274,7 +344,9 @@ func (s *Shell) markdownHeightWithTables(text string, width int) int {
 // with newMarkdownNodeWith and the same options builder: every segment is
 // measured with the options its widget draws with, so a row's height model and
 // its rendered height cannot disagree (code block padding, gutter and wrap
-// settings all live in the options).
+// settings all live in the options). It builds no nodes - the transcript
+// measures every row at every layout - so it reaches the same number as
+// markdownHeightOfParts through the pure measure helpers.
 func (s *Shell) markdownHeightWithTablesOpts(text string, width int, opts func(string) widgets.MarkdownOptions) int {
 	segs := splitMarkdownTables(text)
 	if !hasMarkdownTables(segs) {
@@ -283,14 +355,7 @@ func (s *Shell) markdownHeightWithTablesOpts(text string, width int, opts func(s
 	total := 0
 	for i, seg := range segs {
 		if seg.table != nil {
-			t := widgets.NewTextTable(fmt.Sprintf("measure.table.%d", i), widgets.TextTableOptions{
-				Headers:     seg.table.headers,
-				Rows:        seg.table.rows,
-				Style:       core.Style{Fg: s.theme.Text},
-				HeaderStyle: core.Style{Fg: s.theme.Accent, Bold: true},
-				Align:       seg.table.align,
-				Gap:         2,
-			})
+			t := widgets.NewTextTable(fmt.Sprintf("measure.table.%d", i), tableOptions(seg.table, s.theme))
 			total += t.HeightFor(width)
 			continue
 		}
