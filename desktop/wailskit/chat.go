@@ -1527,11 +1527,14 @@ func (b *ChatBridge) InitAgent(_ ...context.Context) error {
 		return b.RequestApproval(ctx, b.nextInteractionRequestID(), toolName, input)
 	})
 
-	agentFactory := newWailsSubagentFactory(func() *agent.Agent {
+	// currentAgent resolves the session's agent lazily: the factories are built
+	// before it exists, but every spawn happens after it.
+	currentAgent := func() *agent.Agent {
 		b.mu.Lock()
 		defer b.mu.Unlock()
 		return b.agent
-	})
+	}
+	agentFactory := newWailsSubagentFactory(currentAgent)
 
 	subAgentPromptBuilder := func(task, agentType string) string {
 		return agentruntime.BuildSubAgentSystemPrompt(agentruntime.SubAgentPromptContext{
@@ -1639,7 +1642,11 @@ func (b *ChatBridge) InitAgent(_ ...context.Context) error {
 	})
 
 	swarmFactory := func(prov provider.Provider, tools interface{}, systemPrompt string, maxTurns int) swarm.AgentRunner {
-		return agent.NewAgent(prov, tools.(*tool.Registry), systemPrompt, maxTurns)
+		a := agent.NewAgent(prov, tools.(*tool.Registry), systemPrompt, maxTurns)
+		// #6377 follow-up: a teammate owns no checkpoint manager, so its edits
+		// record on the session agent's stack when that has one.
+		a.InheritCheckpointRecordSink(currentAgent())
+		return a
 	}
 
 	// Single source of truth for what a teammate may hold (internal/tool/

@@ -966,20 +966,22 @@ func (a *Agent) runPostWriteWarnings(result *tool.Result, plans []tool.PlannedFi
 	}
 }
 
-// toolExecContext returns ctx carrying the agent's checkpoint manager, so a
-// write tool records its change in the manager of the agent that is acting
-// (tool.CheckpointSaver reads it back) - never in a process-global one. The
-// saver used to be a global pre-write hook closed over a single manager, so
-// with a home agent and N seats every seat's write landed in all 1+N
-// managers and undo_edit on one agent listed and undid another's edits. With
-// no manager attached the ctx is left as is and the write records nothing.
+// toolExecContext returns ctx carrying the manager a write by this agent
+// records in (tool.CheckpointSaver reads it back): the agent's own checkpoint
+// manager, else the record sink its parent set on it as a child (#6377
+// follow-up), never a process-global one. The saver used to be a global
+// pre-write hook closed over a single manager, so with a home agent and N seats
+// every seat's write landed in all 1+N managers and undo_edit on one agent
+// listed and undid another's edits. With neither attached the ctx carries no
+// manager - an inherited one is masked, since the acting agent is this one -
+// and the write records nothing.
 func (a *Agent) toolExecContext(ctx context.Context) context.Context {
 	a.mu.RLock()
 	m := a.checkpoints
-	a.mu.RUnlock()
 	if m == nil {
-		return ctx
+		m = a.checkpointRecordSink
 	}
+	a.mu.RUnlock()
 	return checkpoint.WithManager(ctx, m)
 }
 

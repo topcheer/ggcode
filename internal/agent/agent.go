@@ -210,6 +210,17 @@ type Agent struct {
 	workingDir               string
 	sessionID                string
 	checkpoints              *checkpoint.Manager
+	// checkpointRecordSink is where this agent's edits record when it owns no
+	// checkpoint manager (#6377 follow-up). In-process children - spawn_agent,
+	// skill forks, named agents, A2A task agents, swarm teammates - never had a
+	// manager; their writes used to reach the PARENT's stack through the
+	// process-global saver, so the parent's undo_edit could revert a child's
+	// edit. The sink restores exactly that without the bleed: the parent's
+	// factory hands its manager to the child as a record destination only. It
+	// grants no undo rights (executeUndoEdit reads a.checkpoints alone) and
+	// never replaces a manager the agent owns: a teammate with its own manager
+	// records - and undoes - locally.
+	checkpointRecordSink *checkpoint.Manager
 
 	// mcpStatus carries the #5699 deferred-answer state (nil = no MCP
 	// interaction notices).
@@ -1094,6 +1105,32 @@ func (a *Agent) CheckpointManager() *checkpoint.Manager {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	return a.checkpoints
+}
+
+// SetCheckpointRecordSink makes m the manager this agent's edits record in
+// when it owns no checkpoint manager (see checkpointRecordSink). The factories
+// that build a child from a parent call it through InheritCheckpointRecordSink;
+// nil clears the sink.
+func (a *Agent) SetCheckpointRecordSink(m *checkpoint.Manager) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.checkpointRecordSink = m
+}
+
+// InheritCheckpointRecordSink makes this agent a child of parent for checkpoint
+// recording: its edits land on the parent's undo_edit stack when the child has
+// no manager of its own (#6377 follow-up - before the saver was scoped to the
+// acting agent, a child's writes reached the parent's stack through the global
+// hook). The child gains no undo rights over that stack, and a child that owns
+// a manager keeps recording in it. A nil parent, or one without a manager,
+// leaves the child untouched.
+func (a *Agent) InheritCheckpointRecordSink(parent *Agent) {
+	if a == nil || parent == nil {
+		return
+	}
+	if m := parent.CheckpointManager(); m != nil {
+		a.SetCheckpointRecordSink(m)
+	}
 }
 
 func (a *Agent) LastRunStats() *RunStats {

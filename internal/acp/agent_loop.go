@@ -152,6 +152,15 @@ func NewAgentLoop(
 	a.SetCheckpointManager(checkpoint.NewPersistentManager(50, session.CWD))
 	al.agent = a
 
+	// #6377 follow-up: the session's sub-agents record their edits on the
+	// session's checkpoint stack, as they did through the global saver this
+	// loop used to register; the sink grants them no undo rights over it. The
+	// runtime holds a provider, like the policy above, so the sub-agent
+	// factory reads the manager at spawn time.
+	if rt := session.Runtime(); rt != nil {
+		rt.SetCheckpointSinkProvider(func() *checkpoint.Manager { return a.CheckpointManager() })
+	}
+
 	// The session's runtime adds what a turn carries beyond the head: the live
 	// repository state, and the tools bound to this turn's agent.
 	if session.Runtime() != nil {

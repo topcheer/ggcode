@@ -403,7 +403,9 @@ func (h *TaskHandler) executeAgent(ctx context.Context, perm *SkillPermission, s
 // inherits the host session's permission policy and refusal rules, gets a
 // child-filtered registry, and never receives an approval handler: a policy
 // Ask therefore fails closed. A host without a policy refuses the task rather
-// than letting the remote peer run ungated.
+// than letting the remote peer run ungated. Its edits record on the host's
+// checkpoint stack (#6377 follow-up): the task child owns no manager, so the
+// host's undo_edit can revert them while the child gains no undo rights.
 func (h *TaskHandler) newTaskChildAgent(perm *SkillPermission, skill string) (*agent.Agent, error) {
 	if h.agent == nil {
 		return nil, fmt.Errorf("no agent available for skill %s", skill)
@@ -420,6 +422,7 @@ func (h *TaskHandler) newTaskChildAgent(perm *SkillPermission, skill string) (*a
 	a.SetPermissionPolicy(parentPolicy)
 	h.propagateWorkingDir(a)
 	a.InheritRefusalRules(h.agent)
+	a.InheritCheckpointRecordSink(h.agent)
 	return a, nil
 }
 
