@@ -302,9 +302,10 @@ func (s *Server) fleetRoomPost(src FleetSource, msgBytes []byte, send func(inter
 			return
 		}
 		// Addressed through the Room's own routing: the mention wakes
-		// the agent and the post stays in the log for everyone.
+		// the agent and the post stays in the log for everyone. The mention
+		// names the seat by its id (what humans and models read).
 		if !peers.AddressedThrough(src, peers.Message{Text: text}, agent) {
-			text = "@" + agent + " " + text
+			text = "@" + peers.SeatIDFrom(src, agent) + " " + text
 		}
 	}
 	msg, err := src.HumanSay(text)

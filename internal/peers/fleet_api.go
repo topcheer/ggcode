@@ -356,7 +356,11 @@ func agentInfoOf(s agentSnap, ids func(string) string) AgentInfo {
 		Workspace: s.workspace, Charter: s.charter, SpawnedBy: s.spawnedBy, Home: s.home,
 		Unread: s.unread, Approvals: s.approvals}
 	if ids != nil {
-		info.SeatID = ids(s.name)
+		// Only an id that differs from the name is news (omitempty): a seat
+		// without an identity shows as its name.
+		if id := ids(s.name); id != s.name {
+			info.SeatID = id
+		}
 	}
 	return info
 }

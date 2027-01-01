@@ -418,14 +418,24 @@ func watchOf(s agentSnap) agentWatch {
 
 func spawnEvent(f *Fleet, s agentSnap) FleetEvent {
 	return FleetEvent{Kind: EventAgentSpawn, Agent: s.name, At: s.createdAt, Data: AgentSpawnData{
-		Name: s.name, SeatID: f.SeatID(s.name), Role: s.role, Model: s.model, Workspace: s.workspace, SessionID: s.sessionID,
+		Name: s.name, SeatID: seatIDOrEmpty(f, s.name), Role: s.role, Model: s.model, Workspace: s.workspace, SessionID: s.sessionID,
 		Charter: s.charter, SpawnedBy: s.spawnedBy, Home: s.home, Status: s.status}}
 }
 
 func statusEvent(f *Fleet, s agentSnap) FleetEvent {
 	return FleetEvent{Kind: EventAgentStatus, Agent: s.name, Data: AgentStatusData{
-		Status: s.status, SeatID: f.SeatID(s.name), Reason: s.reason, Inflight: currentTool(&Agent{Ring: s.ring}, s.status),
+		Status: s.status, SeatID: seatIDOrEmpty(f, s.name), Reason: s.reason, Inflight: currentTool(&Agent{Ring: s.ring}, s.status),
 		Unread: s.unread, Approvals: s.approvals, Role: s.role, Model: s.model, Workspace: s.workspace}}
+}
+
+// seatIDOrEmpty is the seat id of a roster name when it differs from the
+// name (the frames' seat_id is omitempty: a seat without an identity shows as
+// its name).
+func seatIDOrEmpty(f *Fleet, name string) string {
+	if id := f.SeatID(name); id != name {
+		return id
+	}
+	return ""
 }
 
 func closedEvent(name string, w agentWatch) FleetEvent {

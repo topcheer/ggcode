@@ -1,4 +1,4 @@
-import { useFleet } from "@/store/fleet";
+import { agentLabel, useFleet } from "@/store/fleet";
 import type { ChatSlotOpts } from "./RoomView";
 import { btn, btnDanger, STATUS_LABEL, workspaceLabel } from "./styles";
 import { closeCopy, useArmedClose } from "./closeConfirm";
@@ -20,6 +20,9 @@ export default function AgentView({ name, chat }: { name: string; chat: (o: Chat
   const err = useFleet((s) => s.error);
   const { armed, click } = useArmedClose(close);
   const working = agent?.status === "working";
+  // The panel names the agent the way humans read it: its seat id (its LAN
+  // identity) when the host sent one, its name otherwise.
+  const label = agentLabel(agent) || name;
   // Armed by the first click here (while it still works), or the fleet asked it
   // in the Room (pending).
   const armedClose = (armed === name && working) || (ack?.action === "agent_close" && ack.agent === name && !!ack.pending);
@@ -28,9 +31,9 @@ export default function AgentView({ name, chat }: { name: string; chat: (o: Chat
     err?.action === "agent_close" && err.agent === name
       ? err.error
       : armed === name
-        ? `${name} 正在工作——5 秒内再点一次「关闭」确认`
+        ? `${label} 正在工作——5 秒内再点一次「关闭」确认`
         : ack?.action === "agent_close" && ack.agent === name && ack.pending
-          ? `${name} 正在工作,已在 Room 询问它;再点一次关闭`
+          ? `${label} 正在工作,已在 Room 询问它;再点一次关闭`
           : ack?.action === "catch_up" && (ack.agent === name || (ack.asked ?? []).includes(name))
             ? "已请它汇报进展(回答会出现在 Room 和这里)"
             : "";
@@ -41,7 +44,7 @@ export default function AgentView({ name, chat }: { name: string; chat: (o: Chat
         <button className={`${btn} shrink-0`} onClick={() => setFocus("")} title="回到 Room">
           ← Room
         </button>
-        <span className="min-w-0 truncate font-medium text-foreground">{name}</span>
+        <span className="min-w-0 truncate font-medium text-foreground">{label}</span>
         <span className="min-w-0 truncate text-foreground-subtle">· {agent?.role || ""}</span>
         {agent && (
           <span

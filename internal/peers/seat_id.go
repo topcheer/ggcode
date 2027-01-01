@@ -273,3 +273,14 @@ func AddressedThrough(src any, msg Message, member string) bool {
 	}
 	return Addressed(msg, member)
 }
+
+// SeatIDFrom is the id every surface shows for name through src when src
+// knows seat ids (a *Fleet does - SeatID); a src without it gets the name as
+// it came. For the client handlers that render a roster name a payload
+// carries (the Board detail's owners and coordinators).
+func SeatIDFrom(src any, name string) string {
+	if f, ok := src.(interface{ SeatID(string) string }); ok {
+		return f.SeatID(name)
+	}
+	return name
+}

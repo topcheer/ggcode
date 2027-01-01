@@ -1,4 +1,4 @@
-import { useFleet, agentNames, type AgentRow, type RoomPost } from "@/store/fleet";
+import { useFleet, agentNames, agentLabel, agentLabelOf, type AgentRow, type RoomPost } from "@/store/fleet";
 import { MarkdownLite } from "@/chat/MessageBubble";
 import { btn, btnDanger, fmtTime, statusColor, STATUS_LABEL, workspaceLabel } from "./styles";
 import { closeCopy, useArmedClose } from "./closeConfirm";
@@ -44,10 +44,11 @@ export function AgentsList({ className = "" }: { className?: string }) {
   );
 }
 
-/** One row of the agents list (presentational): status dot, name · role, badges, the
- *  status line with the running tool or the failure reason, model and workspace, and
- *  the row's actions. The home agent cannot be closed. A working agent's close is
- *  two-step: 关闭 arms it, 再点一次关闭 (within 5 s) closes. */
+/** One row of the agents list (presentational): status dot, the agent's id (its
+ *  seat id - its LAN identity - or its name on an older host) · role, badges, the
+ *  status line with the running tool or the failure reason, model and workspace,
+ *  and the row's actions. The home agent cannot be closed. A working agent's close
+ *  is two-step: 关闭 arms it, 再点一次关闭 (within 5 s) closes. */
 export function AgentRowView({
   a,
   armedClose,
@@ -63,12 +64,13 @@ export function AgentRowView({
 }) {
   const hostWorkspace = useFleet((s) => s.hostWorkspace);
   const copy = closeCopy(a.status === "working", armedClose);
+  const label = agentLabel(a);
   return (
     <div className="group mb-1 rounded-lg border border-transparent px-2 py-1.5 transition-colors hover:border-border hover:bg-hover">
-      <button className="flex w-full items-center gap-2 text-left" onClick={onOpen} title={`打开 ${a.name} 的面板`}>
+      <button className="flex w-full items-center gap-2 text-left" onClick={onOpen} title={`打开 ${label} 的面板`}>
         <span className="inline-block h-2 w-2 shrink-0 rounded-full" style={{ background: statusColor(a.status) }} />
         <span className="text-ui-sm truncate font-medium text-foreground">
-          {a.name}
+          {label}
           {a.role === "room" && <span className="text-foreground-subtlest"> · host</span>}
         </span>
         <span className="text-ui-xs ml-auto shrink-0 text-foreground-subtlest">
@@ -112,8 +114,11 @@ export function AgentRowView({
   );
 }
 
-/** One Room message: speaker, time, kind (notices are system rows), markdown text. */
+/** One Room message: speaker, time, kind (notices are system rows), markdown text.
+ *  The speaker shows as its seat id when it is a roster agent (the human, system
+ *  and remote members read as they are). */
 export function RoomRow({ p }: { p: RoomPost }) {
+  const agents = useFleet((s) => s.agents);
   const system = p.kind && p.kind !== "post";
   if (system) {
     return (
@@ -128,7 +133,7 @@ export function RoomRow({ p }: { p: RoomPost }) {
   return (
     <div className={`flex flex-col gap-0.5 rounded-lg px-2 py-1 ${p.urgent ? "bg-[var(--color-warning-surface)]" : ""}`}>
       <div className="text-ui-xs flex items-center gap-2 text-foreground-subtle">
-        <span className={`font-medium ${human ? "text-[var(--color-trajectory-user)]" : "text-brand"}`}>{p.agent}</span>
+        <span className={`font-medium ${human ? "text-[var(--color-trajectory-user)]" : "text-brand"}`}>{agentLabelOf(agents, p.agent)}</span>
         {p.kind === "assignment" && <span className="rounded bg-[var(--color-tag)] px-1 text-[var(--color-tag-fg)]">任务</span>}
         {p.kind === "declination" && <span className="rounded bg-[var(--color-destructive-surface)] px-1">拒绝</span>}
         {p.urgent && <span className="text-[var(--color-warning)]">urgent</span>}

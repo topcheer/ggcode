@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type MutableRefObject } from "react";
 import { useChat } from "@/store/chat";
-import { useFleet } from "@/store/fleet";
+import { agentLabel, useFleet } from "@/store/fleet";
 import { ChatWS } from "@/ws/client";
 import MessageList from "@/chat/MessageList";
 import ChatControls, { ModeToggle } from "@/chat/ChatControls";
@@ -121,7 +121,7 @@ function ChatInner({ wsRef, agent }: { wsRef: MutableRefObject<ChatWS | null>; a
           <div className="min-h-0 flex-1">
             <AgentTranscript agent={agent ?? ""} />
           </div>
-          <Composer onSend={send} busyOverride={agentBusy} placeholder={`发给 ${agent}(直送,不进 Room)…`} />
+          <Composer onSend={send} busyOverride={agentBusy} placeholder={`发给 ${agentLabel(row) || agent}(直送,不进 Room)…`} />
         </>
       ) : hasMessages ? (
         <>

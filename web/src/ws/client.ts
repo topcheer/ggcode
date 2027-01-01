@@ -37,8 +37,10 @@ export type StreamMsg =
   | { type: "interaction_ack"; id: string; agent?: string }
   // fleet 帧:载荷平铺在信封旁(type, agent, 游标类带 cursor, at);去重键 (type, agent, cursor)
   | { type: "room_post"; agent: string; cursor: number; at?: string; from?: string; kind?: string; text: string; mentions?: string[]; in_reply_to?: number; task?: string; urgent?: boolean }
-  | { type: "agent_spawn"; agent: string; at?: string; name: string; role: string; model?: string; workspace: string; session_id?: string; charter?: string; spawned_by?: string; home?: boolean; status: string }
-  | { type: "agent_status"; agent: string; status: string; reason?: string; inflight?: string; unread?: number; approvals?: number; role?: string; model?: string; workspace?: string }
+  // seat_id: the id humans read for the agent (its LAN identity, e.g. DapperPanda_developer_agent);
+  // `agent` / `name` stay the roster name the client keys and addresses it by. Absent on an older host.
+  | { type: "agent_spawn"; agent: string; at?: string; name: string; seat_id?: string; role: string; model?: string; workspace: string; session_id?: string; charter?: string; spawned_by?: string; home?: boolean; status: string }
+  | { type: "agent_status"; agent: string; seat_id?: string; status: string; reason?: string; inflight?: string; unread?: number; approvals?: number; role?: string; model?: string; workspace?: string }
   // agent_text 的 kind "prompt" = 人/Room 对该 agent 说的话(wake),渲染为用户侧气泡而非 agent 的发言
   | { type: "agent_text"; agent: string; cursor: number; at?: string; kind: "text" | "reasoning" | "tool_call" | "tool_result" | "prompt"; text: string; tool?: string; tool_id?: string; is_error?: boolean }
   | { type: "board_update"; reason?: string; plans: BoardPlanDigest[] }

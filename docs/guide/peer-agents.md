@@ -145,7 +145,8 @@ never ran `set_identity` carries the default derived from its name and role,
 stream's speaker labels, the AGENTS list, the join / left / failed / finished
 rows, `fleet_summary`, the Board's owners and coordinators, `peer_ask` and
 `peer_context` results, `agent_spawn`'s result, the IM lines of the human's
-inbox, the NACK's roster - and what every surface **accepts** to address a
+inbox, the NACK's roster, the WebUI's agents list, Room rows, agent panel,
+Board and approval cards - and what every surface **accepts** to address a
 seat: `@<id>` in a Room post, `/agent <id> …`, `peer_ask`, `peer_context`,
 `agent_close`, `task_assign`'s `owner`, `plan_create`'s `coordinator`, the
 Board view's reassign, the WebUI and phone actions, a LAN DM's `to_agent`.

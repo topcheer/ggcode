@@ -702,7 +702,8 @@ func (b *Broker) fleetRoomPost(src FleetSource, raw json.RawMessage) {
 			return
 		}
 		if !peers.AddressedThrough(src, peers.Message{Text: text}, agent) {
-			text = "@" + agent + " " + text
+			// The mention names the seat by its id (what humans and models read).
+			text = "@" + peers.SeatIDFrom(src, agent) + " " + text
 		}
 	}
 	m, err := src.HumanSay(text)
