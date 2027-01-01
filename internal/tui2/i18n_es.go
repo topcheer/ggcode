@@ -536,6 +536,7 @@ var esUIStrings = map[string]string{
 	"Press Esc or Ctrl+C again to stop the run":                               "Pulse Esc o Ctrl+C de nuevo para detener la ejecución",
 	"Press Esc or Ctrl+C again to stop…":                                      "Esc o Ctrl+C de nuevo para detener…",
 	"Press Esc or Ctrl+C again to quit":                                       "Pulse Esc o Ctrl+C de nuevo para salir",
+	"Press Esc again to return to the Room":                                   "Pulse Esc de nuevo para volver al Room",
 	"Auth failed - check your API key or run /model to switch provider.":      "Autenticación fallida - compruebe su clave de API o ejecute /model para cambiar de proveedor.",
 	"Rate/quota limited - wait a moment, /model to switch, or /retry.":        "Límite de tasa/cuota alcanzado - espere un momento, /model para cambiar, o /retry.",
 	"Context window exceeded - run /compact or start a new session.":          "Ventana de contexto excedida - ejecute /compact o inicie una nueva sesión.",

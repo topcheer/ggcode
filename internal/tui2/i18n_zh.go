@@ -535,6 +535,7 @@ var zhUIStrings = map[string]string{
 	"Press Esc or Ctrl+C again to stop the run":                               "再按一次 Esc 或 Ctrl+C 停止运行",
 	"Press Esc or Ctrl+C again to stop…":                                      "再按一次 Esc 或 Ctrl+C 停止…",
 	"Press Esc or Ctrl+C again to quit":                                       "再按一次 Esc 或 Ctrl+C 退出",
+	"Press Esc again to return to the Room":                                   "再按一次 Esc 返回 Room",
 	"Auth failed - check your API key or run /model to switch provider.":      "认证失败 - 请检查 API Key，或运行 /model 切换服务商。",
 	"Rate/quota limited - wait a moment, /model to switch, or /retry.":        "触发速率/额度限制 - 请稍后重试，/model 切换模型，或 /retry 重试。",
 	"Context window exceeded - run /compact or start a new session.":          "上下文窗口已满 - 运行 /compact 压缩，或新建会话。",

@@ -536,6 +536,7 @@ var deUIStrings = map[string]string{
 	"Press Esc or Ctrl+C again to stop the run":                               "Esc oder Ctrl+C erneut drücken, um die Ausführung zu stoppen",
 	"Press Esc or Ctrl+C again to stop…":                                      "Esc oder Ctrl+C erneut drücken zum Stoppen…",
 	"Press Esc or Ctrl+C again to quit":                                       "Esc oder Ctrl+C erneut drücken, um ggcode zu beenden",
+	"Press Esc again to return to the Room":                                   "Esc erneut drücken, um zum Room zurückzukehren",
 	"Auth failed - check your API key or run /model to switch provider.":      "Authentifizierung fehlgeschlagen - prüfen Sie Ihren API-Schlüssel oder führen Sie /model aus, um den Anbieter zu wechseln.",
 	"Rate/quota limited - wait a moment, /model to switch, or /retry.":        "Rate-/Kontingentlimit erreicht - warten Sie einen Moment, wechseln Sie mit /model oder führen Sie /retry aus.",
 	"Context window exceeded - run /compact or start a new session.":          "Kontextfenster überschritten - führen Sie /compact aus oder starten Sie eine neue Sitzung.",

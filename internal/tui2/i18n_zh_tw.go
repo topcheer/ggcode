@@ -536,6 +536,7 @@ var zhTWUIStrings = map[string]string{
 	"Press Esc or Ctrl+C again to stop the run":                               "再按一次 Esc 或 Ctrl+C 停止執行",
 	"Press Esc or Ctrl+C again to stop…":                                      "再按一次 Esc 或 Ctrl+C 停止…",
 	"Press Esc or Ctrl+C again to quit":                                       "再按一次 Esc 或 Ctrl+C 退出",
+	"Press Esc again to return to the Room":                                   "再按一次 Esc 返回 Room",
 	"Auth failed - check your API key or run /model to switch provider.":      "驗證失敗 - 請檢查 API key，或執行 /model 切換供應商。",
 	"Rate/quota limited - wait a moment, /model to switch, or /retry.":        "速率/配額受限 - 請稍候，以 /model 切換，或使用 /retry。",
 	"Context window exceeded - run /compact or start a new session.":          "上下文視窗已超出 - 請執行 /compact 或開始新的工作階段。",

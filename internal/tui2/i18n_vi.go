@@ -536,6 +536,7 @@ var viUIStrings = map[string]string{
 	"Press Esc or Ctrl+C again to stop the run":                               "Nhấn Esc hoặc Ctrl+C lần nữa để dừng lượt chạy",
 	"Press Esc or Ctrl+C again to stop…":                                      "Nhấn Esc hoặc Ctrl+C lần nữa để dừng…",
 	"Press Esc or Ctrl+C again to quit":                                       "Nhấn Esc hoặc Ctrl+C lần nữa để thoát",
+	"Press Esc again to return to the Room":                                   "Nhấn Esc lần nữa để quay lại Room",
 	"Auth failed - check your API key or run /model to switch provider.":      "Xác thực thất bại - hãy kiểm tra khóa API của bạn hoặc chạy /model để đổi nhà cung cấp.",
 	"Rate/quota limited - wait a moment, /model to switch, or /retry.":        "Bị giới hạn tốc độ/hạn mức - hãy chờ một lát, /model để chuyển, hoặc /retry.",
 	"Context window exceeded - run /compact or start a new session.":          "Đã vượt cửa sổ ngữ cảnh - hãy chạy /compact hoặc bắt đầu phiên mới.",

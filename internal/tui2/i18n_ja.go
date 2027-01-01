@@ -536,6 +536,7 @@ var jaUIStrings = map[string]string{
 	"Press Esc or Ctrl+C again to stop the run":                               "Esc または Ctrl+C をもう一度押すと実行を停止します",
 	"Press Esc or Ctrl+C again to stop…":                                      "Esc または Ctrl+C でもう一度で停止…",
 	"Press Esc or Ctrl+C again to quit":                                       "Esc または Ctrl+C をもう一度押すと終了します",
+	"Press Esc again to return to the Room":                                   "Esc をもう一度押すと Room に戻ります",
 	"Auth failed - check your API key or run /model to switch provider.":      "認証に失敗しました - API Key を確認するか、/model でプロバイダーを切り替えてください。",
 	"Rate/quota limited - wait a moment, /model to switch, or /retry.":        "レート/クォータ制限 - 少々お待ちいただくか、/model で切り替え、または /retry を実行してください。",
 	"Context window exceeded - run /compact or start a new session.":          "コンテキストウィンドウを超過しました - /compact を実行するか、新しいセッションを開始してください。",
