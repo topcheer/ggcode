@@ -220,7 +220,7 @@ func (h *Hub) persistSeatIdentityLocked(key string, id SeatIdentity) {
 // for the home agent, the Room host and a name outside the roster.
 func (h *Hub) RestoreSeatIdentity(seat, baseDir, sessionID, workspace, role string) (SeatIdentity, bool) {
 	seatName := sanitizePeerMeta(seat, peerMetaMaxRunes)
-	if _, ok := h.LocalRosterAgent(seatName); !ok {
+	if seatName == "" {
 		return SeatIdentity{}, false
 	}
 	key := strings.ToLower(seatName)
@@ -228,71 +228,38 @@ func (h *Hub) RestoreSeatIdentity(seat, baseDir, sessionID, workspace, role stri
 	if baseDir != "" && sessionID != "" && !strings.ContainsAny(sessionID, `\/`) && !strings.Contains(sessionID, "..") {
 		dir = filepath.Join(baseDir, "sessions", sessionID)
 	}
-	var nick, r, team string
-	explicit := false
-	if dir != "" {
-		nick, _ = LoadNick(dir)
-		r, _ = LoadRole(dir)
-		team, _ = LoadTeam(dir)
-		explicit = LoadTeamExplicit(dir)
-	}
 
 	h.mu.Lock()
-	if key == strings.ToLower(h.homeAgent) {
+	if key == strings.ToLower(h.homeAgent) || role == "room" {
 		h.mu.Unlock()
 		return SeatIdentity{}, false
 	}
-	rosterRole := ""
-	for i := range h.agents {
-		if strings.ToLower(h.agents[i].Name) == key {
-			rosterRole = h.agents[i].Role
-		}
-	}
-	if rosterRole == "room" {
-		h.mu.Unlock()
-		return SeatIdentity{}, false
-	}
-	if role == "" {
-		role = rosterRole
-	}
-	if h.seatIdentity == nil {
-		h.seatIdentity = make(map[string]SeatIdentity)
+	if h.seatPending == nil {
+		h.seatPending = make(map[string]seatPending)
 	}
 	if h.seatSessionDir == nil {
 		h.seatSessionDir = make(map[string]string)
 	}
+	if h.seatIdentity == nil {
+		h.seatIdentity = make(map[string]SeatIdentity)
+	}
+	if !h.rosterAgentLocked(key) {
+		// Not in the roster yet: the seat build runs before the fleet adds
+		// it (Fleet.Restore / Spawn build, then Add), so remember where to
+		// load from; the roster publish that follows the Add applies it
+		// (applySeatIdentitiesLocked). Pending entries are kept while the
+		// seat is absent - a status change of another seat publishes the
+		// roster in between - and never pruned by absence: a seat that is
+		// never added leaves one small entry.
+		h.seatPending[key] = seatPending{dir: dir, workspace: workspace, role: role}
+		h.mu.Unlock()
+		return SeatIdentity{}, false
+	}
+	delete(h.seatPending, key)
 	if dir != "" {
 		h.seatSessionDir[key] = dir
 	}
-	if nick == "" && r == "" && !explicit {
-		// Nothing persisted: the default, recomputed from the roster row.
-		delete(h.seatIdentity, key)
-	} else {
-		// The composite's tail is the role it was announced with: the role
-		// file wins when the two agree, the composite keeps its LAN nick
-		// when they do not (creator_dev2 with role "dev" stays creator_dev2).
-		compRole := ""
-		if i := strings.LastIndex(nick, "_"); i >= 0 {
-			nick, compRole = nick[:i], nick[i+1:]
-		}
-		if compRole != "" && compRole != r {
-			r = compRole
-		}
-		if !explicit {
-			// A team the session never chose follows the seat's workspace,
-			// like a standalone instance's (SetSessionID).
-			if workspace == "" {
-				workspace = h.workspace
-			}
-			team = DefaultTeamFor(workspace)
-		}
-		if n, ro, tm, err := completeSeatIdentity(SeatIdentity{}, seatName, nick, r, team); err == nil {
-			h.seatIdentity[key] = SeatIdentity{Nick: n, Role: ro, Team: tm}
-		} else {
-			debug.Log("lanchat", "seat %s: persisted identity %q/%q/%q unusable: %v", seatName, nick, r, team, err)
-			delete(h.seatIdentity, key)
-		}
-	}
+	h.loadSeatIdentityLocked(key, seatName, dir, workspace, role)
 	agents := make([]AgentInfo, len(h.agents))
 	copy(agents, h.agents)
 	for i := range agents {
@@ -315,6 +282,65 @@ func (h *Hub) RestoreSeatIdentity(seat, baseDir, sessionID, workspace, role stri
 	return id, ok
 }
 
+// seatPending is a restore waiting for its seat to join the roster.
+type seatPending struct {
+	dir, workspace, role string
+}
+
+// rosterAgentLocked reports whether a roster row carries the key.
+func (h *Hub) rosterAgentLocked(key string) bool {
+	for i := range h.agents {
+		if strings.ToLower(h.agents[i].Name) == key {
+			return true
+		}
+	}
+	return false
+}
+
+// loadSeatIdentityLocked reads a seat's identity from its session
+// directory into h.seatIdentity (the rules of RestoreSeatIdentity); a
+// session without persisted files clears the stored one so the default
+// applies. dir "" is a seat without a session yet.
+func (h *Hub) loadSeatIdentityLocked(key, seatName, dir, workspace, role string) {
+	var nick, r, team string
+	explicit := false
+	if dir != "" {
+		nick, _ = LoadNick(dir)
+		r, _ = LoadRole(dir)
+		team, _ = LoadTeam(dir)
+		explicit = LoadTeamExplicit(dir)
+	}
+	if nick == "" && r == "" && !explicit {
+		// Nothing persisted: the default, recomputed from the roster row.
+		delete(h.seatIdentity, key)
+		return
+	}
+	// The composite's tail is the role it was announced with: the role file
+	// wins when the two agree, the composite keeps its LAN nick when they do
+	// not (creator_dev2 with role "dev" stays creator_dev2).
+	compRole := ""
+	if i := strings.LastIndex(nick, "_"); i >= 0 {
+		nick, compRole = nick[:i], nick[i+1:]
+	}
+	if compRole != "" && compRole != r {
+		r = compRole
+	}
+	if !explicit {
+		// A team the session never chose follows the seat's workspace, like
+		// a standalone instance's (SetSessionID).
+		if workspace == "" {
+			workspace = h.workspace
+		}
+		team = DefaultTeamFor(workspace)
+	}
+	if n, ro, tm, err := completeSeatIdentity(SeatIdentity{}, seatName, nick, r, team); err == nil {
+		h.seatIdentity[key] = SeatIdentity{Nick: n, Role: ro, Team: tm}
+	} else {
+		debug.Log("lanchat", "seat %s: persisted identity %q/%q/%q unusable: %v", seatName, nick, r, team, err)
+		delete(h.seatIdentity, key)
+	}
+}
+
 // seatLANNick is the FromNick a seat sends under: its identity's agent nick
 // when it set one, its bare name otherwise ("" for none).
 func (h *Hub) seatLANNick(seat string) string {
@@ -327,7 +353,7 @@ func (h *Hub) seatLANNick(seat string) string {
 // applySeatIdentitiesLocked writes every stored seat identity into the
 // roster entries and forgets the ones whose seat left the roster.
 func (h *Hub) applySeatIdentitiesLocked(agents []AgentInfo) []AgentInfo {
-	if len(h.seatIdentity) == 0 {
+	if len(h.seatIdentity) == 0 && len(h.seatPending) == 0 {
 		return agents
 	}
 	applied := make([]AgentInfo, len(agents))
@@ -336,6 +362,17 @@ func (h *Hub) applySeatIdentitiesLocked(agents []AgentInfo) []AgentInfo {
 	for i := range applied {
 		key := strings.ToLower(applied[i].Name)
 		present[key] = true
+		// A restore recorded before the seat joined the roster loads now.
+		if p, ok := h.seatPending[key]; ok {
+			delete(h.seatPending, key)
+			if p.dir != "" {
+				if h.seatSessionDir == nil {
+					h.seatSessionDir = make(map[string]string)
+				}
+				h.seatSessionDir[key] = p.dir
+			}
+			h.loadSeatIdentityLocked(key, applied[i].Name, p.dir, p.workspace, p.role)
+		}
 		if id, ok := h.seatIdentity[key]; ok {
 			applied[i].Nick, applied[i].Team = id.LANNick(), id.Team
 		}

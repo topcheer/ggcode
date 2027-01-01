@@ -166,3 +166,55 @@ func TestRestoreSeatIdentityRejectsUnusableAndUnsafeInput(t *testing.T) {
 		t.Fatal("an unsafe session id must not be joined into the base dir")
 	}
 }
+
+// The seat build runs before the fleet adds the seat (Fleet.Restore and
+// Spawn build, then Add), so the restore sees no roster row yet: it records
+// where to load from and the roster publish that follows the Add applies
+// the identity - a status publish of another seat in between must not lose
+// it (cross-review of #6371: the restore used to return false and the seat
+// stayed on its default until a /resume).
+func TestRestoreSeatIdentityBeforeTheSeatJoinsTheRoster(t *testing.T) {
+	hub := newRosterHub(t)
+	hub.SetHomeAgentName("home")
+	hub.SetFleetRoster([]AgentInfo{{Name: "home", Role: "main"}})
+	base := t.TempDir()
+	dir := filepath.Join(base, "sessions", "s-vc")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for f, v := range map[string]string{"lanchat-nick": "vc_dev", "lanchat-role": "dev", "lanchat-team": "VirtualCourt", "lanchat-team-explicit": "1"} {
+		if err := os.WriteFile(filepath.Join(dir, f), []byte(v), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if id, ok := hub.RestoreSeatIdentity("vc_dev_agent", base, "s-vc", "/w/vc", "main"); ok || id != (SeatIdentity{}) {
+		t.Fatalf("before the Add the restore only records: %+v %v", id, ok)
+	}
+	// Another seat's status change publishes the roster in between.
+	hub.SetFleetRoster([]AgentInfo{{Name: "home", Role: "main"}, {Name: "other", Role: "main", Status: "working"}})
+	// The Add: the seat's row appears and carries the restored identity at
+	// once, so the first presence after the restart announces it.
+	hub.SetFleetRoster([]AgentInfo{{Name: "home", Role: "main"}, {Name: "other", Role: "main", Status: "working"}, {Name: "vc_dev_agent", Role: "main", Workspace: "/w/vc"}})
+	var row AgentInfo
+	for _, a := range hub.SelfParticipant().Agents {
+		if a.Name == "vc_dev_agent" {
+			row = a
+		}
+	}
+	if row.Nick != "vc_dev_agent" || row.Team != "VirtualCourt" {
+		t.Fatalf("the publish after the Add must carry the restored identity: %+v", row)
+	}
+	// The session directory is registered from then on: a set_identity
+	// persists there.
+	if _, err := hub.SetSeatIdentity("vc_dev_agent", "vc", "", "platform"); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := LoadTeam(dir); got != "platform" {
+		t.Fatalf("persisted team = %q", got)
+	}
+	// The Room host is recognised by the role the seat was built with, not
+	// by a roster row.
+	if _, ok := hub.RestoreSeatIdentity("room", base, "s-vc", "/w/vc", "room"); ok {
+		t.Fatal("the Room host never takes a seat identity")
+	}
+}
