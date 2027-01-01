@@ -93,8 +93,16 @@ a concurrent append waits instead of racing it.
 - Two streaming passes; line bytes are held only for the kept set.
 - History is append-only and time-ordered (the boundary only moves forward).
 - Pass 1 classifies, pass 2 copies by line index; a line-count mismatch aborts
-  before the atomic rename, so the live file is never half-written.
-- Torn tail bytes and malformed lines are preserved verbatim.
+  before the atomic rename, so the live file is never half-written. The moved
+  lines are staged in a temp file in the history directory and reach the
+  history only after that check passed, so a failed attempt leaves the history
+  exactly as it was (appending during the loop left a duplicate prefix per
+  failed attempt).
+- Torn tail bytes and malformed lines are preserved verbatim. An over-long
+  line (past the reader's 10 MB limit) is one of those: both passes record it
+  and scan on instead of aborting the slim, so a session holding one still
+  slims. A history append that follows a torn tail (crash mid-append) terminates
+  the tail first, so the next record never fuses onto it.
 - Teammate journals (`-tm-` ids) are never slimmed, by the migration or any
   other path: restore replays them whole.
 

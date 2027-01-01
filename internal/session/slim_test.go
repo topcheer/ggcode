@@ -959,6 +959,43 @@ func TestSlimRewriteMismatchLeavesHistoryUntouched(t *testing.T) {
 	}
 }
 
+// A history left with a torn tail (crash mid-append) must not fuse the next
+// staged record onto its last line: the append terminates the tail first.
+func TestAppendFileToTerminatesTornTail(t *testing.T) {
+	cases := []struct {
+		name, existing, want string
+	}{
+		{name: "torn tail", existing: "{\"type\":\"message\"}\n{\"type\":\"met", want: "{\"type\":\"message\"}\n{\"type\":\"met\n{\"type\":\"metric\"}\n"},
+		{name: "proper tail", existing: "{\"type\":\"message\"}\n", want: "{\"type\":\"message\"}\n{\"type\":\"metric\"}\n"},
+		{name: "no history yet", existing: "", want: "{\"type\":\"metric\"}\n"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			hist := filepath.Join(dir, "history.jsonl")
+			if tc.existing != "" {
+				if err := os.WriteFile(hist, []byte(tc.existing), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			src := filepath.Join(dir, "staged")
+			if err := os.WriteFile(src, []byte("{\"type\":\"metric\"}\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if err := appendFileTo(hist, src); err != nil {
+				t.Fatal(err)
+			}
+			got, err := os.ReadFile(hist)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if string(got) != tc.want {
+				t.Fatalf("history after append = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
 func slimLineByID(t *testing.T, path, id string) int {
 	t.Helper()
 	f, err := os.Open(path)
