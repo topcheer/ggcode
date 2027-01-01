@@ -330,3 +330,51 @@ func TestFleetUIRoomDialogCommandShowsHome(t *testing.T) {
 	}
 	t.Fatal("the home panel with its dialog must be shown")
 }
+
+// The IM panel is not a process command: the binding a panel makes belongs
+// to the agent whose panel it is (owner rule 2027-01-01 - in Room mode home
+// is just the seat the process was started with), so /im and its aliases
+// typed in a seat panel are the seat's own and are never forwarded to home.
+func TestFleetUIIMCommandIsThePanelsOwn(t *testing.T) {
+	for _, cmd := range []string{"/im", "/tg", "/wechat"} {
+		if isProcessCommand(cmd) {
+			t.Fatalf("%s must not be forwarded to home any more", cmd)
+		}
+		if !tui2.IsIMPanelCommand(cmd) {
+			t.Fatalf("%s must open the IM panel", cmd)
+		}
+	}
+	if !isProcessCommand("/share") || !isProcessCommand("/restart") {
+		t.Fatal("the lifecycle-only group stays forwarded")
+	}
+}
+
+// From the Room, /im opens the IM panel on the Room host (a binding made
+// there is the Room host's), showing that panel; home is the fallback only
+// while the Room host has no panel.
+func TestFleetUIRoomIMCommandRunsOnTheRoomHost(t *testing.T) {
+	_, ui, _, sim := roomUI(t)
+	uiCommand(ui, "/room")
+	waitScreen(t, ui.app, sim, "Alt+B board")
+	// /room already created the Room host agent in the fleet; give it the
+	// panel the real host registers (fleet_ui.go RegisterAgent).
+	frame := core.NewNode("tui2.frame.peer." + peers.NameRoom)
+	room := tui2.New(tui2.Options{App: ui.app, FrameHost: frame, NoFocus: true, OnSubmit: func(string) {},
+		IsVisible: func() bool { return ui.screens.Current() == frame },
+		// The real Room host's shell carries the IM panel hooks (its own, see
+		// peer_seat.go); the panel opens only when a provider is wired.
+		IMProvider:      func() []tui2.IMAdapterInfo { return nil },
+		ActiveSessionID: "s-room", Sessions: []tui2.SessionSummary{{ID: "s-room", Title: "ROOM"}}})
+	ui.callOnUI(func() { ui.RegisterAgent(peers.NameRoom, frame, room) })
+	uiSay(ui, "/im")
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		ok := make(chan bool, 1)
+		ui.app.Post(func() { ok <- ui.screens.Current() == ui.frames[peers.NameRoom] && room.DialogOpen() })
+		if <-ok {
+			return
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	t.Fatal("the Room's /im must open the IM panel on the Room host and show it")
+}

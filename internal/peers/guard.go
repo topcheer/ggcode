@@ -3,7 +3,10 @@ package peers
 import "sync"
 
 // DefaultTalkGuard is the number of consecutive agent posts without a human
-// message and without any work in between after which agent posts are refused.
+// message and without any work in between after which agent posts are
+// refused, for a fleet that turns the guard on. The TUI does not: its guard
+// is off unless GGCODE_TALK_GUARD=<n> sets a limit (owner decision
+// 2027-01-01 - the guard stopped cooperating agents after six posts).
 const DefaultTalkGuard = 6
 
 // TalkTools are the tools whose use is conversation, not work. A streak made

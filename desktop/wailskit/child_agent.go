@@ -14,12 +14,16 @@ import (
 // The child inherits the parent's permission policy snapshot (FR-001) and gets
 // no approval handler: the desktop approval dialog is bound to the parent's
 // interactive turn, so a child policy Ask must fail closed instead of routing
-// a stale request into the UI.
+// a stale request into the UI. It also records its edits on the parent's
+// checkpoint stack when the parent has a manager (#6377 follow-up); the
+// desktop session agent does not install one today, so this is a no-op until
+// it does.
 func newWailsChildAgent(prov provider.Provider, reg *tool.Registry, systemPrompt string, maxTurns int, parent *agent.Agent) *agent.Agent {
 	a := agent.NewAgent(prov, reg, systemPrompt, maxTurns)
 	if parent == nil {
 		return a
 	}
+	a.InheritCheckpointRecordSink(parent)
 	if policy := parent.PermissionPolicy(); policy != nil {
 		a.SetPermissionPolicy(policy)
 	} else {

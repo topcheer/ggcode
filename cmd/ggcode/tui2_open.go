@@ -192,6 +192,12 @@ type tui2RuntimeDeps struct {
 	onShareBroker func(*tunnel.Broker)
 	// bypass is the process permission mode (spawned agents inherit it).
 	bypass bool
+	// restartNow execs a fresh process on the home session: the process-level
+	// restart behind /restart, the IM /restart and the `restart` tool. It is a
+	// process capability, not a home privilege - startFleet copies it so every
+	// seat's `restart` tool arms the same exec (owner: in Room mode home is
+	// just the seat bound to the launching workspace).
+	restartNow func(debugMode bool)
 	// a2aRegistry is the LAN A2A registry (nil when A2A is disabled or its
 	// start failed): the hosted WebUI's /api/a2a/discover reads the cached
 	// instances from it, as the daemon's does (daemon.go SetA2ADiscoverFn).
@@ -780,6 +786,7 @@ func runOpenTUI(
 			debug.Log("tui2", "restart failed: %v", err)
 		}
 	}
+	deps.restartNow = restartOpenTUI
 	lanSink := newTUI2LanChatSink(deps.lanchat)
 	deps.lanChatSink = lanSink
 	// The home shell is the first frame of the main-agent fleet: the Room view
@@ -795,7 +802,7 @@ func runOpenTUI(
 	mcpHooks := hooks.MCPHooks()
 	taskProvider, taskStatus := hooks.TaskProviders()
 	cronHooks := hooks.CronHooks()
-	sh = tui2.New(tui2.Options{
+	homeOpts := tui2.Options{
 		FrameHost: homeFrame,
 		OnCommand: func(text string) bool {
 			if deps.fleetUI == nil || !deps.fleetUI.Command(text) {
@@ -1565,168 +1572,23 @@ func runOpenTUI(
 		OnMCPOAuthReset:   mcpHooks.OAuthReset,
 		OnMCPDelete:       mcpHooks.Delete,
 		MCPOAuthProvider:  mcpHooks.OAuthHealth,
-		IMProvider:        func() []tui2.IMAdapterInfo { return openTUIIMInfos(cfg, deps.imMgr, workingDir, storeDir) },
-		OnIMAction: func(action, name string) (int, error) {
-			return openTUIIMAction(cfg, deps.imMgr, action, name, workingDir)
-		},
-		IMConfigProvider: func() []tui2.IMAdapterConfigInfo {
-			out := make([]tui2.IMAdapterConfigInfo, 0, len(cfg.IM.Adapters))
-			for name, acfg := range cfg.IM.Adapters {
-				extra := make(map[string]string, len(acfg.Extra))
-				for k, v := range acfg.Extra {
-					if s, ok := v.(string); ok {
-						extra[k] = s
-					} else {
-						extra[k] = fmt.Sprint(v)
-					}
-				}
-				workspace := extra["workspace"]
-				env := make(map[string]string, len(acfg.Env))
-				for k, v := range acfg.Env {
-					env[k] = v
-				}
-				out = append(out, tui2.IMAdapterConfigInfo{
-					Name: name, Platform: acfg.Platform, Enabled: acfg.Enabled,
-					Workspace: workspace, OutputMode: strings.TrimSpace(acfg.OutputMode), Extra: extra, Env: env,
-				})
-			}
-			return out
-		},
-		OnIMSave: func(original string, in tui2.IMAdapterConfigInfo) (tui2.IMSaveResult, error) {
-			return saveOpenTUIIMAdapter(openTUIIMSaveDeps(cfg, deps.imMgr, workingDir), original, in)
-		},
-		OnIMNostrKeygen: func(name string) (tui2.IMSaveResult, error) {
-			return nostrKeygenOpenTUIIMAdapter(openTUIIMSaveDeps(cfg, deps.imMgr, workingDir), name)
-		},
-		OnIMWechatConfirm: func(name, botToken string) (string, error) {
-			return confirmOpenTUIWechatLogin(openTUIIMSaveDeps(cfg, deps.imMgr, workingDir), name, botToken)
-		},
-		OnIMDelete: func(name string) error {
-			if deps.imMgr != nil {
-				_ = deps.imMgr.UnbindAdapter(name)
-			}
-			if err := cfg.RemoveIMAdapter(name); err != nil {
-				return err
-			}
-			return nil
-		},
-		OnIMBind: func(name string) error {
-			if deps.imMgr == nil {
-				return fmt.Errorf("IM runtime unavailable")
-			}
-			acfg, ok := cfg.IM.Adapters[name]
-			if !ok {
-				return fmt.Errorf("IM adapter %q is not configured", name)
-			}
-			if !acfg.Enabled {
-				if err := cfg.SetIMAdapterEnabled(name, true); err != nil {
-					return err
-				}
-			}
-			if err := deps.imMgr.BindAdapterToWorkspace(name, workingDir); err != nil {
-				return err
-			}
-			if deps.imMgr.IsMuted(name) {
-				if err := deps.imMgr.UnmuteBinding(name); err != nil {
-					return err
-				}
-			}
-			return im.StartNamedAdapter(context.Background(), cfg.IMSnapshot(), name, deps.imMgr)
-		},
-		OnIMRebind: func(name string) error {
-			if deps.imMgr == nil {
-				return fmt.Errorf("IM runtime unavailable")
-			}
-			acfg, ok := cfg.IM.Adapters[name]
-			if !ok {
-				return fmt.Errorf("IM adapter %q is not configured", name)
-			}
-			if !acfg.Enabled {
-				if err := cfg.SetIMAdapterEnabled(name, true); err != nil {
-					return err
-				}
-			}
-			if err := deps.imMgr.ClearChannelByAdapter(name); err != nil && !errors.Is(err, im.ErrNoChannelBound) {
-				return err
-			}
-			if err := deps.imMgr.BindAdapterToWorkspace(name, workingDir); err != nil {
-				return err
-			}
-			if deps.imMgr.IsMuted(name) {
-				if err := deps.imMgr.UnmuteBinding(name); err != nil {
-					return err
-				}
-			}
-			return im.StartNamedAdapter(context.Background(), cfg.IMSnapshot(), name, deps.imMgr)
-		},
-		OnIMPairingReject: func() error {
-			if deps.imMgr == nil {
-				return fmt.Errorf("IM runtime unavailable")
-			}
-			// The challenge is not needed here: the manager sends the
-			// pairing-rejected receipt to the peer itself (tui2-retirement
-			// S4#22), so every caller of RejectPendingPairing delivers it.
-			_, _, err := deps.imMgr.RejectPendingPairing()
-			if err != nil && !errors.Is(err, im.ErrNoPendingPairing) {
-				return err
-			}
-			return nil
-		},
-		// /im output modes (tui2-retirement S4#18): o persists the global
-		// im.output_mode and switches the emitter (which forwards it to the
-		// runtime); O persists the adapter's own output_mode and reloads the
-		// per-adapter modes the delivery filter runs under.
-		IMOutputModeProvider: func() string { return imEmitter.OutputMode() },
-		OnIMOutputMode:       func(mode string) error { return setOpenTUIIMOutputMode(cfg, imEmitter, mode) },
-		OnIMAdapterOutputMode: func(name, mode string) error {
-			return setOpenTUIIMAdapterOutputMode(cfg, deps.imMgr, name, mode)
-		},
-		IMPairingProvider: func() *tui2.IMPairingInfo {
-			if deps.imMgr == nil {
-				return nil
-			}
-			return imPairingInfoFromSnapshot(deps.imMgr.Snapshot())
-		},
-		OnIMUnbind: func(name string) error {
-			if deps.imMgr == nil {
-				return fmt.Errorf("IM runtime unavailable")
-			}
-			return deps.imMgr.UnbindAdapter(name)
-		},
-		OnIMClearChannel: func(name string) error {
-			if deps.imMgr == nil {
-				return fmt.Errorf("IM runtime unavailable")
-			}
-			return deps.imMgr.ClearChannelByAdapter(name)
-		},
-		OnIMQR: func(name string) (tui2.IMQRSource, error) {
-			return imQROpenTUI(cfg, deps.imMgr, workingDir, name)
-		},
-		// WeChat QR login (S4#12): iLink's QR + status polls; the base URL is the
-		// selected adapter's, or the public host when there is none yet.
-		OnIMWechatQR: func(name string) (string, string, error) {
-			return wechatQRRequestOpenTUI(cfg, name)
-		},
-		OnIMWechatPoll: func(name, token string) (string, string, error) {
-			return wechatPollOpenTUI(cfg, name, token)
-		},
-		// Signal daemon step (S4#10): the form's status line probes the entered
-		// base_url, docker on PATH gates the install offer, and d runs the
-		// legacy Docker command off the UI goroutine.
-		OnIMSignalDaemonCheck:     signalDaemonCheckOpenTUI,
-		OnIMSignalDockerAvailable: signalDaemonDockerAvailableOpenTUI,
-		OnIMSignalDaemonInstall:   signalDaemonInstallOpenTUI,
-		PluginProvider:            func() []tui2.PluginInfo { return openTUIPluginInfos(deps.pluginMgr) },
-		LSPProvider:               lspProvider,
-		OnLSPInstall:              lspInstall,
-		TaskProvider:              taskProvider,
-		OnTaskStatus:              taskStatus,
-		CronProvider:              cronHooks.Provider,
-		OnCronAction:              cronHooks.Action,
-		OnCronCreate:              cronHooks.Create,
-		OnCronUpdate:              cronHooks.Update,
-		OnCronValidate:            cronHooks.Validate,
-	})
+		PluginProvider:    func() []tui2.PluginInfo { return openTUIPluginInfos(deps.pluginMgr) },
+		LSPProvider:       lspProvider,
+		OnLSPInstall:      lspInstall,
+		TaskProvider:      taskProvider,
+		OnTaskStatus:      taskStatus,
+		CronProvider:      cronHooks.Provider,
+		OnCronAction:      cronHooks.Action,
+		OnCronCreate:      cronHooks.Create,
+		OnCronUpdate:      cronHooks.Update,
+		OnCronValidate:    cronHooks.Validate,
+	}
+	// The IM panel acts on this agent's own config and workspace (the manager
+	// is the process's); seats and the Room host wire the same panel over
+	// their own (peer_seat.go) - a binding belongs to the agent whose panel
+	// made it, not to "the process".
+	wireOpenTUIIMPanel(&homeOpts, openTUIIMPanelDeps{cfg: cfg, imMgr: deps.imMgr, imEmitter: imEmitter, workingDir: workingDir, storeDir: storeDir})
+	sh = tui2.New(homeOpts)
 	if fleet, err := startFleet(sh, ag, cfg, store, workingDir, registry, &deps, deps.bypass); err != nil {
 		debug.Log("tui2", "fleet not started: %v", err)
 	} else if fleet != nil {
@@ -1902,10 +1764,12 @@ func runOpenTUI(
 			}),
 		})
 	}
-	// The agent's `restart` tool execs this process once its turn goes idle
+	// The `restart` tool execs this process once the requesting turn goes idle
 	// (the registry hides the tool until a requester is wired - tui2-retirement
-	// S2 row 117: the legacy REPL had it, the model had to ask the human).
-	wireOpenTUIRestartTool(ag.ToolRegistry(), sh, cronScheduler, restartOpenTUI)
+	// S2 row 117: the legacy REPL had it, the model had to ask the human). It
+	// is wired for the home agent here and for every Room seat in
+	// wireSeatTools: the restart belongs to the process, not to home.
+	wireOpenTUIRestartTool(ag.ToolRegistry(), sh, cronScheduler, restartOpenTUI, homeAgentName, roomNoticePoster(deps.fleet))
 	// SIGHUP (terminal closed) takes the same graceful path as Ctrl+Q and
 	// /quit so every defer above runs; see startTUI2SignalQuit.
 	stopSignalQuit := startTUI2SignalQuit(sh.RequestQuit)
@@ -3490,6 +3354,9 @@ func wireOpenTUIWebUI(srv *webui.Server, sh tui2WebUIShell, ag webui.TUIAgent, d
 // a policy Ask in the child must fail closed rather than prompt on the
 // parent's behalf. When the parent has no policy (daemon/pipe-style wiring),
 // the child stays ungated for now; TUI2 always installs one before spawning.
+// The child also records its edits on the parent's checkpoint stack (#6377
+// follow-up): it owns no manager, so without the sink its writes would record
+// nowhere, and the sink hands it no undo rights over that stack.
 func newOpenTUIChildAgent(parent *agent.Agent, fallback *toolpkg.Registry, prov provider.Provider, tools interface{}, systemPrompt string, maxTurns int) *agent.Agent {
 	reg, _ := tools.(*toolpkg.Registry)
 	if reg == nil {
@@ -3498,6 +3365,7 @@ func newOpenTUIChildAgent(parent *agent.Agent, fallback *toolpkg.Registry, prov 
 	a := agent.NewAgent(prov, reg, systemPrompt, maxTurns)
 	if parent != nil {
 		a.SetWorkingDir(parent.WorkingDir())
+		a.InheritCheckpointRecordSink(parent)
 		if policy := parent.PermissionPolicy(); policy != nil {
 			a.SetPermissionPolicy(policy)
 		} else {
@@ -3517,7 +3385,11 @@ func openTUISubagentFactory(parent *agent.Agent, fallback *toolpkg.Registry) sub
 
 // openTUISwarmAgentFactory is the teammate factory for TUI2. The swarm
 // manager also applies its policy getter (#5464); inheriting here keeps a
-// restored/created teammate consistent even before that getter runs.
+// restored/created teammate consistent even before that getter runs. A
+// teammate owns no checkpoint manager, so its edits record on the leader's
+// stack through the record sink the shared child builder sets (#6377
+// follow-up) - the leader's undo_edit can revert them; a teammate that ever
+// gets a manager of its own records, and undoes, locally instead.
 func openTUISwarmAgentFactory(parent *agent.Agent, fallback *toolpkg.Registry) swarm.AgentFactory {
 	return func(prov provider.Provider, tools interface{}, systemPrompt string, maxTurns int) swarm.AgentRunner {
 		return newOpenTUIChildAgent(parent, fallback, prov, tools, systemPrompt, maxTurns)
@@ -3944,6 +3816,21 @@ func wireOpenTUIRuntime(sh *tui2.Shell, ag *agent.Agent, policy permission.Permi
 		// never sees them: same delegated sink as spawn / use_named_agent above
 		// (#6292 review note f).
 		_ = registry.Register(toolpkg.LLMCallTool{
+			Provider:       deps.prov,
+			ProviderGetter: providerGetter,
+			WorkingDir:     workingDir,
+			OnUsage: func(usage provider.TokenUsage) {
+				openTUIRecordDelegatedUsage(backend, ag, usage, "subagent")
+			},
+		})
+		// screen_agent plans with the session provider the same way (each
+		// planner round bypasses the loop, so the same delegated sink). The
+		// retired REPL registered it on the main registry and the daemon, the
+		// pipe and the ACP/desktop runtime (NewSubAgentManager) still do; tui2
+		// registered it nowhere, although docs/guide/desktop-control-tool.md
+		// documents it (tui2-tool-wiring audit, P1). One site covers the home
+		// and every seat.
+		_ = registry.Register(toolpkg.ScreenAgentTool{
 			Provider:       deps.prov,
 			ProviderGetter: providerGetter,
 			WorkingDir:     workingDir,

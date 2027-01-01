@@ -455,7 +455,7 @@ func (t MultiFileEdit) Execute(ctx context.Context, input json.RawMessage) (Resu
 		}
 
 		CaptureDiagnosticBaseline(t.WorkingDir, plan.Path)
-		if err := atomicWriteFile(plan.Path, writeData, 0644); err != nil {
+		if err := atomicWriteFile(ctx, plan.Path, writeData, 0644); err != nil {
 			unlockW()
 			idx := byPath[plan.Path]
 			out.Results[idx].Status = "error"
@@ -703,7 +703,7 @@ func applyAtomicPlans(ctx context.Context, plans []PlannedFileEdit) (string, err
 	for _, plan := range plans {
 		if ctx.Err() != nil {
 
-			if err := rollbackPlans(written); err != nil {
+			if err := rollbackPlans(ctx, written); err != nil {
 				return plan.Path, fmt.Errorf("cancelled (rollback incomplete: %v)", err)
 			}
 			return plan.Path, fmt.Errorf("cancelled")
@@ -711,15 +711,15 @@ func applyAtomicPlans(ctx context.Context, plans []PlannedFileEdit) (string, err
 
 		unlockW, staleErr := guardStaleWrite(plan)
 		if staleErr != nil {
-			if rerr := rollbackPlans(written); rerr != nil {
+			if rerr := rollbackPlans(ctx, written); rerr != nil {
 				return plan.Path, fmt.Errorf("%v (rollback incomplete: %v)", staleErr, rerr)
 			}
 			return plan.Path, staleErr
 		}
 		writeData, _ := formatGoBytes(plan.Path, []byte(plan.NewContent))
-		if err := atomicWriteFile(plan.Path, writeData, 0644); err != nil {
+		if err := atomicWriteFile(ctx, plan.Path, writeData, 0644); err != nil {
 			unlockW()
-			if rerr := rollbackPlans(written); rerr != nil {
+			if rerr := rollbackPlans(ctx, written); rerr != nil {
 				return plan.Path, fmt.Errorf("error writing file: %v (rollback incomplete: %v)", err, rerr)
 			}
 			return plan.Path, fmt.Errorf("error writing file: %v", err)
@@ -730,10 +730,10 @@ func applyAtomicPlans(ctx context.Context, plans []PlannedFileEdit) (string, err
 	return "", nil
 }
 
-func rollbackPlans(written []PlannedFileEdit) error {
+func rollbackPlans(ctx context.Context, written []PlannedFileEdit) error {
 	var firstErr error
 	for i := len(written) - 1; i >= 0; i-- {
-		if err := atomicWriteFile(written[i].Path, []byte(written[i].OldContent), 0644); err != nil && firstErr == nil {
+		if err := atomicWriteFile(ctx, written[i].Path, []byte(written[i].OldContent), 0644); err != nil && firstErr == nil {
 			firstErr = fmt.Errorf("%s: %v", written[i].Path, err)
 		}
 

@@ -1,10 +1,12 @@
 package main
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/topcheer/ggcode/internal/agent"
 	"github.com/topcheer/ggcode/internal/agentruntime"
@@ -18,6 +20,7 @@ import (
 	"github.com/topcheer/ggcode/internal/task"
 	toolpkg "github.com/topcheer/ggcode/internal/tool"
 	"github.com/topcheer/ggcode/internal/tui2"
+	"github.com/topcheer/ggcode/internal/tunnel"
 	"github.com/topcheer/ggcode/internal/version"
 	"github.com/topcheer/go-opentui/opentui"
 )
@@ -211,7 +214,7 @@ func TestWireSeatToolsConnectsTheHostDependentTools(t *testing.T) {
 	_ = registry.Register(toolpkg.RuntimeTool{})
 	_ = registry.Register(toolpkg.MobileFileTool{})
 	policy := agentruntime.BuildInteractivePermissionPolicy(s.cfg, s.spec.Workspace, false)
-	s.wireSeatTools(registry, policy)
+	s.wireSeatTools(registry, policy, nil)
 	imTool, ok := registry.Get("im")
 	if !ok {
 		t.Fatal("im tool missing")
@@ -247,6 +250,56 @@ func TestWireSeatToolsConnectsTheHostDependentTools(t *testing.T) {
 	}
 	if s.seatEtunnelInfo().Active {
 		t.Fatal("no etunnel is active in the test")
+	}
+}
+
+// `restart` is a process capability, not a home privilege (owner: in Room
+// mode home is just the seat bound to the launching workspace): with a
+// process restart the seat's registry carries the same requester as the home
+// agent - watching the seat's own turn, naming the seat in the Room notice -
+// and the exec fires once that turn is idle. Without one the tool stays hidden.
+func TestWireSeatToolsGivesTheSeatTheProcessRestart(t *testing.T) {
+	s, _ := newWiringTestSeat(t)
+	registry := toolpkg.NewRegistry()
+	_ = registry.Register(&toolpkg.RestartTool{})
+	policy := agentruntime.BuildInteractivePermissionPolicy(s.cfg, s.spec.Workspace, false)
+
+	s.wireSeatTools(registry, policy, &fakeRestartShell{})
+	rt, ok := registry.Get("restart")
+	if !ok {
+		t.Fatal("restart tool missing")
+	}
+	rtt, ok := rt.(*toolpkg.RestartTool)
+	if !ok || rtt.Available() {
+		t.Fatal("without a process restart the seat's restart tool must stay hidden")
+	}
+
+	fired := make(chan struct{}, 1)
+	s.host.deps.restartNow = func(bool) {
+		select {
+		case fired <- struct{}{}:
+		default:
+		}
+	}
+	s.wireSeatTools(registry, policy, &fakeRestartShell{})
+	rt, _ = registry.Get("restart")
+	rtt, ok = rt.(*toolpkg.RestartTool)
+	if !ok || !rtt.Available() {
+		t.Fatal("with a process restart the seat's restart tool must be available")
+	}
+	rq, ok := rtt.Requester.(*tui2RestartRequester)
+	if !ok {
+		t.Fatalf("requester type %T", rtt.Requester)
+	}
+	if rq.name != s.spec.Name {
+		t.Fatalf("the Room notice must name the requesting seat, got %q want %q", rq.name, s.spec.Name)
+	}
+	rq.poll = time.Millisecond
+	rq.RequestRestart("binary updated to fix #123", false)
+	select {
+	case <-fired:
+	case <-time.After(3 * time.Second):
+		t.Fatal("the seat's idle turn must fire the process restart")
 	}
 }
 
@@ -352,5 +405,38 @@ func TestSeatRestoresItsLanIdentityFromItsSession(t *testing.T) {
 	s.restoreLANIdentity()
 	if _, ok := hub.SeatIdentityOf("home"); ok {
 		t.Fatal("the home agent must not take a seat identity")
+	}
+}
+
+// D4 on a seat: the seat hands wireOpenTUIRuntime the host's share-broker
+// getter, so the sub-agent/teammate mirror installed on its own manager
+// reaches the phone. Before the fix the seat's deps literal had no
+// shareBroker, the projection's broker() was nil and every callback returned
+// before pushing - a seat's sub-agents never showed on the phone while the
+// home's did (tui2-tool-wiring audit, P3). The real seat is built through
+// buildPeerSeat and driven through the manager's own notify path to a
+// recording phone on the host's online broker.
+func TestWireSeatRuntimeDepsCarryTheHostsShareBroker(t *testing.T) {
+	lh := newLifecycleHost(t)
+	online := tunnel.NewBroker(nil)
+	t.Cleanup(online.Stop)
+	phone := &recordingPhoneTransport{}
+	online.SetP2PTransport(phone)
+	lh.host.deps.shareBroker = func() *tunnel.Broker { return online }
+	seat := lh.buildSeat(t, "")
+	if lh.host.tunnelBroker() != online {
+		t.Fatal("the host must resolve the wired share broker")
+	}
+	seat.subMgr.NotifyToolCall("sa-1", "tc-1", "read_file", "Read File", `{"path":"a.go"}`, "")
+	msgs := phoneFramesOfType(waitPhoneFrameType(t, phone, tunnel.EventSubagentToolCall), tunnel.EventSubagentToolCall)
+	if len(msgs) != 1 {
+		t.Fatalf("one tool call must reach the phone once, got %d %s frames", len(msgs), tunnel.EventSubagentToolCall)
+	}
+	var call tunnel.SubagentToolCallData
+	if err := json.Unmarshal(msgs[0].Data, &call); err != nil {
+		t.Fatal(err)
+	}
+	if call.AgentID != "sa-1" || call.ToolID != "tc-1" || call.ToolName != "read_file" {
+		t.Fatalf("the phone's tool call = %+v", call)
 	}
 }

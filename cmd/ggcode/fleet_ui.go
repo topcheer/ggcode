@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 
@@ -104,11 +105,24 @@ type consoleLine struct {
 // consoleMax bounds the Room stream's local console tail.
 const consoleMax = 100
 
+// talkGuardLimit is the conversation guard's limit in posts: off (0) by
+// default - owner decision 2027-01-01: a Room of cooperating agents must not
+// be silenced after six posts without the human ("这个限制让agents怎么协
+// 作"). GGCODE_TALK_GUARD=<n> brings the guard back with n consecutive agent
+// posts as its limit (peers.Guard, /continue lifts it).
+func talkGuardLimit() int {
+	n, err := strconv.Atoi(strings.TrimSpace(os.Getenv("GGCODE_TALK_GUARD")))
+	if err != nil || n < 0 {
+		return 0
+	}
+	return n
+}
+
 // startFleet wires the fleet into a running home shell: the fleet on the host
 // workspace, the UI (screens, Room view, keys), the home agent and the roster
 // restore. It returns the fleet (also stored in deps for the tools).
 func startFleet(sh *tui2.Shell, ag *agent.Agent, cfg *config.Config, store session.Store, workingDir string, registry *toolpkg.Registry, deps *tui2RuntimeDeps, bypass bool) (*peers.Fleet, error) {
-	fleet, err := peers.NewFleet(peers.FleetConfig{HostWorkspace: workingDir, TalkGuard: 6})
+	fleet, err := peers.NewFleet(peers.FleetConfig{HostWorkspace: workingDir, TalkGuard: talkGuardLimit()})
 	if err != nil {
 		return nil, err
 	}
@@ -708,7 +722,7 @@ func (ui *fleetUI) Command(text string) bool {
 func (ui *fleetUI) roomHelp() {
 	// One row per line: the stream shows a message as a single line.
 	ui.notice(ui.tr("Room commands: /room · /room close · /room setname <name> · /agent · /all <message> · /continue"))
-	ui.notice(ui.tr("Other commands (/webui /share /et /im /model /effort …) run on the home agent"))
+	ui.notice(ui.tr("Other commands (/webui /share /et /model /effort …) run on the home agent; /im opens on the Room host"))
 	ui.notice(ui.tr("Lines starting with ⌂ are home's output; commands that open a panel (/model) switch to the home panel, Alt+R returns"))
 }
 
@@ -757,10 +771,22 @@ func (ui *fleetUI) showRoomAfterCommand(text string) {
 // (the /model picker, the config panel...) that the human cannot see from the
 // screen they are on. Runs on the UI goroutine.
 func (ui *fleetUI) homeDialogOpen() bool {
-	if ui.host == nil || ui.host.homeShell == nil {
-		return false
+	return ui.dialogOpen(homeAgentName)
+}
+
+// dialogOpen is homeDialogOpen for any registered panel: the named shell
+// shows a dialog or panel layer that the human cannot see from the screen
+// they are on. Runs on the UI goroutine.
+func (ui *fleetUI) dialogOpen(name string) bool {
+	ui.mu.Lock()
+	sh := ui.panels[name]
+	ui.mu.Unlock()
+	if sh == nil {
+		if ui.host == nil || ui.host.homeShell == nil || name != homeAgentName {
+			return false
+		}
+		sh = ui.host.homeShell()
 	}
-	sh := ui.host.homeShell()
 	return sh != nil && sh.DialogOpen() && ui.screens.Current() != sh.MountRoot()
 }
 
@@ -1686,14 +1712,23 @@ func (ui *fleetUI) onSay(text string) {
 		return
 	}
 	if strings.HasPrefix(text, "/") {
-		if first := strings.Fields(text)[0]; first == "/help" || first == "/?" || first == "/commands" {
+		first := strings.Fields(text)[0]
+		if first == "/help" || first == "/?" || first == "/commands" {
 			ui.roomHelp()
 			return
 		}
 		if ui.Command(text) {
 			return
 		}
-		// WebUI, IM, mobile, etunnel, model, effort, config, MCP... are the
+		// The IM panel belongs to the agent whose composer opened it: from
+		// the Room that is the Room host (a binding made here is the Room
+		// host's - in Room mode home is just the seat the process was started
+		// with), so /im runs on its panel; home is the fallback when the
+		// Room host has no panel yet.
+		if tui2.IsIMPanelCommand(first) && ui.runOnAgent("room", peers.NameRoom, text) {
+			return
+		}
+		// WebUI, mobile, etunnel, model, effort, config, MCP... are the
 		// process's, not an agent's: the home shell owns those commands and
 		// runs the text exactly as if it were typed in its own composer. A
 		// slash is never posted: the agents would read a command the human
@@ -1714,7 +1749,7 @@ func (ui *fleetUI) onSay(text string) {
 // slash (/model, /effort, /mcp, /help...) is the panel's own and stays.
 var processCommands = map[string]bool{
 	"/webui": true, "/share": true, "/unshare": true, "/tunnel": true,
-	"/et": true, "/etunnel": true, "/im": true, "/restart": true,
+	"/et": true, "/etunnel": true, "/restart": true,
 	"/update": true, "/mobile": true,
 	// Process pages a seat cannot run itself (seat audit G5, G6, G8): the
 	// profile and workspace pickers restart the process exactly like /restart
@@ -1730,7 +1765,17 @@ var processCommands = map[string]bool{
 // isProcessCommand reports whether text is one of those process commands.
 func isProcessCommand(text string) bool {
 	fields := strings.Fields(text)
-	return len(fields) > 0 && processCommands[strings.ToLower(fields[0])]
+	if len(fields) == 0 {
+		return false
+	}
+	// The IM panel is not a process command: a binding made from a panel
+	// belongs to the agent whose panel it is (a seat's /im is the seat's own,
+	// over its own config and workspace - peer_seat.go wires the panel per
+	// seat), so it is never forwarded to home.
+	if tui2.IsIMPanelCommand(fields[0]) {
+		return false
+	}
+	return processCommands[strings.ToLower(fields[0])]
 }
 
 // runOnHome runs a process command on the home shell exactly as if it were
@@ -1747,10 +1792,30 @@ func (ui *fleetUI) runOnHome(from, text string) bool {
 		ui.notice(ui.trf("Cannot run %s: the home agent is unavailable", strings.Fields(text)[0]))
 		return true
 	}
-	// A seat panel cannot see the home transcript where the answer lands
+	return ui.runOnShell(from, homeAgentName, sh, text)
+}
+
+// runOnAgent runs a slash on the named agent's panel shell exactly as if it
+// were typed in its own composer, showing that panel when the command opened
+// something there. The IM panel is routed this way: the binding a panel makes
+// belongs to the agent whose panel it is (from the Room, the Room host's).
+// false when the agent has no panel shell yet (the caller falls back).
+func (ui *fleetUI) runOnAgent(from, name, text string) bool {
+	ui.mu.Lock()
+	sh := ui.panels[name]
+	ui.mu.Unlock()
+	if sh == nil {
+		return false
+	}
+	return ui.runOnShell(from, name, sh, text)
+}
+
+// runOnShell is runOnHome's body for an arbitrary target shell.
+func (ui *fleetUI) runOnShell(from, name string, sh *tui2.Shell, text string) bool {
+	// A seat panel cannot see the target transcript where the answer lands
 	// (G11). Mirror the answer back into that seat as a system row. The Room's
 	// own console mirror is a separate subscriber and stays untouched.
-	if from != "" && from != "room" && from != homeAgentName {
+	if from != "" && from != "room" && from != homeAgentName && from != name {
 		ui.mu.Lock()
 		seat := ui.panels[from]
 		ui.mu.Unlock()
@@ -1764,8 +1829,8 @@ func (ui *fleetUI) runOnHome(from, text string) bool {
 	sh.SubmitExternalFrom(from, text)
 	// The submit is posted to the UI loop, so the check runs behind it.
 	ui.app.Post(func() {
-		if ui.homeDialogOpen() {
-			ui.ShowAgent(homeAgentName)
+		if ui.dialogOpen(name) {
+			ui.ShowAgent(name)
 		}
 	})
 	return true

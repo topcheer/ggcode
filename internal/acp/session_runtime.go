@@ -8,6 +8,7 @@ import (
 
 	"github.com/topcheer/ggcode/internal/agent"
 	"github.com/topcheer/ggcode/internal/agentruntime"
+	"github.com/topcheer/ggcode/internal/checkpoint"
 	"github.com/topcheer/ggcode/internal/commands"
 	"github.com/topcheer/ggcode/internal/config"
 	"github.com/topcheer/ggcode/internal/debug"
@@ -55,12 +56,14 @@ type SessionRuntime struct {
 	provider provider.Provider
 	resolved *config.ResolvedEndpoint
 
-	// policyMu guards policyProvider, the source of the permission policy a
-	// sub-agent inherits. The loop of the session sets it once it has built
-	// the session's policy; a spawn reads it, so a mode switch that happened
-	// in between is followed by children created afterwards.
-	policyMu       sync.RWMutex
-	policyProvider func() permission.PermissionPolicy
+	// policyMu guards policyProvider and checkpointSinkProvider: the sources of
+	// the permission policy a sub-agent inherits and of the checkpoint stack its
+	// edits record in. The loop of the session sets them once it has built the
+	// session's policy and agent; a spawn reads them, so a mode switch that
+	// happened in between is followed by children created afterwards.
+	policyMu               sync.RWMutex
+	policyProvider         func() permission.PermissionPolicy
+	checkpointSinkProvider func() *checkpoint.Manager
 }
 
 // SetRuntime hands the handler the application's runtime core, built for
@@ -138,6 +141,39 @@ func (r *SessionRuntime) permissionPolicy() permission.PermissionPolicy {
 	}
 	r.policyMu.RLock()
 	fn := r.policyProvider
+	r.policyMu.RUnlock()
+	if fn == nil {
+		return nil
+	}
+	return fn()
+}
+
+// SetCheckpointSinkProvider makes fn the source of the checkpoint manager a
+// sub-agent records its edits in (#6377 follow-up). The session's loop sets it
+// once it built the session's agent; the sub-agent factory reads it when it
+// spawns a child. A child owns no manager of its own - before the saver was
+// scoped to the acting agent its writes reached this stack through the global
+// hook - so without the sink they would record nowhere. The sink grants the
+// child no undo rights over the session's stack.
+func (r *SessionRuntime) SetCheckpointSinkProvider(fn func() *checkpoint.Manager) {
+	if r == nil {
+		return
+	}
+	r.policyMu.Lock()
+	r.checkpointSinkProvider = fn
+	r.policyMu.Unlock()
+}
+
+// checkpointSink is the manager a sub-agent created now records in: nil when
+// no loop has set a provider yet or the session's agent has no manager, and
+// the child then records nowhere, as before. Called outside the lock, like
+// permissionPolicy.
+func (r *SessionRuntime) checkpointSink() *checkpoint.Manager {
+	if r == nil {
+		return nil
+	}
+	r.policyMu.RLock()
+	fn := r.checkpointSinkProvider
 	r.policyMu.RUnlock()
 	if fn == nil {
 		return nil
@@ -292,6 +328,8 @@ func (rt *SessionRuntime) registerAgents() {
 	agentFactory := func(p provider.Provider, tools interface{}, systemPrompt string, maxTurns int) subagent.AgentRunner {
 		a := agent.NewAgent(p, tools.(*tool.Registry), systemPrompt, maxTurns)
 		a.SetWorkingDir(cwd)
+		// #6377 follow-up: the child's edits record on the session's stack.
+		a.SetCheckpointRecordSink(rt.checkpointSink())
 		// A sub-agent inherits the session's policy as it stands at spawn
 		// time, so the mode the user switched to reaches children created
 		// after it. No approval handler is installed: a policy Ask fails

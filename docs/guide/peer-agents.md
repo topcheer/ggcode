@@ -25,7 +25,8 @@ This page describes the terminal UI; the other surfaces of the same Room
   mouse wheel when it does not fit, and keeps a blank line between agents.
 - `Enter` (or a click) on an agent opens **its panel**: the same shell as a
   standalone instance (transcript, composer, sessions sidebar, `/model`,
-  settings, approvals) with a `← Room` button in the status bar; the
+  settings, approvals) with a `← Room` button in the status bar - `Esc`
+  twice does the same (the agent keeps working; nothing is cancelled); the
   sidebar's **Usage** row and `/usage` describe the provider that agent's
   session runs on (its own `/model` choice, not the process default), and
   `/cost`, `/stats` report that agent's session. The panel's other commands
@@ -37,8 +38,10 @@ This page describes the terminal UI; the other surfaces of the same Room
   and `/bug` its workspace and session, `.ggcode/commands/*.md` its own
   custom commands, `/tmux` the shared terminal, and `/im` the process's adapters (mute, bind, unbind).
   The commands that act on the whole process (`/share`, `/et`, `/webui`,
-  `/update`, `/restart`, `/model` on the home config) still run on the home
-  shell. `Alt+R`
+  `/update`, `/model` on the home config; a typed `/restart` is forwarded to
+  `home`) still run on the home shell. The **restart itself** is not a home
+  privilege: every agent has the `restart` tool (see *Tools the agents get*).
+  `Alt+R`
   switches between the Room and the last panel. The **home** agent (the one
   the process was started with) is in the list too - `Enter` on `home` is the
   panel you had before the Room. Hidden panels keep running their turns; the
@@ -108,17 +111,19 @@ This page describes the terminal UI; the other surfaces of the same Room
   (`再按 x 关闭 <name>`, 3 s), the second closes. A working agent is cancelled
   by that second press. Because the block leaves the list, the strip then says
   **which agent it closed** (`已关闭 <name>`, 3 s).
-- **Conversation guard**: when the agents post 6 messages in a row without
-  anyone doing any tool or board work in between, agent posts stop and the
-  Room asks for your input - a row in the Room log (so IM, the WebUI and the
-  phone see it too), not only the terminal strip. `/continue` lifts it and
-  re-wakes the agents whose posts were refused, so the stalled conversation
-  resumes; your own message lifts it too, and is the input. Only the
-  agents' posts count: the Room host's hand-offs and presentations are the
-  relay (two rows per round trip used to spend the budget after one message
-  of yours), and a real tool call restarts the count - so working
-  conversations are never stopped, and a loop that works once and then talks
-  forever still is.
+- **Conversation guard (off by default)**: agents are never silenced for
+  talking - a Room of cooperating agents posts as much as the work needs
+  (owner decision 2027-01-01; the guard used to stop agent posts after 6 in a
+  row). Start with `GGCODE_TALK_GUARD=<n>` to turn it back on: then n
+  consecutive agent posts without anyone doing any tool or board work in
+  between stop agent posts, the Room shows `guard ▮▮▮▮▯▯ 4/n` and asks for
+  your input - a row in the Room log (so IM, the WebUI and the phone see it
+  too), not only the terminal strip - and `/continue` lifts it and re-wakes
+  the agents whose posts were refused, so the stalled conversation resumes
+  (your own message lifts it too, and is the input). Only the agents' posts
+  count: the Room host's hand-offs and presentations are the relay, and a
+  real tool call restarts the count - so working conversations are never
+  stopped.
 - `c` on an agent in the list asks it for a progress summary ("catch up").
 - **Key hints**: the header and status bar name the keys (`Tab agent · enter
   open · x close · c catch up · Alt+B board · Ctrl+P commands · Shift+Enter
@@ -169,7 +174,13 @@ except `/agent <name>`, which opens that agent's panel and stays on it, and
 an agent panel cannot run itself (`/webui`, `/share`, `/et`, `/im`,
 `/restart`, `/update`...) are forwarded to `home` instead of being refused as
 *not available in this session*; every other slash stays that agent's own
-(`/help` there is the shell's help). Room notices - a refused command, a mode
+(`/help` there is the shell's help). `/im` is not forwarded: the IM panel
+opened from a seat's panel is **that seat's own** - it configures the seat's
+adapters, a binding lands in the seat's workspace and routes the chat to the
+seat's session (the same panel home gets, over the seat's own config); typed
+in the Room, `/im` opens on the **Room host**. In Room mode home is just the
+agent the process was started with, so no IM binding belongs to "the
+process". Room notices - a refused command, a mode
 switch, a join - render the moment they are appended.
 
 **Seat parity for the rest of the panel's commands.** The config commands a
@@ -255,6 +266,14 @@ Main agents (and the Room host) can use:
   answer; `peer_context(agent)` - a read-only look at another agent.
 - `claim_files(paths, ttl_minutes?)`, `release_files(paths)`, `file_claims(path?)` -
   the file claims, for agents that share a directory (below).
+- `restart(reason, debug?)` - exec a fresh process on the current session once
+  the requesting agent's own turn goes idle (hard cap 5 min; the #5553 smoke
+  gate and the #5753 arm record apply). The restart belongs to the process,
+  not to `home` - in Room mode home is just the agent the process was
+  started with - so **every** agent can request it, and an agent's IM `/restart`
+  arms the same exec. The Room gets a notice naming the requester and the
+  reason before the exec; other agents' in-flight turns may be interrupted,
+  every session resumes. Sub-agents and teammates never get it.
 
 The Room host only has these and the planning tools - it cannot edit files or
 run commands. Sub-agents and teammates never get these tools.
@@ -311,6 +330,20 @@ to a successful result when the file is claimed by another agent
 in the Room before editing`). The claims live in `claims.json` of the Room dir
 with a revision, so two agents (also two processes) never overwrite each
 other's claims.
+
+### Checkpoint stacks
+
+Each agent has its own checkpoint stack: `undo_edit` (`list`, `undo`, `revert`)
+only ever sees the edits the calling agent made itself. A seat's edits are
+recorded on that seat's stack, never on `home`'s, so one agent cannot undo
+another's work (before, the saver was process-global and any seat's
+`undo_edit` could revert a neighbour's edit). Child agents - in-process
+sub-agents, skill forks, named agents, A2A task agents, ACP sub-agents and
+swarm teammates without their own stack - record their edits on the parent's
+stack, so the parent's `/undo` can revert a child's edit; they gain no undo
+rights over it. Edits made by a child with neither its own stack nor a parent
+(for example an `a2a_remote` / `delegate` child, which runs in another
+process and keeps its stack there) are not recorded on this side.
 
 ## LAN chat: remote members
 

@@ -14,7 +14,14 @@ import (
 
 func applyPatchExec(t *testing.T, p ApplyPatch, args string) Result {
 	t.Helper()
-	res, err := p.Execute(context.Background(), json.RawMessage(args))
+	return applyPatchExecCtx(t, p, context.Background(), args)
+}
+
+// applyPatchExecCtx runs apply_patch under ctx - the checkpoint manager a
+// ctx carries (checkpoint.WithManager) is the one undo_edit records in.
+func applyPatchExecCtx(t *testing.T, p ApplyPatch, ctx context.Context, args string) Result {
+	t.Helper()
+	res, err := p.Execute(ctx, json.RawMessage(args))
 	if err != nil {
 		t.Fatalf("%s: %v", args, err)
 	}
@@ -112,8 +119,7 @@ func TestApplyPatchHookAbortLeavesFileUntouched(t *testing.T) {
 
 func TestApplyPatchUndoRestoresUpdateAndDelete(t *testing.T) {
 	mgr := checkpoint.NewManager(50)
-	SetPreWriteHook(CheckpointSaver(mgr))
-	defer SetPreWriteHook(nil)
+	ctx := checkpoint.WithManager(context.Background(), mgr)
 
 	dir := t.TempDir()
 	fp := filepath.Join(dir, "a.txt")
@@ -122,7 +128,7 @@ func TestApplyPatchUndoRestoresUpdateAndDelete(t *testing.T) {
 	}
 	p := ApplyPatch{WorkingDir: dir}
 
-	if res := applyPatchExec(t, p, `{"type":"update_file","path":"a.txt","diff":"*** Begin Patch\n*** Update File: a.txt\n@@\n-one\n+ONE\n*** End Patch"}`); res.IsError {
+	if res := applyPatchExecCtx(t, p, ctx, `{"type":"update_file","path":"a.txt","diff":"*** Begin Patch\n*** Update File: a.txt\n@@\n-one\n+ONE\n*** End Patch"}`); res.IsError {
 		t.Fatalf("update failed: %s", res.Content)
 	}
 	cp, err := mgr.Undo("user")
@@ -136,7 +142,7 @@ func TestApplyPatchUndoRestoresUpdateAndDelete(t *testing.T) {
 		t.Errorf("undo did not restore the update, file=%q", data)
 	}
 
-	if res := applyPatchExec(t, p, `{"type":"delete_file","path":"a.txt","diff":"*** Begin Patch\n*** Delete File: a.txt\n*** End Patch"}`); res.IsError {
+	if res := applyPatchExecCtx(t, p, ctx, `{"type":"delete_file","path":"a.txt","diff":"*** Begin Patch\n*** Delete File: a.txt\n*** End Patch"}`); res.IsError {
 		t.Fatalf("delete failed: %s", res.Content)
 	}
 	cp, err = mgr.Undo("user")

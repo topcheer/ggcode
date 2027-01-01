@@ -3,11 +3,14 @@ package a2a
 import (
 	"context"
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
 
 	"github.com/topcheer/ggcode/internal/agent"
+	"github.com/topcheer/ggcode/internal/checkpoint"
 	"github.com/topcheer/ggcode/internal/permission"
 	"github.com/topcheer/ggcode/internal/provider"
 	"github.com/topcheer/ggcode/internal/tool"
@@ -94,6 +97,79 @@ func TestNewTaskChildAgentInheritsHostPolicy(t *testing.T) {
 	}
 	if child.ApprovalHandler() != nil {
 		t.Fatal("A2A child must not have an approval handler")
+	}
+}
+
+// a2aEditProbeProvider scripts one edit_file call on path, then ends the run.
+type a2aEditProbeProvider struct {
+	path  string
+	calls int32
+}
+
+func (*a2aEditProbeProvider) Name() string { return "a2a-edit-probe" }
+
+func (p *a2aEditProbeProvider) Chat(context.Context, []provider.Message, []provider.ToolDefinition) (*provider.ChatResponse, error) {
+	return &provider.ChatResponse{}, nil
+}
+
+func (p *a2aEditProbeProvider) CountTokens(context.Context, []provider.Message) (int, error) {
+	return 1, nil
+}
+
+func (p *a2aEditProbeProvider) ChatStream(_ context.Context, _ []provider.Message, _ []provider.ToolDefinition) (<-chan provider.StreamEvent, error) {
+	ch := make(chan provider.StreamEvent, 4)
+	if atomic.AddInt32(&p.calls, 1) == 1 {
+		args, _ := json.Marshal(map[string]string{"file_path": p.path, "old_text": "host edits", "new_text": "task edits"})
+		ch <- provider.StreamEvent{
+			Type: provider.StreamEventToolCallDone,
+			Tool: provider.ToolCallDelta{ID: "call-1", Name: "edit_file", Arguments: args},
+		}
+		ch <- provider.StreamEvent{Type: provider.StreamEventDone}
+	} else {
+		ch <- provider.StreamEvent{Type: provider.StreamEventText, Text: "edited"}
+		ch <- provider.StreamEvent{Type: provider.StreamEventDone}
+	}
+	close(ch)
+	return ch, nil
+}
+
+// #6377 follow-up: the A2A task child owns no checkpoint manager; its edits
+// record on the host's stack through the record sink, as they did through the
+// global saver, so the host's undo_edit can revert them. A real edit_file run
+// by the task child lands on the host's manager.
+func TestTaskChildAgentRecordsEditsOnHostCheckpointStack(t *testing.T) {
+	fp := filepath.Join(t.TempDir(), "task.txt")
+	if err := os.WriteFile(fp, []byte("host edits\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	reg := tool.NewRegistry()
+	if err := reg.Register(tool.EditFile{}); err != nil {
+		t.Fatal(err)
+	}
+	prov := &a2aEditProbeProvider{path: fp}
+	parent := agent.NewAgent(prov, reg, "host prompt", 0)
+	parent.SetPermissionPolicy(permission.NewConfigPolicyWithMode(nil, nil, permission.BypassMode))
+	hostMgr := checkpoint.NewManager(50)
+	parent.SetCheckpointManager(hostMgr)
+	h := NewTaskHandler("/host/workspace", parent, reg)
+
+	if _, err := h.executeAgent(context.Background(), &SkillPermission{MaxIterations: 3}, SkillFullTask, []Message{{
+		Role:  "user",
+		Parts: []Part{{Kind: "text", Text: "edit the file"}},
+	}}); err != nil {
+		t.Fatalf("executeAgent: %v", err)
+	}
+	if data, _ := os.ReadFile(fp); string(data) != "task edits\n" {
+		t.Fatalf("the task child's edit must land, file=%q", data)
+	}
+	recorded := 0
+	for _, cp := range hostMgr.List() {
+		if cp.FilePath == fp {
+			recorded++
+		}
+	}
+	if recorded == 0 {
+		t.Fatal("the task child's edit must record on the host's checkpoint stack")
 	}
 }
 
