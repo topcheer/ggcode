@@ -37,8 +37,10 @@ This page describes the terminal UI; the other surfaces of the same Room
   and `/bug` its workspace and session, `.ggcode/commands/*.md` its own
   custom commands, `/tmux` the shared terminal, and `/im` the process's adapters (mute, bind, unbind).
   The commands that act on the whole process (`/share`, `/et`, `/webui`,
-  `/update`, `/restart`, `/model` on the home config) still run on the home
-  shell. `Alt+R`
+  `/update`, `/model` on the home config; a typed `/restart` is forwarded to
+  `home`) still run on the home shell. The **restart itself** is not a home
+  privilege: every agent has the `restart` tool (see *Tools the agents get*).
+  `Alt+R`
   switches between the Room and the last panel. The **home** agent (the one
   the process was started with) is in the list too - `Enter` on `home` is the
   panel you had before the Room. Hidden panels keep running their turns; the
@@ -248,6 +250,14 @@ Main agents (and the Room host) can use:
   answer; `peer_context(agent)` - a read-only look at another agent.
 - `claim_files(paths, ttl_minutes?)`, `release_files(paths)`, `file_claims(path?)` -
   the file claims, for agents that share a directory (below).
+- `restart(reason, debug?)` - exec a fresh process on the current session once
+  the requesting agent's own turn goes idle (hard cap 5 min; the #5553 smoke
+  gate and the #5753 arm record apply). The restart belongs to the process,
+  not to `home` - in Room mode home is just the agent the process was
+  started with - so **every** agent can request it, and an agent's IM `/restart`
+  arms the same exec. The Room gets a notice naming the requester and the
+  reason before the exec; other agents' in-flight turns may be interrupted,
+  every session resumes. Sub-agents and teammates never get it.
 
 The Room host only has these and the planning tools - it cannot edit files or
 run commands. Sub-agents and teammates never get these tools.

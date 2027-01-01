@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/topcheer/ggcode/internal/agent"
 	"github.com/topcheer/ggcode/internal/agentruntime"
@@ -213,7 +214,7 @@ func TestWireSeatToolsConnectsTheHostDependentTools(t *testing.T) {
 	_ = registry.Register(toolpkg.RuntimeTool{})
 	_ = registry.Register(toolpkg.MobileFileTool{})
 	policy := agentruntime.BuildInteractivePermissionPolicy(s.cfg, s.spec.Workspace, false)
-	s.wireSeatTools(registry, policy)
+	s.wireSeatTools(registry, policy, nil)
 	imTool, ok := registry.Get("im")
 	if !ok {
 		t.Fatal("im tool missing")
@@ -249,6 +250,56 @@ func TestWireSeatToolsConnectsTheHostDependentTools(t *testing.T) {
 	}
 	if s.seatEtunnelInfo().Active {
 		t.Fatal("no etunnel is active in the test")
+	}
+}
+
+// `restart` is a process capability, not a home privilege (owner: in Room
+// mode home is just the seat bound to the launching workspace): with a
+// process restart the seat's registry carries the same requester as the home
+// agent - watching the seat's own turn, naming the seat in the Room notice -
+// and the exec fires once that turn is idle. Without one the tool stays hidden.
+func TestWireSeatToolsGivesTheSeatTheProcessRestart(t *testing.T) {
+	s, _ := newWiringTestSeat(t)
+	registry := toolpkg.NewRegistry()
+	_ = registry.Register(&toolpkg.RestartTool{})
+	policy := agentruntime.BuildInteractivePermissionPolicy(s.cfg, s.spec.Workspace, false)
+
+	s.wireSeatTools(registry, policy, &fakeRestartShell{})
+	rt, ok := registry.Get("restart")
+	if !ok {
+		t.Fatal("restart tool missing")
+	}
+	rtt, ok := rt.(*toolpkg.RestartTool)
+	if !ok || rtt.Available() {
+		t.Fatal("without a process restart the seat's restart tool must stay hidden")
+	}
+
+	fired := make(chan struct{}, 1)
+	s.host.deps.restartNow = func(bool) {
+		select {
+		case fired <- struct{}{}:
+		default:
+		}
+	}
+	s.wireSeatTools(registry, policy, &fakeRestartShell{})
+	rt, _ = registry.Get("restart")
+	rtt, ok = rt.(*toolpkg.RestartTool)
+	if !ok || !rtt.Available() {
+		t.Fatal("with a process restart the seat's restart tool must be available")
+	}
+	rq, ok := rtt.Requester.(*tui2RestartRequester)
+	if !ok {
+		t.Fatalf("requester type %T", rtt.Requester)
+	}
+	if rq.name != s.spec.Name {
+		t.Fatalf("the Room notice must name the requesting seat, got %q want %q", rq.name, s.spec.Name)
+	}
+	rq.poll = time.Millisecond
+	rq.RequestRestart("binary updated to fix #123", false)
+	select {
+	case <-fired:
+	case <-time.After(3 * time.Second):
+		t.Fatal("the seat's idle turn must fire the process restart")
 	}
 }
 

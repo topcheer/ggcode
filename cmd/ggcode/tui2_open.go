@@ -192,6 +192,12 @@ type tui2RuntimeDeps struct {
 	onShareBroker func(*tunnel.Broker)
 	// bypass is the process permission mode (spawned agents inherit it).
 	bypass bool
+	// restartNow execs a fresh process on the home session: the process-level
+	// restart behind /restart, the IM /restart and the `restart` tool. It is a
+	// process capability, not a home privilege - startFleet copies it so every
+	// seat's `restart` tool arms the same exec (owner: in Room mode home is
+	// just the seat bound to the launching workspace).
+	restartNow func(debugMode bool)
 	// a2aRegistry is the LAN A2A registry (nil when A2A is disabled or its
 	// start failed): the hosted WebUI's /api/a2a/discover reads the cached
 	// instances from it, as the daemon's does (daemon.go SetA2ADiscoverFn).
@@ -780,6 +786,7 @@ func runOpenTUI(
 			debug.Log("tui2", "restart failed: %v", err)
 		}
 	}
+	deps.restartNow = restartOpenTUI
 	lanSink := newTUI2LanChatSink(deps.lanchat)
 	deps.lanChatSink = lanSink
 	// The home shell is the first frame of the main-agent fleet: the Room view
@@ -1902,10 +1909,12 @@ func runOpenTUI(
 			}),
 		})
 	}
-	// The agent's `restart` tool execs this process once its turn goes idle
+	// The `restart` tool execs this process once the requesting turn goes idle
 	// (the registry hides the tool until a requester is wired - tui2-retirement
-	// S2 row 117: the legacy REPL had it, the model had to ask the human).
-	wireOpenTUIRestartTool(ag.ToolRegistry(), sh, cronScheduler, restartOpenTUI)
+	// S2 row 117: the legacy REPL had it, the model had to ask the human). It
+	// is wired for the home agent here and for every Room seat in
+	// wireSeatTools: the restart belongs to the process, not to home.
+	wireOpenTUIRestartTool(ag.ToolRegistry(), sh, cronScheduler, restartOpenTUI, homeAgentName, roomNoticePoster(deps.fleet))
 	// SIGHUP (terminal closed) takes the same graceful path as Ctrl+Q and
 	// /quit so every defer above runs; see startTUI2SignalQuit.
 	stopSignalQuit := startTUI2SignalQuit(sh.RequestQuit)

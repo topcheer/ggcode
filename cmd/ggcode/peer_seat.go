@@ -777,8 +777,20 @@ func (h *peerHost) buildPeerSeat(spec peers.AgentSpec) (*peerSeat, error) {
 					SwitchMode:       func(mode string) error { return sh.SetPermissionModeExternal(mode) },
 					ApplyModelSwitch: s.applyModelSwitch,
 					UIPost:           func(fn func()) { sh.Post(fn) },
-					OnRestart: func(bool) (string, error) {
-						return "", errors.New("restart the TUI from the home panel")
+					OnRestart: func(debugMode bool) (string, error) {
+						// The process restart is not a home privilege: the seat's
+						// `restart` tool requester arms the same exec (wired by
+						// wireSeatTools below; looked up at call time).
+						if rt, ok := registry.Get("restart"); ok {
+							if rtt, ok := rt.(*toolpkg.RestartTool); ok && rtt.Requester != nil {
+								rtt.Requester.RequestRestart("IM /restart", debugMode)
+								if debugMode {
+									return "Restarting with debug logging (GGCODE_DEBUG=1)...", nil
+								}
+								return "Restarting...", nil
+							}
+						}
+						return "", errors.New("restart is not available in this host")
 					},
 				}),
 			}
@@ -824,7 +836,7 @@ func (h *peerHost) buildPeerSeat(spec peers.AgentSpec) (*peerSeat, error) {
 		}
 		// The host-dependent builtin tools (im, runtime, send_file_to_mobile)
 		// answer from this seat's own session and the process's services.
-		s.wireSeatTools(registry, policy)
+		s.wireSeatTools(registry, policy, sh)
 		h.rememberSeat(name, s)
 		if stop := startTUI2CommandReload(commandMgr, refreshAgentSystemPrompt); stop != nil {
 			s.stops = append(s.stops, stop)
