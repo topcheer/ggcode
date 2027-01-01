@@ -176,7 +176,7 @@ func (s *peerSeat) wireSeatHostOptions(opts *tui2.Options, d seatHostDeps) {
 // mode and provider) and `send_file_to_mobile` (the active mobile share's
 // broker, process-wide). start_share/stop_share stay unwired on purpose: a
 // share is started from the home shell (/share is a process command).
-func (s *peerSeat) wireSeatTools(registry *toolpkg.Registry, policy permission.PermissionPolicy) {
+func (s *peerSeat) wireSeatTools(registry *toolpkg.Registry, policy permission.PermissionPolicy, sh tui2RestartShell) {
 	if registry == nil || s == nil {
 		return
 	}
@@ -208,6 +208,15 @@ func (s *peerSeat) wireSeatTools(registry *toolpkg.Registry, policy permission.P
 			registry.Unregister(mft.Name())
 			_ = registry.Register(mft)
 		}
+	}
+	// `restart` is a process capability, not a home privilege (owner: in Room
+	// mode home is just the seat bound to the launching workspace). The
+	// requester watches THIS seat's turn for idle, nudges this seat's own
+	// session after the resume and names the seat in the Room notice before
+	// the exec. Without a process restart (tests, hosts with no TUI) the tool
+	// stays hidden as before.
+	if h.deps.restartNow != nil && sh != nil {
+		wireOpenTUIRestartTool(registry, sh, s.cron, h.deps.restartNow, s.spec.Name, roomNoticePoster(h.fleet))
 	}
 }
 
