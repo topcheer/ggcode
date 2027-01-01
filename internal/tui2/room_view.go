@@ -60,8 +60,10 @@ const (
 	// roomAgentWheelStep is how many blocks one wheel notch scrolls.
 	roomAgentWheelStep = 2
 	// roomNameMaxWidth caps a stream row's speaker label so a long name still
-	// leaves room for the message.
-	roomNameMaxWidth = 20
+	// leaves room for the message. A seat is named by its LAN identity (its
+	// nick_role agent nick, "DapperPanda_developer_agent" - seat ids, owner
+	// ruling 2027-01-01), longer than a roster name: the column fits one.
+	roomNameMaxWidth = 28
 	// roomMaxGuardBlocks caps the guard bar so a large limit stays on one line
 	// (the filled share is scaled to the shown blocks).
 	roomMaxGuardBlocks = 20

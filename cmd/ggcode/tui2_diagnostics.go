@@ -506,7 +506,9 @@ func openTUILanChatReport(hub *lanchat.Hub, seat, arg string) string {
 					Team: hub.WorkspaceDefaultTeam(),
 				}
 			}
-			fmt.Fprintf(&b, "seat: %s \u00b7 identity: %s @%s \u00b7 agent: %s\n", seat, id.Composite(), id.Team, id.LANNick())
+			// The seat is named by its id (its LAN identity): the human addresses it
+			// by that everywhere (seat ids, owner ruling 2027-01-01).
+			fmt.Fprintf(&b, "seat: %s @%s\n", id.LANNick(), id.Team)
 		}
 		fmt.Fprintf(&b, "LAN chat node: %s\n", hub.NodeID())
 		fmt.Fprintf(&b, "identity: %s (%s) · team %s\n", self.HumanNick, self.Role, self.Team)

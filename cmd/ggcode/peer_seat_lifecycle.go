@@ -68,11 +68,29 @@ func (s *peerSeat) restoreLANIdentity() {
 	if s == nil || s.host == nil || s.host.deps.lanchat == nil || s.ag == nil || seatLANIdentity(s.spec) == "" {
 		return
 	}
-	baseDir := ""
-	if s.identityDir != nil {
-		baseDir = s.identityDir()
-	} else {
-		baseDir = filepath.Join(config.ConfigDir(), "lanchat")
+	s.host.deps.lanchat.RestoreSeatIdentity(s.spec.Name, s.identityBaseDir(), s.ag.SessionID(), s.spec.Workspace, s.spec.Role)
+}
+
+// preloadLANIdentity is restoreLANIdentity for the seat BUILD, which runs
+// before the fleet adds the seat (Fleet.Add publishes the roster row): the
+// identity the session persisted is loaded at once (Hub.PreloadSeatIdentity),
+// so the first roster row, the Room rows, the AGENTS list and the panel's
+// title carry the seat's id from the first frame and no nick-change flash
+// follows (seat ids, owner ruling 2027-01-01). The activation path's
+// restoreLANIdentity stays idempotent on top.
+func (s *peerSeat) preloadLANIdentity() {
+	if s == nil || s.host == nil || s.host.deps.lanchat == nil || s.ag == nil || seatLANIdentity(s.spec) == "" {
+		return
 	}
-	s.host.deps.lanchat.RestoreSeatIdentity(s.spec.Name, baseDir, s.ag.SessionID(), s.spec.Workspace, s.spec.Role)
+	s.host.deps.lanchat.PreloadSeatIdentity(s.spec.Name, s.identityBaseDir(), s.ag.SessionID(), s.spec.Workspace, s.spec.Role)
+}
+
+// identityBaseDir is the lanchat base directory the seat's identity persists
+// under (<identityDir>/sessions/<sessionID>/lanchat-*): the config dir's
+// lanchat/ by default, a temp dir in tests.
+func (s *peerSeat) identityBaseDir() string {
+	if s.identityDir != nil {
+		return s.identityDir()
+	}
+	return filepath.Join(config.ConfigDir(), "lanchat")
 }

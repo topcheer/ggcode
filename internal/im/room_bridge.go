@@ -40,11 +40,23 @@ type RoomBridge interface {
 	AgentForSession(sessionID string) (string, bool)
 }
 
-// RoomAgent is one roster row as IM shows it (name, role, status word).
+// RoomAgent is one roster row as IM shows it (name, role, status word). Name
+// is the key the bridge resolves the agent by (its roster name); ID, when
+// set, is the name humans and models read for it (its seat id, the LAN
+// identity) - every line the relay prints uses it.
 type RoomAgent struct {
 	Name   string
+	ID     string
 	Role   string
 	Status string
+}
+
+// shown is the name a line prints for the agent: its id when it has one.
+func (a RoomAgent) shown() string {
+	if a.ID != "" {
+		return a.ID
+	}
+	return a.Name
 }
 
 // RoomHuman is the Room member name of the human (the fleet's peers.Human);
@@ -253,22 +265,23 @@ func (r *RoomRelay) rosterText() string {
 		fmt.Fprintf(&b, "Agents (%d):\n", len(agents))
 	}
 	for _, a := range agents {
-		fmt.Fprintf(&b, "- %s · %s · %s\n", a.Name, a.Role, a.Status)
+		fmt.Fprintf(&b, "- %s · %s · %s\n", a.shown(), a.Role, a.Status)
 	}
 	return strings.TrimRight(b.String(), "\n")
 }
 
-// mentionAllText prefixes every agent's @name to text - the Room host aside,
+// mentionAllText prefixes every agent's @id to text - the Room host aside,
 // exactly the TUI's /all (a bare message reaches the host anyway, so mentioning
-// it would only add a wake). The host is matched by name: the fleet lists it
-// with role "host", a roster may still say "room".
+// it would only add a wake). The ids are what the Room resolves (seat ids).
+// The host is matched by name: the fleet lists it with role "host", a roster
+// may still say "room".
 func mentionAllText(agents []RoomAgent, text string) string {
 	var names []string
 	for _, a := range agents {
 		if isRoomHost(a) {
 			continue
 		}
-		names = append(names, "@"+a.Name)
+		names = append(names, "@"+a.shown())
 	}
 	if len(names) == 0 {
 		return text
@@ -662,12 +675,26 @@ func (r *RoomRelay) ApprovalRequested(agent, id, toolName, input string) {
 	debug.Log("im", "room relay: approval #%d %s %s %s", no, agent, id, toolName)
 }
 
-// agentLabel is "name · role" for the roster, the bare name otherwise.
+// agentLabel is "id · role" for the roster (the agent's seat id when it has
+// one - the name humans and models read), the bare name otherwise.
 func (r *RoomRelay) agentLabel(agent string) string {
 	if r.bridge != nil {
 		for _, a := range r.bridge.Agents() {
 			if a.Name == agent && a.Role != "" {
-				return agent + " · " + a.Role
+				return a.shown() + " · " + a.Role
+			}
+		}
+	}
+	return agent
+}
+
+// displayName is the name a line prints for agent (its seat id on the roster,
+// the name as it came otherwise).
+func (r *RoomRelay) displayName(agent string) string {
+	if r.bridge != nil {
+		for _, a := range r.bridge.Agents() {
+			if a.Name == agent {
+				return a.shown()
 			}
 		}
 	}
@@ -683,7 +710,7 @@ func (r *RoomRelay) ApprovalResolved(agent, id, toolName, decision string) {
 	if !r.removeApproval(agent, id) {
 		return
 	}
-	if msg := FormatRoomApprovalResult(r.lang, agent, toolName, decision); msg != "" && r.sink != nil {
+	if msg := FormatRoomApprovalResult(r.lang, r.displayName(agent), toolName, decision); msg != "" && r.sink != nil {
 		_ = r.sink.EmitText(msg)
 	}
 }

@@ -694,11 +694,14 @@ func (b *Broker) fleetRoomPost(src FleetSource, raw json.RawMessage) {
 	}
 	agent := strings.TrimSpace(act.Agent)
 	if agent != "" {
+		// A client may name the agent by its seat id (the id it shows); the
+		// Room routes by roster name (peers.Fleet.ResolveSeat).
+		agent = peers.ResolveSeatFrom(src, agent)
 		if _, ok := src.Agent(agent); !ok {
 			b.fleetUnknownAgent(agent)
 			return
 		}
-		if !peers.Addressed(peers.Message{Text: text}, agent) {
+		if !peers.AddressedThrough(src, peers.Message{Text: text}, agent) {
 			text = "@" + agent + " " + text
 		}
 	}

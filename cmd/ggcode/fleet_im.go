@@ -65,15 +65,16 @@ func (f *fleetIM) detach() {
 	debug.Log("peers", "im = room: relay removed")
 }
 
-// AgentForSession implements im.RoomBridge: the roster agent that runs the
-// session a chat was bound to.
+// AgentForSession implements im.RoomBridge: the id the chat addresses the
+// roster agent by - the agent that runs the session a chat was bound to, as
+// humans and models read it (its seat id; the Room resolves it).
 func (f *fleetIM) AgentForSession(sessionID string) (string, bool) {
 	if sessionID == "" {
 		return "", false
 	}
 	for _, a := range f.fleet.Agents() {
 		if a.SessionID == sessionID {
-			return a.Name, true
+			return f.fleet.SeatID(a.Name), true
 		}
 	}
 	return "", false
@@ -119,7 +120,7 @@ func (f *fleetIM) onFleetEvent(ev peers.FleetEvent) {
 // when a working agent went idle, "x failed: <reason>" when it failed - and
 // "" for the transitions that are noise (idle -> working, the first status
 // seen, a departure). Without it a working agent is silent over IM until it
-// speaks, which can be minutes.
+// speaks, which can be minutes. The agent is named by its seat id.
 func (f *fleetIM) statusRow(agent string, st peers.AgentStatusData) string {
 	f.statusMu.Lock()
 	if f.status == nil {
@@ -131,32 +132,38 @@ func (f *fleetIM) statusRow(agent string, st peers.AgentStatusData) string {
 	if prev != peers.StatusWorking {
 		return ""
 	}
+	name := f.fleet.SeatID(agent)
 	switch st.Status {
 	case peers.StatusIdle:
-		return agent + " finished"
+		return name + " finished"
 	case peers.StatusFailed:
 		if reason := strings.Join(strings.Fields(st.Reason), " "); reason != "" {
-			return agent + " failed: " + reason
+			return name + " failed: " + reason
 		}
-		return agent + " failed"
+		return name + " failed"
 	}
 	return ""
 }
 
 // imRoomPost converts one room_post event into the relay's RoomPost: the
-// speaker's roster role feeds the name_role prefix (the Room agent is shown
-// as "host", the way the agents list shows it).
+// speaker is named by its seat id (what humans and models read for it); the
+// roster role feeds the name_role prefix only where the id does not already
+// carry one (the Room agent is shown as "host", the way the agents list
+// shows it).
 func imRoomPost(fleet *peers.Fleet, id int64, d peers.RoomPostData) im.RoomPost {
-	role := ""
+	from, role := d.From, ""
 	if fleet != nil {
 		if info, ok := fleet.AgentInfo(d.From); ok {
 			role = info.Role
 			if info.Role == peers.RoleRoom {
 				role = "host"
+			} else if info.SeatID != "" && info.SeatID != info.Name {
+				// A seat's id is its nick_role agent nick: no second role.
+				from, role = info.SeatID, ""
 			}
 		}
 	}
-	return im.RoomPost{ID: id, From: d.From, Role: role, Kind: string(d.Kind), Text: d.Text,
+	return im.RoomPost{ID: id, From: from, Role: role, Kind: string(d.Kind), Text: d.Text,
 		Mentions: d.Mentions, InReplyTo: d.InReplyTo, Urgent: d.Urgent}
 }
 
@@ -172,7 +179,8 @@ func (f *fleetIM) HumanReply(text string, replyTo int64) (int64, error) {
 	return m.ID, err
 }
 
-// Agents implements im.RoomBridge: the roster, the Room agent as "host".
+// Agents implements im.RoomBridge: the roster, the Room agent as "host", every
+// agent named by its seat id (ID) for the lines the relay prints.
 func (f *fleetIM) Agents() []im.RoomAgent {
 	agents := f.fleet.Agents()
 	out := make([]im.RoomAgent, 0, len(agents))
@@ -181,7 +189,7 @@ func (f *fleetIM) Agents() []im.RoomAgent {
 		if a.IsRoom() {
 			role = "host"
 		}
-		out = append(out, im.RoomAgent{Name: a.Name, Role: role, Status: a.Status})
+		out = append(out, im.RoomAgent{Name: a.Name, ID: f.fleet.SeatID(a.Name), Role: role, Status: a.Status})
 	}
 	return out
 }

@@ -111,18 +111,23 @@ func TestPeerSeatLanChatReportLeadsWithSeatIdentity(t *testing.T) {
 	s.host.deps.lanchat = hub
 	var opts tui2.Options
 	s.wireSeatHostOptions(&opts, seatHostDeps{})
-	// The roster default is already an identity (the base PR's guarantee).
+	// The seat line names the seat by its id only (its LAN identity - the
+	// roster name never shows next to it, seat ids): the default identity
+	// the roster publish gave it, then the one set_identity set.
 	report := opts.OnLanChatReport()
-	if !strings.HasPrefix(report, "seat: worker \u00b7 identity: worker_main @") || !strings.Contains(report, "\u00b7 agent: worker_main_agent") {
+	if !strings.HasPrefix(report, "seat: worker_main_agent @") || strings.Contains(report, "worker \u00b7") {
 		t.Fatalf("default seat report does not lead with its identity:\n%s", report)
 	}
 	if _, err := hub.SetSeatIdentity("worker", "boss", "reviewer", "reviewers"); err != nil {
 		t.Fatalf("SetSeatIdentity: %v", err)
 	}
 	report = opts.OnLanChatReport()
-	want := "seat: worker \u00b7 identity: boss_reviewer @reviewers \u00b7 agent: boss_reviewer_agent"
+	want := "seat: boss_reviewer_agent @reviewers\n"
 	if !strings.HasPrefix(report, want) {
 		t.Fatalf("seat report does not lead with its identity:\n%s\nwant prefix %q", report, want)
+	}
+	if strings.Contains(report, "seat: worker") {
+		t.Fatalf("the roster name must not show as the seat's id:\n%s", report)
 	}
 	if !strings.Contains(report, "LAN chat node: "+hub.NodeID()) {
 		t.Fatalf("seat report lost the process section:\n%s", report)

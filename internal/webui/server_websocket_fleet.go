@@ -294,13 +294,16 @@ func (s *Server) fleetRoomPost(src FleetSource, msgBytes []byte, send func(inter
 		}
 	}
 	if agent := strings.TrimSpace(act.Agent); agent != "" {
+		// A browser may name the agent by its seat id (the id it shows); the
+		// Room routes by roster name (peers.Fleet.ResolveSeat).
+		agent = peers.ResolveSeatFrom(src, agent)
 		if _, ok := src.Agent(agent); !ok {
 			send(unknownAgentFrame(tunnel.CmdRoomPost, agent))
 			return
 		}
 		// Addressed through the Room's own routing: the mention wakes
 		// the agent and the post stays in the log for everyone.
-		if !peers.Addressed(peers.Message{Text: text}, agent) {
+		if !peers.AddressedThrough(src, peers.Message{Text: text}, agent) {
 			text = "@" + agent + " " + text
 		}
 	}
