@@ -47,6 +47,12 @@ func newAddAgentsUI(t *testing.T) (*fleetUI, *peers.Fleet, *tui2.Shell, string, 
 	if err != nil {
 		t.Fatal(err)
 	}
+	// The picker's first List() (openTUIWorkspaces / loadSessionSummaries)
+	// starts the store's index maintenance, which writes index.json and its
+	// .flock under dir. Let it finish before the TempDir cleanup registered
+	// above removes the directory - cleanups run LIFO, so this one goes first.
+	// PR #6372's CI run lost that race on attempt 1 and passed on attempt 2.
+	t.Cleanup(func() { store.WaitMaintenance(10 * time.Second) })
 	cfg := zhTestConfig()
 	cfg.Language = "zh"
 	host := &peerHost{fleet: fleet, app: app, store: store}
