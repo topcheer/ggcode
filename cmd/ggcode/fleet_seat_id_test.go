@@ -10,6 +10,7 @@ import (
 	"github.com/topcheer/ggcode/internal/im"
 	"github.com/topcheer/ggcode/internal/lanchat"
 	"github.com/topcheer/ggcode/internal/peers"
+	"github.com/topcheer/ggcode/internal/util"
 )
 
 // Seat ids end to end (owner ruling 2027-01-01, option B): a seat is known
@@ -129,8 +130,9 @@ func TestBuildPeerSeatPreloadsIdentityBeforeAdd(t *testing.T) {
 	if err := lh.store.Save(ses); err != nil {
 		t.Fatal(err)
 	}
-	home, _ := os.UserHomeDir()
-	base := filepath.Join(home, ".ggcode", "lanchat")
+	// util.HomeDir honours the HOME override the way the seat's restore does
+	// (os.UserHomeDir bypasses it; TestNoDirectOsUserHomeDirOutsideUtil).
+	base := filepath.Join(util.HomeDir(), ".ggcode", "lanchat")
 	writeSeatIdentity(t, base, ses.ID, "DapperPanda", "developer")
 	seat := lh.buildSeat(t, ses.ID)
 	if got := fleet.SeatID("worker"); got != "DapperPanda_developer_agent" {
