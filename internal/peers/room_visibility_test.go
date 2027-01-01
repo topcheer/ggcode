@@ -155,6 +155,79 @@ func TestFleetSubscriptionNoneAndCaseInsensitiveMentions(t *testing.T) {
 	}
 }
 
+// TestRoomPostMentioningANoneSubscriberLeavesOneSystemRow (owner ruling
+// 2027-01-01, Room closure): "none" keeps its meaning - never woken, even
+// when mentioned - but the sender is told: a post that directly mentions a
+// none subscriber adds ONE system row in the host's language naming the
+// sender and the member. @all is not a direct mention; a post that does not
+// mention the member adds no row; the member is never woken.
+func TestRoomPostMentioningANoneSubscriberLeavesOneSystemRow(t *testing.T) {
+	f, runners, _ := newTestFleet(t, 6)
+	f.Translate = func(text string) string { return "«zh» " + text }
+	home := &Agent{Name: "home", Role: "main", Workspace: "/host/ws", Home: true, Status: StatusIdle}
+	runners["home"] = &fakeRunner{}
+	if err := f.Add(home, runners["home"]); err != nil {
+		t.Fatal(err)
+	}
+	runners["dev"] = &fakeRunner{}
+	if _, err := f.Spawn(AgentSpec{Name: "dev", Role: "main", Workspace: "/host/ws"}, runners["dev"], ""); err != nil {
+		t.Fatal(err)
+	}
+	runners["quiet"] = &fakeRunner{}
+	if _, err := f.Spawn(AgentSpec{Name: "quiet", Role: "main", Workspace: "/host/ws"}, runners["quiet"], ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Subscribe("quiet", SubNone); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.HumanSay("@dev look at this @quiet"); err != nil {
+		t.Fatal(err)
+	}
+	if got := runners["dev"].texts(); len(got) != 1 {
+		t.Fatalf("dev must be woken once, got %v", got)
+	}
+	if n := countNotices(f, "«zh» @human: @quiet subscribes none - it is not woken; it will see this when it reads the Room"); n != 1 {
+		t.Fatalf("a direct mention of a none subscriber must leave one system row in the host's language, got %d (notices: %+v)", n, f.Room().Messages())
+	}
+	// No mention of the member: no row.
+	if _, err := f.HumanSay("@dev and now without the quiet one"); err != nil {
+		t.Fatal(err)
+	}
+	if n := countNotices(f, "subscribes none"); n != 1 {
+		t.Fatalf("a post that does not mention the none subscriber adds no row, got %d", n)
+	}
+	// @all is not a direct mention.
+	if _, err := f.HumanSay("@ALL standup"); err != nil {
+		t.Fatal(err)
+	}
+	if n := countNotices(f, "subscribes none"); n != 1 {
+		t.Fatalf("@all must not earn the row, got %d", n)
+	}
+	// An agent's post that mentions the member earns it too, naming the agent.
+	if _, err := f.Say("dev", "@quiet fyi, the build is green"); err != nil {
+		t.Fatal(err)
+	}
+	if n := countNotices(f, "«zh» @dev: @quiet subscribes none"); n != 1 {
+		t.Fatalf("an agent's mention must leave the row naming the agent, got %d", n)
+	}
+	// Case-insensitive like the routing.
+	if _, err := f.HumanSay("@Quiet one more"); err != nil {
+		t.Fatal(err)
+	}
+	if n := countNotices(f, "subscribes none"); n != 3 {
+		t.Fatalf("@Quiet is a mention of quiet, got %d rows", n)
+	}
+	// The member itself is never woken, and the rows are system rows.
+	if got := runners["quiet"].texts(); len(got) != 0 {
+		t.Fatalf("subscribe none must never wake, got %v", got)
+	}
+	for _, m := range f.Room().Messages() {
+		if strings.Contains(m.Text, "subscribes none") && (m.Kind != KindNotice || m.From != SystemFrom) {
+			t.Fatalf("the row must be a system notice: %+v", m)
+		}
+	}
+}
+
 // TestFleetBareMessageSkipsUnavailableHost pins the fallback: a bare human
 // message reaches the home agent when the Room host cannot run.
 func TestFleetBareMessageSkipsUnavailableHost(t *testing.T) {
