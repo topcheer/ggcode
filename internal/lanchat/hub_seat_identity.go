@@ -93,7 +93,24 @@ func (h *Hub) SetSeatIdentity(seat, nick, role, team string) (SeatIdentity, erro
 	h.broadcastPresence()
 	safego.Go("lanchat.broadcastSeatNickChange", func() { h.broadcastSeatNickChange(seatName, next) })
 	debug.Log("lanchat", "seat %s identity: nick=%s role=%s team=%s", seatName, next.Nick, next.Role, next.Team)
+	// The host's fleet re-reads its seat ids (the id every surface shows for
+	// the seat changed at once: fleet.SeatID) and re-announces the roster.
+	h.mu.RLock()
+	onChange := h.onSeatIdentity
+	h.mu.RUnlock()
+	if onChange != nil {
+		onChange(seatName)
+	}
 	return next, nil
+}
+
+// SetOnSeatIdentity installs the hook the hub calls after a seat of this
+// process changed its LAN identity (SetSeatIdentity): the host rebuilds the
+// fleet's seat ids from it. nil removes it.
+func (h *Hub) SetOnSeatIdentity(fn func(seat string)) {
+	h.mu.Lock()
+	h.onSeatIdentity = fn
+	h.mu.Unlock()
 }
 
 // completeSeatIdentity fills the parts a set_identity left empty from the
@@ -219,6 +236,25 @@ func (h *Hub) persistSeatIdentityLocked(key string, id SeatIdentity) {
 // one's identity). Nothing is announced beyond the presence. ok is false
 // for the home agent, the Room host and a name outside the roster.
 func (h *Hub) RestoreSeatIdentity(seat, baseDir, sessionID, workspace, role string) (SeatIdentity, bool) {
+	return h.restoreSeatIdentity(seat, baseDir, sessionID, workspace, role, false)
+}
+
+// PreloadSeatIdentity is RestoreSeatIdentity for the spawn path, run BEFORE
+// the seat joins the roster (the host builds the seat - its session known -
+// then Fleet.Add publishes it; seat ids, owner ruling 2027-01-01): the
+// identity its session persisted is loaded at once, so SeatIdentityOf answers
+// with it before the first roster publish - the panel label, the Room rows and
+// the fleet's seat id carry the right id from the first frame, no nick-change
+// flash follows - and the pending entry makes the publish after the Add apply
+// it to the row (applySeatIdentitiesLocked). The later RestoreSeatIdentity of
+// the activation path is idempotent. A seat already in the roster is restored
+// like RestoreSeatIdentity does. ok is false for the home agent, the Room host
+// and a name outside the roster.
+func (h *Hub) PreloadSeatIdentity(seat, baseDir, sessionID, workspace, role string) (SeatIdentity, bool) {
+	return h.restoreSeatIdentity(seat, baseDir, sessionID, workspace, role, true)
+}
+
+func (h *Hub) restoreSeatIdentity(seat, baseDir, sessionID, workspace, role string, preload bool) (SeatIdentity, bool) {
 	seatName := sanitizePeerMeta(seat, peerMetaMaxRunes)
 	if seatName == "" {
 		return SeatIdentity{}, false
@@ -252,8 +288,28 @@ func (h *Hub) RestoreSeatIdentity(seat, baseDir, sessionID, workspace, role stri
 		// roster in between - and never pruned by absence: a seat that is
 		// never added leaves one small entry.
 		h.seatPending[key] = seatPending{dir: dir, workspace: workspace, role: role}
+		if !preload {
+			h.mu.Unlock()
+			return SeatIdentity{}, false
+		}
+		// The preload (the spawn path) loads the identity now as well, so the
+		// seat is known by it from the moment it is built: the publish after
+		// the Add re-reads the same files (idempotent).
+		if dir != "" {
+			h.seatSessionDir[key] = dir
+		}
+		h.loadSeatIdentityLocked(key, seatName, dir, workspace, role)
+		if _, ok := h.seatIdentity[key]; !ok {
+			// Nothing persisted: the default the row will carry once added
+			// (seatDefaultIdentity), known early for the same reason.
+			if id, ok := seatDefaultIdentity(seatName, role, workspace, h.workspace); ok {
+				h.seatIdentity[key] = id
+			}
+		}
+		id := h.seatIdentity[key]
 		h.mu.Unlock()
-		return SeatIdentity{}, false
+		debug.Log("lanchat", "seat %s identity preloaded from %s: nick=%s role=%s team=%s", seatName, dir, id.Nick, id.Role, id.Team)
+		return id, id != SeatIdentity{}
 	}
 	delete(h.seatPending, key)
 	if dir != "" {
@@ -398,7 +454,11 @@ func (h *Hub) applySeatIdentitiesLocked(agents []AgentInfo) []AgentInfo {
 	}
 	for key := range h.seatIdentity {
 		if !present[key] {
-			delete(h.seatIdentity, key)
+			// A preloaded identity (PreloadSeatIdentity, before the seat's Add)
+			// stays until the seat joins: its pending entry marks it.
+			if _, pend := h.seatPending[key]; !pend {
+				delete(h.seatIdentity, key)
+			}
 		}
 	}
 	return applied
@@ -415,11 +475,34 @@ func (h *Hub) LocalSeatNameByNick(nick string) string {
 	h.mu.RLock()
 	defer h.mu.RUnlock()
 	for _, a := range h.agents {
-		if strings.ToLower(a.Nick) == lower {
+		if h.rosterRowMatchesLocked(a, lower) {
 			return a.Name
 		}
 	}
 	return ""
+}
+
+// rosterRowMatchesLocked reports whether a roster row is named by lower (a
+// lowercased id): its roster name, the LAN agent nick it announces, or the
+// nick_role composite of its identity - the three forms every surface may
+// address a seat by (seat ids, owner ruling 2027-01-01). Under h.mu.
+func (h *Hub) rosterRowMatchesLocked(a AgentInfo, lower string) bool {
+	if strings.ToLower(a.Name) == lower || strings.ToLower(a.Nick) == lower {
+		return true
+	}
+	key := strings.ToLower(a.Name)
+	id, stored := h.seatIdentity[key]
+	if !stored {
+		// A seat on its default (never stored: computed per publish).
+		if a.Role == "room" || key == strings.ToLower(h.homeAgent) {
+			return false
+		}
+		var ok bool
+		if id, ok = seatDefaultIdentity(a.Name, a.Role, a.Workspace, h.workspace); !ok {
+			return false
+		}
+	}
+	return strings.EqualFold(id.Composite(), lower)
 }
 
 // LocalRosterAgents copies this process's roster with the seat identities

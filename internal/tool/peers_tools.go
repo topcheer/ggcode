@@ -228,8 +228,9 @@ func withMentions(text string, mentions []string) string {
 	return b.String()
 }
 
-// unknownMentions lists mentioned names that are neither a roster agent nor a
-// Room-wide token, so a typo does not silently wake nobody.
+// unknownMentions lists mentioned names that address no roster agent (by its
+// roster name or its seat id - ResolveSeat) nor a Room-wide token, so a typo
+// does not silently wake nobody.
 func (t *RoomSayTool) unknownMentions(names []string) []string {
 	if len(names) == 0 {
 		return nil
@@ -242,6 +243,9 @@ func (t *RoomSayTool) unknownMentions(names []string) []string {
 	}
 	var out []string
 	for _, n := range names {
+		if _, ok := t.fleet.ResolveSeat(n); ok {
+			continue
+		}
 		if !known[n] {
 			out = append(out, n)
 		}
@@ -314,7 +318,9 @@ func (t *RoomHistoryTool) Execute(ctx context.Context, input json.RawMessage) (R
 	if len(msgs) == 0 {
 		text += "\n(no new messages)"
 	} else {
-		text += "\n" + peers.FormatDigest(t.agent, msgs)
+		// Speakers and the woken agent show as their seat ids, mentions of it
+		// resolve through them (seat ids, owner ruling 2027-01-01).
+		text += "\n" + peers.FormatDigestIDs(t.agent, msgs, t.fleet.ResolveSeat, t.fleet.SeatID)
 	}
 	return peersJSON(roomHistoryResult{NextCursor: next, Count: len(msgs), Text: text})
 }
@@ -472,7 +478,9 @@ func (t *AgentSpawnTool) Execute(ctx context.Context, input json.RawMessage) (Re
 		// Verbatim: invalid name, duplicate, build failure.
 		return Result{IsError: true, Content: err.Error()}, nil
 	}
-	return peersJSON(agentSpawnResult{OK: true, Name: a.Name, Workspace: a.Workspace})
+	// The result names the agent by the id every surface shows (its seat id):
+	// that is what the model addresses with @name from here on.
+	return peersJSON(agentSpawnResult{OK: true, Name: t.fleet.SeatID(a.Name), Workspace: a.Workspace})
 }
 
 // ---------------------------------------------------------------------------
@@ -823,13 +831,15 @@ type taskActionResult struct {
 	WakeError string `json:"wake_error,omitempty"`
 }
 
-func newTaskActionResult(p *peers.Plan, taskID string) taskActionResult {
+func newTaskActionResult(fleet peers.FleetAPI, p *peers.Plan, taskID string) taskActionResult {
 	res := taskActionResult{OK: true, PlanID: p.ID, PlanState: p.State, Rev: p.Rev, TaskID: taskID}
 	for _, t := range p.Tasks {
 		if t.ID != taskID {
 			continue
 		}
-		res.Title, res.Owner, res.State, res.Progress, res.DependsOn = t.Title, t.Owner, t.State, t.Progress, t.DependsOn
+		// The owner shows as its seat id (what humans and models read); the
+		// Board keeps the roster name.
+		res.Title, res.Owner, res.State, res.Progress, res.DependsOn = t.Title, fleet.SeatID(t.Owner), t.State, t.Progress, t.DependsOn
 		res.BlockedBy = peers.BlockedBy(*p, taskID)
 		break
 	}
@@ -983,6 +993,9 @@ func (t *PlanCreateTool) Execute(ctx context.Context, input json.RawMessage) (Re
 	coordinator := strings.TrimSpace(args.Coordinator)
 	if coordinator == "" {
 		coordinator = t.agent
+	} else if name, ok := t.fleet.ResolveSeat(coordinator); ok {
+		// Named by its seat id: the Board keeps roster names.
+		coordinator = name
 	}
 	acceptance := strings.TrimSpace(args.Acceptance)
 	switch acceptance {
@@ -996,7 +1009,12 @@ func (t *PlanCreateTool) Execute(ctx context.Context, input json.RawMessage) (Re
 		if title == "" {
 			return Result{IsError: true, Content: fmt.Sprintf("plan_create: task %d needs a title", i+1)}, nil
 		}
-		specs = append(specs, peers.TaskSpec{Title: title, Owner: strings.TrimSpace(tk.Owner), DependsOn: tk.DependsOn})
+		owner := strings.TrimSpace(tk.Owner)
+		if name, ok := t.fleet.ResolveSeat(owner); ok {
+			// Named by its seat id: the Board keeps roster names.
+			owner = name
+		}
+		specs = append(specs, peers.TaskSpec{Title: title, Owner: owner, DependsOn: tk.DependsOn})
 	}
 	b, err := peersBoard(t.fleet)
 	if err != nil {
@@ -1013,7 +1031,7 @@ func (t *PlanCreateTool) Execute(ctx context.Context, input json.RawMessage) (Re
 		}
 	}
 	t.fleet.BoardChanged()
-	res := planCreateResult{OK: true, PlanID: p.ID, Rev: p.Rev, Subject: p.Subject, Coordinator: p.Coordinator,
+	res := planCreateResult{OK: true, PlanID: p.ID, Rev: p.Rev, Subject: p.Subject, Coordinator: t.fleet.SeatID(p.Coordinator),
 		Acceptance: p.Acceptance, TaskIDs: make([]string, 0, len(p.Tasks))}
 	var rows []string
 	for _, tk := range p.Tasks {
@@ -1021,8 +1039,9 @@ func (t *PlanCreateTool) Execute(ctx context.Context, input json.RawMessage) (Re
 		if tk.Owner != "" {
 			// The row the owner is woken with, in the host's language like every
 			// other Room row (owner directive 2027-01-01: the hardcoded Chinese
-			// row showed in every language).
-			rows = append(rows, t.fleet.Trf("@%s task %s assigned (plan %s)", tk.Owner, tk.Title, p.Subject))
+			// row showed in every language). The owner is named by its seat id,
+			// the mention resolves back to it (seat ids).
+			rows = append(rows, t.fleet.Trf("@%s task %s assigned (plan %s)", t.fleet.SeatID(tk.Owner), tk.Title, p.Subject))
 		}
 	}
 	if len(rows) > 0 {
@@ -1090,13 +1109,14 @@ func (t *PlanListTool) Execute(ctx context.Context, input json.RawMessage) (Resu
 	out := planListResult{Plans: make([]planRow, 0, len(plans)), Count: len(plans)}
 	for _, p := range plans {
 		row := planRow{ID: p.ID, Subject: p.Subject, Goal: p.Goal, State: p.State, Rev: p.Rev,
-			Coordinator: p.Coordinator, Acceptance: p.Acceptance, Tasks: make([]planTaskRow, 0, len(p.Tasks))}
+			Coordinator: t.fleet.SeatID(p.Coordinator), Acceptance: p.Acceptance, Tasks: make([]planTaskRow, 0, len(p.Tasks))}
 		for _, tk := range p.Tasks {
 			blocked := peers.BlockedBy(p, tk.ID)
 			if blocked == nil {
 				blocked = []string{}
 			}
-			row.Tasks = append(row.Tasks, planTaskRow{ID: tk.ID, Title: tk.Title, Owner: tk.Owner, State: tk.State,
+			// Owners show as their seat ids; the Board keeps the roster names.
+			row.Tasks = append(row.Tasks, planTaskRow{ID: tk.ID, Title: tk.Title, Owner: t.fleet.SeatID(tk.Owner), State: tk.State,
 				Progress: tk.Progress, DependsOn: tk.DependsOn, BlockedBy: blocked, Mine: tk.Owner == t.agent})
 		}
 		out.Plans = append(out.Plans, row)
@@ -1151,6 +1171,11 @@ func (t *TaskAssignTool) Execute(ctx context.Context, input json.RawMessage) (Re
 	if args.TaskID == "" && title == "" {
 		return Result{IsError: true, Content: "task_assign: a new task (no task_id) needs a title"}, nil
 	}
+	// The owner may be named by its seat id (what every surface shows): the
+	// Board keeps the roster name.
+	if name, ok := t.fleet.ResolveSeat(owner); ok {
+		owner = name
+	}
 	b, res, ok := t.board()
 	if !ok {
 		return res, nil
@@ -1162,8 +1187,8 @@ func (t *TaskAssignTool) Execute(ctx context.Context, input json.RawMessage) (Re
 		return Result{IsError: true, Content: err.Error()}, nil
 	}
 	t.fleet.BoardChanged()
-	out := newTaskActionResult(p, task.ID)
-	out.Posted, out.WakeError = postRoom(t.fleet, t.agent, t.fleet.Trf("@%s task %s assigned (plan %s)", task.Owner, task.Title, p.Subject))
+	out := newTaskActionResult(t.fleet, p, task.ID)
+	out.Posted, out.WakeError = postRoom(t.fleet, t.agent, t.fleet.Trf("@%s task %s assigned (plan %s)", out.Owner, task.Title, p.Subject))
 	return peersJSON(out)
 }
 
@@ -1214,7 +1239,7 @@ func (t *TaskTakeTool) Execute(ctx context.Context, input json.RawMessage) (Resu
 		return Result{IsError: true, Content: err.Error()}, nil
 	}
 	t.fleet.BoardChanged()
-	return peersJSON(newTaskActionResult(p, args.TaskID))
+	return peersJSON(newTaskActionResult(t.fleet, p, args.TaskID))
 }
 
 // TaskStartTool accepts an assignment: assigned -> active.
@@ -1261,7 +1286,7 @@ func (t *TaskStartTool) Execute(ctx context.Context, input json.RawMessage) (Res
 		return Result{IsError: true, Content: err.Error()}, nil
 	}
 	t.fleet.BoardChanged()
-	return peersJSON(newTaskActionResult(p, args.TaskID))
+	return peersJSON(newTaskActionResult(t.fleet, p, args.TaskID))
 }
 
 // ---------------------------------------------------------------------------
@@ -1313,12 +1338,12 @@ func (t *TaskDeclineTool) Execute(ctx context.Context, input json.RawMessage) (R
 		return Result{IsError: true, Content: err.Error()}, nil
 	}
 	t.fleet.BoardChanged()
-	out := newTaskActionResult(p, args.TaskID)
+	out := newTaskActionResult(t.fleet, p, args.TaskID)
 	// The row the coordinator reads, in the host's language (owner directive
 	// 2027-01-01).
 	text := t.fleet.Trf("task %s declined (plan %s): %s", out.Title, p.Subject, reason)
 	if p.Coordinator != "" && p.Coordinator != t.agent {
-		text = "@" + p.Coordinator + " " + text
+		text = "@" + t.fleet.SeatID(p.Coordinator) + " " + text
 	}
 	out.Posted, out.WakeError = postRoom(t.fleet, t.agent, text)
 	return peersJSON(out)
@@ -1375,7 +1400,7 @@ func (t *TaskDoneTool) Execute(ctx context.Context, input json.RawMessage) (Resu
 		return Result{IsError: true, Content: err.Error()}, nil
 	}
 	t.fleet.BoardChanged()
-	out := newTaskActionResult(p, args.TaskID)
+	out := newTaskActionResult(t.fleet, p, args.TaskID)
 	// The delivery is news for the coordinator (the Room host, or whoever
 	// coordinates the plan): without the row it never learned that a task was
 	// delivered - a human-accepted one never reached the human over IM, a
@@ -1383,7 +1408,7 @@ func (t *TaskDoneTool) Execute(ctx context.Context, input json.RawMessage) (Resu
 	// P3). The mention wakes it; the acceptance mode tells it whether to
 	// accept or to present. Like task_assign: the Board change stands when
 	// the guard refuses the row, the refusal travels in the result.
-	out.Posted, out.WakeError = postRoom(t.fleet, t.agent, t.fleet.Trf("@%s task %s delivered (plan %s, acceptance %s): %s", p.Coordinator, args.TaskID, p.Subject, p.Acceptance, summary))
+	out.Posted, out.WakeError = postRoom(t.fleet, t.agent, t.fleet.Trf("@%s task %s delivered (plan %s, acceptance %s): %s", t.fleet.SeatID(p.Coordinator), args.TaskID, p.Subject, p.Acceptance, summary))
 	return peersJSON(out)
 }
 
@@ -1437,7 +1462,7 @@ func (t *BoardTaskUpdateTool) Execute(ctx context.Context, input json.RawMessage
 		return Result{IsError: true, Content: err.Error()}, nil
 	}
 	t.fleet.BoardChanged()
-	return peersJSON(newTaskActionResult(p, args.TaskID))
+	return peersJSON(newTaskActionResult(t.fleet, p, args.TaskID))
 }
 
 // ---------------------------------------------------------------------------
@@ -1490,7 +1515,7 @@ func (t *TaskAcceptTool) Execute(ctx context.Context, input json.RawMessage) (Re
 		return Result{IsError: true, Content: err.Error()}, nil
 	}
 	t.fleet.BoardChanged()
-	return peersJSON(newTaskActionResult(p, args.TaskID))
+	return peersJSON(newTaskActionResult(t.fleet, p, args.TaskID))
 }
 
 // ---------------------------------------------------------------------------
@@ -1559,14 +1584,18 @@ func (t *PeerAskTool) now() time.Time {
 	return time.Now()
 }
 
-// known reports whether name is a roster agent.
-func (t *PeerAskTool) known(name string) bool {
+// known reports the roster name of the agent name addresses - by its roster
+// name or by its seat id (what every surface shows) - and "" for none.
+func (t *PeerAskTool) known(name string) string {
 	for _, a := range t.fleet.Agents() {
 		if a != nil && a.Name == name {
-			return true
+			return name
 		}
 	}
-	return false
+	if seat, ok := t.fleet.ResolveSeat(name); ok {
+		return seat
+	}
+	return ""
 }
 
 func (t *PeerAskTool) Execute(ctx context.Context, input json.RawMessage) (Result, error) {
@@ -1585,8 +1614,14 @@ func (t *PeerAskTool) Execute(ctx context.Context, input json.RawMessage) (Resul
 	if agent == t.agent {
 		return Result{IsError: true, Content: "peer_ask: you cannot ask yourself"}, nil
 	}
-	if !t.known(agent) {
+	// The peer may be named by its seat id (what every surface shows): the
+	// Room routes by the roster name.
+	peer := t.known(agent)
+	if peer == "" {
 		return Result{IsError: true, Content: fmt.Sprintf("peer_ask: agent %q not found", agent)}, nil
+	}
+	if peer == t.agent {
+		return Result{IsError: true, Content: "peer_ask: you cannot ask yourself"}, nil
 	}
 	timeoutSec := args.TimeoutSec
 	if timeoutSec <= 0 {
@@ -1598,7 +1633,7 @@ func (t *PeerAskTool) Execute(ctx context.Context, input json.RawMessage) (Resul
 	if ok, retry := t.limiter.allow(t.now()); !ok {
 		return Result{IsError: true, Content: fmt.Sprintf("peer_ask: rate limit - at most %d asks per minute, retry in %ds", peerAskPerMinute, int(math.Ceil(retry.Seconds())))}, nil
 	}
-	out, err := t.fleet.Ask(ctx, t.agent, agent, text, time.Duration(timeoutSec)*time.Second)
+	out, err := t.fleet.Ask(ctx, t.agent, peer, text, time.Duration(timeoutSec)*time.Second)
 	if err != nil {
 		if ctx.Err() != nil && errors.Is(err, ctx.Err()) {
 			return Result{IsError: true, Content: "peer_ask: " + err.Error()}, nil
@@ -1607,6 +1642,11 @@ func (t *PeerAskTool) Execute(ctx context.Context, input json.RawMessage) (Resul
 		return Result{IsError: true, Content: err.Error()}, nil
 	}
 	res := peerAskResult{WaitedMS: out.Waited.Milliseconds()}
+	// The reply's speaker is the seat id every surface shows for the peer.
+	replyFrom := ""
+	if out.Reply != nil {
+		replyFrom = t.fleet.SeatID(out.Reply.From)
+	}
 	switch {
 	case out.Reply == nil:
 		res.Error = fmt.Sprintf("no reply within %ds", timeoutSec)
@@ -1614,11 +1654,11 @@ func (t *PeerAskTool) Execute(ctx context.Context, input json.RawMessage) (Resul
 	case peerAskAckOnly(out.Reply.Text):
 		res.Ack, res.Error = true, "ack only, ask for a substantive answer"
 		res.Reply = roomDataNote + "\n" + out.Reply.Text
-		res.ReplyFrom, res.ReplyID = out.Reply.From, out.Reply.ID
+		res.ReplyFrom, res.ReplyID = replyFrom, out.Reply.ID
 	default:
 		res.OK = true
 		res.Reply = roomDataNote + "\n" + out.Reply.Text
-		res.ReplyFrom, res.ReplyID = out.Reply.From, out.Reply.ID
+		res.ReplyFrom, res.ReplyID = replyFrom, out.Reply.ID
 	}
 	return peersJSON(res)
 }
@@ -1725,9 +1765,20 @@ func (t *PeerContextTool) Execute(ctx context.Context, input json.RawMessage) (R
 	if msg := CheckRequired("agent", agent); msg != "" {
 		return Result{IsError: true, Content: "peer_context: " + msg}, nil
 	}
+	// The agent may be named by its seat id (what every surface shows); the
+	// lookups go by the roster name.
+	if name, ok := t.fleet.ResolveSeat(agent); ok {
+		agent = name
+	}
 	info, ok := t.fleet.AgentInfo(agent)
 	if !ok {
 		return Result{IsError: true, Content: fmt.Sprintf("peer_context: agent %q not found", agent)}, nil
+	}
+	// The row names the agent the way humans and models read it: its seat id
+	// only (owner ruling 2027-01-01: no roster name next to it).
+	info.Name, info.SeatID = t.fleet.SeatID(info.Name), ""
+	if info.SpawnedBy != "" {
+		info.SpawnedBy = t.fleet.SeatID(info.SpawnedBy)
 	}
 	limit := args.Limit
 	if limit <= 0 {

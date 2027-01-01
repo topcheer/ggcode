@@ -48,7 +48,10 @@ func (f *Fleet) reportSeatFinished(seat *Agent) {
 	if !ok {
 		return
 	}
-	prompt := f.trf(seatFinishedHeader, seat.Name, seat.Name) + "\n" + f.tr(seatFinishedWords) + "\n" + lastWords(seat, lastWordsMaxRunes)
+	// The host addresses the seat by the id every surface shows for it (the
+	// mention resolves back to the roster name, seat_id.go).
+	seatID := f.SeatID(seat.Name)
+	prompt := f.trf(seatFinishedHeader, seatID, seatID) + "\n" + f.tr(seatFinishedWords) + "\n" + lastWords(seat, lastWordsMaxRunes)
 	f.wake(host, Message{From: SystemFrom, Kind: KindNotice, Text: prompt}, true)
 }
 

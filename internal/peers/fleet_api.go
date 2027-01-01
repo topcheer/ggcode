@@ -60,6 +60,18 @@ type FleetAPI interface {
 	// Reply posts the agent's reply to the message inReplyTo (room_say with
 	// reply_to): a waiting Ask receives it.
 	Reply(agent, text string, inReplyTo int64) (Message, error)
+	// SeatID is the id every surface shows for a roster agent: a seat's LAN
+	// identity (its nick_role agent nick), "room" for the Room host, the
+	// process agent nick for the home agent; the name as it is for anything
+	// else (seat_id.go).
+	SeatID(name string) string
+	// ResolveSeat maps an id a surface was given (a tool argument, a mention)
+	// to the roster name it addresses: the roster name, the seat's nick_role
+	// composite or its LAN agent nick, case-insensitively.
+	ResolveSeat(id string) (name string, ok bool)
+	// Addressed reports whether msg addresses the roster agent member the way
+	// the Room routes it (@all, its roster name, its seat id).
+	Addressed(msg Message, member string) bool
 }
 
 // *Fleet is the FleetAPI. Say, Subscribe, Agents, Close, Board and BoardChanged
@@ -79,6 +91,7 @@ const (
 // page is marked read for the agent - the cursor only moves forward, so
 // re-reading an old slice never makes newer messages unread again.
 func (f *Fleet) History(agent string, since int64, limit int) ([]Message, int64, error) {
+	agent = f.resolveName(agent)
 	f.mu.Lock()
 	_, ok := f.byName[agent]
 	f.mu.Unlock()
@@ -151,14 +164,17 @@ func (f *Fleet) SpawnBuilt(spec AgentSpec, model string) (*Agent, error) {
 }
 
 // Summary implements FleetAPI: the fleet read model an agent (or the Room
-// agent) answers "who is doing what" and "what did I miss" from.
+// agent) answers "who is doing what" and "what did I miss" from. Every seat
+// is named by the id the human and the models read for it - its LAN identity
+// (SeatID) - never by its roster name (owner ruling 2027-01-01: no init-4 next
+// to DapperPanda_developer_agent in what a model reads).
 //
-//	Fleet: 3 agent(s) · you are alice
-//	- alice · dev · working · model glm-5 · /host/ws · tool read_file · unread 2
+//	Fleet: 3 agent(s) · you are alice_dev_agent
+//	- alice_dev_agent · dev · working · model glm-5 · /host/ws · tool read_file · unread 2
 //	  charter: ...
 //	Guard: streak 2 of 6
 //	Board: 2 plan(s) active 1 · done 1 · tasks unassigned 1 · active 2 · accepted 3
-//	- 1 "Add login" active (coordinator alice, acceptance human): active 2 · accepted 1
+//	- 1 "Add login" active (coordinator alice_dev_agent, acceptance human): active 2 · accepted 1
 func (f *Fleet) Summary(forAgent string) string {
 	type rosterRow struct {
 		a                 *Agent
@@ -181,12 +197,12 @@ func (f *Fleet) Summary(forAgent string) string {
 		b.WriteString(" · Room mode on (/room close turns it off)")
 	}
 	if forAgent != "" {
-		fmt.Fprintf(&b, " · you are %s", forAgent)
+		fmt.Fprintf(&b, " · you are %s", f.SeatID(f.resolveName(forAgent)))
 	}
 	b.WriteByte('\n')
 	for _, row := range rows {
 		a := row.a
-		fmt.Fprintf(&b, "- %s · %s · %s", a.Name, a.Role, row.status)
+		fmt.Fprintf(&b, "- %s · %s · %s", f.SeatID(a.Name), a.Role, row.status)
 		if a.Model != "" {
 			fmt.Fprintf(&b, " · model %s", a.Model)
 		}
@@ -203,7 +219,7 @@ func (f *Fleet) Summary(forAgent string) string {
 			fmt.Fprintf(&b, " · approvals %d", row.approvals)
 		}
 		if a.SpawnedBy != "" {
-			fmt.Fprintf(&b, " · spawned by %s", a.SpawnedBy)
+			fmt.Fprintf(&b, " · spawned by %s", f.SeatID(a.SpawnedBy))
 		}
 		b.WriteByte('\n')
 		if c := oneLine(a.Charter); c != "" {
@@ -248,7 +264,7 @@ func (f *Fleet) Summary(forAgent string) string {
 	}
 	b.WriteByte('\n')
 	for _, p := range plans {
-		fmt.Fprintf(&b, "- %s %q %s (coordinator %s, acceptance %s)", p.ID, p.Subject, p.State, p.Coordinator, p.Acceptance)
+		fmt.Fprintf(&b, "- %s %q %s (coordinator %s, acceptance %s)", p.ID, p.Subject, p.State, f.SeatID(p.Coordinator), p.Acceptance)
 		if n := len(p.Tasks); n > 0 {
 			states := map[string]int{}
 			for _, t := range p.Tasks {
@@ -314,9 +330,13 @@ func oneLine(s string) string {
 
 // AgentInfo is a copy of an agent's announced fields - the roster row
 // peer_context shows - taken under the fleet lock (the live Agent is written
-// under it; a reader outside must not race with that).
+// under it; a reader outside must not race with that). Name is the roster
+// name (the key clients address an agent by and the hub keys its seat
+// identity on); SeatID is the id humans and models read for it (SeatID), set
+// by AgentInfo and "" from Roster (the LAN presence keys on the names).
 type AgentInfo struct {
 	Name      string `json:"name"`
+	SeatID    string `json:"seat_id,omitempty"`
 	Role      string `json:"role"`
 	Status    string `json:"status"`
 	Reason    string `json:"reason,omitempty"`
@@ -329,15 +349,27 @@ type AgentInfo struct {
 	Approvals int    `json:"approvals"`
 }
 
-// AgentInfo implements FleetAPI.
+// agentInfoOf fills an AgentInfo from a snapshot row; ids, when given, adds
+// the seat id the agent is shown by.
+func agentInfoOf(s agentSnap, ids func(string) string) AgentInfo {
+	info := AgentInfo{Name: s.name, Role: s.role, Status: s.status, Reason: s.reason, Model: s.model,
+		Workspace: s.workspace, Charter: s.charter, SpawnedBy: s.spawnedBy, Home: s.home,
+		Unread: s.unread, Approvals: s.approvals}
+	if ids != nil {
+		info.SeatID = ids(s.name)
+	}
+	return info
+}
+
+// AgentInfo implements FleetAPI. The agent may be named by its roster name
+// or its seat id.
 func (f *Fleet) AgentInfo(name string) (AgentInfo, bool) {
+	name = f.resolveName(name)
 	for _, s := range f.snapshot() {
 		if s.name != name {
 			continue
 		}
-		return AgentInfo{Name: s.name, Role: s.role, Status: s.status, Reason: s.reason, Model: s.model,
-			Workspace: s.workspace, Charter: s.charter, SpawnedBy: s.spawnedBy, Home: s.home,
-			Unread: s.unread, Approvals: s.approvals}, true
+		return agentInfoOf(s, f.SeatID), true
 	}
 	return AgentInfo{}, false
 }
@@ -345,14 +377,13 @@ func (f *Fleet) AgentInfo(name string) (AgentInfo, bool) {
 // Roster lists every agent's announced fields in the roster's order: what
 // the host publishes in the process's LAN presence (which agents run here,
 // so a peer knows which one to address) - not a live Agent, so a reader
-// outside the fleet lock is safe.
+// outside the fleet lock is safe. Names are the roster names: the hub keys
+// its seat identities on them.
 func (f *Fleet) Roster() []AgentInfo {
 	snap := f.snapshot()
 	out := make([]AgentInfo, 0, len(snap))
 	for _, s := range snap {
-		out = append(out, AgentInfo{Name: s.name, Role: s.role, Status: s.status, Reason: s.reason, Model: s.model,
-			Workspace: s.workspace, Charter: s.charter, SpawnedBy: s.spawnedBy, Home: s.home,
-			Unread: s.unread, Approvals: s.approvals})
+		out = append(out, agentInfoOf(s, nil))
 	}
 	return out
 }
@@ -375,6 +406,7 @@ const (
 // agent's ring (the events a transcript shows, mapped by agentTextData),
 // oldest first. An agent without a ring has an empty transcript.
 func (f *Fleet) Transcript(agent string, limit int) ([]TranscriptItem, error) {
+	agent = f.resolveName(agent)
 	var ring *Ring
 	found := false
 	for _, s := range f.snapshot() {

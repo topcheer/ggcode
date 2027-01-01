@@ -125,6 +125,14 @@ type Room struct {
 	// lanChained marks that the LAN relay hooked OnPost (lan.go); written
 	// under r.mu.
 	lanChained bool
+	// ResolveSeat maps a @mention token to the roster member it addresses
+	// beyond the plain name match - the fleet's seat ids (seat_id.go): a seat's
+	// LAN id names it like its roster name. The fleet's is lock-free, so the
+	// Room calls it under its own lock. nil keeps the plain match.
+	ResolveSeat func(mention string) (string, bool)
+	// SeatID renders a member's name the way humans and models read it (the
+	// digest's speaker labels); nil keeps the names as they are.
+	SeatID func(name string) string
 }
 
 // OpenRoom opens the Room of a host workspace (creating the log if needed)
@@ -393,7 +401,7 @@ func (r *Room) Unread(member string, maxMsgs, maxBytes int) ([]Message, int64) {
 	if len(all) == 0 {
 		return nil, cursor
 	}
-	mentioned := func(m Message) bool { return Addressed(m, member) }
+	mentioned := func(m Message) bool { return r.addressed(m, member) }
 	// Drop the oldest non-mentioned messages beyond maxMsgs.
 	drop := make([]bool, len(all))
 	for i := 0; i < len(all)-maxMsgs; i++ {
@@ -447,27 +455,38 @@ func (r *Room) Subscription(member string) Subscription {
 	return SubMentions
 }
 
-// Addressed reports whether msg addresses the member: a direct @mention or
-// @all. Subscription is not considered here (see Fleet).
 // Addressed reports whether msg mentions member (or everyone). Names are
 // matched case-insensitively: a human typing @Dev means the agent "dev".
 func Addressed(msg Message, member string) bool {
-	mentions := msg.Mentions
-	if mentions == nil {
-		mentions = ParseMentions(msg.Text)
-	}
-	for _, n := range mentions {
-		if strings.EqualFold(n, member) || strings.EqualFold(n, AllMention) {
-			return true
-		}
-	}
-	return false
+	return addressedBy(msg, member, nil)
+}
+
+// addressed is Addressed with the Room's seat resolver (ResolveSeat): a seat's
+// id - its nick_role composite or its LAN agent nick - addresses it like its
+// roster name.
+func (r *Room) addressed(msg Message, member string) bool {
+	return addressedBy(msg, member, r.ResolveSeat)
 }
 
 // FormatDigest renders unread messages as the text an agent receives when it
 // is woken: the messages that address it first, then the rest, each with its
-// speaker and kind.
+// speaker and kind. Speakers and mentions are roster names (a Room without
+// seat ids).
 func FormatDigest(member string, msgs []Message) string {
+	return FormatDigestIDs(member, msgs, nil, nil)
+}
+
+// FormatDigestIDs is FormatDigest for a fleet with seat ids: resolve maps a
+// @mention to the roster member it addresses (nil: the plain name match) and
+// display renders a speaker the way humans and models read it (nil: as it
+// is). The woken member is shown through display too.
+func FormatDigestIDs(member string, msgs []Message, resolve func(string) (string, bool), display func(string) string) string {
+	show := func(name string) string {
+		if display != nil {
+			return display(name)
+		}
+		return name
+	}
 	var b strings.Builder
 	first := true
 	write := func(m Message) {
@@ -479,20 +498,20 @@ func FormatDigest(member string, msgs []Message) string {
 		case KindJoin, KindLeave, KindNotice:
 			fmt.Fprintf(&b, "[room] %s", m.Text)
 		case KindAssignment:
-			fmt.Fprintf(&b, "> %s -> %s (task %s): %s", m.From, member, m.Task, m.Text)
+			fmt.Fprintf(&b, "> %s -> %s (task %s): %s", show(m.From), show(member), m.Task, m.Text)
 		case KindDeclination:
-			fmt.Fprintf(&b, "> %s declined task %s: %s", m.From, m.Task, m.Text)
+			fmt.Fprintf(&b, "> %s declined task %s: %s", show(m.From), m.Task, m.Text)
 		default:
-			fmt.Fprintf(&b, "> %s: %s", m.From, m.Text)
+			fmt.Fprintf(&b, "> %s: %s", show(m.From), m.Text)
 		}
 	}
 	for _, m := range msgs {
-		if Addressed(m, member) {
+		if addressedBy(m, member, resolve) {
 			write(m)
 		}
 	}
 	for _, m := range msgs {
-		if !Addressed(m, member) {
+		if !addressedBy(m, member, resolve) {
 			write(m)
 		}
 	}

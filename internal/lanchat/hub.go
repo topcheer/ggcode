@@ -94,7 +94,11 @@ type Hub struct {
 	// roster (the seat build runs before the fleet adds it): where to load
 	// its identity from, applied by the roster publish that follows the Add
 	// (applySeatIdentitiesLocked).
-	seatPending          map[string]seatPending
+	seatPending map[string]seatPending
+	// onSeatIdentity, when set (SetOnSeatIdentity), is called after a seat of
+	// this process changed its LAN identity (SetSeatIdentity): the host's fleet
+	// re-reads its seat ids from the hub.
+	onSeatIdentity       func(seat string)
 	consecRateLimitFails int
 	healthProber         HealthProber
 	probeCancel          context.CancelFunc
@@ -2281,7 +2285,8 @@ func (h *Hub) HomeAgentName() string {
 }
 
 // LocalRosterAgent reports whether name is an agent of THIS process's roster
-// (a Room seat's LAN identity, case-insensitive) and returns its entry.
+// (a Room seat by its roster name, its LAN agent nick or its nick_role
+// composite, case-insensitive) and returns its entry.
 func (h *Hub) LocalRosterAgent(name string) (AgentInfo, bool) {
 	lower := strings.ToLower(strings.TrimSpace(name))
 	if lower == "" {
@@ -2290,7 +2295,7 @@ func (h *Hub) LocalRosterAgent(name string) (AgentInfo, bool) {
 	h.mu.RLock()
 	defer h.mu.RUnlock()
 	for _, a := range h.agents {
-		if strings.ToLower(a.Name) == lower || strings.ToLower(a.Nick) == lower {
+		if h.rosterRowMatchesLocked(a, lower) {
 			return a, true
 		}
 	}
