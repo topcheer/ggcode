@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -18,6 +19,7 @@ import (
 	"github.com/topcheer/ggcode/internal/task"
 	toolpkg "github.com/topcheer/ggcode/internal/tool"
 	"github.com/topcheer/ggcode/internal/tui2"
+	"github.com/topcheer/ggcode/internal/tunnel"
 	"github.com/topcheer/ggcode/internal/version"
 	"github.com/topcheer/go-opentui/opentui"
 )
@@ -352,5 +354,38 @@ func TestSeatRestoresItsLanIdentityFromItsSession(t *testing.T) {
 	s.restoreLANIdentity()
 	if _, ok := hub.SeatIdentityOf("home"); ok {
 		t.Fatal("the home agent must not take a seat identity")
+	}
+}
+
+// D4 on a seat: the seat hands wireOpenTUIRuntime the host's share-broker
+// getter, so the sub-agent/teammate mirror installed on its own manager
+// reaches the phone. Before the fix the seat's deps literal had no
+// shareBroker, the projection's broker() was nil and every callback returned
+// before pushing - a seat's sub-agents never showed on the phone while the
+// home's did (tui2-tool-wiring audit, P3). The real seat is built through
+// buildPeerSeat and driven through the manager's own notify path to a
+// recording phone on the host's online broker.
+func TestWireSeatRuntimeDepsCarryTheHostsShareBroker(t *testing.T) {
+	lh := newLifecycleHost(t)
+	online := tunnel.NewBroker(nil)
+	t.Cleanup(online.Stop)
+	phone := &recordingPhoneTransport{}
+	online.SetP2PTransport(phone)
+	lh.host.deps.shareBroker = func() *tunnel.Broker { return online }
+	seat := lh.buildSeat(t, "")
+	if lh.host.tunnelBroker() != online {
+		t.Fatal("the host must resolve the wired share broker")
+	}
+	seat.subMgr.NotifyToolCall("sa-1", "tc-1", "read_file", "Read File", `{"path":"a.go"}`, "")
+	msgs := phoneFramesOfType(waitPhoneFrameType(t, phone, tunnel.EventSubagentToolCall), tunnel.EventSubagentToolCall)
+	if len(msgs) != 1 {
+		t.Fatalf("one tool call must reach the phone once, got %d %s frames", len(msgs), tunnel.EventSubagentToolCall)
+	}
+	var call tunnel.SubagentToolCallData
+	if err := json.Unmarshal(msgs[0].Data, &call); err != nil {
+		t.Fatal(err)
+	}
+	if call.AgentID != "sa-1" || call.ToolID != "tc-1" || call.ToolName != "read_file" {
+		t.Fatalf("the phone's tool call = %+v", call)
 	}
 }

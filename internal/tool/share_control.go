@@ -42,6 +42,14 @@ func (t StartShareTool) Parameters() json.RawMessage {
 	return json.RawMessage(`{"type":"object","properties":{}}`)
 }
 
+// Available hides an unwired tool from the model's tool list
+// (Registry.ToDefinitions): the builtins are registered without a controller
+// in every frontend and only the interactive shells wire one, so a seat, the
+// daemon, ACP and a plain run advertised start_share/stop_share and refused
+// every call with "not available in this frontend" (tui2-tool-wiring audit,
+// P2). Execute keeps that refusal for a direct caller.
+func (t StartShareTool) Available() bool { return t.Controller != nil }
+
 func (t StartShareTool) Execute(ctx context.Context, input json.RawMessage) (Result, error) {
 	if t.Controller == nil {
 		return Result{IsError: true, Content: "Share control is not available in this frontend."}, nil
@@ -85,6 +93,9 @@ func (t StopShareTool) Description() string {
 func (t StopShareTool) Parameters() json.RawMessage {
 	return json.RawMessage(`{"type":"object","properties":{}}`)
 }
+
+// Available mirrors StartShareTool.Available: no controller, no advertisement.
+func (t StopShareTool) Available() bool { return t.Controller != nil }
 
 func (t StopShareTool) Execute(ctx context.Context, input json.RawMessage) (Result, error) {
 	if t.Controller == nil {
