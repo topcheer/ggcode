@@ -44,6 +44,10 @@ import (
 // a second x within roomCloseArmTTL closes). While an @mention is being typed
 // the strip above the composer claims ▲/▼ (highlight), Tab (cycle), Enter
 // (complete instead of submit) and Esc (close); PgUp/PgDn page the stream.
+// Enter in the composer returns the stream to its newest row at once (the
+// message is sent, or an empty line just jumps), and while the reader is away
+// from the bottom a "↓ Back to bottom" pill floats over the stream's
+// bottom-right corner - a click scrolls back down (owner report 2027-01-01).
 
 const (
 	// The AGENTS column takes roomSidebarPercent of the terminal width,
@@ -68,6 +72,10 @@ const (
 
 	roomTitle       = "Room"
 	roomAgentsTitle = "AGENTS"
+	// roomBackToBottomLabel is the pill over the stream's bottom-right corner
+	// while the reader is away from the newest row (owner report 2027-01-01:
+	// 当主界面不在底部的时候增加回到底部浮层，点击回到底部).
+	roomBackToBottomLabel = "↓ Back to bottom"
 	// The keys are English and go through tr (the host's catalog): zhUIStrings
 	// carries today's Chinese for each, the other catalogs their own (owner
 	// question 2026-12-29: Room mode had the translator wired but Chinese
@@ -185,17 +193,21 @@ type RoomSnapshot struct {
 // RoomView is the Room screen: header, stream, AGENTS sidebar, mention strip,
 // composer and status bar under one root node (Frame).
 type RoomView struct {
-	opts     RoomViewOptions
-	app      *opentui.App
-	theme    Theme
-	root     *core.Node
-	header   *core.Node
-	stream   *widgets.VirtualList
-	agents   *core.Node
-	strip    *core.Node
-	stripH   int
-	composer *widgets.Textarea
-	status   *core.Node
+	opts   RoomViewOptions
+	app    *opentui.App
+	theme  Theme
+	root   *core.Node
+	header *core.Node
+	stream *widgets.VirtualList
+	// streamWrap is the stream's own box so backToBottom can float over its
+	// bottom-right corner without covering the composer.
+	streamWrap   *core.Node
+	backToBottom *widgets.Button
+	agents       *core.Node
+	strip        *core.Node
+	stripH       int
+	composer     *widgets.Textarea
+	status       *core.Node
 
 	snap       RoomSnapshot
 	agentsRows []AgentRow // Room host first, then the snapshot order
@@ -418,6 +430,34 @@ func (v *RoomView) reloadStream() {
 	}
 }
 
+// syncBackToBottom toggles the "back to bottom" pill: it is visible whenever
+// the stream is scrolled away from its newest row - the wheel, a scrollbar
+// drag, PgUp, or rows that arrived while the reader was up there - and hidden
+// again once the list follows the bottom. Called after every stream event and
+// layout (the layout after Update's reload included), after the page keys and
+// after a submit.
+func (v *RoomView) syncBackToBottom() {
+	if v.backToBottom == nil || v.stream == nil {
+		return
+	}
+	away := v.stream.MaxOffset() > 0 && v.stream.Offset() < v.stream.MaxOffset()
+	if v.backToBottom.Node.Visible == away {
+		return
+	}
+	v.backToBottom.Node.Visible = away
+	v.backToBottom.Node.MarkDirty()
+}
+
+// backToLatest scrolls the stream to its newest row, resumes following it and
+// hides the pill (the pill's click and the composer's Enter both land here).
+func (v *RoomView) backToLatest() {
+	if v.stream == nil {
+		return
+	}
+	v.stream.ScrollToBottom()
+	v.syncBackToBottom()
+}
+
 // --- Header ---------------------------------------------------------------------
 
 func (v *RoomView) buildHeader(root *core.Node) {
@@ -515,7 +555,48 @@ func (v *RoomView) buildMain(root *core.Node) {
 	v.stream.Node.Style.FlexShrink = 1
 	v.stream.Node.Style.MinWidth = core.Px(0)
 	v.stream.Node.Style.Padding = core.Insets{Left: 1, Right: 1}
-	row.AddChild(v.stream.Node)
+
+	// The stream gets its own box so the "back to bottom" pill can float over
+	// the transcript's bottom-right corner without covering the composer (the
+	// home shell's "↓ Latest" hotspot, owner report 2027-01-01). It is hidden
+	// while the list follows the bottom; syncBackToBottom toggles it.
+	v.streamWrap = core.NewNode("tui2.room.stream.wrap")
+	v.streamWrap.Style.Direction = core.Column
+	v.streamWrap.Style.FlexGrow = 1
+	v.streamWrap.Style.FlexShrink = 1
+	v.streamWrap.Style.MinWidth = core.Px(0)
+	v.streamWrap.AddChild(v.stream.Node)
+	v.backToBottom = widgets.NewButton("tui2.room.backToBottom", widgets.ButtonOptions{
+		Label:   v.tr(roomBackToBottomLabel),
+		Style:   core.Style{Fg: th.Accent, Bg: th.Panel, Bold: true},
+		Hover:   core.Style{Fg: th.Panel, Bg: th.Accent, Bold: true},
+		Padding: core.Symmetric(0, 1),
+		OnClick: v.backToLatest,
+	})
+	// Not focusable: a click must not pull the keyboard out of the composer
+	// (Enter there is the keyboard path to the same action).
+	v.backToBottom.Node.Focusable = false
+	v.backToBottom.Node.Style.Position = core.PositionAbsolute
+	v.backToBottom.Node.Style.Bottom = core.Px(0)
+	v.backToBottom.Node.Style.Right = core.Px(2)
+	v.backToBottom.Node.Z = 1
+	v.backToBottom.Node.Visible = false
+	v.streamWrap.AddChild(v.backToBottom.Node)
+	row.AddChild(v.streamWrap)
+
+	// The list handles the wheel and scrollbar drags inside itself and
+	// re-clamps its offset at every layout (a resize, a reload), so the pill is
+	// synced after each of its events and layouts rather than polled.
+	listEvent, listLayout := v.stream.Node.EventFunc, v.stream.Node.OnLayoutFunc
+	v.stream.Node.EventFunc = func(n *core.Node, ev *core.Event) bool {
+		handled := listEvent(n, ev)
+		v.syncBackToBottom()
+		return handled
+	}
+	v.stream.Node.OnLayoutFunc = func(n *core.Node) {
+		listLayout(n)
+		v.syncBackToBottom()
+	}
 
 	v.agents = core.NewNode("tui2.room.agents")
 	// 35% of the width clamped to [24, 40] cells (roomSidebarWidthFor).
@@ -1270,6 +1351,7 @@ func (v *RoomView) scrollStream(down bool) bool {
 	} else {
 		v.stream.ScrollBy(-page)
 	}
+	v.syncBackToBottom()
 	return true
 }
 
@@ -1778,10 +1860,16 @@ func (v *RoomView) paletteKey(ev *core.KeyEvent) bool {
 }
 
 // submit clears the composer and hands the text to OnSay (blank input is
-// dropped, matching the Shell's Submit).
+// dropped, matching the Shell's Submit). Either way Enter returns the stream
+// to its newest row at once (owner report 2027-01-01: 输入框回车自动滚动到底部):
+// the sent message lands in view when the host's snapshot arrives, and
+// Enter on an empty composer is the keyboard way back to the bottom. The
+// jump comes first so a host that refreshes inside OnSay finds the list
+// following again.
 func (v *RoomView) submit(text string) {
 	v.composer.Clear()
 	v.recomputeMention()
+	v.backToLatest()
 	text = strings.TrimSpace(text)
 	if text == "" {
 		return

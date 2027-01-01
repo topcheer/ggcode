@@ -1230,6 +1230,8 @@ var koUIStrings = map[string]string{
 	"Press x again to close %s":                                                                           "x를 다시 눌러 %s 닫기",
 	"Closed %s":                                                                                           "%s 닫음",
 	"guard: human input needed — /continue":                                                               "guard: 사람의 입력 필요 — /continue",
+	// The Room stream's back-to-bottom pill (owner report 2027-01-01)
+	"↓ Back to bottom":       "↓ 맨 아래로",
 	"working":                "작업 중",
 	"↑↓ task · enter accept": "↑↓ 작업 · enter 수락",
 	"a accept · r reopen · o reassign · p drop plan · d delegate acceptance · Alt+B back": "a 수락 · r 다시 열기 · o 재배정 · p 계획 삭제 · d 승인 위임 · Alt+B 뒤로",

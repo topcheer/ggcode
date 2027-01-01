@@ -1230,6 +1230,8 @@ var ruUIStrings = map[string]string{
 	"Press x again to close %s":                                                                           "Нажмите x ещё раз, чтобы закрыть %s",
 	"Closed %s":                                                                                           "%s закрыт",
 	"guard: human input needed — /continue":                                                               "guard: нужен ввод человека — /continue",
+	// The Room stream's back-to-bottom pill (owner report 2027-01-01)
+	"↓ Back to bottom":       "↓ Вниз",
 	"working":                "работают",
 	"↑↓ task · enter accept": "↑↓ задача · enter принять",
 	"a accept · r reopen · o reassign · p drop plan · d delegate acceptance · Alt+B back": "a принять · r открыть снова · o переназначить · p отбросить план · d делегировать приёмку · Alt+B назад",

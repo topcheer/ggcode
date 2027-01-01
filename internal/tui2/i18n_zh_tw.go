@@ -1231,6 +1231,8 @@ var zhTWUIStrings = map[string]string{
 	"Press x again to close %s":                                                                           "再按 x 關閉 %s",
 	"Closed %s":                                                                                           "已關閉 %s",
 	"guard: human input needed — /continue":                                                               "guard: 需要人類輸入 — /continue",
+	// The Room stream's back-to-bottom pill (owner report 2027-01-01)
+	"↓ Back to bottom":       "↓ 回到底部",
 	"working":                "工作中",
 	"↑↓ task · enter accept": "↑↓ 任務 · enter 接受",
 	"a accept · r reopen · o reassign · p drop plan · d delegate acceptance · Alt+B back": "a 接受 · r 重開 · o 改派 · p 放棄計畫 · d 委託驗收 · Alt+B 返回",

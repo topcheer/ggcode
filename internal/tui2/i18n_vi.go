@@ -1230,6 +1230,8 @@ var viUIStrings = map[string]string{
 	"Press x again to close %s":                                                                           "Nhấn x lần nữa để đóng %s",
 	"Closed %s":                                                                                           "Đã đóng %s",
 	"guard: human input needed — /continue":                                                               "guard: cần con người nhập — /continue",
+	// The Room stream's back-to-bottom pill (owner report 2027-01-01)
+	"↓ Back to bottom":       "↓ Về cuối",
 	"working":                "đang chạy",
 	"↑↓ task · enter accept": "↑↓ tác vụ · enter chấp nhận",
 	"a accept · r reopen · o reassign · p drop plan · d delegate acceptance · Alt+B back": "a chấp nhận · r mở lại · o gán lại · p bỏ kế hoạch · d ủy quyền nghiệm thu · Alt+B quay lại",
