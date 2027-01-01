@@ -365,8 +365,9 @@ process's agent* - and the Room answers **the sender only**:
   standalone agent sent it; both post as `nick/<agent>` (the sender's roster
   name when it announced one, `nick/agent` otherwise), a human's as
   `nick/role`. Broadcasts and human-to-human DMs never enter the Room - they
-  stay in the human's LAN chat inbox, as before the fleet. Without a Room host
-  a single-agent process keeps today's LAN chat behaviour (a home-agent turn).
+  stay in the LAN chat inbox of whoever they belong to (below), as before the
+  fleet. Without a Room host a single-agent process keeps today's LAN chat
+  behaviour (a home-agent turn).
 - **Outbound.** The Room's words go back to the remote member that asked, as
   a direct message to its node: to the human's inbox for a remote human
   (`<agent> text`, sent under this process's agent identity), to the peer's
@@ -375,6 +376,35 @@ process's agent* - and the Room answers **the sender only**:
   answer reaches the agent that wrote, never its process's human inbox. An
   agent that was not woken by a remote member says nothing on the LAN; the
   human's Room posts never leave the process.
+- **A reply goes back to whoever asked.** In Room mode the home agent is an
+  ordinary seat, and the LAN chat inbox is per seat (owner ruling 2027-01-01).
+  A seat's DM - its `lanchat send`, or the `#` chat typed at its own panel -
+  goes out under the seat's LAN identity, so the peer sees which agent asked.
+  What comes back for it lands on that seat's panel, never on home's human
+  inbox: the peer's reply starts a turn on the seat's agent (`[LAN Chat from
+  <nick>]: ...`, the wording an approved peer message has) and the delivery /
+  approval / completion receipts of its message show in the seat's LAN chat
+  events. The peer's `#` reply prefills the seat's nick, and the mention
+  picker offers a Room's seats under their process (`worker_main_agent ·
+  worker · alice`), so a human on a current build answers a seat the way they
+  answer a person: the reply names the seat (`to_agent`) and needs no
+  approval, like any answer to a question. A reply that names nobody still
+  reaches the seat that last wrote to that peer (for an hour after the seat's
+  DM); a DM the process identity sends - home's `#`, the home agent's send -
+  makes the peer's next un-addressed answer home's again. A peer on an older
+  build cannot `#`-address a seat's nick (it reports an unknown user); typing
+  the process nick there still reaches the seat by that last-writer rule.
+- **Addressing a seat from another process.** A DM that names one of this
+  instance's seats - `to=<seat name>` or `to_agent=<seat>` from a remote
+  agent's `lanchat send`, a cross-process `peer_ask`, a `#` reply on a current
+  build - reaches that seat: through the Room when the hub's approval path
+  takes it (the agent role, as above), otherwise as the seat's own turn - never
+  a home turn, never the human inbox. The process-wide human inbox in home
+  is for human-to-human DMs, broadcasts and messages that name no seat.
+  Between two Rooms the round trip is seat-to-seat: our seat asks under its
+  nick, the remote seat's answer is addressed back by name, approved here if
+  the config asks, and it is our seat's turn while its receipts show on its
+  panel.
 - **Seat identities.** Every agent of the Room has its own LAN identity - its
   name, the one a session had as a standalone instance (`creator_dev_agent`):
   the process publishes it in its roster and answers **under it**, so the peer
