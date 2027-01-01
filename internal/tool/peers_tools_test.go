@@ -47,6 +47,11 @@ type fakeFleet struct {
 	askErr       error
 	replies      []replyCall
 	transcript   map[string][]peers.TranscriptItem
+	// translate, when set, stands in for the host's catalog: every key the
+	// tools pass through Tr / Trf is recorded (trKeys), so a test can tell a
+	// row that went through the translator from a hardcoded literal.
+	translate func(string) string
+	trKeys    []string
 }
 
 type sayCall struct{ agent, text string }
@@ -62,10 +67,20 @@ type closeCall struct {
 	force    bool
 }
 
-// Tr is the identity: the tool tests read the English keys.
-func (f *fakeFleet) Tr(text string) string { return text }
+// Tr is the identity, or the test's translator.
+func (f *fakeFleet) Tr(text string) string {
+	if f.translate == nil {
+		return text
+	}
+	return f.translate(text)
+}
 
-func (f *fakeFleet) Trf(format string, args ...any) string { return fmt.Sprintf(format, args...) }
+func (f *fakeFleet) Trf(format string, args ...any) string {
+	f.mu.Lock()
+	f.trKeys = append(f.trKeys, format)
+	f.mu.Unlock()
+	return fmt.Sprintf(f.Tr(format), args...)
+}
 
 func (f *fakeFleet) Say(agent, text string) (peers.Message, error) {
 	f.mu.Lock()

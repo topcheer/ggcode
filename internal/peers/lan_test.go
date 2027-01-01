@@ -6,6 +6,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/topcheer/ggcode/internal/lanchat"
 )
 
 // lanDM is one relayed item as the fake hub received it: nothing else leaves
@@ -465,5 +467,151 @@ func TestLANRosterListsTheAgents(t *testing.T) {
 	want := "alice:developer,bob:developer,room:" + string(RoleRoom)
 	if got := strings.Join(names, ","); got != want {
 		t.Fatalf("Roster = %q, want %q", got, want)
+	}
+}
+
+// TestLANRelayNACKsADMForAnUnknownAgent (owner ruling 2027-01-01: a DM that
+// names a departed seat must not end in silence): a DM whose to_agent is no
+// agent of this process wakes nobody and is answered with ONE NACK to the
+// sender's node and role - naming the sending seat as ToAgent (#6382), so
+// the NACK lands in that seat's panel, not the process home's - carrying the
+// DM's id, the unknown agent, our nick and roster, and the sentence in the
+// host's language. A present agent gets no NACK.
+func TestLANRelayNACKsADMForAnUnknownAgent(t *testing.T) {
+	f, runners, lan, r := lanFleet(t, "me")
+	f.Translate = func(text string) string { return "«zh» " + text }
+	m, err := r.Inbound(context.Background(), LANInbound{MsgID: "dm-7", Nick: "creator", NodeID: "n-creator", Role: RoleAgent, Agent: "creator_dev_agent",
+		Content: "builder, is the API up?", ToAgent: "builder"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(20 * time.Millisecond)
+	for name, runner := range runners {
+		if got := runner.texts(); len(got) != 0 {
+			t.Fatalf("%s must not be woken by a DM for an unknown agent, got %v", name, got)
+		}
+	}
+	// The post stays in the Room log as the record of what arrived.
+	if len(m.Mentions) != 1 || m.Mentions[0] != "builder" {
+		t.Fatalf("the post must mention the agent the sender named: %+v", m)
+	}
+	if lan.count() != 1 {
+		t.Fatalf("exactly one NACK must go out, got %v", lan.items)
+	}
+	dm := lan.last()
+	if want := (LANTarget{Node: "n-creator", Role: RoleAgent, Agent: "creator_dev_agent"}); dm.target != want || !dm.asAgent {
+		t.Fatalf("the NACK goes to the sending seat's identity at its node, got %+v (asAgent=%v)", dm.target, dm.asAgent)
+	}
+	n, sentence, ok := lanchat.ParseNACK(dm.content)
+	if !ok {
+		t.Fatalf("the NACK content must carry the machine head: %q", dm.content)
+	}
+	if n.ID != "dm-7" || n.Agent != "builder" || n.At != "me" || strings.Join(n.Roster, ",") != "alice,bob,room" {
+		t.Fatalf("NACK head = %+v", n)
+	}
+	if want := "«zh» not delivered: no agent builder at me (agents here: alice, bob, room)"; sentence != want {
+		t.Fatalf("the sentence must follow the host's language, got %q, want %q", sentence, want)
+	}
+	// A human's DM naming an unknown agent is answered at the human's inbox.
+	in(t, r, "zoe", "n-zoe", RoleHuman, "status?", "ghost")
+	if lan.count() != 2 {
+		t.Fatalf("the human's DM must be answered too, got %v", lan.items)
+	}
+	if dm := lan.last(); dm.target != (LANTarget{Node: "n-zoe", Role: RoleHuman}) {
+		t.Fatalf("a human is answered at the human role: %+v", dm.target)
+	}
+	// A present agent is routed, not refused.
+	in(t, r, "zoe", "n-zoe", RoleHuman, "status?", "bob")
+	waitSubmitted(t, runners["bob"], 1)
+	if lan.count() != 2 {
+		t.Fatalf("a DM for a present agent gets no NACK: %v", lan.items)
+	}
+	// Case-insensitive like the routing: "BOB" is bob.
+	in(t, r, "zoe", "n-zoe", RoleHuman, "again?", "BOB")
+	waitSubmitted(t, runners["bob"], 2)
+	if lan.count() != 2 {
+		t.Fatalf("a DM naming a present agent in another case gets no NACK: %v", lan.items)
+	}
+}
+
+// TestLANRelayNACKNeedsAnOutboundSide: without a sender, or without the
+// sender's node, nothing can be answered - the DM stays a Room record and
+// nobody is woken, as before.
+func TestLANRelayNACKNeedsAnOutboundSide(t *testing.T) {
+	f, runners, lan, r := lanFleet(t, "me")
+	r.mu.Lock()
+	r.Send = nil
+	r.mu.Unlock()
+	if _, err := r.Inbound(context.Background(), LANInbound{Nick: "creator", NodeID: "n-creator", Role: RoleAgent, Agent: "creator_dev_agent",
+		Content: "builder?", ToAgent: "builder"}); err != nil {
+		t.Fatal(err)
+	}
+	if lan.count() != 0 {
+		t.Fatalf("no outbound side, no NACK: %v", lan.items)
+	}
+	r.mu.Lock()
+	r.Send = lan.send
+	r.mu.Unlock()
+	if _, err := r.Inbound(context.Background(), LANInbound{Nick: "creator", Role: RoleAgent, Agent: "creator_dev_agent",
+		Content: "builder?", ToAgent: "builder"}); err != nil {
+		t.Fatal(err)
+	}
+	if lan.count() != 0 {
+		t.Fatalf("no sender node, no NACK: %v", lan.items)
+	}
+	time.Sleep(20 * time.Millisecond)
+	for name, runner := range runners {
+		if len(runner.texts()) != 0 {
+			t.Fatalf("%s must not be woken, got %v", name, runner.texts())
+		}
+	}
+	if n := len(roomPosts(f)); n != 2 {
+		t.Fatalf("both DMs stay in the Room log, got %d rows", n)
+	}
+}
+
+// nickResolver is a LANSender whose hub also resolves LAN nicks to seats
+// (LocalSeatNameByNick), the way the real hub does.
+type nickResolver struct {
+	lan   *fakeLAN
+	nicks map[string]string
+}
+
+func (s nickResolver) SendTo(ctx context.Context, target LANTarget, content string, asAgent bool) error {
+	return s.lan.send(ctx, target, content, asAgent)
+}
+
+func (s nickResolver) LocalSeatNameByNick(nick string) string {
+	return s.nicks[strings.ToLower(strings.TrimSpace(nick))]
+}
+
+// TestLANRelayToAgentAcceptsASeatLANNick: a sender may name a seat by its LAN
+// nick (the nick_role the roster announces); the hub resolves it to the seat
+// and the post routes there without a NACK. A name that is neither a roster
+// name nor a nick is still NACKed, under the name the sender used (owner
+// 2027-01-01: seat id and lanchat id converge - either must address a seat).
+func TestLANRelayToAgentAcceptsASeatLANNick(t *testing.T) {
+	_, runners, lan, r := lanFleet(t, "me")
+	r.SetSender(nickResolver{lan: lan, nicks: map[string]string{"bob_dev": "bob"}}, "me")
+	in(t, r, "zoe", "n-zoe", RoleHuman, "status?", "bob_dev")
+	if got := waitSubmitted(t, runners["bob"], 1); !strings.Contains(got[0], "status?") {
+		t.Fatalf("bob must get the post named by his LAN nick, got %q", got[0])
+	}
+	if lan.count() != 0 {
+		t.Fatalf("a to_agent that names a seat by its nick must not be NACKed: %v", lan.items)
+	}
+	// Case-insensitive like the routing: "BOB_DEV" is bob_dev.
+	in(t, r, "zoe", "n-zoe", RoleHuman, "again?", "BOB_DEV")
+	waitSubmitted(t, runners["bob"], 2)
+	if lan.count() != 0 {
+		t.Fatalf("a nick in another case must route too, not NACK: %v", lan.items)
+	}
+	// Neither a roster name nor a nick: NACKed under the given name.
+	in(t, r, "zoe", "n-zoe", RoleHuman, "status?", "ghost_dev")
+	if lan.count() != 1 {
+		t.Fatalf("an unknown to_agent must still be NACKed once, got %v", lan.items)
+	}
+	if n, _, ok := lanchat.ParseNACK(lan.last().content); !ok || n.Agent != "ghost_dev" {
+		t.Fatalf("the NACK must name the agent the sender wrote: %+v ok=%v", n, ok)
 	}
 }

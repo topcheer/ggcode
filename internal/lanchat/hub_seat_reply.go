@@ -135,7 +135,17 @@ func (h *Hub) SeatAddressed(msg Message) string {
 // FromNick and ToAgent are peer-supplied; the name is only matched against
 // this process's own roster, never trusted as an identity.
 func (h *Hub) SeatForInbound(msg Message) string {
-	if h == nil || msg.IsBroadcast() || msg.FromNodeID == h.nodeID || msg.ToNodeID != h.nodeID || msg.IsDirectToAgent() {
+	if h == nil || msg.IsBroadcast() || msg.ToNodeID != h.nodeID {
+		return ""
+	}
+	if IsNACK(msg) {
+		// A NACK (hub_nack.go) names the seat whose DM it answers with ToAgent -
+		// the sender's own identity - whatever its role, a loopback included (a
+		// seat's DM to a departed seat of this process). The host files it in
+		// that seat's panel as a row; it starts no turn.
+		return h.SeatAddressed(msg)
+	}
+	if msg.FromNodeID == h.nodeID || msg.IsDirectToAgent() {
 		return ""
 	}
 	if strings.TrimSpace(msg.ToAgent) != "" {

@@ -151,7 +151,7 @@ Typed in the Room's compose box or in any agent panel. **`Tab` completes** the c
 | `/agent add` | **adds several agents at once by picking old sessions** - also `Alt+N` on the Room (`Alt+A` stays the agents panel), the `+` at the right end of the AGENTS title row (a click target), and *Add agents* in the `Ctrl+P` palette. A two-pane dialog overlays the Room: the left pane lists the directories that have sessions (the `/workspaces` list: name, session count, the current one marked *here*, most recently used first) and a last row *+ Browse a directory…* that walks the directories from here (`../` goes up; `.ggcode/worktrees` is listed so the worktrees are reachable) - or **type a path** in the search box (`/…`, `~/…`, `./…`) and press `enter` to land on it; the right pane lists the highlighted directory's sessions the sidebar's way (pinned first, newest first, keyword search) with a checkbox per row - **and `New session` pinned on top of every directory** (checked = an agent that starts a fresh session there, named after the directory: `ws`, `dev`, a duplicate `-2`), so a directory ggcode has never run in can still get an agent. **Clicking a row checks or unchecks it** (`enter` too); a session somebody holds is dimmed and says *in use by home / by dev* - it cannot be picked (the lock discipline: never two writers). `tab` moves between the panes and the **Add N** button (or `ctrl+enter`); `esc` closes. Every checked row joins as its own agent: named after its title (`Fix login page` -> `fix-login-page`, a duplicate name gets `-2`), **running in the session's own directory**, loading that session - what `/agent spawn <name> --workspace <dir> --session <id>` would do, once per row, one after another; a checked `New session` row is the `--new` form in that directory. The stream gets **one card** (`Added 3 agents: fix-login-page pr-review docs`), failures on the same card; no *Creating x* or *x joined* rows. Listing another directory is only a read - the TUI is not restarted the way `/workspaces` restarts it. |
 | `/agent close <name> [force]` | closes an agent. A working agent is only closed by its spawner or with `force`; otherwise the Room asks it to wrap up (the same rule on every surface: the phone answers `pending`, the WebUI and the Room list take a second confirmation). |
 | `/agent list` | roster with status, workspace and model. |
-| `/agent subscribe <name> mentions\|all\|none` | changes when the agent is woken: mentions only (default), every message, or never - `none` is never woken, not even by a mention or `@all` (the message stays in the Room). |
+| `/agent subscribe <name> mentions\|all\|none` | changes when the agent is woken: mentions only (default), every message, or never - `none` is never woken, not even by a mention or `@all` (the message stays in the Room; a post that directly mentions a `none` subscriber adds one system row telling the sender the member is not woken and will read it with `room_history`). |
 | `/agent <name> <text>` | sends `text` straight to the agent (not posted in the Room). |
 | `/all <text>` | posts `text` mentioning every agent. |
 | `/continue` | lifts the conversation guard. |
@@ -294,7 +294,12 @@ panel shows (`Alt+B`):
   work when acceptance is delegated to it.
 - `task_assign` hands a task to an owner and posts a Room mention that wakes
   it; `task_decline` gives the task back with the reason posted in the Room
-  so the coordinator sees why. `task_take` picks up a task assigned to you
+  so the coordinator sees why. Every Room row a Board tool posts - the
+  assignment rows of `plan_create` and `task_assign`, the decline row, the
+  delivery row - is rendered in the host's language through the Room's
+  catalogs (`@<owner> task <title> assigned (plan <subject>)`,
+  `task <title> declined (plan <subject>): <reason>`), never hardcoded.
+  `task_take` picks up a task assigned to you
   (or an unassigned one).
 - `task_start` refuses a task whose dependencies are not accepted yet (the
   error names them); `task_progress(progress, note?)` records a status line
@@ -366,7 +371,14 @@ process's agent* - and the Room answers **the sender only**:
   Room agent, `@name` (or the agent the sender named with `to_agent`) wakes
   that agent, and a remote **agent's** DM that named nobody wakes the **home
   agent** - the owner of the process identity an old peer still writes to -
-  so a DM to the process is never left unanswered. Another agent's message
+  so a DM to the process is never left unanswered. A `to_agent` that names
+  no agent of this process (a seat that left, a rename, a typo) is answered
+  with a NACK: the post stays in the Room log and wakes nobody, and the
+  sender's hub - never through a turn - files `not delivered: no agent
+  <name> at <nick> (agents here: ...)` in the sending seat's panel and records
+  the failure as the DM's delivery receipt (`lanchat receipt`); the same
+  answer loops back for a seat's DM to a departed seat of this process, and a
+  peer on an older build sees it as an ordinary agent DM. Another agent's message
   arrives as `<agent> text` when a Room relayed it and as plain text when a
   standalone agent sent it; both post as `nick/<agent>` (the sender's roster
   name when it announced one, `nick/agent` otherwise), a human's as

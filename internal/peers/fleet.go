@@ -905,10 +905,17 @@ func (f *Fleet) onPost(msg Message) {
 		return
 	}
 	plain := f.plainForLocked(msg)
-	recipients := f.recipientsLocked(msg)
+	recipients, skippedNone := f.recipientsLocked(msg)
 	f.mu.Unlock()
 	for _, a := range recipients {
 		f.wake(a, msg, plain)
+	}
+	for _, name := range skippedNone {
+		// The loop the "none" rule left open: the sender saw its @mention
+		// answered by silence. One system row says why (owner ruling 2027-01-01,
+		// Room closure); the member is still never woken and reads the post
+		// with room_history.
+		f.notice(f.trf(noneSubscriberRow, msg.From, name))
 	}
 	f.changed()
 }
@@ -955,36 +962,37 @@ func (f *Fleet) homeLocked() *Agent {
 	return nil
 }
 
-// recipientsLocked decides who a message addresses. A bare human message
-// goes to the Room host, else to the home agent, else to the first agent that
-// can run; a mention of an agent that cannot run still reaches wake, which
-// announces it instead of dropping the message.
-func (f *Fleet) recipientsLocked(msg Message) []*Agent {
-	var out []*Agent
+// recipientsLocked decides who a message addresses, and which "none"
+// subscribers it mentions directly (noneMentioned): those are never woken,
+// and the caller tells the sender so. A bare human message goes to the Room
+// host, else to the home agent, else to the first agent that can run; a
+// mention of an agent that cannot run still reaches wake, which announces it
+// instead of dropping the message.
+func (f *Fleet) recipientsLocked(msg Message) (out []*Agent, noneMentioned []string) {
 	if f.humanLike(msg.From) && msg.InReplyTo != 0 {
 		if _, ok := f.room.QuestionAsker(msg.InReplyTo); ok {
 			// The human's token reply answers a question: the ask delivers
 			// it to the asker (or the late-reply notice does), so it must not
 			// also wake the asker - or the Room agent - as a plain post.
-			return nil
+			return nil, nil
 		}
 	}
 	if f.plainForLocked(msg) {
 		if a := f.liveLocked(); a != nil {
-			return []*Agent{a}
+			return []*Agent{a}, nil
 		}
-		return nil
+		return nil, nil
 	}
 	if f.humanLike(msg.From) && len(msg.Mentions) == 0 {
 		// A bare human message: the Room agent routes it (or the home agent
 		// when there is no host yet - or the host cannot run).
 		if host, ok := f.byName[NameRoom]; ok && host.runner != nil && host.Status != StatusUnavailable {
-			return []*Agent{host}
+			return []*Agent{host}, nil
 		}
 		if a := f.liveLocked(); a != nil {
-			return []*Agent{a}
+			return []*Agent{a}, nil
 		}
-		return nil
+		return nil, nil
 	}
 	if len(msg.Mentions) == 0 && !f.humanLike(msg.From) {
 		if r := f.lan.Load(); r != nil && r.IsRemote(msg.From) {
@@ -995,13 +1003,13 @@ func (f *Fleet) recipientsLocked(msg Message) []*Agent {
 			// a wake.
 			if msg.InReplyTo != 0 {
 				if _, ok := f.room.QuestionAsker(msg.InReplyTo); ok {
-					return nil
+					return nil, nil
 				}
 			}
 			if a := f.liveLocked(); a != nil {
-				return []*Agent{a}
+				return []*Agent{a}, nil
 			}
-			return nil
+			return nil, nil
 		}
 	}
 	for _, a := range f.agents {
@@ -1009,13 +1017,35 @@ func (f *Fleet) recipientsLocked(msg Message) []*Agent {
 			continue
 		}
 		if f.room.Subscription(a.Name) == SubNone {
+			if directlyMentioned(msg, a.Name) {
+				noneMentioned = append(noneMentioned, a.Name)
+			}
 			continue // "none": never woken, mentions included
 		}
 		if Addressed(msg, a.Name) || (f.room.Subscription(a.Name) == SubAll && f.humanLike(msg.From)) {
 			out = append(out, a)
 		}
 	}
-	return out
+	return out, noneMentioned
+}
+
+// noneSubscriberRow is the system row a post earns when it directly mentions
+// a member whose subscription is none: the sender learns why nobody answered.
+const noneSubscriberRow = "@%s: @%s subscribes none - it is not woken; it will see this when it reads the Room"
+
+// directlyMentioned reports whether msg carries an explicit @mention of member
+// (case-insensitive, like Addressed); @all is not a direct mention.
+func directlyMentioned(msg Message, member string) bool {
+	mentions := msg.Mentions
+	if mentions == nil {
+		mentions = ParseMentions(msg.Text)
+	}
+	for _, n := range mentions {
+		if strings.EqualFold(n, member) {
+			return true
+		}
+	}
+	return false
 }
 
 // remoteReplyTo names the remote (LAN) member whose post woke agent in its
