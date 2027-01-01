@@ -124,6 +124,13 @@ type peerSeat struct {
 	// manager (BindAgentSession below).
 	imEmitter *im.IMEmitter
 	imBridge  *tui2IMBridge
+	// imMirror pushes this seat's run activity to its own chat; ask_user
+	// questionnaires go through it too (a remote human can answer a seat's
+	// question the way it can answer its approvals).
+	imMirror *tui2IMMirror
+	// refreshSystemPrompt rebuilds the seat's system prompt from its live
+	// config (called after /lang, /style and the settings form save).
+	refreshSystemPrompt func()
 	// approvalsPending / askPending feed the Room badge together (UI thread
 	// only): a hidden panel's open question counts like a pending approval.
 	approvalsPending int
@@ -147,7 +154,13 @@ func (s *peerSeat) badgeCount() int {
 // the resolve hook clears it. The open hook fires again on every question
 // switch: the badge moves once per questionnaire.
 func (s *peerSeat) askUserOpened(name string) func(string, toolpkg.AskUserRequest, int) {
-	return func(_ string, _ toolpkg.AskUserRequest, _ int) {
+	return func(_ string, req toolpkg.AskUserRequest, idx int) {
+		// The seat's own chat hears every question as it becomes current, the
+		// way the home's does through the ask bridge (a remote human could
+		// answer a seat's approvals but never saw its questions).
+		if s.imMirror != nil {
+			s.imMirror.AskUserQuestion(req, idx)
+		}
 		h := s.host
 		if h == nil || h.fleet == nil || s.askPending {
 			return
@@ -158,7 +171,10 @@ func (s *peerSeat) askUserOpened(name string) func(string, toolpkg.AskUserReques
 }
 
 func (s *peerSeat) askUserResolved(name string) func(string, toolpkg.AskUserRequest, toolpkg.AskUserResponse) {
-	return func(_ string, _ toolpkg.AskUserRequest, _ toolpkg.AskUserResponse) {
+	return func(_ string, req toolpkg.AskUserRequest, resp toolpkg.AskUserResponse) {
+		if s.imMirror != nil {
+			s.imMirror.AskUserResolved(req, resp)
+		}
 		if !s.askPending {
 			return
 		}
@@ -273,6 +289,7 @@ func (h *peerHost) buildPeerSeat(spec peers.AgentSpec) (*peerSeat, error) {
 		ag.UpdateSystemPrompt(systemPrompt)
 	}
 	saveMemoryTool.SetAfterSave(refreshAgentSystemPrompt)
+	s.refreshSystemPrompt = refreshAgentSystemPrompt
 	agentruntime.ApplyResolvedLimitsToAgent(ag, resolved)
 	agentruntime.ApplyVerifyConfigToAgent(ag, cfg)
 	agentruntime.StartAsyncRelayModelLimitRefresh(cfg, resolved, ag, nil)
@@ -280,6 +297,11 @@ func (h *peerHost) buildPeerSeat(spec peers.AgentSpec) (*peerSeat, error) {
 	ag.SetHookConfig(cfg.Hooks)
 	ag.SetAuxModel(resolved, cfg.AuxModel)
 	ag.SetWorkingDir(wd)
+	// Project memory parity with home and the daemon (root.go / daemon.go
+	// ApplyProjectMemoryToAgent): without it a seat in a workspace with
+	// AGENTS.md was never told the file exists - its prompt carried only the
+	// generic "check project memory files" line (tui2 wiring audit P1-3).
+	_, _ = agentruntime.ApplyProjectMemoryToAgent(ag, wd)
 	ag.SetCheckpointManager(checkpoint.NewPersistentManager(50, wd))
 	toolpkg.AddPreWriteHook(toolpkg.CheckpointSaver(ag.CheckpointManager()))
 	ag.SetSupportsVision(resolved.SupportsVision)
@@ -403,6 +425,7 @@ func (h *peerHost) buildPeerSeat(spec peers.AgentSpec) (*peerSeat, error) {
 			s.imEmitter.SetOutputMode(mode)
 		}
 		imMirror = newTUI2IMMirror(s.imEmitter, cfg.Language)
+		s.imMirror = imMirror
 	}
 	opts := tui2.Options{
 		App:       h.app,
@@ -581,7 +604,13 @@ func (h *peerHost) buildPeerSeat(spec peers.AgentSpec) (*peerSeat, error) {
 			cfg.DefaultMode = in.DefaultMode
 			cfg.MaxIterations = in.MaxIterations
 			cfg.SubAgents.Timeout = timeout
-			return cfg.Save()
+			if err := cfg.Save(); err != nil {
+				return err
+			}
+			// The prompt carries the reply language and the output style
+			// guidance: a saved change must reach the running agent.
+			s.refreshPrompt()
+			return nil
 		},
 		OnModelSwitch: s.applyModelSwitch,
 		OnStreamEvent: func(ev provider.StreamEvent) {
