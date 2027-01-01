@@ -250,7 +250,7 @@ func (t MultiFileWrite) Execute(ctx context.Context, input json.RawMessage) (Res
 			continue
 		}
 
-		if err := atomicWriteFile(f.Path, writeData, 0o644); err != nil {
+		if err := atomicWriteFile(ctx, f.Path, writeData, 0o644); err != nil {
 			unlockW()
 			failed++
 			results = append(results, writeResult{
@@ -288,7 +288,7 @@ func (t MultiFileWrite) Execute(ctx context.Context, input json.RawMessage) (Res
 			if snap.existed {
 
 				unlockR := LockWritePath(r.Path)
-				if err := atomicWriteFile(r.Path, snap.content, 0o644); err != nil {
+				if err := atomicWriteFile(ctx, r.Path, snap.content, 0o644); err != nil {
 					rollbackErrs = append(rollbackErrs, fmt.Sprintf("%s: restore failed: %v", r.Path, err))
 				} else {
 					defaultFileTracker.RecordWrite(r.Path)

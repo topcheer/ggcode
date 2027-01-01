@@ -214,7 +214,7 @@ func (t NotebookEdit) Execute(ctx context.Context, input json.RawMessage) (Resul
 
 	output = append(output, '\n')
 
-	if err := atomicWriteFile(args.NotebookPath, output, 0644); err != nil {
+	if err := atomicWriteFile(ctx, args.NotebookPath, output, 0644); err != nil {
 		return Result{IsError: true, Content: fmt.Sprintf("error writing notebook: %v", err)}, nil
 	}
 

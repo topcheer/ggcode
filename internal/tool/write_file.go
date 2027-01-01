@@ -170,7 +170,7 @@ func (t WriteFile) Execute(ctx context.Context, input json.RawMessage) (Result, 
 
 	blindWarn := blindWriteWarning(args.Path)
 
-	if err := atomicWriteFile(args.Path, writeData, 0644); err != nil {
+	if err := atomicWriteFile(ctx, args.Path, writeData, 0644); err != nil {
 		ClearDiagnosticBaseline(args.Path)
 		return Result{IsError: true, Content: fmt.Sprintf("error writing file: %v", err)}, nil
 	}

@@ -323,7 +323,7 @@ func TestIssue3110MoveRemoveFailureDisclosesBothPaths(t *testing.T) {
 	if err != nil || len(secs) != 1 {
 		t.Fatalf("parse: %v secs=%d", err, len(secs))
 	}
-	_, err = applyV4ASection(filepath.Join(dir, "old.md"), secs[0])
+	_, err = applyV4ASection(context.Background(), filepath.Join(dir, "old.md"), secs[0])
 	if err == nil {
 		t.Fatal("expected move error (read-only parent -> Remove(old.md) must fail)")
 	}

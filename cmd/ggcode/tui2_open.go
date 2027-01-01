@@ -3354,6 +3354,9 @@ func wireOpenTUIWebUI(srv *webui.Server, sh tui2WebUIShell, ag webui.TUIAgent, d
 // a policy Ask in the child must fail closed rather than prompt on the
 // parent's behalf. When the parent has no policy (daemon/pipe-style wiring),
 // the child stays ungated for now; TUI2 always installs one before spawning.
+// The child also records its edits on the parent's checkpoint stack (#6377
+// follow-up): it owns no manager, so without the sink its writes would record
+// nowhere, and the sink hands it no undo rights over that stack.
 func newOpenTUIChildAgent(parent *agent.Agent, fallback *toolpkg.Registry, prov provider.Provider, tools interface{}, systemPrompt string, maxTurns int) *agent.Agent {
 	reg, _ := tools.(*toolpkg.Registry)
 	if reg == nil {
@@ -3362,6 +3365,7 @@ func newOpenTUIChildAgent(parent *agent.Agent, fallback *toolpkg.Registry, prov 
 	a := agent.NewAgent(prov, reg, systemPrompt, maxTurns)
 	if parent != nil {
 		a.SetWorkingDir(parent.WorkingDir())
+		a.InheritCheckpointRecordSink(parent)
 		if policy := parent.PermissionPolicy(); policy != nil {
 			a.SetPermissionPolicy(policy)
 		} else {
@@ -3381,7 +3385,11 @@ func openTUISubagentFactory(parent *agent.Agent, fallback *toolpkg.Registry) sub
 
 // openTUISwarmAgentFactory is the teammate factory for TUI2. The swarm
 // manager also applies its policy getter (#5464); inheriting here keeps a
-// restored/created teammate consistent even before that getter runs.
+// restored/created teammate consistent even before that getter runs. A
+// teammate owns no checkpoint manager, so its edits record on the leader's
+// stack through the record sink the shared child builder sets (#6377
+// follow-up) - the leader's undo_edit can revert them; a teammate that ever
+// gets a manager of its own records, and undoes, locally instead.
 func openTUISwarmAgentFactory(parent *agent.Agent, fallback *toolpkg.Registry) swarm.AgentFactory {
 	return func(prov provider.Provider, tools interface{}, systemPrompt string, maxTurns int) swarm.AgentRunner {
 		return newOpenTUIChildAgent(parent, fallback, prov, tools, systemPrompt, maxTurns)

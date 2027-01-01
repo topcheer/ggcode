@@ -607,6 +607,8 @@ func run(cfg *config.Config, cfgFile, resumeID string, bypass, plain bool) error
 	skillAgentFactory := func(prov provider.Provider, tools interface{}, systemPrompt string, maxTurns int) subagent.AgentRunner {
 		a := agent.NewAgent(prov, tools.(*tool.Registry), systemPrompt, maxTurns)
 		a.SetWorkingDir(ag.WorkingDir())
+		// #6377 follow-up: a child records its edits on the parent's stack.
+		a.InheritCheckpointRecordSink(ag)
 		return a
 	}
 	// No OnUsage here: the session usage sink (tui2.AgentBackend) does not
@@ -869,7 +871,6 @@ func run(cfg *config.Config, cfgFile, resumeID string, bypass, plain bool) error
 	ag.SetAuxModel(resolved, cfg.AuxModel)
 	ag.SetWorkingDir(workingDir)
 	ag.SetCheckpointManager(checkpoint.NewPersistentManager(50, workingDir))
-	tool.SetPreWriteHook(tool.CheckpointSaver(ag.CheckpointManager()))
 	ag.SetSupportsVision(resolved.SupportsVision)
 	trace.Mark("setup agent")
 

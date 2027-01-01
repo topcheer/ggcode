@@ -235,6 +235,9 @@ func (h *peerHost) buildPeerSeat(spec peers.AgentSpec) (*peerSeat, error) {
 	skillAgentFactory := func(prov provider.Provider, tools interface{}, systemPrompt string, maxTurns int) subagent.AgentRunner {
 		a := agent.NewAgent(prov, tools.(*toolpkg.Registry), systemPrompt, maxTurns)
 		a.SetWorkingDir(s.ag.WorkingDir())
+		// #6377 follow-up: a child records its edits on the seat's own stack
+		// (never the home's - the seat is this child's parent).
+		a.InheritCheckpointRecordSink(s.ag)
 		return a
 	}
 	skillTool := agentruntime.NewSkillTool(commandMgr, mcpMgr, prov, registry, skillAgentFactory, wd, nil, nil, nil)
@@ -308,7 +311,6 @@ func (h *peerHost) buildPeerSeat(spec peers.AgentSpec) (*peerSeat, error) {
 	// generic "check project memory files" line (tui2 wiring audit P1-3).
 	_, _ = agentruntime.ApplyProjectMemoryToAgent(ag, wd)
 	ag.SetCheckpointManager(checkpoint.NewPersistentManager(50, wd))
-	toolpkg.AddPreWriteHook(toolpkg.CheckpointSaver(ag.CheckpointManager()))
 	ag.SetSupportsVision(resolved.SupportsVision)
 
 	store, err := session.NewDefaultStore()
