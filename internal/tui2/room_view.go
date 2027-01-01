@@ -48,6 +48,8 @@ import (
 // message is sent, or an empty line just jumps), and while the reader is away
 // from the bottom a "↓ Back to bottom" pill floats over the stream's
 // bottom-right corner - a click scrolls back down (owner report 2027-01-01).
+// A seat's post renders as markdown (room_view_markdown.go); the human's own
+// rows, system rows, task rows and LAN-relayed rows stay plain text.
 
 const (
 	// The AGENTS column takes roomSidebarPercent of the terminal width,
@@ -234,10 +236,17 @@ type RoomView struct {
 	armTimer   *time.Timer
 
 	// closedName is the agent the second x closed, shown in the strip until
-	// closedUntil (noticeTimer clears it on the UI thread).
+	// closedUntil; copiedURL is the link a click on a seat row's link copied
+	// ("Copied <url>"). One strip notice at a time - a new one replaces the
+	// old - and noticeTimer clears whichever shows on the UI thread.
 	closedName  string
 	closedUntil time.Time
+	copiedURL   string
 	noticeTimer *time.Timer
+
+	// mdRows caches each seat row's markdown body across refreshes (UI thread
+	// only; room_view_markdown.go).
+	mdRows map[int]*roomMarkdown
 
 	// flashKey is the hint key the human just used ("tab", "x", "alt+b");
 	// every hint draws it bold on the hover background until flashUntil.
@@ -395,6 +404,7 @@ func (v *RoomView) Update(snap RoomSnapshot) {
 		v.disarmClose()
 	}
 	v.reloadStream()
+	v.pruneMarkdownBodies()
 	if v.mention.active {
 		// The roster may have changed the candidates.
 		v.recomputeMention()
@@ -619,10 +629,15 @@ func roomSidebarWidthFor(w int) int {
 }
 
 // buildMessageRow returns the node of one stream row; the text is drawn
-// live from the snapshot so Update never has to touch cached rows.
+// live from the snapshot so Update never has to touch cached rows. A seat
+// row's markdown body is its cached node (markdownBody), re-attached to the
+// fresh row: Reload drops the row nodes, never the bodies.
 func (v *RoomView) buildMessageRow(index int) *core.Node {
 	row := core.NewNode(fmt.Sprintf("tui2.room.msg.%d", index))
 	row.DrawFunc = func(n *core.Node, ctx *core.DrawContext) { v.drawMessage(n, ctx, index) }
+	if index >= 0 && index < len(v.snap.Messages) && roomRowIsMarkdown(v.snap.Messages[index]) {
+		row.AddChild(v.markdownBody(index).body)
+	}
 	return row
 }
 
@@ -648,13 +663,19 @@ func (v *RoomView) messageLines(m RoomRow, textW int) []string {
 }
 
 // heightFor is the VirtualList's row height: as many lines as the wrapped
-// text takes at the stream width (never less than one).
+// text takes at the stream width (never less than one). A seat row's body is
+// measured by its markdown widgets at the text column's width - the width
+// they draw at (markdownBody).
 func (v *RoomView) heightFor(index, width int) int {
 	if index < 0 || index >= len(v.snap.Messages) {
 		return 1
 	}
-	_, textW := v.rowColumns(v.snap.Messages[index].From, width)
-	return max(1, len(v.messageLines(v.snap.Messages[index], textW)))
+	m := v.snap.Messages[index]
+	_, textW := v.rowColumns(m.From, width)
+	if roomRowIsMarkdown(m) && textW >= 1 {
+		return v.markdownBody(index).heightFor(textW)
+	}
+	return max(1, len(v.messageLines(m, textW)))
 }
 
 // messageText is a stream row's rendered text: line ends are normalised to
@@ -683,7 +704,8 @@ func messageText(m RoomRow) string {
 // drawMessage paints one message as "name_role  text" over as many lines as
 // the wrapped text takes (continuation lines start at the text column): the
 // speaker in its palette colour, system rows dim, @mentioned text in the
-// warning colour.
+// warning colour. A seat row's markdown body (the row's child node) draws the
+// text column itself, in the same colours.
 func (v *RoomView) drawMessage(n *core.Node, ctx *core.DrawContext, index int) {
 	th := v.theme
 	ctx.Fill(n.Bounds, core.Style{Bg: th.Bg})
@@ -704,6 +726,9 @@ func (v *RoomView) drawMessage(n *core.Node, ctx *core.DrawContext, index int) {
 		textStyle = core.Style{Fg: th.Warning, Bg: th.Bg}
 	}
 	ctx.Text(x, y, name, nameStyle, "")
+	if roomRowIsMarkdown(m) {
+		return
+	}
 	if textW <= 2 {
 		return
 	}
@@ -1221,35 +1246,49 @@ func (v *RoomView) armOrCloseSelected() {
 
 // showClosed keeps "Closed name" in the strip for roomCloseDoneTTL.
 func (v *RoomView) showClosed(name string) {
+	v.copiedURL = ""
 	v.closedName, v.closedUntil = name, time.Now().Add(roomCloseDoneTTL)
 	v.refreshStrip()
-	if v.app != nil {
-		if v.noticeTimer != nil {
-			v.noticeTimer.Stop()
-		}
-		v.noticeTimer = time.AfterFunc(roomCloseDoneTTL, func() {
-			v.app.Post(v.clearClosed)
-		})
-	}
+	v.armNotice(roomCloseDoneTTL)
 }
 
-// clearClosed drops the "Closed name" notice (its timer, or the next x).
-func (v *RoomView) clearClosed() {
-	if v.closedName == "" {
+// showCopied keeps "Copied <url>" in the strip for roomCloseDoneTTL: the
+// feedback a link click gives, where the transcript's status line would.
+func (v *RoomView) showCopied(url string) {
+	v.closedName, v.closedUntil = "", time.Time{}
+	v.copiedURL = url
+	v.refreshStrip()
+	v.armNotice(roomCloseDoneTTL)
+}
+
+// armNotice schedules the strip notice's expiry on the UI thread.
+func (v *RoomView) armNotice(d time.Duration) {
+	if v.app == nil {
 		return
 	}
 	if v.noticeTimer != nil {
 		v.noticeTimer.Stop()
+	}
+	v.noticeTimer = time.AfterFunc(d, func() {
+		v.app.Post(v.clearNotice)
+	})
+}
+
+// clearNotice drops the strip's transient notice ("Closed name" / "Copied
+// url"): its timer, or the next x.
+func (v *RoomView) clearNotice() {
+	if v.noticeTimer != nil {
+		v.noticeTimer.Stop()
 		v.noticeTimer = nil
 	}
-	v.closedName, v.closedUntil = "", time.Time{}
+	v.closedName, v.closedUntil, v.copiedURL = "", time.Time{}, ""
 	v.refreshStrip()
 }
 
 // armClose arms the close of name for roomCloseArmTTL and schedules the
 // disarm on the UI thread.
 func (v *RoomView) armClose(name string) {
-	v.clearClosed()
+	v.clearNotice()
 	if v.armTimer != nil {
 		v.armTimer.Stop()
 	}
@@ -1702,7 +1741,7 @@ func (v *RoomView) refreshStrip() {
 		return
 	}
 	h := 0
-	if v.mention.active || v.slash.active || v.armedName != "" || v.closedName != "" {
+	if v.mention.active || v.slash.active || v.armedName != "" || v.closedName != "" || v.copiedURL != "" {
 		h = 1
 	}
 	if h == 0 && v.stripH == 0 {
@@ -1714,8 +1753,9 @@ func (v *RoomView) refreshStrip() {
 }
 
 // drawStrip paints the strip: the pending-close notice first (warning
-// colour), else the "@name" candidates with the highlighted one in the accent
-// colour and the key hint right-aligned when it fits.
+// colour), else the "Closed name" / "Copied url" notice, else the "@name"
+// candidates with the highlighted one in the accent colour and the key hint
+// right-aligned when it fits.
 func (v *RoomView) drawStrip(n *core.Node, ctx *core.DrawContext) {
 	th := v.theme
 	if n.Bounds.W <= 0 || n.Bounds.H <= 0 {
@@ -1734,6 +1774,10 @@ func (v *RoomView) drawStrip(n *core.Node, ctx *core.DrawContext) {
 			text, style = v.trf(roomCloseArmNotice, v.armedName), core.Style{Fg: th.Warning, Bold: true, Bg: th.Panel}
 		}
 		ctx.Text(x, y, textutil.Truncate(text, w, "…"), style, "")
+		return
+	}
+	if v.copiedURL != "" {
+		ctx.Text(x, y, textutil.Truncate(v.trf("Copied %s", v.copiedURL), w, "…"), core.Style{Fg: th.Success, Bg: th.Panel}, "")
 		return
 	}
 	if v.slash.active && len(v.slash.matches) > 0 {

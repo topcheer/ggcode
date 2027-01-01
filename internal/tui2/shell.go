@@ -2111,36 +2111,18 @@ func (s *Shell) markdownOpts(text string) widgets.MarkdownOptions {
 }
 
 // markdownOptsBase is markdownOpts around a custom base text style. Thinking
-// blocks use it to render markdown in the muted colour instead of italics.
+// blocks use it to render markdown in the muted colour instead of italics. The
+// option set itself is markdownOptions (markdown_widget.go), shared with the
+// Room stream; only the link click's feedback is the Shell's status line.
 func (s *Shell) markdownOptsBase(text string, base core.Style) widgets.MarkdownOptions {
-	th := s.theme
-	return widgets.MarkdownOptions{
-		Text:            text,
-		Style:           base,
-		HeadingStyle:    core.Style{Fg: th.Accent, Bold: true},
-		InlineCodeStyle: core.Style{Fg: th.Cyan, Bg: th.CodeBg},
-		LinkStyle:       core.Style{Fg: th.Accent, Underline: true},
-		QuoteStyle:      core.Style{Fg: th.Muted, Italic: true},
-		RuleStyle:       core.Style{Fg: th.Border},
-		BulletStyle:     core.Style{Fg: th.Accent},
-		Code: widgets.CodeBlockOptions{
-			Style:           core.Style{Fg: th.Text},
-			Background:      th.Panel,
-			LabelStyle:      core.Style{Fg: th.Muted, Dim: true},
-			LineNumberStyle: core.Style{Fg: th.Muted, Dim: true},
-			KeywordStyle:    core.Style{Fg: th.Accent, Bold: true},
-			StringStyle:     core.Style{Fg: th.Success},
-			CommentStyle:    core.Style{Fg: th.Muted, Italic: true},
-			NumberStyle:     core.Style{Fg: th.Warning},
-			LineNumbers:     true,
-			Padding:         core.Symmetric(0, 1),
-		},
-		Wrap: textutil.WrapWord,
-		OnLink: func(url string) {
-			if s.app.CopyText(url) {
-				s.SetStatus("Copied link: " + url)
-			}
-		},
+	return markdownOptions(text, base, s.theme, s.markdownLink)
+}
+
+// markdownLink is the transcript's link click: the URL goes to the clipboard
+// and the status line says so.
+func (s *Shell) markdownLink(url string) {
+	if s.app.CopyText(url) {
+		s.SetStatus("Copied link: " + url)
 	}
 }
 
