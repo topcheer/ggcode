@@ -218,6 +218,54 @@ func TestBoardToolsPlanLifecycle(t *testing.T) {
 	_ = started
 }
 
+// TestBoardRoomRowsGoThroughTheTranslator (owner directive 2027-01-01: a
+// Room row without i18n gets i18n): the rows plan_create, task_assign and
+// task_decline post are rendered through the fleet's translator in the host's
+// language - the assigned and declined rows used to be hardcoded Chinese and
+// showed that way in every language.
+func TestBoardRoomRowsGoThroughTheTranslator(t *testing.T) {
+	f, regs := boardRegistries(t, "alpha", "beta")
+	f.translate = func(key string) string { return "«zh» " + key }
+	m := decodeMap(t, runPeersTool(t, regs["alpha"], "plan_create",
+		`{"subject":"login","tasks":[{"title":"write the form","owner":"beta"},{"title":"ship it","owner":"beta"}]}`))
+	planID, _ := m["plan_id"].(string)
+	runPeersTool(t, regs["alpha"], "task_assign", `{"plan_id":"`+planID+`","title":"review","owner":"beta"}`)
+	runPeersTool(t, regs["beta"], "task_decline", `{"plan_id":"`+planID+`","task_id":"t-1","reason":"no API access"}`)
+	f.mu.Lock()
+	said := append([]sayCall(nil), f.said...)
+	keys := append([]string(nil), f.trKeys...)
+	f.mu.Unlock()
+	joined := ""
+	for _, c := range said {
+		joined += "\n" + c.text
+	}
+	for _, want := range []string{
+		// plan_create: one row per owned task, joined with "; ".
+		"«zh» @beta task write the form assigned (plan login); «zh» @beta task ship it assigned (plan login)",
+		"«zh» @beta task review assigned (plan login)",
+		// task_decline names the coordinator (alpha, not the decliner) and goes through the catalog.
+		"@alpha «zh» task write the form declined (plan login): no API access",
+	} {
+		if !strings.Contains(joined, want) {
+			t.Fatalf("the Room must carry the translated row %q, got:%s", want, joined)
+		}
+	}
+	for _, literal := range []string{"已分配", "已拒绝", "；"} {
+		if strings.Contains(joined, literal) {
+			t.Fatalf("a hardcoded Chinese row must not reach the Room regardless of language, got %q in:%s", literal, joined)
+		}
+	}
+	for _, key := range []string{"@%s task %s assigned (plan %s)", "task %s declined (plan %s): %s"} {
+		found := false
+		for _, k := range keys {
+			found = found || k == key
+		}
+		if !found {
+			t.Fatalf("the tools must ask the catalog for %q, asked %v", key, keys)
+		}
+	}
+}
+
 // TestPeerAskOutcomes pins peer_ask's four outcomes and the rate limit; the
 // reply is wrapped as Room data.
 func TestPeerAskOutcomes(t *testing.T) {

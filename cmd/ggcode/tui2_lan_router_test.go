@@ -628,3 +628,161 @@ func TestLanChatSeatRoundTripBetweenTwoRoomProcesses(t *testing.T) {
 	}
 	requireQuiet(t, r.app, r.home, "PR 7", "[LAN Chat]")
 }
+
+// nackDM is a NACK from the peer's agent role to our seat "worker".
+func nackDM(id string, n lanchat.NACK, sentence string) lanchat.Message {
+	return lanchat.Message{ID: id, FromNodeID: peerNode, FromRole: lanchat.RoleAgent, FromNick: "alice_developer_agent",
+		ToNodeID: "node-a", ToRole: lanchat.RoleAgent, ToAgent: "worker", Content: n.Content(sentence), Timestamp: time.Now().UnixMilli()}
+}
+
+// seatDMNaming is the seat's DM to the peer's agent role naming to, recorded
+// by the hub (the placeholder endpoint refuses the post).
+func seatDMNaming(t *testing.T, r *lanRoom, to, content string) lanchat.Message {
+	t.Helper()
+	r.hub.HandlePresence(peerPresence("http://" + peerNode))
+	_ = r.seatSink.SendDirectTo(peerNode, lanchat.RoleAgent, to, content)
+	for _, m := range r.hub.Messages() {
+		if m.FromNodeID == "node-a" && m.FromRole == lanchat.RoleAgent && m.ToAgent == to {
+			return m
+		}
+	}
+	t.Fatalf("the seat's DM naming %q was not recorded", to)
+	return lanchat.Message{}
+}
+
+// (d) A NACK - the answer of a process that has none of the agents our
+// seat's DM named (hub_nack.go) - is a system row in the seat's panel through
+// the catalog, never a turn on either shell and never a wake; the seat's
+// agent learns it from the delivery receipt the hub recorded for its DM
+// (lanchat receipt), which a later ACK cannot undo. A head that does not
+// parse shows the content as is.
+func TestLanChatRouterNACKIsARowInTheSeatsPanelNotATurn(t *testing.T) {
+	r := newLanRoom(t, true)
+	sent := seatDMNaming(t, r, "departed", "departed, is the API up?")
+	n := lanchat.NACK{ID: sent.ID, Agent: "departed", At: "box", Roster: []string{"home", "builder", "room"}}
+	r.hub.HandleIncomingMessage(nackDM("nack-1", n, "not delivered (the remote's sentence)"))
+	waitText(t, r.app, r.seatShell, "not delivered: no agent departed at box (agents here: home, builder, room)")
+	requireQuiet(t, r.app, r.home, "not delivered")
+	if n := r.prompts(false); len(n) != 0 {
+		t.Fatalf("the seat must not start a turn for a NACK, got %#v", n)
+	}
+	if n := r.prompts(true); len(n) != 0 {
+		t.Fatalf("home must not start a turn for a NACK, got %#v", n)
+	}
+	for _, name := range []string{homeAgentName, "worker"} {
+		if got := r.runnerTexts(name); len(got) != 0 {
+			t.Fatalf("%s must not be woken by a NACK, got %#v", name, got)
+		}
+	}
+	if rs := r.hub.DeliveryReceipts(sent.ID); len(rs) != 1 || rs[0].Status != lanchat.StatusFailed || rs[0].Reason != "no agent departed at box" {
+		t.Fatalf("the NACK must settle the seat's DM as failed with the reason, got %+v", rs)
+	}
+	// The seat's agent reads it back without a wake: the receipt action.
+	res, err := toolpkg.NewLanChatTool(r.hub, config.LanChatConfig{}).Execute(context.Background(), json.RawMessage(`{"action":"receipt","message_id":"`+sent.ID+`"}`))
+	if err != nil || res.IsError || !strings.Contains(res.Content, "failed - no agent departed at box") {
+		t.Fatalf("the receipt action must show the refusal: %v %s", err, res.Content)
+	}
+	// The hub attributes the NACK to the seat by name (#6382).
+	if seat := r.hub.SeatForInbound(nackDM("nack-x", n, "")); seat != "worker" {
+		t.Fatalf("the NACK belongs to the seat it names, got %q", seat)
+	}
+	// A head that does not parse shows the content as is - still no turn.
+	garbled := nackDM("nack-2", n, "")
+	garbled.Content = lanchat.NACKPrefix + "garbled head"
+	r.hub.HandleIncomingMessage(garbled)
+	waitText(t, r.app, r.seatShell, "garbled head")
+	if n := r.prompts(false); len(n) != 0 {
+		t.Fatalf("a garbled NACK must not start a turn either, got %#v", n)
+	}
+}
+
+// (d) End to end over the hub's HTTP transport: our seat's DM names a seat
+// that left the REMOTE Room - the remote process answers with the NACK
+// (peers.LANRelay), our hub files it in the seat's panel as the catalogued
+// row and records the DM as failed; nobody turns on either side, and the
+// remote Room keeps the post as its record with nobody woken for it.
+func TestLanChatNACKEndToEnd(t *testing.T) {
+	r := newLanRoom(t, true)
+	ourSrv := httptest.NewServer(lanChatMux(r.hub))
+	t.Cleanup(ourSrv.Close)
+	orig := lanchat.PeerRetryDelayFn
+	lanchat.PeerRetryDelayFn = func(int) time.Duration { return 0 }
+	t.Cleanup(func() { lanchat.PeerRetryDelayFn = orig })
+
+	// The remote Room: home and the seat "builder"; its relay answers a DM
+	// that names none of them with a NACK.
+	remote, remoteSrv := lanProcess(t, peerNode, "test-key")
+	if err := remote.SetNickRoleTeam("alice", "developer", ""); err != nil {
+		t.Fatalf("SetNickRoleTeam: %v", err)
+	}
+	remoteFleet := newTestFleet(t, t.TempDir())
+	remoteRunners := map[string]*fakeRunner{}
+	remoteFleet.Build = func(spec peers.AgentSpec) (peers.Runner, error) {
+		runner := &fakeRunner{}
+		remoteRunners[spec.Name] = runner
+		return runner, nil
+	}
+	homeRunner := &fakeRunner{}
+	if err := remoteFleet.Add(&peers.Agent{Name: homeAgentName, Role: "main", Workspace: remoteFleet.HostWorkspace(), Home: true, Status: peers.StatusIdle, Ring: peers.NewRing(10)}, homeRunner); err != nil {
+		t.Fatal(err)
+	}
+	remoteRunners[homeAgentName] = homeRunner
+	builder := &fakeRunner{}
+	if err := remoteFleet.Add(&peers.Agent{Name: "builder", Role: "builder", Workspace: remoteFleet.HostWorkspace(), Status: peers.StatusIdle, Ring: peers.NewRing(10)}, builder); err != nil {
+		t.Fatal(err)
+	}
+	remoteRunners["builder"] = builder
+	if _, err := remoteFleet.EnsureHost(); err != nil {
+		t.Fatal(err)
+	}
+	remoteLAN := newFleetLAN(remote, remoteFleet)
+	remoteLAN.publishRoster()
+	remote.SetOnAutoApprove(func(m lanchat.Message) { remoteLAN.room(m) })
+
+	// Each knows the other's real endpoint; ours announces the roster so the
+	// remote resolves our seat's identity to "worker".
+	r.hub.HandlePresence(peerPresence(remoteSrv.URL, lanchat.AgentInfo{Name: "builder", Role: "builder", Nick: "builder_builder_agent"}))
+	remote.HandlePresence(lanchat.Participant{NodeID: "node-a", HumanNick: r.hub.HumanNick(), AgentNick: r.hub.AgentNick(), Endpoint: ourSrv.URL, Online: true, LastSeen: time.Now().Unix(),
+		Agents: []lanchat.AgentInfo{{Name: homeAgentName, Role: "main"}, {Name: "worker", Role: "main", Nick: "worker_main_agent"}}})
+
+	// The seat's DM names a seat that left the remote Room.
+	_ = r.seatSink.SendDirectTo(peerNode, lanchat.RoleAgent, "departed", "is the API up?")
+	var sent lanchat.Message
+	for _, m := range r.hub.Messages() {
+		if m.FromNodeID == "node-a" && m.FromRole == lanchat.RoleAgent && m.ToAgent == "departed" {
+			sent = m
+		}
+	}
+	if sent.ID == "" {
+		t.Fatal("the seat's DM was not recorded")
+	}
+	at := procNick(remote.AgentNick())
+	want := "not delivered: no agent departed at " + at + " (agents here: " + strings.Join(remoteLAN.relay.Roster(), ", ") + ")"
+	waitText(t, r.app, r.seatShell, want)
+	requireQuiet(t, r.app, r.home, "not delivered")
+	if n := r.prompts(false); len(n) != 0 || len(r.prompts(true)) != 0 {
+		t.Fatalf("no turn may start for a NACK: seat %#v home %#v", r.prompts(false), r.prompts(true))
+	}
+	for name, got := range map[string][]string{
+		"home": r.runnerTexts(homeAgentName), "worker": r.runnerTexts("worker"),
+		"remote home": runnerTexts(homeRunner), "remote builder": runnerTexts(builder),
+	} {
+		if len(got) != 0 {
+			t.Fatalf("%s must not be woken by the refused DM, got %#v", name, got)
+		}
+	}
+	if rs := r.hub.DeliveryReceipts(sent.ID); len(rs) != 1 || rs[0].Status != lanchat.StatusFailed || rs[0].Reason != "no agent departed at "+at {
+		t.Fatalf("the sender's receipt must record the refusal, got %+v", rs)
+	}
+	// The remote Room keeps the post as its record: our seat's post (its LAN
+	// nick over its roster name) naming the agent it asked for.
+	var record peers.Message
+	for _, m := range roomRows(remoteFleet) {
+		if m.From == procNick(sent.FromNick)+"/worker" {
+			record = m
+		}
+	}
+	if record.ID == 0 || len(record.Mentions) != 1 || record.Mentions[0] != "departed" {
+		t.Fatalf("the remote Room must hold the refused DM as our seat's post naming the agent: %+v", record)
+	}
+}
