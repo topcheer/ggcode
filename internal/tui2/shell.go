@@ -2048,43 +2048,6 @@ func (s *Shell) StatusProviders() (im func() []IMAdapterInfo, webuiURL func() st
 	return s.opts.IMProvider, s.opts.OnWebUIURL, s.opts.OnShareStatus, s.opts.OnETunnelStatus
 }
 
-// CopyIMHooksTo copies this shell's IM panel callbacks onto another shell's
-// options: the callbacks act on the process's IM manager, so a seat's IM
-// panel does with the home's what the home's does (mute, bind, rebind,
-// unbind, output modes). Before, a seat copied only the status providers and
-// its panel answered every action with "IM actions are unavailable" while
-// the human could not unmute a loaded agent's dead chat from anywhere
-// (owner report 2026-12-29).
-func (s *Shell) CopyIMHooksTo(opts *Options) {
-	if s == nil || opts == nil {
-		return
-	}
-	o := opts
-	so := &s.opts
-	o.IMProvider = so.IMProvider
-	o.IMPairingProvider = so.IMPairingProvider
-	o.IMConfigProvider = so.IMConfigProvider
-	o.OnIMAction = so.OnIMAction
-	o.OnIMSave = so.OnIMSave
-	o.OnIMNostrKeygen = so.OnIMNostrKeygen
-	o.OnIMDelete = so.OnIMDelete
-	o.OnIMBind = so.OnIMBind
-	o.OnIMRebind = so.OnIMRebind
-	o.OnIMUnbind = so.OnIMUnbind
-	o.OnIMClearChannel = so.OnIMClearChannel
-	o.OnIMQR = so.OnIMQR
-	o.OnIMPairingReject = so.OnIMPairingReject
-	o.OnIMWechatQR = so.OnIMWechatQR
-	o.OnIMWechatPoll = so.OnIMWechatPoll
-	o.OnIMWechatConfirm = so.OnIMWechatConfirm
-	o.OnIMOutputMode = so.OnIMOutputMode
-	o.OnIMAdapterOutputMode = so.OnIMAdapterOutputMode
-	o.IMOutputModeProvider = so.IMOutputModeProvider
-	o.OnIMSignalDaemonCheck = so.OnIMSignalDaemonCheck
-	o.OnIMSignalDockerAvailable = so.OnIMSignalDockerAvailable
-	o.OnIMSignalDaemonInstall = so.OnIMSignalDaemonInstall
-}
-
 // ResumeApprovals opens the next queued approval (if any) on the UI thread -
 // the fleet host calls it when the shell becomes the foreground screen.
 func (s *Shell) ResumeApprovals() { s.ui(func() { s.openNextApproval() }) }

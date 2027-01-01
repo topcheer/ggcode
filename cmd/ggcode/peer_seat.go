@@ -732,15 +732,6 @@ func (h *peerHost) buildPeerSeat(spec peers.AgentSpec) (*peerSeat, error) {
 		if h.homeShell != nil {
 			if home := h.homeShell(); home != nil {
 				opts.IMProvider, opts.OnWebUIURL, opts.OnShareStatus, opts.OnETunnelStatus = home.StatusProviders()
-				// The IM panel's actions act on the process's manager: the
-				// human unmutes or unbinds a loaded agent's chat from its
-				// panel as from the home's (it used to answer "IM actions
-				// are unavailable").
-				home.CopyIMHooksTo(&opts)
-				// The panel's "here" is this agent's workspace, not the home's.
-				opts.IMProvider = func() []tui2.IMAdapterInfo {
-					return openTUIIMInfos(cfg, h.deps.imMgr, wd, store.Dir())
-				}
 			}
 		}
 		// The per-session host callbacks (tasks, cron, MCP, tags, pin,
@@ -749,6 +740,15 @@ func (h *peerHost) buildPeerSeat(spec peers.AgentSpec) (*peerSeat, error) {
 		s.wireSeatHostOptions(&opts, seatHostDeps{
 			mcpMgr: mcpMgr, pluginMgr: rt.PluginManager, commandMgr: commandMgr, summaries: summaries,
 		})
+		// The IM panel acts on THIS agent's own config and workspace: a binding
+		// made from a seat's panel is the seat's (BindAdapterToWorkspace lands in
+		// its workspace, the chat routes to its session through imBridge), not
+		// home's - in Room mode home is just the seat the process was started
+		// with (owner rule 2027-01-01). The sidebar's status rows above still
+		// mirror the process's services from the home shell.
+		if s.imEmitter != nil {
+			wireOpenTUIIMPanel(&opts, openTUIIMPanelDeps{cfg: cfg, imMgr: h.deps.imMgr, imEmitter: s.imEmitter, workingDir: wd, storeDir: store.Dir()})
+		}
 		sh := tui2.New(opts)
 		s.shell = sh
 		if h.deps.imMgr != nil && s.imEmitter != nil {

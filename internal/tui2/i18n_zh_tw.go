@@ -1250,7 +1250,7 @@ var zhTWUIStrings = map[string]string{
 	"Conversation limit lifted; agents may speak again": "已解除對話限制，agent 可以繼續發言",
 	"Usage: /all <message for every agent>":             "用法：/all <要告訴所有 agent 的內容>",
 	"Room commands: /room · /room close · /room setname <name> · /agent · /all <message> · /continue":                                                                 "Room 命令：/room · /room close · /room setname <名字> · /agent · /all <內容> · /continue",
-	"Other commands (/webui /share /et /im /model /effort …) run on the home agent":                                                                                   "其餘命令（/webui /share /et /im /model /effort …）由 home agent 執行",
+	"Other commands (/webui /share /et /model /effort …) run on the home agent; /im opens on the Room host":                                                           "其餘命令（/webui /share /et /model /effort …）由 home agent 執行；/im 在 Room host 上開啟",
 	"Lines starting with ⌂ are home's output; commands that open a panel (/model) switch to the home panel, Alt+R returns":                                            "⌂ 開頭的行是 home 的輸出；/model 等會開啟面板的命令切到 home 面板，Alt+R 返回",
 	"Usage: /agent spawn <role> [--workspace W|--worktree] [--model M] [--session ID|--new] [--charter C] · /agent close <name> · /agent list · /agent <name> <text>": "用法：/agent spawn <role> [--workspace W|--worktree] [--model M] [--session ID|--new] [--charter C] · /agent close <name> · /agent list · /agent <name> <text>",
 	"--workspace . = the home directory; empty = a fresh worktree at .ggcode/worktrees/<role>":                                                                        "--workspace . = 與 home 同一目錄；留空 = 在 .ggcode/worktrees/<role> 新建 worktree",

@@ -164,7 +164,13 @@ except `/agent <name>`, which opens that agent's panel and stays on it, and
 an agent panel cannot run itself (`/webui`, `/share`, `/et`, `/im`,
 `/restart`, `/update`...) are forwarded to `home` instead of being refused as
 *not available in this session*; every other slash stays that agent's own
-(`/help` there is the shell's help). Room notices - a refused command, a mode
+(`/help` there is the shell's help). `/im` is not forwarded: the IM panel
+opened from a seat's panel is **that seat's own** - it configures the seat's
+adapters, a binding lands in the seat's workspace and routes the chat to the
+seat's session (the same panel home gets, over the seat's own config); typed
+in the Room, `/im` opens on the **Room host**. In Room mode home is just the
+agent the process was started with, so no IM binding belongs to "the
+process". Room notices - a refused command, a mode
 switch, a join - render the moment they are appended.
 
 **Seat parity for the rest of the panel's commands.** The config commands a

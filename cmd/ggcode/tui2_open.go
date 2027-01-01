@@ -802,7 +802,7 @@ func runOpenTUI(
 	mcpHooks := hooks.MCPHooks()
 	taskProvider, taskStatus := hooks.TaskProviders()
 	cronHooks := hooks.CronHooks()
-	sh = tui2.New(tui2.Options{
+	homeOpts := tui2.Options{
 		FrameHost: homeFrame,
 		OnCommand: func(text string) bool {
 			if deps.fleetUI == nil || !deps.fleetUI.Command(text) {
@@ -1572,168 +1572,23 @@ func runOpenTUI(
 		OnMCPOAuthReset:   mcpHooks.OAuthReset,
 		OnMCPDelete:       mcpHooks.Delete,
 		MCPOAuthProvider:  mcpHooks.OAuthHealth,
-		IMProvider:        func() []tui2.IMAdapterInfo { return openTUIIMInfos(cfg, deps.imMgr, workingDir, storeDir) },
-		OnIMAction: func(action, name string) (int, error) {
-			return openTUIIMAction(cfg, deps.imMgr, action, name, workingDir)
-		},
-		IMConfigProvider: func() []tui2.IMAdapterConfigInfo {
-			out := make([]tui2.IMAdapterConfigInfo, 0, len(cfg.IM.Adapters))
-			for name, acfg := range cfg.IM.Adapters {
-				extra := make(map[string]string, len(acfg.Extra))
-				for k, v := range acfg.Extra {
-					if s, ok := v.(string); ok {
-						extra[k] = s
-					} else {
-						extra[k] = fmt.Sprint(v)
-					}
-				}
-				workspace := extra["workspace"]
-				env := make(map[string]string, len(acfg.Env))
-				for k, v := range acfg.Env {
-					env[k] = v
-				}
-				out = append(out, tui2.IMAdapterConfigInfo{
-					Name: name, Platform: acfg.Platform, Enabled: acfg.Enabled,
-					Workspace: workspace, OutputMode: strings.TrimSpace(acfg.OutputMode), Extra: extra, Env: env,
-				})
-			}
-			return out
-		},
-		OnIMSave: func(original string, in tui2.IMAdapterConfigInfo) (tui2.IMSaveResult, error) {
-			return saveOpenTUIIMAdapter(openTUIIMSaveDeps(cfg, deps.imMgr, workingDir), original, in)
-		},
-		OnIMNostrKeygen: func(name string) (tui2.IMSaveResult, error) {
-			return nostrKeygenOpenTUIIMAdapter(openTUIIMSaveDeps(cfg, deps.imMgr, workingDir), name)
-		},
-		OnIMWechatConfirm: func(name, botToken string) (string, error) {
-			return confirmOpenTUIWechatLogin(openTUIIMSaveDeps(cfg, deps.imMgr, workingDir), name, botToken)
-		},
-		OnIMDelete: func(name string) error {
-			if deps.imMgr != nil {
-				_ = deps.imMgr.UnbindAdapter(name)
-			}
-			if err := cfg.RemoveIMAdapter(name); err != nil {
-				return err
-			}
-			return nil
-		},
-		OnIMBind: func(name string) error {
-			if deps.imMgr == nil {
-				return fmt.Errorf("IM runtime unavailable")
-			}
-			acfg, ok := cfg.IM.Adapters[name]
-			if !ok {
-				return fmt.Errorf("IM adapter %q is not configured", name)
-			}
-			if !acfg.Enabled {
-				if err := cfg.SetIMAdapterEnabled(name, true); err != nil {
-					return err
-				}
-			}
-			if err := deps.imMgr.BindAdapterToWorkspace(name, workingDir); err != nil {
-				return err
-			}
-			if deps.imMgr.IsMuted(name) {
-				if err := deps.imMgr.UnmuteBinding(name); err != nil {
-					return err
-				}
-			}
-			return im.StartNamedAdapter(context.Background(), cfg.IMSnapshot(), name, deps.imMgr)
-		},
-		OnIMRebind: func(name string) error {
-			if deps.imMgr == nil {
-				return fmt.Errorf("IM runtime unavailable")
-			}
-			acfg, ok := cfg.IM.Adapters[name]
-			if !ok {
-				return fmt.Errorf("IM adapter %q is not configured", name)
-			}
-			if !acfg.Enabled {
-				if err := cfg.SetIMAdapterEnabled(name, true); err != nil {
-					return err
-				}
-			}
-			if err := deps.imMgr.ClearChannelByAdapter(name); err != nil && !errors.Is(err, im.ErrNoChannelBound) {
-				return err
-			}
-			if err := deps.imMgr.BindAdapterToWorkspace(name, workingDir); err != nil {
-				return err
-			}
-			if deps.imMgr.IsMuted(name) {
-				if err := deps.imMgr.UnmuteBinding(name); err != nil {
-					return err
-				}
-			}
-			return im.StartNamedAdapter(context.Background(), cfg.IMSnapshot(), name, deps.imMgr)
-		},
-		OnIMPairingReject: func() error {
-			if deps.imMgr == nil {
-				return fmt.Errorf("IM runtime unavailable")
-			}
-			// The challenge is not needed here: the manager sends the
-			// pairing-rejected receipt to the peer itself (tui2-retirement
-			// S4#22), so every caller of RejectPendingPairing delivers it.
-			_, _, err := deps.imMgr.RejectPendingPairing()
-			if err != nil && !errors.Is(err, im.ErrNoPendingPairing) {
-				return err
-			}
-			return nil
-		},
-		// /im output modes (tui2-retirement S4#18): o persists the global
-		// im.output_mode and switches the emitter (which forwards it to the
-		// runtime); O persists the adapter's own output_mode and reloads the
-		// per-adapter modes the delivery filter runs under.
-		IMOutputModeProvider: func() string { return imEmitter.OutputMode() },
-		OnIMOutputMode:       func(mode string) error { return setOpenTUIIMOutputMode(cfg, imEmitter, mode) },
-		OnIMAdapterOutputMode: func(name, mode string) error {
-			return setOpenTUIIMAdapterOutputMode(cfg, deps.imMgr, name, mode)
-		},
-		IMPairingProvider: func() *tui2.IMPairingInfo {
-			if deps.imMgr == nil {
-				return nil
-			}
-			return imPairingInfoFromSnapshot(deps.imMgr.Snapshot())
-		},
-		OnIMUnbind: func(name string) error {
-			if deps.imMgr == nil {
-				return fmt.Errorf("IM runtime unavailable")
-			}
-			return deps.imMgr.UnbindAdapter(name)
-		},
-		OnIMClearChannel: func(name string) error {
-			if deps.imMgr == nil {
-				return fmt.Errorf("IM runtime unavailable")
-			}
-			return deps.imMgr.ClearChannelByAdapter(name)
-		},
-		OnIMQR: func(name string) (tui2.IMQRSource, error) {
-			return imQROpenTUI(cfg, deps.imMgr, workingDir, name)
-		},
-		// WeChat QR login (S4#12): iLink's QR + status polls; the base URL is the
-		// selected adapter's, or the public host when there is none yet.
-		OnIMWechatQR: func(name string) (string, string, error) {
-			return wechatQRRequestOpenTUI(cfg, name)
-		},
-		OnIMWechatPoll: func(name, token string) (string, string, error) {
-			return wechatPollOpenTUI(cfg, name, token)
-		},
-		// Signal daemon step (S4#10): the form's status line probes the entered
-		// base_url, docker on PATH gates the install offer, and d runs the
-		// legacy Docker command off the UI goroutine.
-		OnIMSignalDaemonCheck:     signalDaemonCheckOpenTUI,
-		OnIMSignalDockerAvailable: signalDaemonDockerAvailableOpenTUI,
-		OnIMSignalDaemonInstall:   signalDaemonInstallOpenTUI,
-		PluginProvider:            func() []tui2.PluginInfo { return openTUIPluginInfos(deps.pluginMgr) },
-		LSPProvider:               lspProvider,
-		OnLSPInstall:              lspInstall,
-		TaskProvider:              taskProvider,
-		OnTaskStatus:              taskStatus,
-		CronProvider:              cronHooks.Provider,
-		OnCronAction:              cronHooks.Action,
-		OnCronCreate:              cronHooks.Create,
-		OnCronUpdate:              cronHooks.Update,
-		OnCronValidate:            cronHooks.Validate,
-	})
+		PluginProvider:    func() []tui2.PluginInfo { return openTUIPluginInfos(deps.pluginMgr) },
+		LSPProvider:       lspProvider,
+		OnLSPInstall:      lspInstall,
+		TaskProvider:      taskProvider,
+		OnTaskStatus:      taskStatus,
+		CronProvider:      cronHooks.Provider,
+		OnCronAction:      cronHooks.Action,
+		OnCronCreate:      cronHooks.Create,
+		OnCronUpdate:      cronHooks.Update,
+		OnCronValidate:    cronHooks.Validate,
+	}
+	// The IM panel acts on this agent's own config and workspace (the manager
+	// is the process's); seats and the Room host wire the same panel over
+	// their own (peer_seat.go) - a binding belongs to the agent whose panel
+	// made it, not to "the process".
+	wireOpenTUIIMPanel(&homeOpts, openTUIIMPanelDeps{cfg: cfg, imMgr: deps.imMgr, imEmitter: imEmitter, workingDir: workingDir, storeDir: storeDir})
+	sh = tui2.New(homeOpts)
 	if fleet, err := startFleet(sh, ag, cfg, store, workingDir, registry, &deps, deps.bypass); err != nil {
 		debug.Log("tui2", "fleet not started: %v", err)
 	} else if fleet != nil {

@@ -34,7 +34,7 @@ func TestOpenTUIWiresPCPanel(t *testing.T) {
 	// stop() runs with the runtime: the defer is in runOpenTUI's own body,
 	// before the shell exists (it is registered where the host is built).
 	stop := strings.Index(body, "defer pc.stop()")
-	newShell := strings.Index(body, "sh = tui2.New(tui2.Options{")
+	newShell := strings.Index(body, "sh = tui2.New(homeOpts)")
 	if stop < 0 || newShell < 0 || stop > newShell {
 		t.Fatalf("defer pc.stop() must be registered with the runtime before the shell is built (stop at %d, shell at %d)", stop, newShell)
 	}
