@@ -196,6 +196,15 @@ func TestBindingWatcher_RestartOnBindSession(t *testing.T) {
 // session at start): the watcher adopts the owner, lifts a foreign mute and
 // starts the adapter. A human's mute (same owner) is never lifted.
 func TestBindingWatcher_AdoptsAChatMovedToAnAgentSession(t *testing.T) {
+	// BindSession starts the watcher itself, and StartBindingWatcher captures
+	// the interval at that moment; a later override leaves that watcher at the
+	// 3 s default while this test polls for 3 s - a coin flip on CI (every run
+	// took 3.3 s either way). So the test cadence goes first, as in the tests
+	// above.
+	origInterval := bindingWatcherInterval
+	bindingWatcherInterval = 50 * time.Millisecond
+	t.Cleanup(func() { bindingWatcherInterval = origInterval })
+
 	dir := t.TempDir()
 	store, err := NewJSONFileBindingStore(filepath.Join(dir, "bindings.json"))
 	if err != nil {
@@ -215,9 +224,7 @@ func TestBindingWatcher_AdoptsAChatMovedToAnAgentSession(t *testing.T) {
 	if err := mgr.BindAgentSession("/ws-agent", "agent-s", nil); err != nil {
 		t.Fatal(err)
 	}
-	origInterval := bindingWatcherInterval
-	bindingWatcherInterval = 50 * time.Millisecond
-	t.Cleanup(func() { bindingWatcherInterval = origInterval })
+	// Already running since BindSession (idempotent); stopped by the defer.
 	mgr.StartBindingWatcher()
 	defer mgr.StopBindingWatcher()
 
