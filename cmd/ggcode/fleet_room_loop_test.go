@@ -1,12 +1,15 @@
 package main
 
 import (
+	"context"
+	"encoding/json"
 	"fmt"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/topcheer/ggcode/internal/peers"
+	toolpkg "github.com/topcheer/ggcode/internal/tool"
 )
 
 // The Room coordination loop at the host (Room audit 2027-01-01): the two
@@ -133,4 +136,115 @@ func TestFleetUIContinueResumesRefusedAgents(t *testing.T) {
 	if _, err := fleet.Say("dev", "@room eight"); err != nil {
 		t.Fatalf("after /continue the agent may speak again: %v", err)
 	}
+}
+
+// roomRows is the Room's non-system rows, oldest first.
+func roomRows(fleet *peers.Fleet) []peers.Message {
+	var out []peers.Message
+	for _, m := range fleet.Room().Messages() {
+		if !peers.IsSystem(m) {
+			out = append(out, m)
+		}
+	}
+	return out
+}
+
+// TestFleetUIBoardRowsFollowTheLanguage (owner directive 2027-01-01: a Room
+// row without i18n gets i18n): the rows the Board tools post - plan_create's
+// assignment rows, task_assign's and task_decline's - are the home shell's
+// catalog in its LIVE language: the zh rows while the Room reads zh, the
+// English keys once the human switches to English. The assigned and declined
+// rows used to be hardcoded Chinese in every language.
+func TestFleetUIBoardRowsFollowTheLanguage(t *testing.T) {
+	fleet, ui, _, _ := roomUI(t)
+	fleet.Translate = ui.tr // startFleet's wiring: fleet rows follow the home shell's language
+	dev := addLoopSeat(t, fleet, "dev")
+	homeReg, devReg := toolpkg.NewRegistry(), toolpkg.NewRegistry()
+	if err := toolpkg.RegisterPeersTools(homeReg, fleet, homeAgentName, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := toolpkg.RegisterPeersTools(devReg, fleet, "dev", nil); err != nil {
+		t.Fatal(err)
+	}
+	run := func(reg *toolpkg.Registry, name, input string) {
+		tl, ok := reg.Get(name)
+		if !ok {
+			t.Fatalf("%s not registered", name)
+		}
+		res, err := tl.Execute(context.Background(), json.RawMessage(input))
+		if err != nil || res.IsError {
+			t.Fatalf("%s: %v %s", name, err, res.Content)
+		}
+	}
+	run(homeReg, "plan_create", `{"subject":"login","tasks":[{"title":"write the form","owner":"dev"}]}`)
+	var listed struct {
+		Plans []struct {
+			ID string `json:"id"`
+		} `json:"plans"`
+	}
+	if err := json.Unmarshal([]byte(mustResult(t, homeReg, "plan_list", `{}`)), &listed); err != nil || len(listed.Plans) != 1 {
+		t.Fatalf("plan_list after plan_create: %v %+v", err, listed)
+	}
+	planID := listed.Plans[0].ID
+	assigned := fmt.Sprintf(ui.tr("@%s task %s assigned (plan %s)"), "dev", "write the form", "login")
+	if assigned == "@%s task %s assigned (plan %s)" || !strings.Contains(assigned, "已分配") {
+		t.Fatalf("fixture: the Room must read zh, got %q", assigned)
+	}
+	got := waitRunnerTexts(t, dev, 1)
+	if !strings.Contains(got[0], assigned) {
+		t.Fatalf("the owner must be woken with the assigned row in the Room's language %q: %q", assigned, got[0])
+	}
+	// task_assign: a new task for dev, same row.
+	run(homeReg, "task_assign", fmt.Sprintf(`{"plan_id":%q,"title":"review","owner":"dev"}`, planID))
+	waitRunnerTexts(t, dev, 2)
+	// task_decline by dev: the coordinator (home) is named, the row is catalogued.
+	run(devReg, "task_decline", fmt.Sprintf(`{"plan_id":%q,"task_id":"t-1","reason":"no API access"}`, planID))
+	declined := fmt.Sprintf(ui.tr("task %s declined (plan %s): %s"), "write the form", "login", "no API access")
+	if declined == "task %s declined (plan %s): %s" || !strings.Contains(declined, "已拒绝") {
+		t.Fatalf("fixture: the decline row must be catalogued in zh, got %q", declined)
+	}
+	var rows []string
+	for _, m := range roomRows(fleet) {
+		rows = append(rows, m.Text)
+	}
+	joined := strings.Join(rows, "\n")
+	for _, want := range []string{assigned, "@" + homeAgentName + " " + declined} {
+		if !strings.Contains(joined, want) {
+			t.Fatalf("the Room log must carry %q, got:\n%s", want, joined)
+		}
+	}
+	// The human switches the home shell to English: the next row follows.
+	home := ui.host.homeShell()
+	if home == nil {
+		t.Fatal("fixture: the home shell")
+	}
+	home.SetLanguage("en")
+	if got := ui.tr("task %s declined (plan %s): %s"); got != "task %s declined (plan %s): %s" {
+		t.Fatalf("fixture: English must render the keys, got %q", got)
+	}
+	before := len(roomRows(fleet))
+	run(homeReg, "task_assign", fmt.Sprintf(`{"plan_id":%q,"task_id":"t-1","owner":"dev"}`, planID))
+	waitRunnerTexts(t, dev, 3)
+	after := roomRows(fleet)
+	if len(after) != before+1 || after[len(after)-1].Text != "@dev task write the form assigned (plan login)" {
+		nearest := after[len(after)-1].Text
+		t.Fatalf("after the switch the row must be the English key, got %q (%d new rows)", nearest, len(after)-before)
+	}
+	if strings.Contains(after[len(after)-1].Text, "已分配") {
+		t.Fatal("the hardcoded Chinese row must be gone for good")
+	}
+}
+
+// mustResult runs a registered tool and returns its result body.
+func mustResult(t *testing.T, reg *toolpkg.Registry, name, input string) string {
+	t.Helper()
+	tl, ok := reg.Get(name)
+	if !ok {
+		t.Fatalf("%s not registered", name)
+	}
+	res, err := tl.Execute(context.Background(), json.RawMessage(input))
+	if err != nil || res.IsError {
+		t.Fatalf("%s: %v %s", name, err, res.Content)
+	}
+	return res.Content
 }
