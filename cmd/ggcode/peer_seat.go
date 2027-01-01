@@ -756,6 +756,12 @@ func (h *peerHost) buildPeerSeat(spec peers.AgentSpec) (*peerSeat, error) {
 			taskMgr: s.taskMgr, cronScheduler: s.cron, configPath: h.cfgFile, core: rt, acpMgr: s.acpMgr,
 			refreshSystemPrompt: refreshAgentSystemPrompt,
 			lanchat:             h.deps.lanchat,
+			// The host's active mobile share (fleet_tunnel_hooks.go), so the
+			// sub-agent/teammate mirror wireOpenTUIRuntime installs on the
+			// seat's manager reaches the phone from a seat too (D4). Without
+			// it the projection's broker() was nil and every callback returned
+			// before pushing (tui2-tool-wiring audit, P3).
+			shareBroker: h.tunnelBroker,
 		}
 		wireOpenTUIAskUser(registry, sh)
 		installOpenTUICronEnqueue(sh, s.cron)

@@ -339,6 +339,16 @@ func TestWireOpenTUIExternalToolsConnectsBuiltins(t *testing.T) {
 	if _, ok := registry.Get("lanchat"); !ok {
 		t.Fatal("lanchat tool missing")
 	}
+	// An unwired share tool is hidden from the model's tool list
+	// (tool.AvailabilityChecker, tui2-tool-wiring audit P2), so the home -
+	// wired here before the first call - must still advertise both.
+	advertised := map[string]bool{}
+	for _, d := range registry.ToDefinitions() {
+		advertised[d.Name] = true
+	}
+	if !advertised["start_share"] || !advertised["stop_share"] {
+		t.Fatalf("the home must advertise start_share and stop_share once wired, got %v", advertised)
+	}
 }
 
 type fakeWebUIAgent struct{}

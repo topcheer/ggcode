@@ -3935,6 +3935,21 @@ func wireOpenTUIRuntime(sh *tui2.Shell, ag *agent.Agent, policy permission.Permi
 				openTUIRecordDelegatedUsage(backend, ag, usage, "subagent")
 			},
 		})
+		// screen_agent plans with the session provider the same way (each
+		// planner round bypasses the loop, so the same delegated sink). The
+		// retired REPL registered it on the main registry and the daemon, the
+		// pipe and the ACP/desktop runtime (NewSubAgentManager) still do; tui2
+		// registered it nowhere, although docs/guide/desktop-control-tool.md
+		// documents it (tui2-tool-wiring audit, P1). One site covers the home
+		// and every seat.
+		_ = registry.Register(toolpkg.ScreenAgentTool{
+			Provider:       deps.prov,
+			ProviderGetter: providerGetter,
+			WorkingDir:     workingDir,
+			OnUsage: func(usage provider.TokenUsage) {
+				openTUIRecordDelegatedUsage(backend, ag, usage, "subagent")
+			},
+		})
 		_ = registry.Register(toolpkg.WaitAgentTool{Manager: deps.subMgr, ParentModel: spawnModel, CascadeHints: cascadeHints})
 		_ = registry.Register(toolpkg.ListAgentsTool{Manager: deps.subMgr, ParentModel: spawnModel, CascadeHints: cascadeHints})
 		_ = registry.Register(toolpkg.CancelAgentTool{Manager: deps.subMgr})
