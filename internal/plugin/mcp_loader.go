@@ -233,6 +233,17 @@ func (m *MCPPlugin) connect(ctx context.Context, eager bool) (*mcp.Adapter, erro
 	}
 	if started {
 		client = s.currentClient()
+		if client == nil {
+			// The instance was closed between the start and here (a sibling's
+			// reconnect or reauth): there is no transport to be connected to.
+			err := fmt.Errorf("mcp[%s]: server went away after its start", m.cfg.Name)
+			m.dropShared(s)
+			m.mu.Lock()
+			m.status = MCPStatusFailed
+			m.lastError = normalizeMCPError(err)
+			m.mu.Unlock()
+			return nil, err
+		}
 	}
 	tools := listing.Tools
 

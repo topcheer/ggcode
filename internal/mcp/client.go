@@ -275,6 +275,11 @@ func (c *Client) EnsureStarted(ctx context.Context) error {
 		// ran out of the caller's time keeps the bare context error, which the
 		// UI renders as "connection timed out".
 		_ = c.Close()
+		// Close waited for the process and its stderr capture, so the summary
+		// is complete now - a server that died during initialize reported
+		// "EOF" without the line it printed, which was the only reason it died
+		// (#6399). withStderr does not repeat a summary the error already has.
+		err = c.withStderr(err)
 	} else {
 		c.startMu.Lock()
 		c.ready = true

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -75,11 +76,18 @@ func TestMCPServerHelperProcess(t *testing.T) {
 		var reply mcp.Response
 		reply.JSONRPC = "2.0"
 		reply.ID = req.ID
+		// GGCODE_MCP_FAKE_LISTING=empty: a complete handshake that lists no
+		// tools (a prompts-only server, #4042) - the zero-tools regression.
+		emptyListing := os.Getenv("GGCODE_MCP_FAKE_LISTING") == "empty"
 		switch req.Method {
 		case "initialize":
 			reply.Result = json.RawMessage(`{"protocolVersion":"2025-11-25","capabilities":{"tools":{}},"serverInfo":{"name":"fake","version":"1"},"instructions":"fake instructions"}`)
 		case "tools/list":
-			reply.Result = json.RawMessage(`{"tools":[{"name":"ping","description":"Ping the fake server","inputSchema":{"type":"object","properties":{}}}]}`)
+			if emptyListing {
+				reply.Result = json.RawMessage(`{"tools":[]}`)
+			} else {
+				reply.Result = json.RawMessage(`{"tools":[{"name":"ping","description":"Ping the fake server","inputSchema":{"type":"object","properties":{}}}]}`)
+			}
 		case "tools/call":
 			var params struct {
 				Params struct {
@@ -489,5 +497,244 @@ func TestSharedServerLazyStartSingleFlightHandshake(t *testing.T) {
 			}
 			break
 		}
+	}
+}
+
+// ---- failed start / failed handshake must stay failed (#6399) ----
+
+// waitRegistered polls the registry until name is registered: a reconnect
+// reports connected a moment before its tools are re-registered.
+func waitRegistered(t *testing.T, reg *tool.Registry, name string) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		if _, ok := reg.Get(name); ok {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("tool %s not registered after reconnect", name)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+// waitForStatus polls the plugin's status until it reaches want or the
+// timeout; it returns every status seen meanwhile so a test can assert that
+// a failed server was never reported connected in between.
+func waitForStatus(t *testing.T, p *MCPPlugin, want MCPStatus, timeout time.Duration) (MCPStatus, map[MCPStatus]bool) {
+	t.Helper()
+	seen := map[MCPStatus]bool{}
+	deadline := time.Now().Add(timeout)
+	for {
+		st := p.Status()
+		seen[st] = true
+		if st == want {
+			return st, seen
+		}
+		if time.Now().After(deadline) {
+			return st, seen
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+}
+
+// The live regression: a stdio server that dies during initialize used to be
+// reported connected with 0 tools and no error on every seat, because the
+// failed handshake left an empty listing behind that the next attach took
+// for a server with zero tools. It must stay failed with the stderr summary
+// (what main showed), through connectWithRetry's whole backoff window, no
+// listing cache may be written, and a later seat must start it again rather
+// than arm from nothing.
+func TestSharedServerFailedStartStaysFailedAndIsRetried(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("needs /bin/sh")
+	}
+	t.Setenv("HOME", t.TempDir())
+	starts := filepath.Join(t.TempDir(), "boom.starts")
+	cfg := config.MCPServerConfig{
+		Name:    "boom",
+		Type:    "stdio",
+		Command: "/bin/sh",
+		Args:    []string{"-c", `echo "start $$" >> "$GGCODE_BOOM_STARTS"; echo boom-stderr 1>&2; exit 3`},
+		Env:     map[string]string{"GGCODE_BOOM_STARTS": starts},
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+
+	// Seat 1: session build. connectWithRetry tries at 0s, 1s and 3s.
+	reg1 := tool.NewRegistry()
+	m1 := NewMCPManager([]config.MCPServerConfig{cfg}, reg1, "")
+	t.Cleanup(func() { _ = m1.Close() })
+	m1.StartBackground(ctx)
+	st, _ := waitForStatus(t, m1.pluginByName("boom"), MCPStatusFailed, 10*time.Second)
+	info := m1.pluginByName("boom").Info()
+	if st != MCPStatusFailed {
+		t.Fatalf("a server that dies at initialize reports %v (%d tools, error=%q), want failed", st, len(info.ToolNames), info.Error)
+	}
+	if !strings.Contains(info.Error, "boom-stderr") || !strings.Contains(info.Error, "initialize") {
+		t.Fatalf("the error must carry the handshake failure and the server stderr, got %q", info.Error)
+	}
+	// Through the rest of the backoff window (the 1s and 3s retries) the
+	// server is retried for real - never reported connected from a failed
+	// start - and ends failed with the reason.
+	seen := map[MCPStatus]bool{}
+	deadline := time.Now().Add(5500 * time.Millisecond)
+	for time.Now().Before(deadline) {
+		seen[m1.pluginByName("boom").Status()] = true
+		time.Sleep(25 * time.Millisecond)
+	}
+	if seen[MCPStatusConnected] {
+		t.Fatal("a failed start was reported connected during the retry window")
+	}
+	if got := countStarts(t, starts); got < 3 {
+		t.Fatalf("connectWithRetry started the server %d times, want the 3 attempts of its backoff", got)
+	}
+	if got := m1.pluginByName("boom").LastError(); !strings.Contains(got, "boom-stderr") {
+		t.Fatalf("last error after the retries = %q, want the stderr summary", got)
+	}
+
+	// Nothing from the failure may arm a later attach: no in-memory listing,
+	// no cache file.
+	s := sharedAcquire(cfg)
+	if _, ok := s.cachedListing(); ok {
+		t.Fatal("a failed handshake must not satisfy cachedListing()")
+	}
+	if path := s.listingPath(); path != "" {
+		if _, err := os.Stat(path); !os.IsNotExist(err) {
+			t.Fatalf("listing cache %s written for a server that never completed a handshake (stat err=%v)", path, err)
+		}
+	}
+
+	// Seat 2, built after the failure: it must start the server again (a
+	// real attempt, counted) instead of inheriting connected-with-0-tools.
+	before := countStarts(t, starts)
+	reg2 := tool.NewRegistry()
+	m2 := NewMCPManager([]config.MCPServerConfig{cfg}, reg2, "")
+	t.Cleanup(func() { _ = m2.Close() })
+	m2.StartBackground(ctx)
+	st2, seen2 := waitForStatus(t, m2.pluginByName("boom"), MCPStatusFailed, 10*time.Second)
+	if st2 != MCPStatusFailed || seen2[MCPStatusConnected] {
+		t.Fatalf("seat 2 reports %v (seen %v), want failed and never connected", st2, seen2)
+	}
+	if got := countStarts(t, starts); got <= before {
+		t.Fatalf("seat 2 armed from a poisoned listing: starts %d, want more than %d", got, before)
+	}
+	if got := m2.pluginByName("boom").LastError(); !strings.Contains(got, "boom-stderr") {
+		t.Fatalf("seat 2 error = %q, want the stderr summary", got)
+	}
+	cancel()
+}
+
+// The other side of the rule: a server whose handshake succeeds and lists
+// zero tools is connected with zero tools - the handshake decides, not the
+// tool count - and its listing is cached, so the next session arms from it.
+func TestSharedServerZeroToolsAfterHandshakeIsConnected(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	starts := filepath.Join(t.TempDir(), "starts.log")
+	cfg := fakeServerConfig(t, "empty", starts, map[string]string{"GGCODE_MCP_FAKE_LISTING": "empty"})
+
+	reg1 := tool.NewRegistry()
+	m1 := NewMCPManager([]config.MCPServerConfig{cfg}, reg1, "")
+	if warnings := m1.ConnectAll(t.Context()); len(warnings) != 0 {
+		t.Fatalf("zero-tool connect warnings: %v", warnings)
+	}
+	waitStarts(t, starts, 1)
+	info := m1.pluginByName("empty").Info()
+	if info.Status != MCPStatusConnected || len(info.ToolNames) != 0 || info.Error != "" {
+		t.Fatalf("zero-tool server: status=%v tools=%d error=%q, want connected / 0 / \"\"", info.Status, len(info.ToolNames), info.Error)
+	}
+	s := sharedAcquire(cfg)
+	data, err := os.ReadFile(s.listingPath())
+	if err != nil {
+		t.Fatalf("a successful zero-tool handshake must be cached: %v", err)
+	}
+	var cached sharedListing
+	if err := json.Unmarshal(data, &cached); err != nil || !cached.HandshakeOK || len(cached.Tools) != 0 {
+		t.Fatalf("cache = (%+v, %v), want handshake_ok with 0 tools", cached.Tools, err)
+	}
+	if err := m1.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	// The next session arms from the cache: connected with 0 tools, no start.
+	reg2 := tool.NewRegistry()
+	m2 := NewMCPManager([]config.MCPServerConfig{cfg}, reg2, "")
+	t.Cleanup(func() { _ = m2.Close() })
+	if warnings := m2.ConnectAll(t.Context()); len(warnings) != 0 {
+		t.Fatalf("armed zero-tool connect warnings: %v", warnings)
+	}
+	info = m2.pluginByName("empty").Info()
+	if info.Status != MCPStatusConnected || len(info.ToolNames) != 0 || info.Error != "" {
+		t.Fatalf("armed zero-tool server: status=%v tools=%d error=%q, want connected / 0 / \"\"", info.Status, len(info.ToolNames), info.Error)
+	}
+	if got := countStarts(t, starts); got != 1 {
+		t.Fatalf("arming from the cached zero-tool listing started %d servers, want 0 new", got-1)
+	}
+}
+
+// A lazily armed server whose first start fails (the tool call got the
+// error) is retried by the recovery loop with the reconnect backoff, so a
+// transient startup failure heals: the fault is removed and the next retry
+// reconnects the plugin on a fresh process and the tool answers.
+func TestSharedServerLazyStartFailureHeals(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	starts := filepath.Join(t.TempDir(), "starts.log")
+	cfg := fakeServerConfig(t, "heal", starts, nil)
+	reg1 := tool.NewRegistry()
+	m1 := NewMCPManager([]config.MCPServerConfig{cfg}, reg1, "")
+	if warnings := m1.ConnectAll(t.Context()); len(warnings) != 0 {
+		t.Fatalf("first connect warnings: %v", warnings)
+	}
+	waitStarts(t, starts, 1)
+	if err := m1.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	// Armed from the cache; the helper now dies before the handshake.
+	if err := os.WriteFile(starts+".fail", []byte("die"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Remove(starts + ".fail") })
+	reg2 := tool.NewRegistry()
+	m2 := NewMCPManager([]config.MCPServerConfig{cfg}, reg2, "")
+	t.Cleanup(func() { _ = m2.Close() })
+	if warnings := m2.ConnectAll(t.Context()); len(warnings) != 0 {
+		t.Fatalf("lazy connect warnings: %v", warnings)
+	}
+	tl, ok := reg2.Get("mcp__heal__ping")
+	if !ok {
+		t.Fatal("tools must be registered from the cached listing")
+	}
+	res, err := tl.Execute(context.Background(), json.RawMessage(`{}`))
+	if err != nil || !res.IsError {
+		t.Fatalf("the first tool call must fail the start, got (%q, %v)", res.Content, err)
+	}
+	if !strings.Contains(res.Content, "failing on request") {
+		t.Fatalf("the start error must carry the server stderr, got %q", res.Content)
+	}
+	if st, _ := waitForStatus(t, m2.pluginByName("heal"), MCPStatusFailed, 5*time.Second); st != MCPStatusFailed {
+		t.Fatalf("status after the failed lazy start = %v, want failed", st)
+	}
+	if got := m2.pluginByName("heal").LastError(); !strings.Contains(got, "failing on request") {
+		t.Fatalf("last error = %q, want the server stderr", got)
+	}
+	// The good listing survived the failure: it is what the retry arms from.
+	if l, ok := sharedAcquire(cfg).cachedListing(); !ok || len(l.Tools) != 1 {
+		t.Fatalf("the cached listing must survive a failed start, got (%d tools, %v)", len(l.Tools), ok)
+	}
+
+	// The fault goes away; the recovery loop's first retry (2s) heals it.
+	if err := os.Remove(starts + ".fail"); err != nil {
+		t.Fatal(err)
+	}
+	if st, _ := waitForStatus(t, m2.pluginByName("heal"), MCPStatusConnected, 10*time.Second); st != MCPStatusConnected {
+		t.Fatalf("the recovery loop did not reconnect the server: status=%v error=%q", st, m2.pluginByName("heal").LastError())
+	}
+	waitStarts(t, starts, 2)
+	waitRegistered(t, reg2, "mcp__heal__ping")
+	if got := m2.pluginByName("heal").LastError(); got != "" {
+		t.Fatalf("error after healing = %q, want \"\"", got)
+	}
+	if got := callPing(t, reg2, "heal"); got != "pong" {
+		t.Fatalf("ping after healing = %q, want pong", got)
 	}
 }

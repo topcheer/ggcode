@@ -41,13 +41,30 @@ import (
 
 // sharedListing is what a plugin needs from a server to register its tools
 // without talking to it: the discovered capabilities plus the instructions.
+//
+// HandshakeOK is what separates a real listing from a failed start
+// (#6399): initialize / tools-list can fail after the transport is up, and
+// that failure used to leave an empty listing behind that the next attach
+// took for a server with zero tools - every seat then showed "connected,
+// 0 tools" for a process that had died at initialize. A listing is kept (in
+// memory and in the cache file) only when the handshake succeeded, so a
+// zero-tool server is still a connected zero-tool server, while a failed
+// one stays failed and is started again.
 type sharedListing struct {
 	Tools        []mcp.ToolDefinition `json:"tools"`
 	Prompts      []string             `json:"prompts,omitempty"`
 	Resources    []string             `json:"resources,omitempty"`
 	Templates    []string             `json:"templates,omitempty"`
 	Instructions string               `json:"instructions,omitempty"`
+	HandshakeOK  bool                 `json:"handshake_ok"`
 	SavedAt      time.Time            `json:"saved_at"`
+}
+
+// usable reports whether a listing may arm a plugin: only one taken from a
+// successful handshake. The tool count is not the criterion - a server may
+// legitimately list no tools (#4042) - the handshake is.
+func (l sharedListing) usable() bool {
+	return l.HandshakeOK && !l.SavedAt.IsZero()
 }
 
 // sharedServer is one transport instance plus the plugins attached to it.
@@ -323,25 +340,34 @@ func (s *sharedServer) start(ctx context.Context) (*mcp.Client, sharedListing, e
 // is up: initialize and discover the capabilities (discoverCapabilities does
 // the initialize handshake), keep the listing. Exactly one initialize per
 // transport - a stateful server rejects a second one.
+//
+// A failed handshake keeps the previous good listing and writes nothing
+// (#6399): the failure is the caller's to report, and an empty listing
+// left here would arm the next attach as "connected with 0 tools".
 func (s *sharedServer) handshake(ctx context.Context, c *mcp.Client) error {
 	tools, prompts, resources, templates, derr := discoverCapabilities(ctx, c)
-	listing := sharedListing{
-		Tools:        tools,
-		Prompts:      prompts,
-		Resources:    resources,
-		Templates:    templates,
-		Instructions: c.Instructions(),
-		SavedAt:      time.Now(),
-	}
 	s.mu.Lock()
 	if s.client == c {
-		s.listing = listing
 		s.live = derr == nil
 	}
 	s.mu.Unlock()
 	if derr != nil {
 		return derr
 	}
+	listing := sharedListing{
+		Tools:        tools,
+		Prompts:      prompts,
+		Resources:    resources,
+		Templates:    templates,
+		Instructions: c.Instructions(),
+		HandshakeOK:  true,
+		SavedAt:      time.Now(),
+	}
+	s.mu.Lock()
+	if s.client == c {
+		s.listing = listing
+	}
+	s.mu.Unlock()
 	s.persistListing(listing)
 	return nil
 }
@@ -406,10 +432,12 @@ func (s *sharedServer) closeIf(c *mcp.Client, reason string) {
 }
 
 // cachedListing returns the listing a plugin can register its tools from
-// without a start: the in-memory one, else the on-disk one.
+// without a start: the in-memory one, else the on-disk one. Only a listing
+// from a successful handshake qualifies (usable), so a server whose last
+// start failed is started again instead of being armed from nothing.
 func (s *sharedServer) cachedListing() (sharedListing, bool) {
 	s.mu.Lock()
-	if !s.listing.SavedAt.IsZero() {
+	if s.listing.usable() {
 		l := s.listing
 		s.mu.Unlock()
 		return l, true
@@ -420,7 +448,7 @@ func (s *sharedServer) cachedListing() (sharedListing, bool) {
 		return sharedListing{}, false
 	}
 	s.mu.Lock()
-	if s.listing.SavedAt.IsZero() {
+	if !s.listing.usable() {
 		s.listing = l
 	}
 	l = s.listing
@@ -467,7 +495,14 @@ func (s *sharedServer) listingPath() string {
 	return filepath.Join(dir, s.key+".json")
 }
 
+// persistListing writes the listing cache file. A listing that did not come
+// from a successful handshake is never written (#6399): the file is what a
+// later session arms its tools from, and an empty one would make every seat
+// show a dead server as connected with no tools.
 func (s *sharedServer) persistListing(l sharedListing) {
+	if !l.usable() {
+		return
+	}
 	path := s.listingPath()
 	if path == "" {
 		return
@@ -502,8 +537,10 @@ func (s *sharedServer) readListingFile() (sharedListing, bool) {
 		return sharedListing{}, false
 	}
 	var l sharedListing
-	if err := json.Unmarshal(data, &l); err != nil || l.SavedAt.IsZero() {
-		debug.Log("mcp-shared", "server=%s: ignoring unreadable listing cache %s", s.cfg.Name, path)
+	// A file without handshake_ok is from a failed start (or a build before
+	// the marker existed): not a listing to arm from, start the server.
+	if err := json.Unmarshal(data, &l); err != nil || !l.usable() {
+		debug.Log("mcp-shared", "server=%s: ignoring listing cache without a successful handshake %s", s.cfg.Name, path)
 		return sharedListing{}, false
 	}
 	return l, true
