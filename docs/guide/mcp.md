@@ -254,9 +254,15 @@ The `initialize` handshake is never cancelled, as the protocol forbids. Late res
 
 No configuration is needed — cancellation propagation is always on for supported servers.
 
-## Auto-Start
+## Auto-Start and Shared Instances
 
-MCP servers start automatically when ggcode launches. If a server fails to start, a warning is shown in the TUI.
+MCP servers connect automatically when ggcode launches. If a server fails to start, a warning is shown in the TUI.
+
+**One server process per distinct config.** Within one ggcode process, servers whose *transport config* is identical share one running instance, however many sessions, seats or agents reference it. In a Room host with 35 seats and 7 configured servers that is 7 server processes instead of 245 (the surveyed host ran 941 child processes before this). The identity is the normalized transport, command, args, the `env` entries that differ from ggcode's own environment, URL and headers; the server `name`, `read_only` and `allow_tool_drift` are per-plugin and do not split instances. Remote (HTTP/SSE/WS) servers also keep their **name** in the identity, because the OAuth token store is keyed by it - `cf` and `cf2` on the same URL stay two accounts (see "Multiple Same-URL Servers"). Only the transport is shared: every agent keeps its own tool names (`mcp__<server>__<tool>`), allowlists, read-only policy and drift baseline. Server-to-client requests on a shared instance (sampling, elicitation) are answered by the first agent that attached to it.
+
+**Lazy start (stdio).** A stdio server is spawned on the first tool call that needs it, not at session start. The tool listing of a server that has run before is cached under `~/.ggcode/mcp-listing/<config-hash>.json`, so a session registers its MCP tools from the listing without spawning anything; a session that never calls an MCP tool never starts a server. The first call starts the process (one start per config, however many callers), performs the handshake and refreshes the listing - a change in tool definitions is reported through the usual drift alert. A start failure reaches the caller of that first tool with `mcp[<server>]: starting server: ...` followed by the server's last stderr lines, so a config error such as an unresolved `${...}` placeholder is visible where it happened; the `/mcp` panel shows the server as failed - never as connected with no tools - while ggcode keeps retrying in the background. Only a listing from a successful handshake is cached; a failed start writes none. A config that has never run in this user account starts once at session build to learn its listing, exactly as before. The last agent referencing an instance closes it when it goes; the instance is started again on the next use. A lazily armed server shows as **connected** in `/mcp` because its tools work.
+
+**Precompiled `go run` servers.** A stdio server configured as `go run pkg@version [args...]` is compiled once per version into `~/.ggcode/mcp-bin/<version-hash>/server` and started from that binary, instead of `go run` recompiling on every start and staying resident as the server's parent. `@latest` and other version queries are resolved to a concrete version on each start, so a new release is picked up the next time the server starts (and built once). Only the module-aware `pkg@version` form is precompiled - `go run .` or `go run ./cmd/x` track the working tree and keep `go run` (they still get the shared instance). A build that fails falls back to `go run` for that start. Set `GGCODE_MCP_GORUN=off` to disable precompiling; delete `~/.ggcode/mcp-bin` to force a rebuild.
 
 ## OAuth Support
 
@@ -338,6 +344,8 @@ Servers implementing the MCP 2026-07-28 spec (SEP-2549) attach a `ttlMs` freshne
 - `notifications/tools/list_changed`, `notifications/prompts/list_changed`, `notifications/resources/list_changed` and `notifications/resources/updated` invalidate the affected entries immediately, so hot tool refreshes still observe fresh data.
 - Re-initializing a connection (including reconnects) clears the whole cache.
 - Servers that do not send `ttlMs` (all pre-2026-07-28 servers) are never cached — behavior is unchanged for them.
+
+Separately, the **startup listing cache** (`~/.ggcode/mcp-listing/`) is what makes lazy start possible: it stores each server's last discovered tools, prompts and resources so a new session can register its MCP tools before the server process exists. It is written after every successful handshake and read only when no instance of that config is running in the current process; the first tool call then verifies it against the live server (see "Auto-Start and Shared Instances").
 
 ## Agent Plugins (agent-plugins.org)
 

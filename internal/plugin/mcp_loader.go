@@ -90,6 +90,15 @@ type MCPPlugin struct {
 
 	registry *tool.Registry
 
+	// shared is the process-wide server instance this plugin is attached to
+	// (mcp_shared.go); every plugin with the same transport config attaches
+	// to one. nil until the first successful connect.
+	shared *sharedServer
+	// reconnectMu serializes attemptReconnect on this plugin: the crash
+	// watcher, a sibling plugin's reconnect and a failed lazy start can all
+	// trigger one; the extra callers see the finished reconnect.
+	reconnectMu sync.Mutex
+
 	samplingHandler mcp.SamplingHandler
 
 	elicitationHandler mcp.ElicitationHandler
@@ -175,6 +184,18 @@ func isWSConnError(err error) bool {
 }
 
 func (m *MCPPlugin) Connect(ctx context.Context) (*mcp.Adapter, error) {
+	return m.connect(ctx, false)
+}
+
+// connect attaches the plugin to the shared server instance for its config
+// and builds its adapter from the instance's tool listing. eager is false at
+// session build: a stdio server whose listing is already known (in memory
+// or in the listing cache) is armed but not started - the first tool call
+// starts it (mcp_shared.go). eager is true for user actions (retry,
+// reconnect, install, reload) and attemptReconnect; remote servers and a
+// config that has never run start now either way, so a startup error
+// reaches the caller exactly as before.
+func (m *MCPPlugin) connect(ctx context.Context, eager bool) (*mcp.Adapter, error) {
 	m.mu.RLock()
 	if m.adapter != nil {
 		adapter := m.adapter
@@ -183,57 +204,61 @@ func (m *MCPPlugin) Connect(ctx context.Context) (*mcp.Adapter, error) {
 	}
 	m.mu.RUnlock()
 
-	client := mcp.NewClientFromConfig(m.cfg)
-	if m.samplingHandler != nil {
-		client.SetSamplingHandler(m.samplingHandler)
-	}
-	if m.elicitationHandler != nil {
-		client.SetElicitationHandler(m.elicitationHandler)
-	}
+	s := sharedAcquire(m.cfg)
+	client := s.attach(m)
 	m.mu.Lock()
 	forceReauth := m.forceReauthPending
 	m.forceReauthPending = false
 	m.mu.Unlock()
 	if forceReauth && client != nil {
-
 		_ = client.ForceReauth()
 	}
-	if err := client.Start(ctx); err != nil {
-		m.mu.Lock()
-		m.status = MCPStatusFailed
-		m.lastError = normalizeMCPError(err)
-		m.mu.Unlock()
-		return nil, err
-	}
-	tools, prompts, resources, templates, err := discoverCapabilities(ctx, client)
+
+	listing, started, err := s.listingFor(ctx, eager)
 	if err != nil {
 		var oauthErr *mcp.OAuthRequiredError
 		if errors.As(err, &oauthErr) {
-			_ = client.Close()
+			m.dropShared(s)
 			return nil, &MCPOAuthRequiredError{
 				ServerName: m.cfg.Name,
 				Handler:    oauthErr.Handler,
 			}
 		}
-		client.Close()
+		m.dropShared(s)
 		m.mu.Lock()
 		m.status = MCPStatusFailed
 		m.lastError = normalizeMCPError(err)
 		m.mu.Unlock()
 		return nil, err
 	}
+	if started {
+		client = s.currentClient()
+		if client == nil {
+			// The instance was closed between the start and here (a sibling's
+			// reconnect or reauth): there is no transport to be connected to.
+			err := fmt.Errorf("mcp[%s]: server went away after its start", m.cfg.Name)
+			m.dropShared(s)
+			m.mu.Lock()
+			m.status = MCPStatusFailed
+			m.lastError = normalizeMCPError(err)
+			m.mu.Unlock()
+			return nil, err
+		}
+	}
+	tools := listing.Tools
 
 	m.mu.Lock()
-	defer m.mu.Unlock()
 	if m.closed {
-
-		_ = client.Close()
+		m.mu.Unlock()
+		m.dropShared(s)
 		return nil, fmt.Errorf("mcp server %q closed during connect", m.cfg.Name)
 	}
 	if m.adapter != nil {
-		_ = client.Close()
-		return m.adapter, nil
+		adapter := m.adapter
+		m.mu.Unlock()
+		return adapter, nil
 	}
+	m.shared = s
 	m.client = client
 	if m.cfg.ReadOnly {
 		m.adapter = mcp.NewReadOnlyAdapter(m.cfg.Name, client, tools)
@@ -241,7 +266,7 @@ func (m *MCPPlugin) Connect(ctx context.Context) (*mcp.Adapter, error) {
 		m.adapter = mcp.NewAdapter(m.cfg.Name, client, tools)
 	}
 
-	m.adapter.SetServerInstructions(client.Instructions())
+	m.adapter.SetServerInstructions(listing.Instructions)
 	m.connected = true
 	m.awaitingOAuth = false
 	m.status = MCPStatusConnected
@@ -250,20 +275,104 @@ func (m *MCPPlugin) Connect(ctx context.Context) (*mcp.Adapter, error) {
 	if added, removed, fire := m.recordToolBaselineLocked(m.toolsHash, toolNamesOf(tools)); fire {
 		m.notifyToolDrift(added, removed)
 	}
-	m.prompts = prompts
-	m.resources = resources
-	m.resourceTemplates = templates
-	m.setupNotificationHandler(client)
+	m.prompts = listing.Prompts
+	m.resources = listing.Resources
+	m.resourceTemplates = listing.Templates
+	live := client.Started()
+	m.mu.Unlock()
 
-	m.startReconnectWatcher(client)
-	m.startWSHealthProbe(client)
+	if live {
+		m.startReconnectWatcher(client)
+		m.startWSHealthProbe(client)
+	}
+	debug.Log("mcp-connect", "server=%s attached to shared instance %s (started=%v)", m.cfg.Name, s.key, live)
 	return m.adapter, nil
+}
+
+// dropShared detaches a plugin whose connect failed before it became a
+// member (a plugin that was already attached keeps its seat: its reconnect
+// loop may still land).
+func (m *MCPPlugin) dropShared(s *sharedServer) {
+	m.mu.RLock()
+	member := m.shared == s
+	m.mu.RUnlock()
+	if !member {
+		s.release(m)
+	}
+}
+
+// sharedReady adopts a transport that just came up (the first tool call on a
+// lazily armed server, or a sibling plugin's start): the plugin's adapter was
+// built from the cached listing, so the listing is refreshed and the crash
+// watcher starts now that there is a process to watch.
+func (m *MCPPlugin) sharedReady(s *sharedServer, c *mcp.Client, l sharedListing) {
+	m.mu.RLock()
+	mine := m.shared == s && !m.closed && m.client == c && m.adapter != nil
+	m.mu.RUnlock()
+	if !mine {
+		return
+	}
+	m.mu.Lock()
+	if len(l.Prompts) > 0 {
+		m.prompts = l.Prompts
+	}
+	if len(l.Resources) > 0 {
+		m.resources = l.Resources
+	}
+	if len(l.Templates) > 0 {
+		m.resourceTemplates = l.Templates
+	}
+	m.status = MCPStatusConnected
+	m.lastError = ""
+	m.mu.Unlock()
+
+	m.startReconnectWatcher(c)
+	m.startWSHealthProbe(c)
+	m.postConnect()
+	if _, _, err := m.refreshTools(c); err != nil {
+		debug.Log("mcp-notif", "server=%s: listing refresh after lazy start failed: %v", m.cfg.Name, err)
+	}
+	m.notifyStateChange()
+}
+
+// sharedStartFailed records a failed lazy start (the caller of the tool got
+// the error) and schedules the same recovery a crash gets.
+func (m *MCPPlugin) sharedStartFailed(s *sharedServer, c *mcp.Client, err error) {
+	m.mu.RLock()
+	mine := m.shared == s && !m.closed && m.client == c
+	m.mu.RUnlock()
+	if !mine {
+		return
+	}
+	m.mu.Lock()
+	m.connected = false
+	m.status = MCPStatusFailed
+	m.lastError = normalizeMCPError(err)
+	m.mu.Unlock()
+	m.notifyStateChange()
+	debug.Log("mcp-connect", "server=%s lazy start failed: %v", m.cfg.Name, err)
+	m.startLazyRecovery()
+}
+
+// sharedTransportClosed is called on every attached plugin when the shared
+// transport went away (crash, sibling reconnect, reauth): each rebuilds its
+// adapter on the next start, like it does for its own crash.
+func (m *MCPPlugin) sharedTransportClosed(s *sharedServer, c *mcp.Client) {
+	m.mu.RLock()
+	mine := m.shared == s && !m.closed && m.client == c
+	m.mu.RUnlock()
+	if !mine {
+		return
+	}
+	safego.Go("plugin.mcp.sharedReconnect", func() {
+		m.reconnectIfDead(context.Background())
+	})
 }
 
 func (m *MCPPlugin) postConnect() {
 	m.mu.RLock()
 	client := m.client
-	live := m.client != nil && !m.closed
+	live := m.client != nil && !m.closed && m.client.Started()
 	m.mu.RUnlock()
 	if !live {
 		return
@@ -279,36 +388,42 @@ func (m *MCPPlugin) setupModernSubscriptions(client *mcp.Client) {
 	}
 }
 
-func (m *MCPPlugin) setupNotificationHandler(client *mcp.Client) {
-	client.SetNotificationHandler(func(method string, params json.RawMessage) {
-		switch method {
-		case "notifications/tools/list_changed":
-			debug.Log("mcp-notif", "server=%s tools/list_changed received, refreshing tools", m.cfg.Name)
-			m.refreshTools(client)
-		case "notifications/resources/list_changed":
-			debug.Log("mcp-notif", "server=%s resources/list_changed received, refreshing resources", m.cfg.Name)
-			m.refreshResources(client)
-		case "notifications/resources/updated":
-			m.markResourceUpdatedFromParams(params)
-		case "notifications/prompts/list_changed":
-			debug.Log("mcp-notif", "server=%s prompts/list_changed received", m.cfg.Name)
-		case "notifications/message":
+// handleNotification receives every notification the shared transport emits;
+// each attached plugin reacts for its own adapter and registry.
+func (m *MCPPlugin) handleNotification(method string, params json.RawMessage) {
+	m.mu.RLock()
+	client := m.client
+	m.mu.RUnlock()
+	if client == nil {
+		return
+	}
+	switch method {
+	case "notifications/tools/list_changed":
+		debug.Log("mcp-notif", "server=%s tools/list_changed received, refreshing tools", m.cfg.Name)
+		m.refreshTools(client)
+	case "notifications/resources/list_changed":
+		debug.Log("mcp-notif", "server=%s resources/list_changed received, refreshing resources", m.cfg.Name)
+		m.refreshResources(client)
+	case "notifications/resources/updated":
+		m.markResourceUpdatedFromParams(params)
+	case "notifications/prompts/list_changed":
+		debug.Log("mcp-notif", "server=%s prompts/list_changed received", m.cfg.Name)
+	case "notifications/message":
 
-			var msg struct {
-				Level string `json:"level"`
-				Data  any    `json:"data"`
-			}
-			if json.Unmarshal(params, &msg) == nil {
-				debug.Log("mcp-log", "server=%s level=%s data=%v", m.cfg.Name, msg.Level, msg.Data)
-			} else {
-				debug.Log("mcp-log", "server=%s raw=%s", m.cfg.Name, string(params))
-			}
-		case "notifications/progress":
-			debug.Log("mcp-notif", "server=%s progress: %s", m.cfg.Name, string(params))
-		default:
-			debug.Log("mcp-notif", "server=%s unhandled notification: %s", m.cfg.Name, method)
+		var msg struct {
+			Level string `json:"level"`
+			Data  any    `json:"data"`
 		}
-	})
+		if json.Unmarshal(params, &msg) == nil {
+			debug.Log("mcp-log", "server=%s level=%s data=%v", m.cfg.Name, msg.Level, msg.Data)
+		} else {
+			debug.Log("mcp-log", "server=%s raw=%s", m.cfg.Name, string(params))
+		}
+	case "notifications/progress":
+		debug.Log("mcp-notif", "server=%s progress: %s", m.cfg.Name, string(params))
+	default:
+		debug.Log("mcp-notif", "server=%s unhandled notification: %s", m.cfg.Name, method)
+	}
 }
 
 // refreshTools re-fetches the tool list from the MCP server and updates the
@@ -414,15 +529,11 @@ func (m *MCPPlugin) refreshResources(client *mcp.Client) {
 
 func (m *MCPPlugin) startReconnectWatcher(client *mcp.Client) {
 
-	if m.reconnectCancel != nil {
-		m.reconnectCancel()
-	}
 	exitCh := client.ProcessExit()
 	if exitCh == nil {
 		return
 	}
-	ctx, cancel := context.WithCancel(context.Background())
-	m.reconnectCancel = cancel
+	ctx := m.newReconnectCtx()
 	m.autoReconnect = true
 
 	safego.Go("plugin.mcp.reconnectWatch", func() {
@@ -433,32 +544,60 @@ func (m *MCPPlugin) startReconnectWatcher(client *mcp.Client) {
 
 		}
 		debug.Log("mcp-reconnect", "server=%s detected crash, starting auto-reconnect", m.cfg.Name)
-		backoff := []time.Duration{2 * time.Second, 5 * time.Second, 10 * time.Second, 20 * time.Second}
-		for attempt, delay := range backoff {
-			select {
-			case <-ctx.Done():
-				return
-			case <-time.After(delay):
-			}
-			debug.Log("mcp-reconnect", "server=%s reconnect attempt %d", m.cfg.Name, attempt+1)
-			if m.attemptReconnect(ctx) {
-				return
-			}
-		}
-
-		debug.Log("mcp-reconnect", "server=%s all fast retries exhausted, entering cooldown re-probe every %s", m.cfg.Name, mcpReconnectCooldown)
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case <-time.After(mcpReconnectCooldown):
-			}
-			if m.attemptReconnect(ctx) {
-				debug.Log("mcp-reconnect", "server=%s recovered via cooldown re-probe", m.cfg.Name)
-				return
-			}
-		}
+		m.reconnectLoop(ctx)
 	})
+}
+
+// startLazyRecovery runs the reconnect backoff for a transport that failed
+// to start on its first use (the tool call that triggered it got the
+// error); it replaces the crash watcher until a start succeeds.
+func (m *MCPPlugin) startLazyRecovery() {
+	ctx := m.newReconnectCtx()
+	safego.Go("plugin.mcp.lazyRecovery", func() {
+		debug.Log("mcp-reconnect", "server=%s start failed, entering auto-reconnect", m.cfg.Name)
+		m.reconnectLoop(ctx)
+	})
+}
+
+// newReconnectCtx cancels the previous watcher / recovery loop of this
+// plugin and hands out the context for the next one (Close cancels it).
+func (m *MCPPlugin) newReconnectCtx() context.Context {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.reconnectCancel != nil {
+		m.reconnectCancel()
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	m.reconnectCancel = cancel
+	return ctx
+}
+
+func (m *MCPPlugin) reconnectLoop(ctx context.Context) {
+	backoff := []time.Duration{2 * time.Second, 5 * time.Second, 10 * time.Second, 20 * time.Second}
+	for attempt, delay := range backoff {
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(delay):
+		}
+		debug.Log("mcp-reconnect", "server=%s reconnect attempt %d", m.cfg.Name, attempt+1)
+		if m.reconnectIfDead(ctx) {
+			return
+		}
+	}
+
+	debug.Log("mcp-reconnect", "server=%s all fast retries exhausted, entering cooldown re-probe every %s", m.cfg.Name, mcpReconnectCooldown)
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(mcpReconnectCooldown):
+		}
+		if m.reconnectIfDead(ctx) {
+			debug.Log("mcp-reconnect", "server=%s recovered via cooldown re-probe", m.cfg.Name)
+			return
+		}
+	}
 }
 
 const mcpReconnectCooldown = 60 * time.Second
@@ -472,7 +611,26 @@ func (m *MCPPlugin) notifyStateChange() {
 	}
 }
 
+// reconnectIfDead reconnects only when this plugin's transport is really
+// gone: a sibling plugin on the same shared instance (or an earlier trigger
+// of this loop) may have brought a fresh one up meanwhile.
+func (m *MCPPlugin) reconnectIfDead(ctx context.Context) bool {
+	m.mu.RLock()
+	live := m.connected && m.client != nil && !m.client.IsClosed()
+	m.mu.RUnlock()
+	if live {
+		return true
+	}
+	return m.attemptReconnect(ctx)
+}
+
 func (m *MCPPlugin) attemptReconnect(ctx context.Context) bool {
+
+	if !m.reconnectMu.TryLock() {
+		debug.Log("mcp-reconnect", "server=%s reconnect already in progress", m.cfg.Name)
+		return false
+	}
+	defer m.reconnectMu.Unlock()
 
 	m.mu.Lock()
 	if m.closed {
@@ -482,6 +640,7 @@ func (m *MCPPlugin) attemptReconnect(ctx context.Context) bool {
 	}
 	oldAdapter := m.adapter
 	oldClient := m.client
+	shared := m.shared
 	m.adapter = nil
 	m.connected = false
 	m.client = nil
@@ -491,8 +650,14 @@ func (m *MCPPlugin) attemptReconnect(ctx context.Context) bool {
 	// Tear the crashed client down before reconnecting. Dropping the pointer
 	// alone kept its transport, notification dispatch and read goroutines
 	// alive - one leak per reconnect cycle. Close() is idempotent (abortOnce).
+	// A shared client is closed through its instance, so the sibling plugins
+	// on it rebuild too instead of holding a dead transport.
 	if oldClient != nil {
-		_ = oldClient.Close()
+		if shared != nil {
+			shared.closeIf(oldClient, "reconnect")
+		} else {
+			_ = oldClient.Close()
+		}
 	}
 
 	m.notifyStateChange()
@@ -504,7 +669,7 @@ func (m *MCPPlugin) attemptReconnect(ctx context.Context) bool {
 		}
 	}
 
-	adapter, err := m.Connect(ctx)
+	adapter, err := m.connect(ctx, true)
 	if err == nil && adapter != nil {
 		m.postConnect()
 
@@ -591,7 +756,18 @@ func discoverCapabilities(ctx context.Context, client *mcp.Client) ([]mcp.ToolDe
 }
 
 func (m *MCPPlugin) RegisterTools(ctx context.Context, registry *tool.Registry) error {
-	adapter, err := m.Connect(ctx)
+	return m.registerTools(ctx, registry, false)
+}
+
+// RegisterToolsEager is RegisterTools for caller-initiated connects (retry,
+// reconnect, install): the transport starts now even when a listing is
+// cached, so a start error reaches the caller.
+func (m *MCPPlugin) RegisterToolsEager(ctx context.Context, registry *tool.Registry) error {
+	return m.registerTools(ctx, registry, true)
+}
+
+func (m *MCPPlugin) registerTools(ctx context.Context, registry *tool.Registry, eager bool) error {
+	adapter, err := m.connect(ctx, eager)
 	if err != nil {
 		return err
 	}
@@ -668,20 +844,34 @@ func (m *MCPPlugin) Close() error {
 		m.healthCancel()
 		m.healthCancel = nil
 	}
-	if m.client == nil {
+	client := m.client
+	shared := m.shared
+	if client == nil && shared == nil {
 		m.adapter = nil
 		m.connected = false
 		m.status = MCPStatusPending
 		m.mu.Unlock()
 		return nil
 	}
-	client := m.client
 	m.client = nil
+	m.shared = nil
 	m.adapter = nil
 	m.connected = false
 	m.status = MCPStatusPending
 	m.mu.Unlock()
-	m.unsubscribeAll(client)
+	// A lazily armed server (never started) is only released: unsubscribing
+	// would spawn it just to say goodbye. Releasing the last reference
+	// closes the transport; Client.Close waits for the process.
+	if client != nil && client.Started() {
+		m.unsubscribeAll(client)
+	}
+	if shared != nil {
+		shared.release(m)
+		return nil
+	}
+	if client == nil {
+		return nil
+	}
 	return client.Close()
 }
 
@@ -966,7 +1156,11 @@ func (m *MCPManager) handleToolDrift(server string, added, removed []string) {
 	m.emitUpdate()
 }
 
-func (m *MCPManager) connectOne(ctx context.Context, p *MCPPlugin) {
+// connectOne connects one plugin for the manager. eager=false is the session
+// build path (StartBackground / ConnectAll): a stdio server with a cached
+// listing is armed lazily; eager=true is a caller-initiated connect (retry,
+// reconnect, install, reload, reauth, initial recovery) that starts now.
+func (m *MCPManager) connectOne(ctx context.Context, p *MCPPlugin, eager bool) {
 
 	if m.isDisabled(p.Name()) {
 		debug.Log("mcp-connect", "refusing connect of disabled server=%s", p.Name())
@@ -981,8 +1175,8 @@ func (m *MCPManager) connectOne(ctx context.Context, p *MCPPlugin) {
 	p.closed = false
 	p.mu.Unlock()
 	m.emitUpdate()
-	debug.Log("mcp-connect", "start server=%s timeout=%v", p.Name(), m.connectTimeoutFor(p))
-	if err := p.RegisterTools(connectCtx, m.registry); err != nil {
+	debug.Log("mcp-connect", "start server=%s timeout=%v eager=%v", p.Name(), m.connectTimeoutFor(p), eager)
+	if err := p.registerTools(connectCtx, m.registry, eager); err != nil {
 		var oauthErr *MCPOAuthRequiredError
 		if errors.As(err, &oauthErr) {
 			debug.Log("mcp-connect", "oauth_required server=%s", p.Name())
@@ -1049,7 +1243,7 @@ func (m *MCPManager) ConnectAll(ctx context.Context) []string {
 		pl := plugin
 		safego.Go("plugin.mcp.connect", func() {
 			defer wg.Done()
-			m.connectOne(ctx, pl)
+			m.connectOne(ctx, pl, false)
 		})
 	}
 	wg.Wait()
@@ -1067,7 +1261,7 @@ func (m *MCPManager) Retry(name string) bool {
 			continue
 		}
 		pluginCopy := plugin
-		safego.Go("plugin.mcp.connectOne", func() { m.connectOne(context.Background(), pluginCopy) })
+		safego.Go("plugin.mcp.connectOne", func() { m.connectOne(context.Background(), pluginCopy, true) })
 		return true
 	}
 	return false
@@ -1107,7 +1301,7 @@ func (m *MCPManager) Install(ctx context.Context, server config.MCPServerConfig)
 		m.mu.Lock()
 		delete(m.pendingOAuth, server.Name)
 		m.mu.Unlock()
-		m.connectOne(ctx, plugin)
+		m.connectOne(ctx, plugin, true)
 
 		m.maybeStartInitialRecovery(ctx, plugin)
 		return nil
@@ -1115,7 +1309,7 @@ func (m *MCPManager) Install(ctx context.Context, server config.MCPServerConfig)
 	m.plugins = append(m.plugins, plugin)
 	m.mu.Unlock()
 
-	m.connectOne(ctx, plugin)
+	m.connectOne(ctx, plugin, true)
 	m.maybeStartInitialRecovery(ctx, plugin)
 	return nil
 }
@@ -1171,7 +1365,7 @@ func (m *MCPManager) Reconnect(name string) bool {
 			continue
 		}
 		pluginCopy := plugin
-		safego.Go("plugin.mcp.reconnect", func() { m.connectOne(context.Background(), pluginCopy) })
+		safego.Go("plugin.mcp.reconnect", func() { m.connectOne(context.Background(), pluginCopy, true) })
 		return true
 	}
 	return false
@@ -1188,28 +1382,39 @@ func (m *MCPManager) ForceReauth(name string) bool {
 
 		p.mu.RLock()
 		var oldToolNames []string
+		var shared *sharedServer
+		var client *mcp.Client
 		if p.adapter != nil {
 
 			oldToolNames = p.adapter.RegisteredNames()
 		}
+		shared, client = p.shared, p.client
 		p.mu.RUnlock()
 		for _, toolName := range oldToolNames {
 			m.registry.Unregister(toolName)
 		}
 
 		p.mu.Lock()
-		if p.client != nil {
-			_ = p.client.Close()
-			p.client = nil
-		}
+		p.client = nil
+		p.shared = nil
 		p.adapter = nil
 		p.connected = false
 		p.awaitingOAuth = true
 		p.forceReauthPending = true
 		p.mu.Unlock()
+		// Through the instance when shared: the sibling plugins on the
+		// same transport rebuild too (one credential per server name).
+		if client != nil {
+			if shared != nil {
+				shared.release(p)
+				shared.closeIf(client, "reauth")
+			} else {
+				_ = client.Close()
+			}
+		}
 
 		pCopy := p
-		safego.Go("plugin.mcp.reauth", func() { m.connectOne(context.Background(), pCopy) })
+		safego.Go("plugin.mcp.reauth", func() { m.connectOne(context.Background(), pCopy, true) })
 		return true
 	}
 	return false
@@ -1268,7 +1473,7 @@ func (m *MCPManager) connectWithRetry(ctx context.Context, plugin *MCPPlugin) {
 			case <-timer.C:
 			}
 		}
-		m.connectOne(ctx, plugin)
+		m.connectOne(ctx, plugin, false)
 		if plugin.IsConnected() {
 			return
 		}
@@ -1331,7 +1536,7 @@ func (m *MCPManager) startInitialRecoveryLoop(ctx context.Context, plugin *MCPPl
 				return
 			}
 			debug.Log("mcp-recovery", "server=%s initial-connect recovery probe", plugin.Name())
-			m.connectOne(ctx, plugin)
+			m.connectOne(ctx, plugin, true)
 			if !m.initialRecoveryShouldProbe(plugin) {
 				debug.Log("mcp-recovery", "server=%s recovery loop stopping after probe (connected/closed/oauth/disabled/replaced)", plugin.Name())
 				return
@@ -1458,7 +1663,7 @@ func (m *MCPManager) Reload(ctx context.Context, servers []config.MCPServerConfi
 		}
 		pluginCopy := p
 		safego.Go("plugin.mcp.reloadConnect", func() {
-			m.connectOne(ctx, pluginCopy)
+			m.connectOne(ctx, pluginCopy, true)
 			m.maybeStartInitialRecovery(ctx, pluginCopy)
 		})
 	}

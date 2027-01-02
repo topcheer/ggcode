@@ -232,6 +232,9 @@ func (c *Client) ListenSubscriptions(ctx context.Context, filter SubscriptionFil
 	if c.closed.Load() {
 		return nil, fmt.Errorf("mcp[%s]: connection closed", c.name)
 	}
+	if err := c.EnsureStarted(ctx); err != nil {
+		return nil, err
+	}
 	if filter.empty() {
 		return nil, fmt.Errorf("mcp[%s]: subscriptions/listen requires a non-empty filter", c.name)
 	}
