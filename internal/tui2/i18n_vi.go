@@ -1236,7 +1236,7 @@ var viUIStrings = map[string]string{
 	"Awaiting your reply (%d)":                "Đang chờ bạn trả lời (%d)",
 	"Dismiss all":                             "Bỏ qua tất cả",
 	"Alt+Q inbox · click an option to answer": "Alt+Q hộp thư · nhấp một phương án để trả lời",
-	"↑↓ card · ←→ option · enter reply · d dismiss all · Alt+Q back": "↑↓ thẻ · ←→ phương án · enter trả lời · d bỏ qua tất cả · Alt+Q quay lại",
+	"↑↓ card · ←→ option · enter reply · c close card · d dismiss all · Alt+Q back": "↑↓ thẻ · ←→ phương án · enter trả lời · c đóng thẻ · d bỏ qua tất cả · Alt+Q quay lại",
 	"working":                "đang chạy",
 	"↑↓ task · enter accept": "↑↓ tác vụ · enter chấp nhận",
 	"a accept · r reopen · o reassign · p drop plan · d delegate acceptance · Alt+B back": "a chấp nhận · r mở lại · o gán lại · p bỏ kế hoạch · d ủy quyền nghiệm thu · Alt+B quay lại",

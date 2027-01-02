@@ -1236,7 +1236,7 @@ var ptUIStrings = map[string]string{
 	"Awaiting your reply (%d)":                "Aguardando sua resposta (%d)",
 	"Dismiss all":                             "Descartar tudo",
 	"Alt+Q inbox · click an option to answer": "Alt+Q caixa · clique uma opção para responder",
-	"↑↓ card · ←→ option · enter reply · d dismiss all · Alt+Q back": "↑↓ cartão · ←→ opção · enter responder · d descartar tudo · Alt+Q voltar",
+	"↑↓ card · ←→ option · enter reply · c close card · d dismiss all · Alt+Q back": "↑↓ cartão · ←→ opção · enter responder · c fechar cartão · d descartar tudo · Alt+Q voltar",
 	"working":                "trabalhando",
 	"↑↓ task · enter accept": "↑↓ tarefa · enter aceitar",
 	"a accept · r reopen · o reassign · p drop plan · d delegate acceptance · Alt+B back": "a aceitar · r reabrir · o reatribuir · p descartar plano · d delegar aceitação · Alt+B voltar",

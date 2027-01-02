@@ -1236,7 +1236,7 @@ var koUIStrings = map[string]string{
 	"Awaiting your reply (%d)":                "답변을 기다리는 항목 (%d)",
 	"Dismiss all":                             "모두 지우기",
 	"Alt+Q inbox · click an option to answer": "Alt+Q 수신함 · 선택지를 클릭하면 답변합니다",
-	"↑↓ card · ←→ option · enter reply · d dismiss all · Alt+Q back": "↑↓ 카드 · ←→ 선택지 · enter 답변 · d 모두 지우기 · Alt+Q 뒤로",
+	"↑↓ card · ←→ option · enter reply · c close card · d dismiss all · Alt+Q back": "↑↓ 카드 · ←→ 선택지 · enter 답변 · c 카드 지우기 · d 모두 지우기 · Alt+Q 뒤로",
 	"working":                "작업 중",
 	"↑↓ task · enter accept": "↑↓ 작업 · enter 수락",
 	"a accept · r reopen · o reassign · p drop plan · d delegate acceptance · Alt+B back": "a 수락 · r 다시 열기 · o 재배정 · p 계획 삭제 · d 승인 위임 · Alt+B 뒤로",

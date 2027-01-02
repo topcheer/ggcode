@@ -304,6 +304,9 @@ type RoomView struct {
 	inboxHover        int  // hovered card index; -1 when none
 	inboxHoverDismiss bool // the mouse is on the Dismiss button
 	inboxW            int  // content width at the last layout
+	inboxRootH        int  // the frame's height at the last layout (the plan's height cap)
+	inboxStripH       int  // the strip's rows the last plan counted
+	inboxComposerH    int  // the composer's rows the last plan counted
 	inboxVer          int  // bumped on every change the plan depends on
 	inboxPlan         *roomInboxPlan
 	inboxBodies       map[string]*roomInboxBody
@@ -1831,6 +1834,8 @@ func (v *RoomView) refreshStrip() {
 	v.stripH = h
 	v.strip.Style.Height = core.Px(h)
 	v.strip.MarkDirty()
+	// The inbox's height cap counts the strip's row.
+	v.inboxFixedChanged()
 }
 
 // drawStrip paints the strip: the pending-close notice first (warning
@@ -1953,6 +1958,9 @@ func (v *RoomView) buildComposer(root *core.Node) {
 			}
 			v.recomputeMention()
 			v.recomputeSlash()
+			// The inbox's height cap counts the composer's rows (syncHeight ran
+			// just before OnChange): a composer that grew re-plans it.
+			v.inboxFixedChanged()
 		},
 		OnSubmit: v.submit,
 	})

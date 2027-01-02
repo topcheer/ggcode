@@ -37,11 +37,18 @@ import (
 // chord: the shell binds Alt+arrows to session cycling and would swallow
 // them before the Room saw them): while it is on, the composer's key hook
 // routes up/down (j/k) to the card selection, left/right to the chosen
-// option, Enter to the answer, "d" to dismiss-all and Esc / Alt+Q back to
-// the composer; any other typed character ends the mode and is typed. A
-// click needs no chord: a click on an option answers with it, a click on a
-// card shows its detail. The inbox node itself is never focusable, so a
-// click never moves the keyboard.
+// option, Enter to the answer, "c" to close the selected card, "d" to
+// dismiss-all and Esc / Alt+Q back to the composer; any other typed
+// character ends the mode and is typed. A click needs no chord: a click on
+// an option answers with it, a click on a card shows its detail. The inbox
+// node itself is never focusable, so a click never moves the keyboard.
+//
+// Owner report 2027-01-02 (a card whose only visible part was its title
+// line, with no way to dismiss it in sight): the Dismiss button always
+// shows - beside the title, or on its own line when the two do not fit -
+// "c" closes one card, and a card without asks shows all it has. On a short
+// terminal the inbox is cut (the asks end on "...") rather than covering
+// the composer: its height never exceeds inboxMaxH.
 
 const (
 	// roomInboxTitle is the inbox's head line; %d is the number of cards.
@@ -51,13 +58,18 @@ const (
 	// roomInboxHint sits on the head line while the composer holds the keys;
 	// roomInboxFocusHint replaces it while the inbox does.
 	roomInboxHint      = "Alt+Q inbox · click an option to answer"
-	roomInboxFocusHint = "↑↓ card · ←→ option · enter reply · d dismiss all · Alt+Q back"
+	roomInboxFocusHint = "↑↓ card · ←→ option · enter reply · c close card · d dismiss all · Alt+Q back"
 
 	// The inbox yields most of the screen to the stream: at most this many
 	// card lines (a window around the selection), body lines and ask lines.
 	roomInboxCardsMax     = 8
 	roomInboxBodyMaxLines = 8
 	roomInboxAsksMaxLines = 8
+	// roomInboxStreamMin is the rows the stream keeps when the terminal is
+	// too short for the whole plan: the inbox is cut to fit (inboxMaxH), never
+	// the composer or the status bar (owner report 2027-01-02: a 12-row
+	// terminal pushed both off the screen).
+	roomInboxStreamMin = 1
 	// roomInboxSenderMax caps a card line's sender so a long seat name still
 	// leaves room for the title; the title column starts at the same cell
 	// for every card (roomInboxTitleX).
@@ -114,12 +126,20 @@ type roomInboxPlan struct {
 	tops     []int      // per shown card: the line of its first row
 	lines    [][]string // per shown card: its wrapped title lines
 	deadline []string   // per shown card: the deadline on its first line ("" = none)
-	detailY  int        // the line the detail (body + asks) starts at; -1 when there is none
+	// headH is the head's height: the title line, plus the Dismiss button's
+	// own line when the two do not fit side by side (title is the head title
+	// truncated to the width).
+	headH    int
+	title    string
+	detailY  int // the line the detail (body + asks) starts at; -1 when there is none
 	bodyH    int
 	runs     []roomInboxRun
 	askH     int
-	dismissX int // -1 when the button does not fit
-	dismissW int
+	moreY    int // the card list's "..." line (cards the height cap cut); -1 when none
+	dismissX int // the Dismiss button's first cell on its line; -1 when nothing shows
+	dismissY int // the Dismiss button's line: 0 = the title line, 1 = its own line
+	dismissW int // the button's drawn width (truncated to the width)
+	maxH     int // the height cap the plan was cut to (inboxMaxH); 0 = none
 	total    int
 }
 
@@ -136,14 +156,14 @@ func (v *RoomView) buildInbox(root *core.Node) {
 	n.Focusable = false
 	n.DrawFunc = v.drawInbox
 	n.EventFunc = v.inboxEvent
-	// The plan is measured at the content width. The first layout (and a
-	// resize) re-measures: the new height is applied by the NEXT frame - a
-	// dirty mark made inside the layout pass is cleared before that frame,
-	// so the re-plan is posted instead of run here.
+	// The plan is measured at the content width and the frame's height. The
+	// first layout (and a resize) re-measures: the new height is applied by
+	// the NEXT frame - a dirty mark made inside the layout pass is cleared
+	// before that frame, so the re-plan is posted instead of run here.
 	n.OnLayoutFunc = func(n *core.Node) {
-		w := roomInboxContentW(n)
-		if w > 0 && w != v.inboxW {
-			v.inboxW = w
+		w, rootH := roomInboxContentW(n), v.root.Bounds.H
+		if w > 0 && (w != v.inboxW || rootH != v.inboxRootH) {
+			v.inboxW, v.inboxRootH = w, rootH
 			if v.app != nil {
 				v.app.Post(v.refreshInbox)
 			}
@@ -399,6 +419,25 @@ func (v *RoomView) inboxDismissAll() {
 	v.refreshInbox()
 }
 
+// inboxCloseSelected closes the selected card on the human's side: it leaves
+// this inbox and stays gone while the view lives, like a dismissed one. The
+// Room hears nothing - its only persisted close is the author's (Room.
+// ResolveCard, room_say close_card, author-only by design) and whether the
+// human's close should enter the log is the open question #2 of
+// docs/design/room-im-mobile-cards.md, so no mark is invented here; the
+// asker is not told (owner report 2027-01-02: a card without options had
+// no way out but Dismiss all).
+func (v *RoomView) inboxCloseSelected() {
+	if len(v.inboxCards) == 0 {
+		return
+	}
+	idx := v.inboxSel
+	if idx < 0 || idx >= len(v.inboxCards) {
+		idx = len(v.inboxCards) - 1
+	}
+	v.removeInboxCard(idx)
+}
+
 // selectInboxCard makes idx the selected card: its body and asks show, and
 // the chosen option resets to its default.
 func (v *RoomView) selectInboxCard(idx int) {
@@ -572,8 +611,9 @@ func (v *RoomView) inboxKey(ev *core.KeyEvent) bool {
 	return false
 }
 
-// inboxRuneKey is a character key in the inbox mode: j/k move, d dismisses
-// all, any other text ends the mode and lands in the composer.
+// inboxRuneKey is a character key in the inbox mode: j/k move, c closes the
+// selected card, d dismisses all, any other text ends the mode and lands in
+// the composer.
 func (v *RoomView) inboxRuneKey(ev *core.KeyEvent) bool {
 	if ev.Mods&(core.ModCtrl|core.ModAlt) != 0 {
 		return false
@@ -584,6 +624,9 @@ func (v *RoomView) inboxRuneKey(ev *core.KeyEvent) bool {
 		return true
 	case "k":
 		v.inboxMove(-1)
+		return true
+	case "c":
+		v.inboxCloseSelected()
 		return true
 	case "d":
 		v.inboxDismissAll()
@@ -689,7 +732,7 @@ func (v *RoomView) inboxDismissAt(n *core.Node, x, y int) bool {
 		return false
 	}
 	p := v.planInbox(roomInboxContentW(n))
-	return ry == 0 && p.dismissX >= 0 && rx >= p.dismissX && rx < p.dismissX+p.dismissW
+	return ry == p.dismissY && p.dismissX >= 0 && rx >= p.dismissX && rx < p.dismissX+p.dismissW
 }
 
 // --- Plan ------------------------------------------------------------------------
@@ -704,7 +747,7 @@ func (v *RoomView) planInbox(w int) *roomInboxPlan {
 	if p := v.inboxPlan; p != nil && p.w == w && p.version == v.inboxVer {
 		return p
 	}
-	p := &roomInboxPlan{w: w, version: v.inboxVer, detailY: -1, dismissX: -1}
+	p := &roomInboxPlan{w: w, version: v.inboxVer, detailY: -1, dismissX: -1, dismissY: -1, moreY: -1}
 	v.inboxPlan = p
 	n := len(v.inboxCards)
 	if n == 0 || w <= 0 {
@@ -722,11 +765,32 @@ func (v *RoomView) planInbox(w int) *roomInboxPlan {
 		}
 	}
 	titleW := max(4, w-roomInboxTitleX(w))
-	p.total = 1 // the head line
+	// The head: the title line, with the Dismiss button right-aligned on the
+	// same line when both fit, else on its own line under the title - the
+	// button is the one way out of a card without options, so it always
+	// shows (owner report 2027-01-02: it used to be dropped silently).
+	title := v.trf(roomInboxTitle, n)
+	p.title = textutil.Truncate(title, w, "…")
+	p.headH = 1
+	p.dismissW = textutil.Width(v.inboxDismissText())
+	if p.dismissW+textutil.Width(title)+2 <= w {
+		p.dismissX, p.dismissY = w-p.dismissW, 0
+	} else {
+		p.headH = 2
+		p.dismissX, p.dismissY = max(0, w-p.dismissW), 1
+	}
+	p.dismissW = min(p.dismissW, max(1, w-p.dismissX))
+	p.total = p.headH
+	// The card lines: each card's title wrapped in its column (built for the
+	// whole window first, the height cap may cut some).
+	type cardLines struct {
+		idx   int
+		lines []string
+		dl    string
+	}
+	cl := make([]cardLines, 0, n-first)
 	for idx := first; idx < n; idx++ {
 		c := v.inboxCards[idx]
-		p.shown = append(p.shown, idx)
-		p.tops = append(p.tops, p.total)
 		title := c.card.Title
 		if title == "" {
 			title = "(card)"
@@ -739,65 +803,185 @@ func (v *RoomView) planInbox(w int) *roomInboxPlan {
 		} else {
 			dl = ""
 		}
-		lines := textutil.Wrap(title, max(4, wrapW), textutil.WrapWord)
-		p.lines = append(p.lines, lines)
-		p.deadline = append(p.deadline, dl)
-		p.total += len(lines)
+		cl = append(cl, cardLines{idx, textutil.Wrap(title, max(4, wrapW), textutil.WrapWord), dl})
 	}
-	// The selected card's detail: its body (drawn by the cached node, cut at
-	// roomInboxBodyMaxLines) then its asks.
-	if v.inboxSel >= 0 && v.inboxSel < n {
-		sel := v.inboxCards[v.inboxSel]
-		if strings.TrimSpace(sel.card.Body) != "" {
-			p.detailY = p.total
-			p.bodyH = min(v.inboxBody(sel).heightFor(max(4, w-3)), roomInboxBodyMaxLines)
-			p.total += p.bodyH
-		}
-		if len(sel.card.Asks) > 0 {
-			if p.detailY < 0 {
-				p.detailY = p.total
+	// The height cap (a short terminal): the cards claim rows around the
+	// selection first, whole cards at a time; a card that does not fit is
+	// cut, the list then ends on "..." and shows no detail.
+	p.maxH = v.inboxMaxH()
+	v.inboxStripH, v.inboxComposerH = v.inboxFixedRows()
+	keep := make([]bool, len(cl))
+	cardH := 0
+	for i := range cl {
+		keep[i] = true
+		cardH += len(cl[i].lines)
+	}
+	if p.maxH > 0 && p.headH+cardH > p.maxH {
+		room := max(0, p.maxH-p.headH-1) // the "..." line takes one
+		cardH = 0
+		clear(keep)
+		for _, i := range roomInboxClaimOrder(len(cl), first, v.inboxSel) {
+			if cardH+len(cl[i].lines) <= room {
+				keep[i] = true
+				cardH += len(cl[i].lines)
 			}
-			p.askH = v.layoutInboxAsks(p, sel)
-			p.total += p.askH
 		}
 	}
-	// The Dismiss button on the head line, right-aligned when it fits beside
-	// the title.
-	p.dismissW = textutil.Width(v.inboxDismissText())
-	if p.dismissW+textutil.Width(v.trf(roomInboxTitle, n))+2 <= w {
-		p.dismissX = w - p.dismissW
+	cutCards := false
+	for i := range cl {
+		if !keep[i] {
+			cutCards = true
+			continue
+		}
+		p.shown = append(p.shown, cl[i].idx)
+		p.tops = append(p.tops, p.total)
+		p.lines = append(p.lines, cl[i].lines)
+		p.deadline = append(p.deadline, cl[i].dl)
+		p.total += len(cl[i].lines)
+	}
+	if cutCards {
+		// The kept cards may sit before and after the cut ones: the list
+		// ends on "..." either way.
+		p.moreY = p.total
+		p.total++
+		return p
+	}
+	// The selected card's detail: its asks (the questions and options - the
+	// part the human acts on) claim the rows left under the cap first, cut at
+	// roomInboxAsksMaxLines or at the cap with a "..." line; its body (drawn
+	// by the cached node, clipped) takes what remains, at most
+	// roomInboxBodyMaxLines.
+	if v.inboxSel < 0 || v.inboxSel >= n {
+		return p
+	}
+	sel := v.inboxCards[v.inboxSel]
+	budget := -1 // the rows left under the cap; negative = unlimited
+	if p.maxH > 0 {
+		budget = max(0, p.maxH-p.total)
+	}
+	runs, askH := v.layoutInboxAsks(sel, w, roomInboxAsksMaxLines)
+	if budget >= 0 && askH > budget {
+		runs, askH = v.layoutInboxAsks(sel, w, budget)
+	}
+	bodyRoom := roomInboxBodyMaxLines
+	if budget >= 0 {
+		bodyRoom = min(bodyRoom, budget-askH)
+	}
+	if strings.TrimSpace(sel.card.Body) != "" && bodyRoom > 0 {
+		p.detailY = p.total
+		p.bodyH = min(v.inboxBody(sel).heightFor(max(4, w-3)), bodyRoom)
+		p.total += p.bodyH
+	}
+	if askH > 0 {
+		if p.detailY < 0 {
+			p.detailY = p.total
+		}
+		// The runs' y is relative to the detail's top: the asks start under
+		// the body.
+		for _, r := range runs {
+			r.y += p.bodyH
+			p.runs = append(p.runs, r)
+		}
+		p.askH = askH
+		p.total += askH
 	}
 	return p
+}
+
+// roomInboxClaimOrder is the order the shown cards claim rows under the
+// height cap: the selected card first, then its neighbours outward (the
+// newer side first), so a cut list keeps the card the keys act on. first is
+// the window's first card index, sel the selection (-1 when none).
+func roomInboxClaimOrder(count, first, sel int) []int {
+	order := make([]int, 0, count)
+	pos := -1
+	if sel >= first && sel < first+count {
+		pos = sel - first
+	}
+	if pos < 0 {
+		for i := 0; i < count; i++ {
+			order = append(order, i)
+		}
+		return order
+	}
+	order = append(order, pos)
+	for d := 1; len(order) < count; d++ {
+		if pos+d < count {
+			order = append(order, pos+d)
+		}
+		if pos-d >= 0 {
+			order = append(order, pos-d)
+		}
+	}
+	return order
+}
+
+// inboxMaxH is the most rows the inbox may take at the frame's height: the
+// header, the strip, the composer (its top padding and the lines it holds)
+// and the status bar stay on screen and the stream keeps roomInboxStreamMin
+// rows. 0 before the first layout (unknown: no cap).
+func (v *RoomView) inboxMaxH() int {
+	if v.root == nil || v.root.Bounds.H <= 0 {
+		return 0
+	}
+	strip, composer := v.inboxFixedRows()
+	fixed := 1 + strip + 1 + composer + 1 // header + strip + composer padding + composer + status
+	return max(1, v.root.Bounds.H-fixed-roomInboxStreamMin)
+}
+
+// inboxFixedRows is what the height cap leaves to the strip and the
+// composer: the strip's rows and the composer's own (its textarea sets its
+// height from the lines it holds, 1 to 4; the padding above it is constant).
+func (v *RoomView) inboxFixedRows() (strip, composer int) {
+	composer = 1
+	if v.composer != nil && v.composer.Node.Style.Height.Unit == core.UnitPoints && v.composer.Node.Style.Height.Value > 0 {
+		composer = int(v.composer.Node.Style.Height.Value)
+	}
+	return v.stripH, composer
+}
+
+// inboxFixedChanged re-plans the inbox when a row the height cap counts
+// changed (the composer's lines, the strip); the plan remembers the rows it
+// counted (inboxStripH / inboxComposerH).
+func (v *RoomView) inboxFixedChanged() {
+	if v.inbox == nil || len(v.inboxCards) == 0 {
+		return
+	}
+	strip, composer := v.inboxFixedRows()
+	if strip != v.inboxStripH || composer != v.inboxComposerH {
+		v.refreshInbox()
+	}
 }
 
 // inboxDismissText is the Dismiss button's label.
 func (v *RoomView) inboxDismissText() string { return "[ " + v.tr(roomInboxDismissLabel) + " ]" }
 
-// layoutInboxAsks lays the card's asks out under its body: each question
-// wrapped at its indent, its options numbered on a flowing row (the default
-// marked "*", the chosen one highlighted) - both click targets. At most
-// roomInboxAsksMaxLines lines; a cut list ends on "...". Returns the lines
-// it takes; the runs' y is relative to the detail's top (the asks start at
-// bodyH).
-func (v *RoomView) layoutInboxAsks(p *roomInboxPlan, sel roomInboxCard) int {
+// layoutInboxAsks lays the card's asks out: each question wrapped at its
+// indent, its options numbered on a flowing row (the default marked "*", the
+// chosen one highlighted) - both click targets. At most maxLines lines (the
+// caller passes roomInboxAsksMaxLines, or the rows left under the height
+// cap); a cut list ends on "..." instead of a half ask. The runs' y is
+// relative to the asks' top; the caller offsets them by the body's height.
+// Returns the runs and the lines they take.
+func (v *RoomView) layoutInboxAsks(sel roomInboxCard, w, maxLines int) ([]roomInboxRun, int) {
 	chosen := v.inboxChosenOption()
-	line := p.bodyH
-	limit := p.bodyH + roomInboxAsksMaxLines
+	line := 0
 	cut := false
+	runs := make([]roomInboxRun, 0, len(sel.card.Asks)*2)
 	put := func(r roomInboxRun) bool {
-		if r.y >= limit {
+		if r.y >= maxLines {
 			cut = true
 			return false
 		}
-		p.runs = append(p.runs, r)
+		runs = append(runs, r)
 		return true
 	}
 	for ai, a := range sel.card.Asks {
-		if line >= limit {
+		if line >= maxLines {
 			cut = true
 			break
 		}
-		for _, l := range textutil.Wrap("• "+a.Q, max(4, p.w-roomInboxAskIndent), textutil.WrapWord) {
+		for _, l := range textutil.Wrap("• "+a.Q, max(4, w-roomInboxAskIndent), textutil.WrapWord) {
 			if !put(roomInboxRun{x: roomInboxAskIndent, y: line, text: l, ask: ai, opt: -1}) {
 				break
 			}
@@ -807,7 +991,7 @@ func (v *RoomView) layoutInboxAsks(p *roomInboxPlan, sel roomInboxCard) int {
 			continue
 		}
 		// The options get their own row under the question.
-		if line >= limit {
+		if line >= maxLines {
 			cut = true
 			break
 		}
@@ -818,11 +1002,11 @@ func (v *RoomView) layoutInboxAsks(p *roomInboxPlan, sel roomInboxCard) int {
 			if isDefault {
 				label += " *"
 			}
-			label = textutil.Truncate(label, max(4, p.w-roomInboxOptionIndent), "…")
+			label = textutil.Truncate(label, max(4, w-roomInboxOptionIndent), "…")
 			lw := textutil.Width(label)
-			if x > roomInboxOptionIndent && x+lw > p.w {
+			if x > roomInboxOptionIndent && x+lw > w {
 				line++
-				if line >= limit {
+				if line >= maxLines {
 					cut = true
 					break
 				}
@@ -837,19 +1021,21 @@ func (v *RoomView) layoutInboxAsks(p *roomInboxPlan, sel roomInboxCard) int {
 		line++
 	}
 	if cut {
+		if maxLines <= 0 {
+			return nil, 0
+		}
 		// The list ran out of room: its last line says so instead of a
 		// half-shown ask.
-		last := limit - 1
-		kept := p.runs[:0]
-		for _, r := range p.runs {
+		last := maxLines - 1
+		kept := runs[:0]
+		for _, r := range runs {
 			if r.y < last {
 				kept = append(kept, r)
 			}
 		}
-		p.runs = append(kept, roomInboxRun{x: roomInboxAskIndent, y: last, text: "...", opt: -1})
-		return roomInboxAsksMaxLines
+		return append(kept, roomInboxRun{x: roomInboxAskIndent, y: last, text: "...", opt: -1}), maxLines
 	}
-	return min(line, limit) - p.bodyH
+	return runs, min(line, maxLines)
 }
 
 // heightFor is the body's rendered height at width (its markdown parts' own
@@ -919,8 +1105,9 @@ func (v *RoomView) cardMarker(k peers.CardKind) (string, core.Color) {
 	return "?", v.theme.Accent
 }
 
-// drawInbox paints the inbox: the head line (title, the hint, the Dismiss
-// button), one line per card (newest last) and the selected card's asks; its
+// drawInbox paints the inbox: the head (the title, the Dismiss button beside
+// it or on its own line, the hint), one line per card (newest last, "..."
+// where the height cap cut the list) and the selected card's asks; its
 // body is drawn by the attached markdown node between them.
 func (v *RoomView) drawInbox(n *core.Node, ctx *core.DrawContext) {
 	th := v.theme
@@ -934,26 +1121,27 @@ func (v *RoomView) drawInbox(n *core.Node, ctx *core.DrawContext) {
 		return
 	}
 	x, y := inner.X, inner.Y
-	// Head line.
-	title := v.trf(roomInboxTitle, len(v.inboxCards))
+	// Head: the title line, the Dismiss button (its own line when the two do
+	// not fit side by side - always drawn, truncated to the width) and the
+	// hint in what the title line has left.
 	titleStyle := core.Style{Fg: th.Text, Bold: true, Bg: th.Panel}
 	if v.inboxActive {
 		titleStyle.Fg = th.Accent
 	}
-	cx := ctx.Text(x, y, title, titleStyle, "")
-	if p.dismissX >= 0 {
+	cx := ctx.Text(x, y, p.title, titleStyle, "")
+	if p.dismissY >= 0 {
 		st := core.Style{Fg: th.Muted, Bg: th.Panel}
 		if v.inboxHoverDismiss {
 			st = core.Style{Fg: th.Text, Bg: th.Hover}
 		}
-		ctx.Text(x+p.dismissX, y, v.inboxDismissText(), st, "")
+		ctx.Text(x+p.dismissX, y+p.dismissY, textutil.Truncate(v.inboxDismissText(), p.dismissW, "…"), st, "")
 	}
 	hint := v.tr(roomInboxHint)
 	if v.inboxActive {
 		hint = v.tr(roomInboxFocusHint)
 	}
 	hintEnd := inner.Right()
-	if p.dismissX >= 0 {
+	if p.dismissY == 0 {
 		hintEnd = x + p.dismissX - 1
 	}
 	if cx+2+textutil.Width(hint) <= hintEnd {
@@ -993,6 +1181,13 @@ func (v *RoomView) drawInbox(n *core.Node, ctx *core.DrawContext) {
 		}
 		if dl := p.deadline[i]; dl != "" {
 			ctx.Text(inner.Right()-textutil.Width(dl), top, dl, core.Style{Fg: th.Warning, Bg: bg}, "")
+		}
+	}
+	// The cards the height cap cut: the list says so instead of ending as if
+	// nothing more waited.
+	if p.moreY >= 0 {
+		if row := y + p.moreY; row < inner.Bottom() {
+			ctx.Text(x+roomInboxTitleX(p.w), row, "...", core.Style{Fg: th.Muted, Bg: th.Panel}, "")
 		}
 	}
 	// The asks of the selected card (its body is the child node's).

@@ -1236,7 +1236,7 @@ var frUIStrings = map[string]string{
 	"Awaiting your reply (%d)":                "En attente de votre réponse (%d)",
 	"Dismiss all":                             "Tout ignorer",
 	"Alt+Q inbox · click an option to answer": "Alt+Q boîte · cliquez une option pour répondre",
-	"↑↓ card · ←→ option · enter reply · d dismiss all · Alt+Q back": "↑↓ carte · ←→ option · enter répondre · d tout ignorer · Alt+Q retour",
+	"↑↓ card · ←→ option · enter reply · c close card · d dismiss all · Alt+Q back": "↑↓ carte · ←→ option · enter répondre · c fermer la carte · d tout ignorer · Alt+Q retour",
 	"working":                "au travail",
 	"↑↓ task · enter accept": "↑↓ tâche · enter accepter",
 	"a accept · r reopen · o reassign · p drop plan · d delegate acceptance · Alt+B back": "a accepter · r rouvrir · o réaffecter · p abandonner le plan · d déléguer l'acceptation · Alt+B retour",

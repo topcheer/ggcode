@@ -1236,7 +1236,7 @@ var esUIStrings = map[string]string{
 	"Awaiting your reply (%d)":                "Esperando tu respuesta (%d)",
 	"Dismiss all":                             "Descartar todo",
 	"Alt+Q inbox · click an option to answer": "Alt+Q bandeja · pulsa una opción para responder",
-	"↑↓ card · ←→ option · enter reply · d dismiss all · Alt+Q back": "↑↓ tarjeta · ←→ opción · enter responder · d descartar todo · Alt+Q volver",
+	"↑↓ card · ←→ option · enter reply · c close card · d dismiss all · Alt+Q back": "↑↓ tarjeta · ←→ opción · enter responder · c cerrar tarjeta · d descartar todo · Alt+Q volver",
 	"working":                "trabajando",
 	"↑↓ task · enter accept": "↑↓ tarea · enter aceptar",
 	"a accept · r reopen · o reassign · p drop plan · d delegate acceptance · Alt+B back": "a aceptar · r reabrir · o reasignar · p abandonar plan · d delegar aceptación · Alt+B volver",
