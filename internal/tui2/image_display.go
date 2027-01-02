@@ -508,7 +508,7 @@ func (s *Shell) insertEntriesAfter(parent *Entry, add []*Entry, live bool) {
 	s.updateTranscriptVisibility()
 	s.list.SetCount(len(s.entries))
 	for i := len(s.entries) - 1; i >= pos; i-- {
-		s.list.Refresh(i)
+		s.refreshRow(i)
 	}
 }
 

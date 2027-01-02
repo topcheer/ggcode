@@ -158,7 +158,7 @@ func (s *Shell) refreshRunningToolRows() {
 		if e.Kind != EntryTool || !e.Tool.Running || e.Tool.StartedAt.IsZero() {
 			continue
 		}
-		s.list.Refresh(i)
+		s.refreshRow(i)
 	}
 }
 

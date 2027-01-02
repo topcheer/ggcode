@@ -336,7 +336,7 @@ func (s *Shell) confirmDeleteSession(st *deleteSessionState) {
 		s.currentAssistant = nil
 		s.endReasoning(time.Now())
 		s.seenImages = nil
-		s.list.Reload(0)
+		s.reloadList(0)
 		s.updateTranscriptVisibility()
 		s.clearTodos()
 		s.history = nil

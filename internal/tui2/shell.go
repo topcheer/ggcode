@@ -597,6 +597,12 @@ type Shell struct {
 	// mountRoot is the node the chrome was built under: the App root, or the
 	// FrameHost the Options named (a hidden panel's frame - see MountRoot).
 	mountRoot *core.Node
+	// Deferred transcript layout while the frame is off screen (see hidden):
+	// rows whose content changed are re-measured when the frame is shown
+	// again, never while it is detached. pendingRefresh holds those row
+	// indices; noticesStale re-syncs the welcome-notice list height.
+	pendingRefresh map[int]struct{}
+	noticesStale   bool
 
 	running    bool
 	compacting bool
@@ -1050,7 +1056,7 @@ func New(opts Options) *Shell {
 		}
 	}
 	s.detectImagesInEntries(0, len(s.entries), false)
-	s.list.Reload(len(s.entries))
+	s.reloadList(len(s.entries))
 	s.updateTranscriptVisibility()
 	if len(s.entries) > 0 {
 		s.list.ScrollToBottom()
@@ -1486,6 +1492,14 @@ func (s *Shell) buildBody(root *core.Node) *core.Node {
 		HeightFor:     s.entryHeight,
 		Build:         s.buildEntryRow,
 	})
+	// Layout work a hidden shell deferred is applied at the start of the
+	// list's own layout - the frame was shown again - so the changed rows
+	// are re-measured before the list places them (flushDeferredLayout).
+	listLayout := s.list.Node.OnLayoutFunc
+	s.list.Node.OnLayoutFunc = func(n *core.Node) {
+		s.flushDeferredLayout()
+		listLayout(n)
+	}
 	s.list.Node.Style.FlexGrow = 1
 	s.list.Node.Style.FlexShrink = 1
 	s.list.Node.Style.Padding.Top = 1
@@ -2229,7 +2243,68 @@ func (s *Shell) entryIndex(e *Entry) int {
 
 func (s *Shell) refreshEntry(e *Entry) {
 	if idx := s.entryIndex(e); idx >= 0 {
-		s.list.Refresh(idx)
+		s.refreshRow(idx)
+	}
+}
+
+// hidden reports whether the shell's frame is off screen: mounted on a
+// FrameHost that is not attached to the App root, because another screen (the
+// Room, another agent's panel) is the one shown (tui2.Screens). go-opentui lays
+// out and draws the root tree only, so text work done for a hidden frame is
+// thrown away; the shell keeps its content model current (entries are appended)
+// and defers the layout part until the frame is shown again
+// (flushDeferredLayout). A shell mounted on the App root itself is always
+// visible. The keymap's counterpart is Options.IsVisible.
+func (s *Shell) hidden() bool {
+	return s.mountRoot != nil && s.mountRoot != s.app.Root() && s.mountRoot.ParentNode == nil
+}
+
+// refreshRow re-measures transcript row index after its content changed.
+// VirtualList.Refresh measures eagerly (word wrap, table layout) for rows that
+// were measured before; on a hidden shell that work is only remembered and
+// applied when the frame is shown again (flushDeferredLayout).
+func (s *Shell) refreshRow(index int) {
+	if index < 0 {
+		return
+	}
+	if s.hidden() {
+		if s.pendingRefresh == nil {
+			s.pendingRefresh = make(map[int]struct{})
+		}
+		s.pendingRefresh[index] = struct{}{}
+		return
+	}
+	s.list.Refresh(index)
+}
+
+// reloadList replaces the transcript's rows and drops every cached height
+// (VirtualList.Refresh would re-measure at the stale indices otherwise), so the
+// deferred refreshes of a hidden shell go with them.
+func (s *Shell) reloadList(n int) {
+	s.pendingRefresh = nil
+	s.list.Reload(n)
+}
+
+// flushDeferredLayout applies the layout work a hidden shell skipped, right
+// before its list lays out: each changed row is re-measured once and the
+// welcome-notice height is re-synced. It runs from the list's OnLayoutFunc,
+// which go-opentui only calls for an attached frame.
+func (s *Shell) flushDeferredLayout() {
+	if len(s.pendingRefresh) > 0 {
+		pending := s.pendingRefresh
+		s.pendingRefresh = nil
+		count := s.list.Count()
+		for idx := range pending {
+			if idx < count {
+				s.list.Refresh(idx)
+			}
+		}
+	}
+	if s.noticesStale {
+		s.noticesStale = false
+		if s.layoutNotices(s.conversationStarted()) {
+			s.list.Node.MarkDirty()
+		}
 	}
 }
 
@@ -2287,6 +2362,12 @@ func (s *Shell) layoutNotices(started bool) bool {
 	if s.list.Node.Style.FlexGrow != 0 {
 		s.list.Node.Style.FlexGrow = 0
 		changed = true
+	}
+	if s.hidden() {
+		// Off screen there is nothing to size: the notices are re-measured when
+		// the frame is shown again (flushDeferredLayout).
+		s.noticesStale = true
+		return changed
 	}
 	w := s.list.Node.Bounds.W
 	if w <= 0 {
@@ -3497,7 +3578,7 @@ func (s *Shell) ToggleLastExpandable() bool {
 			e.Expanded = !e.Expanded
 			expanded = e.Expanded
 		}
-		s.list.Refresh(i)
+		s.refreshRow(i)
 		s.list.ScrollToIndex(i)
 		action := "Collapsed"
 		if expanded {
@@ -3597,7 +3678,7 @@ func (s *Shell) SetMessages(msgs []Message) {
 		}
 	}
 	s.detectImagesInEntries(0, len(s.entries), false)
-	s.list.Reload(len(s.entries))
+	s.reloadList(len(s.entries))
 	s.updateTranscriptVisibility()
 	if len(s.entries) > 0 {
 		s.list.ScrollToBottom()
@@ -3862,7 +3943,7 @@ func (s *Shell) ClearTranscript() {
 	s.pendingImages = nil
 	s.seenImages = nil
 	s.refreshComposerPlaceholder()
-	s.list.Reload(0)
+	s.reloadList(0)
 	s.updateTranscriptVisibility()
 	s.SetStatus("Transcript cleared")
 }
@@ -4515,7 +4596,7 @@ func (s *Shell) removeEntry(e *Entry) {
 	for i := range s.entries {
 		if s.entries[i] == e {
 			s.entries = append(s.entries[:i], s.entries[i+1:]...)
-			s.list.Reload(len(s.entries))
+			s.reloadList(len(s.entries))
 			return
 		}
 	}

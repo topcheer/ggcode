@@ -9,6 +9,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -22,6 +23,10 @@ type FileIntegrityTracker struct {
 	// #5019 ruling option 2). Stat-gated lookups keep externally recreated
 	// paths frictionless.
 	vacated map[string]struct{}
+
+	// digests caches content fingerprints by path, size and mtime so an
+	// unchanged file is not re-read by every snapshot (see digestCache).
+	digests digestCache
 }
 
 var defaultFileTracker = NewFileIntegrityTracker()
@@ -140,12 +145,18 @@ func (t *FileIntegrityTracker) SnapshotTracked() map[string]time.Time {
 // megabytes per candidate (#5268 item 2: the phantom files-changed advisory).
 const maxDigestBytes = 512 * 1024
 
+// digestFileReads counts the files trackedFileDigest actually read - the
+// digest cache's misses. It is the read count the cache tests pin
+// (TestTrackedDigestCache).
+var digestFileReads atomic.Int64
+
 func trackedFileDigest(path string) (uint64, bool) {
 	f, err := os.Open(path)
 	if err != nil {
 		return 0, false
 	}
 	defer f.Close()
+	digestFileReads.Add(1)
 	buf := make([]byte, maxDigestBytes)
 	n, err := io.ReadFull(f, buf)
 	if err != nil && err != io.EOF && err != io.ErrUnexpectedEOF {
@@ -156,6 +167,106 @@ func trackedFileDigest(path string) (uint64, bool) {
 		return 0, false
 	}
 	return h.Sum64(), true
+}
+
+// digestCacheCap bounds the digest cache: the oldest entries are evicted past
+// it, so a workspace with more tracked files than that degrades to re-reading
+// the overflow instead of growing without limit.
+const digestCacheCap = 4096
+
+// digestCacheKey identifies a file's content as the filesystem reports it:
+// absolute path, size and nanosecond mtime. Any change to size or mtime is a
+// different key and therefore re-reads; a same-tick rewrite that keeps both
+// is the mtime-only blind spot CheckStale already documents.
+type digestCacheKey struct {
+	path  string
+	size  int64
+	nanos int64
+}
+
+type digestCacheValue struct {
+	digest uint64
+	seq    uint64 // insertion order
+}
+
+// digestCacheSlot is one insertion in eviction order. It carries the seq of the
+// entry it added: a key evicted and inserted again sits in the queue twice, and
+// only the slot whose seq matches the live entry may evict it.
+type digestCacheSlot struct {
+	key digestCacheKey
+	seq uint64
+}
+
+// digestCache memoizes trackedFileDigest per tracker. Entries live in memory
+// only (a cache entry never outlives the process) and the key carries size and
+// mtime, so invalidation is exact. The Room host profile of 2027-01-02 showed
+// 15.5 GB of digest reads in 3 h: every run_command snapshot re-read up to
+// maxDigestBytes per tracked file although the files had not changed.
+type digestCache struct {
+	mu    sync.Mutex
+	cap   int
+	items map[digestCacheKey]digestCacheValue
+	order []digestCacheSlot // insertion order, oldest first
+	next  uint64
+}
+
+func (c *digestCache) get(key digestCacheKey) (uint64, bool) {
+	c.mu.Lock()
+	v, ok := c.items[key]
+	c.mu.Unlock()
+	return v.digest, ok
+}
+
+func (c *digestCache) put(key digestCacheKey, digest uint64) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if _, ok := c.items[key]; ok {
+		return
+	}
+	if c.items == nil {
+		c.items = make(map[digestCacheKey]digestCacheValue)
+	}
+	c.next++
+	c.items[key] = digestCacheValue{digest: digest, seq: c.next}
+	c.order = append(c.order, digestCacheSlot{key: key, seq: c.next})
+	limit := c.cap
+	if limit <= 0 {
+		limit = digestCacheCap
+	}
+	for len(c.items) > limit && len(c.order) > 0 {
+		oldest := c.order[0]
+		c.order = c.order[1:]
+		if v, ok := c.items[oldest.key]; ok && v.seq == oldest.seq {
+			delete(c.items, oldest.key)
+		}
+	}
+}
+
+// digestCachePath is the cache's path key: the absolute, cleaned path. The
+// tracker's keys are already normalized (normalizePath); a relative path from
+// another caller resolves against the process cwd for the process lifetime.
+func digestCachePath(path string) string {
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return filepath.Clean(path)
+	}
+	return abs
+}
+
+// trackedDigest is trackedFileDigest served through the tracker's cache: a
+// file whose size and mtime match an already-computed digest is not re-read.
+// A failed read is not cached.
+func (t *FileIntegrityTracker) trackedDigest(path string, info os.FileInfo) (uint64, bool) {
+	key := digestCacheKey{path: digestCachePath(path), size: info.Size(), nanos: info.ModTime().UnixNano()}
+	if d, ok := t.digests.get(key); ok {
+		return d, true
+	}
+	d, ok := trackedFileDigest(path)
+	if !ok {
+		return 0, false
+	}
+	t.digests.put(key, d)
+	return d, true
 }
 
 // TrackedFile records the identity of one tracked file at snapshot time.
@@ -171,15 +282,21 @@ type TrackedFile struct {
 // run_command post-exec comparison confirms every mtime delta by content so
 // identical-content rewrites (mtime touch, touch-identical sync tools) and
 // writes that predate the command no longer emit the files-changed advisory.
+// Unchanged files are served from the digest cache; the copy of modtimes is
+// taken under the lock and the files are read without holding it.
 func (t *FileIntegrityTracker) SnapshotTrackedWithDigests() map[string]TrackedFile {
 	t.mu.RLock()
-	defer t.mu.RUnlock()
 	out := make(map[string]TrackedFile, len(t.modtimes))
 	for k, v := range t.modtimes {
 		out[k] = TrackedFile{Modtime: v}
 	}
+	t.mu.RUnlock()
 	for k := range out {
-		if d, ok := trackedFileDigest(k); ok {
+		info, err := os.Stat(k)
+		if err != nil {
+			continue
+		}
+		if d, ok := t.trackedDigest(k, info); ok {
 			tf := out[k]
 			tf.Digest = d
 			out[k] = tf
@@ -204,7 +321,7 @@ func (t *FileIntegrityTracker) ChangedSinceDigests(snapshot map[string]TrackedFi
 			continue
 		}
 		if old.Digest != 0 {
-			if d, ok := trackedFileDigest(path); ok && d == old.Digest {
+			if d, ok := t.trackedDigest(path, info); ok && d == old.Digest {
 
 				// mtime moved but content is byte-identical - not a command
 				// write. Advance the baseline so the delta is not re-seen.

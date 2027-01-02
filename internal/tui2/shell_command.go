@@ -113,7 +113,7 @@ func (s *Shell) applyShellSnapshot(run *shellRunState, snap toolpkg.CommandJobSn
 	}
 	e.ShellStatus = shellStatusWord(snap.Status)
 	if idx := s.entryIndex(e); idx >= 0 {
-		s.list.Refresh(idx)
+		s.refreshRow(idx)
 		s.list.ScrollToBottom()
 	}
 }
@@ -142,7 +142,7 @@ func (s *Shell) finishShellRun(run *shellRunState, status, output, errText strin
 			run.entry.ShellOutput = errText
 		}
 		if idx := s.entryIndex(run.entry); idx >= 0 {
-			s.list.Refresh(idx)
+			s.refreshRow(idx)
 			s.list.ScrollToBottom()
 		}
 	}
