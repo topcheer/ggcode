@@ -27,6 +27,7 @@ const helpText = `# Keyboard shortcuts
 - **Ctrl+V** paste image or text · **Ctrl+Shift+C** copy · **Alt+C** copy reply · **Ctrl+Q** quit
 - Approvals: **y** allow · **a** always · **n/Esc** deny · Questions: **↑↓/Space/Enter**
 - **Ctrl+C** once closes a panel · twice quits/stops a run
+- **macOS:** **⌥ Option** is **Alt** (Option+R is read as Alt+R). For chords Option cannot send (Alt+E/I/N, Alt+↑/↓) press **Esc**, release, then the key
 
 # Slash commands
 
