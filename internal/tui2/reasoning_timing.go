@@ -79,6 +79,6 @@ func (s *Shell) refreshOpenReasoningRows() {
 		if e != s.currentReasoning {
 			continue
 		}
-		s.list.Refresh(i)
+		s.refreshRow(i)
 	}
 }

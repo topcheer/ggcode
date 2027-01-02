@@ -25,7 +25,7 @@ func (s *Shell) bookmarkLatest(note string) {
 		if note != "" {
 			e.Bookmarked = true
 			e.BookmarkNote = note
-			s.list.Refresh(i)
+			s.refreshRow(i)
 			s.toast(s.trUI("Bookmarked response"), s.theme.Accent)
 			return
 		}
@@ -33,7 +33,7 @@ func (s *Shell) bookmarkLatest(note string) {
 		if !e.Bookmarked {
 			e.BookmarkNote = ""
 		}
-		s.list.Refresh(i)
+		s.refreshRow(i)
 		if e.Bookmarked {
 			s.toast(s.trUI("Bookmarked response"), s.theme.Accent)
 		} else {
@@ -50,7 +50,7 @@ func (s *Shell) jumpToEntry(index int) {
 		return
 	}
 	s.list.ScrollToIndex(index)
-	s.list.Refresh(index)
+	s.refreshRow(index)
 	s.updateTranscriptVisibility()
 	s.app.RequestRender()
 }

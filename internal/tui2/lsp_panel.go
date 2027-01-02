@@ -504,7 +504,7 @@ func (s *Shell) lspInstallDone(langID, out string, err error) {
 		e.ShellOutput = out
 		e.ShellStatus = status
 		if idx := s.entryIndex(e); idx >= 0 {
-			s.list.Refresh(idx)
+			s.refreshRow(idx)
 			s.list.ScrollToBottom()
 		}
 	}

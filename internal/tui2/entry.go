@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	toolpkg "github.com/topcheer/ggcode/internal/tool"
@@ -549,7 +550,16 @@ func (s *Shell) entryBodyHeight(e *Entry, cw int) int {
 	return 0
 }
 
+// layoutMeasures and layoutBuilds count transcript layout work across every
+// shell: entryHeight (the row measure that wraps text and lays out tables - the
+// wrapWord/glyphsFromText/layoutTextTable allocation of the Room host profile)
+// and buildEntryRow. They are the test hook pinning that a hidden shell does
+// none of it (TestHiddenShellDefersLayoutUntilShown); both stay zero-cost
+// atomics on the UI goroutine.
+var layoutMeasures, layoutBuilds atomic.Int64
+
 func (s *Shell) entryHeight(index, width int) int {
+	layoutMeasures.Add(1)
 	if index < 0 || index >= len(s.entries) {
 		return 2
 	}
@@ -714,6 +724,7 @@ func (s *Shell) entryBackground(e *Entry, hovered bool) core.Color {
 }
 
 func (s *Shell) buildEntryRow(index int) *core.Node {
+	layoutBuilds.Add(1)
 	th := s.theme
 	row := core.NewNode(fmt.Sprintf("tui2.entry.%d", index))
 	row.Style.Direction = core.Column
@@ -773,7 +784,7 @@ func (s *Shell) buildEntryRow(index int) *core.Node {
 				} else {
 					e.Expanded = !e.Expanded
 				}
-				s.list.Refresh(index)
+				s.refreshRow(index)
 				n.MarkDirty()
 				return true
 			}
