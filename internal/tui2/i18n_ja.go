@@ -1236,7 +1236,7 @@ var jaUIStrings = map[string]string{
 	"Awaiting your reply (%d)":                "返信待ち (%d)",
 	"Dismiss all":                             "すべて閉じる",
 	"Alt+Q inbox · click an option to answer": "Alt+Q 受信箱 · 選択肢をクリックで返信",
-	"↑↓ card · ←→ option · enter reply · d dismiss all · Alt+Q back": "↑↓ カード · ←→ 選択肢 · enter 返信 · d すべて閉じる · Alt+Q 戻る",
+	"↑↓ card · ←→ option · enter reply · c close card · d dismiss all · Alt+Q back": "↑↓ カード · ←→ 選択肢 · enter 返信 · c カードを閉じる · d すべて閉じる · Alt+Q 戻る",
 	"working":                "実行中",
 	"↑↓ task · enter accept": "↑↓ タスク · enter 承認",
 	"a accept · r reopen · o reassign · p drop plan · d delegate acceptance · Alt+B back": "a 承認 · r 再開 · o 再割り当て · p 計画を破棄 · d 承認を委任 · Alt+B 戻る",

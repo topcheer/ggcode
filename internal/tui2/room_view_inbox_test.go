@@ -1,6 +1,7 @@
 package tui2
 
 import (
+	"fmt"
 	"strconv"
 	"strings"
 	"testing"
@@ -10,6 +11,7 @@ import (
 	"github.com/topcheer/ggcode/internal/peers"
 	"github.com/topcheer/go-opentui/core"
 	"github.com/topcheer/go-opentui/opentui"
+	"github.com/topcheer/go-opentui/textutil"
 )
 
 // Cards to the human (owner clarification 2027-01-01): the Room view pins the
@@ -88,7 +90,7 @@ func roomInboxClick(t *testing.T, app *opentui.App, sim tcell.SimulationScreen, 
 		switch {
 		case want == "dismiss":
 			if p.dismissX >= 0 {
-				return [2]int{inner.X + p.dismissX + 1, inner.Y}
+				return [2]int{inner.X + p.dismissX + 1, inner.Y + p.dismissY}
 			}
 		case strings.HasPrefix(want, "card:"):
 			for i, idx := range p.shown {
@@ -435,10 +437,11 @@ func TestRoomViewInboxWrapsAtNarrowWidth(t *testing.T) {
 
 // inboxGeom is the narrow-width test's read of the inbox's layout (UI thread).
 type inboxGeom struct {
-	inbox, inner, composer, body  core.Rect
-	h, total, planW, bodyH, askH  int
-	cardLines, runBottom, statusY int
-	hasRuns                       bool
+	inbox, inner, composer, body                core.Rect
+	h, total, planW, bodyH, askH                int
+	cardLines, runBottom, statusY               int
+	headH, maxH, moreY, rootH, natural, detailY int
+	hasRuns, selShown                           bool
 }
 
 // lastRunY is the last ask run's line in the plan (0 when none).
@@ -585,4 +588,409 @@ func TestRoomViewInboxDropsExpiredDeadline(t *testing.T) {
 	roomWaitText(t, app, sim, "待你回复 (1)")
 	roomWaitNoText(t, app, sim, "Still open")
 	roomWaitText(t, app, sim, "Which branch?")
+}
+
+// newRoomViewLangAt is newRoomViewAt with the host's translator chosen: nil
+// keeps the English strings (the widest title and button).
+func newRoomViewLangAt(t *testing.T, snap RoomSnapshot, tr func(string) string, w, h int) (*RoomView, *opentui.App, tcell.SimulationScreen, *roomCallbacks) {
+	t.Helper()
+	cb := &roomCallbacks{}
+	sim := newSim(t, w, h)
+	app := opentui.New(opentui.Options{Screen: sim, Mouse: true})
+	v := NewRoomView(RoomViewOptions{
+		App:     app,
+		Tr:      tr,
+		OnSay:   func(text string) { cb.record("say", text) },
+		OnReply: func(text string, inReplyTo int64) { cb.recordReply(text, inReplyTo) },
+	})
+	v.Update(snap)
+	NewScreens(app).Show(v.Frame())
+	roomRunAtSizeWH(t, app, sim, v.Frame(), w, h)
+	return v, app, sim, cb
+}
+
+// roomInboxSettled waits until the inbox is laid out at its final plan (the
+// first frame re-measures at the real width and height) and returns the plan
+// read on the UI thread.
+func roomInboxSettled(t *testing.T, app *opentui.App, v *RoomView) *roomInboxPlan {
+	t.Helper()
+	waitForUI(t, app, "the inbox re-measured at the final size", func() bool {
+		return v.inbox.Bounds.H > 0 && v.inbox.Bounds.H == v.planInbox(roomInboxContentW(v.inbox)).total
+	})
+	return uiEval(t, app, func() *roomInboxPlan { return v.planInbox(roomInboxContentW(v.inbox)) })
+}
+
+// roomWaitAll is roomWaitText for several strings at once: the simulation
+// screen is blitted in slices, so a capture can hold one wanted line and miss
+// its neighbour (even on the same row); it waits until one capture holds
+// every want (blank-free) and returns it.
+func roomWaitAll(t *testing.T, app *opentui.App, sim tcell.SimulationScreen, wants ...string) string {
+	t.Helper()
+	deadline := time.Now().Add(6 * time.Second)
+	if raceEnabled {
+		deadline = time.Now().Add(15 * time.Second)
+	}
+	var last string
+	for time.Now().Before(deadline) {
+		last = uiText(t, app, sim)
+		stripped := strings.ReplaceAll(last, " ", "")
+		ok := true
+		for _, want := range wants {
+			if !strings.Contains(stripped, strings.ReplaceAll(want, " ", "")) {
+				ok = false
+				break
+			}
+		}
+		if ok {
+			return last
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	t.Fatalf("timed out waiting for %q; screen:\n%s", wants, last)
+	return last
+}
+
+// roomInboxCardLines is the number of title lines the plan gives its cards.
+func roomInboxCardLines(p *roomInboxPlan) int {
+	n := 0
+	for _, l := range p.lines {
+		n += len(l)
+	}
+	return n
+}
+
+// roomInboxShown reports whether the selected card is among the shown ones.
+func roomInboxShown(p *roomInboxPlan, sel int) bool {
+	for _, idx := range p.shown {
+		if idx == sel {
+			return true
+		}
+	}
+	return false
+}
+
+// roomInboxTallCard is the height tests' card: a title that wraps at 80 cols,
+// a body and three asks (the first with long options).
+func roomInboxTallCard() *peers.RoomCard {
+	return &peers.RoomCard{Kind: peers.CardQuestion, Title: "Which branch should the release go out from once the fix lands?",
+		Body: "The fix is on **dev** but main also has the hotfix.\n\n- dev has the fix\n- main has the hotfix\n\nmore lines here and more and more and more and more",
+		Asks: []peers.CardAsk{
+			{Q: "Which branch do we release from, given the hotfix and the fix and the review?", Options: []string{"release from dev", "release from main", "wait for both"}, Default: "release from dev"},
+			{Q: "Second question?", Options: []string{"a", "b"}},
+			{Q: "Third question?", Options: []string{"c", "d"}},
+		}}
+}
+
+// (10) A card without asks still shows everything it has and always a way
+// out (owner report 2027-01-02: the card box showed one title line and no
+// Dismiss button): a title-only card renders its wrapped title line(s) plus
+// the Dismiss target where the plan says (a click there clears it); a card
+// with a body and no asks shows its whole wrapped body up to the cap; a card
+// whose ask has no options shows its question lines and no numbers.
+func TestRoomViewInboxCardWithoutAsksShowsAllItHasAndDismiss(t *testing.T) {
+	only := &peers.RoomCard{Kind: peers.CardDone, Title: "Moneta 1.18.0 scope: two questions to scope the next App Store release (1.18.0)", Ref: "PR 1"}
+	snap := roomTestSnapshot()
+	snap.Messages = []RoomRow{roomCardRow(61, "moneta", "@human done", only)}
+	v, app, sim, _ := newRoomViewAt(t, snap, 80, 30)
+	roomWaitText(t, app, sim, "待你回复 (1)")
+	p := roomInboxSettled(t, app, v)
+	roomWantAll(t, roomStripped(t, app, sim), "vmoneta", "Moneta1.18.0scope:twoquestionstoscope", "AppStorerelease(1.18.0)", "[忽略全部]")
+	if p.headH != 1 || p.dismissY != 0 || p.dismissX < 0 || p.bodyH != 0 || p.askH != 0 || p.detailY >= 0 || p.total != 1+roomInboxCardLines(p) {
+		t.Fatalf("a title-only card = head + its title lines, with the button on the head line: %+v", p)
+	}
+	if got := uiEval(t, app, func() int { return v.inbox.Bounds.H }); got != p.total {
+		t.Fatalf("inbox height %d, want the plan's %d", got, p.total)
+	}
+	if got := uiEval(t, app, func() bool {
+		return v.inboxDismissAt(v.inbox, v.inbox.Bounds.X+1+p.dismissX+1, v.inbox.Bounds.Y+p.dismissY)
+	}); !got {
+		t.Fatal("the Dismiss target must be where the plan puts it")
+	}
+	// The target is live: a click there clears the card.
+	roomInboxClick(t, app, sim, v, "dismiss")
+	waitForUI(t, app, "the Dismiss click cleared the title-only card", func() bool { return len(v.inboxCards) == 0 && !v.inbox.Visible })
+	roomWaitNoText(t, app, sim, "待你回复")
+
+	// A body without asks: the whole wrapped body shows (markdown), the
+	// height is head + title + body, and the Dismiss button is still there.
+	withBody := &peers.RoomCard{Kind: peers.CardReport, Title: "Release notes",
+		Body: "**Shipped** 1.18.0 (52) on both platforms.\n\n- iOS review took 11 h\n- macOS followed the same day\n\nThe next scope is yours to set; nothing else waits on me."}
+	snap.Messages = []RoomRow{roomCardRow(62, "moneta", "@human shipped", withBody)}
+	v2, app2, sim2, _ := newRoomViewAt(t, snap, 80, 30)
+	roomWaitText(t, app2, sim2, "待你回复 (1)")
+	p2 := roomInboxSettled(t, app2, v2)
+	stripped := roomStripped(t, app2, sim2)
+	roomWantAll(t, stripped, "Shipped1.18.0(52)onbothplatforms.", "iOSreviewtook11h", "macOSfollowedthesameday", "Thenextscopeisyourstoset;", "[忽略全部]")
+	if strings.Contains(stripped, "**") {
+		t.Fatalf("the body must render as markdown:\n%s", stripped)
+	}
+	natural := uiEval(t, app2, func() int { return v2.inboxBody(v2.inboxCards[0]).heightFor(p2.w - 3) })
+	if p2.bodyH != min(natural, roomInboxBodyMaxLines) || p2.askH != 0 || len(p2.runs) != 0 || p2.total != p2.headH+roomInboxCardLines(p2)+p2.bodyH {
+		t.Fatalf("a card with a body and no asks = head + title + its whole body (up to the cap), no ask lines: natural=%d %+v", natural, p2)
+	}
+	if got := uiEval(t, app2, func() int { return v2.inbox.Bounds.H }); got != p2.total || got <= 3 {
+		t.Fatalf("the inbox must grow with the body: height %d, plan %+v", got, p2)
+	}
+
+	// An ask without options: its question lines show, no numbered options,
+	// and the height follows.
+	askOnly := &peers.RoomCard{Kind: peers.CardQuestion, Title: "Scope check", Asks: []peers.CardAsk{{Q: "Which features go into 1.18.0 and which wait for 1.19?"}}}
+	snap.Messages = []RoomRow{roomCardRow(63, "moneta", "@human scope", askOnly)}
+	v3, app3, sim3, _ := newRoomViewAt(t, snap, 80, 30)
+	roomWaitText(t, app3, sim3, "待你回复 (1)")
+	p3 := roomInboxSettled(t, app3, v3)
+	roomWantAll(t, roomStripped(t, app3, sim3), "•Whichfeaturesgointo1.18.0and", "whichwaitfor1.19?", "[忽略全部]")
+	if p3.askH < 1 || len(p3.runs) != p3.askH || p3.bodyH != 0 || p3.total != p3.headH+roomInboxCardLines(p3)+p3.askH {
+		t.Fatalf("an ask without options = its question lines: %+v", p3)
+	}
+	for _, r := range p3.runs {
+		if r.opt >= 0 || p3.detailY+r.y >= p3.total {
+			t.Fatalf("no option runs, every run inside the inbox: %+v", p3)
+		}
+	}
+}
+
+// (11) The Dismiss button always fits (owner report 2027-01-02): with the
+// English title ("Awaiting your reply (1)") and a long card title at 80 cols
+// the button sits on the head line; at a width where title and button do not
+// fit side by side the button takes its own line under the title instead of
+// being dropped - visible on screen and live (a click clears) - and only a
+// width below the title itself truncates the title, never the button.
+func TestRoomViewInboxDismissAlwaysFits(t *testing.T) {
+	card := &peers.RoomCard{Kind: peers.CardDone, Title: "Moneta 1.18.0 scope: two questions to scope the next App Store release (1.18.0)", Ref: "PR 1"}
+	snap := roomTestSnapshot()
+	snap.Messages = []RoomRow{roomCardRow(64, "moneta", "@human done", card)}
+	for _, tc := range []struct {
+		w, headH, dismissY int
+	}{
+		{80, 1, 0}, // 15 + 23 + 2 = 40 cells fit beside the title
+		{40, 2, 1}, // content 38: the button goes to its own line
+		{30, 2, 1}, // ... right-aligned on it
+		{16, 2, 1}, // ... and truncated to the width when wider than it
+	} {
+		v, app, sim, _ := newRoomViewLangAt(t, snap, nil, tc.w, 30)
+		roomWaitText(t, app, sim, "Awaiting")
+		p := roomInboxSettled(t, app, v)
+		if p.headH != tc.headH || p.dismissY != tc.dismissY || p.dismissX < 0 || p.dismissX+p.dismissW > p.w || p.total != p.headH+roomInboxCardLines(p) {
+			t.Fatalf("w=%d: the button must always place inside the content: %+v", tc.w, p)
+		}
+		// The button is on screen where the plan says: its first cell is "["
+		// and, when it fits whole, its last cell is "]" (else the cut mark).
+		line := strings.Split(uiText(t, app, sim), "\n")[v.inbox.Bounds.Y+p.dismissY]
+		cells := []rune(line)
+		at := func(i int) rune {
+			if i < 0 || i >= len(cells) {
+				return 0
+			}
+			return cells[i]
+		}
+		first, last := v.inbox.Bounds.X+1+p.dismissX, v.inbox.Bounds.X+p.dismissX+p.dismissW
+		wantLast := rune('…')
+		if p.dismissW == textutil.Width("[ Dismiss all ]") {
+			wantLast = ']'
+		}
+		if at(first) != '[' || at(last) != wantLast {
+			t.Fatalf("w=%d: the Dismiss button must be drawn at plan x=%d w=%d on line %d: %q", tc.w, p.dismissX, p.dismissW, p.dismissY, line)
+		}
+		roomInboxClick(t, app, sim, v, "dismiss")
+		waitForUI(t, app, fmt.Sprintf("w=%d: the Dismiss click cleared the card", tc.w), func() bool { return len(v.inboxCards) == 0 && !v.inbox.Visible })
+		roomWaitNoText(t, app, sim, "Awaiting your reply")
+	}
+	// The zh title (10 cells) and button (12 cells) fit side by side down to
+	// 24 cols; below that the button takes its own line too.
+	v, app, sim, _ := newRoomViewAt(t, snap, 20, 30)
+	roomWaitText(t, app, sim, "待你回复 (1)")
+	p := roomInboxSettled(t, app, v)
+	if p.headH != 2 || p.dismissY != 1 || p.dismissX < 0 {
+		t.Fatalf("zh at 20 cols: the button must take its own line: %+v", p)
+	}
+	roomWantAll(t, roomStripped(t, app, sim), "[忽略全部]")
+	// A width below the title truncates the title, never the button.
+	v2, app2, _, _ := newRoomViewAt(t, snap, 12, 30)
+	p2 := roomInboxSettled(t, app2, v2)
+	if p2.dismissY != 1 || p2.dismissX != 0 || p2.dismissW != p2.w || !strings.HasSuffix(p2.title, "…") {
+		t.Fatalf("at 12 cols the title is cut and the button keeps the width: %+v", p2)
+	}
+}
+
+// (12) "c" closes the selected card on the human's side: with two cards
+// waiting, c removes the selected (newest) one and nothing else - the other
+// stays selected, the mode stays on, the keys stay in the composer and
+// nothing is posted (no OnSay, no OnReply: the Room hears nothing); c on the
+// last card empties the inbox, ends the mode and the head hint goes with it;
+// the same snapshot does not bring the closed cards back.
+func TestRoomViewInboxCloseKeyRemovesSelectedCard(t *testing.T) {
+	v, app, sim, cb := newRoomView(t, roomCardSnapshot())
+	roomWaitText(t, app, sim, "待你回复 (2)")
+	// Outside the inbox mode a "c" is text for the composer, never a close.
+	sim.InjectKeyBytes([]byte("c"))
+	waitForUI(t, app, "c outside the mode is typed", func() bool { return v.composer.Value() == "c" && len(v.inboxCards) == 2 && cb.catchUps() == 0 })
+	uiEval(t, app, func() bool { v.composer.SetValue(""); return true })
+	waitForUI(t, app, "the composer is empty again", func() bool { return v.composer.Value() == "" })
+	roomInboxEnter(t, v, app, sim)
+	roomWaitText(t, app, sim, "↑↓ 卡片")
+	roomWantAll(t, roomStripped(t, app, sim), "c关闭卡片")
+	sim.InjectKeyBytes([]byte("c"))
+	waitForUI(t, app, "c closed the selected card", func() bool { return len(v.inboxCards) == 1 && v.inboxCards[0].from == "alpha" })
+	if got := uiEval(t, app, func() string { return roomInboxState(v) }); !strings.Contains(got, "n=1 sel=alpha active=true composerFocused=true") {
+		t.Fatalf("after the close: %s", got)
+	}
+	roomWaitText(t, app, sim, "待你回复 (1)")
+	roomWaitText(t, app, sim, "Which branch?")
+	roomWaitNoText(t, app, sim, "Choose the database")
+	if cb.says() != 0 || len(cb.repliesSoFar()) != 0 || cb.catchUps() != 0 {
+		t.Fatalf("a close posts nothing: says=%d replies=%v catchUps=%d", cb.says(), cb.repliesSoFar(), cb.catchUps())
+	}
+	// c on the last card: the inbox hides, the mode ends, every inbox hint
+	// is gone and the stream gets the space back (the hidden node keeps its
+	// last bounds; its height goes to 0 and the stream grows at the layout).
+	streamWithCard := uiEval(t, app, func() int { return v.stream.Node.Bounds.H })
+	sim.InjectKeyBytes([]byte("c"))
+	waitForUI(t, app, "the last card closed", func() bool { return len(v.inboxCards) == 0 && !v.inbox.Visible && !v.inboxActive })
+	waitForUI(t, app, "the hidden inbox gave its rows back to the stream", func() bool {
+		return int(v.inbox.Style.Height.Value) == 0 && v.stream.Node.Bounds.H > streamWithCard
+	})
+	roomWaitNoText(t, app, sim, "待你回复")
+	roomWaitNoText(t, app, sim, "收件箱")
+	roomWaitNoText(t, app, sim, "忽略全部")
+	if got := uiEval(t, app, func() string { return roomInboxState(v) }); got != "visible=false n=0 sel= active=false composerFocused=true" {
+		t.Fatalf("after the last close: %s", got)
+	}
+	if got := uiEval(t, app, func() int { return int(v.inbox.Style.Height.Value) }); got != 0 {
+		t.Fatalf("the hidden inbox takes no space: height %d", got)
+	}
+	// The same rows again: closed cards stay closed while the view lives.
+	roomUpdate(t, v, app, roomCardSnapshot())
+	roomWaitNoText(t, app, sim, "待你回复")
+	if got := uiEval(t, app, func() int { return len(v.inboxCards) }); got != 0 {
+		t.Fatalf("closed cards came back: %d", got)
+	}
+	if cb.says() != 0 || len(cb.repliesSoFar()) != 0 {
+		t.Fatalf("closing must not post: says=%d replies=%v", cb.says(), cb.repliesSoFar())
+	}
+}
+
+// (13) The inbox's height follows its plan at a narrow and a wide width: the
+// node is exactly head + wrapped card lines + the selected card's body rows
+// + its ask rows, the body node is as tall as the plan says, and the plan
+// fits the height cap at both sizes (a wider width wraps less, so the plan is
+// shorter there).
+func TestRoomViewInboxHeightFollowsPlanAtWidths(t *testing.T) {
+	snap := roomTestSnapshot()
+	snap.Messages = []RoomRow{roomCardRow(71, "alpha", "@human release decision", roomInboxTallCard())}
+	totals := map[int]int{}
+	for _, w := range []int{80, 120} {
+		v, app, sim, _ := newRoomViewAt(t, snap, w, 30)
+		roomWaitText(t, app, sim, "待你回复 (1)")
+		p := roomInboxSettled(t, app, v)
+		totals[w] = p.total
+		g := uiEval(t, app, func() inboxGeom {
+			g := inboxGeom{inbox: v.inbox.Bounds, composer: v.composer.Node.Bounds, h: v.inbox.Bounds.H, total: p.total, bodyH: p.bodyH, askH: p.askH,
+				planW: p.w, maxH: p.maxH, headH: p.headH, cardLines: roomInboxCardLines(p), runBottom: p.detailY + lastRunY(p) + 1, hasRuns: len(p.runs) > 0}
+			if v.inboxShownBody != nil {
+				g.body = v.inboxShownBody.node.Bounds
+			}
+			return g
+		})
+		t.Logf("w=%d: %+v", w, g)
+		if g.planW != w-2 || g.maxH <= 0 || g.total > g.maxH {
+			t.Fatalf("w=%d: the plan must be measured at the content width and fit the height cap: %+v", w, g)
+		}
+		if g.h != g.total || g.total != g.headH+g.cardLines+g.bodyH+g.askH {
+			t.Fatalf("w=%d: the inbox must be exactly head + card lines + body + asks: %+v", w, g)
+		}
+		if (w == 80 && g.cardLines < 2) || (w == 120 && g.cardLines != 1) {
+			t.Fatalf("w=%d: the title wraps at 80 and not at 120: %+v", w, g)
+		}
+		if g.bodyH < 2 || g.bodyH > roomInboxBodyMaxLines || g.askH < 5 || g.askH > roomInboxAsksMaxLines || (g.hasRuns && g.runBottom > g.total) {
+			t.Fatalf("w=%d: body and asks must drive the height inside their caps: %+v", w, g)
+		}
+		if g.body.H != g.bodyH || g.body.W <= 0 || g.inbox.Y+g.total > g.composer.Y {
+			t.Fatalf("w=%d: the body node must be the plan's body and the inbox must end above the composer: %+v", w, g)
+		}
+		// Every planned part is on screen on one capture (the body node and the
+		// option rows land in the frame after the question line).
+		roomWaitAll(t, app, sim, "Thefixisondevbutmainalsohasthehotfix.", "•Whichbranchdowereleasefrom", "1)releasefromdev*", "•Secondquestion?", "1)a2)b", "3)waitforboth")
+	}
+	if totals[80] <= totals[120] {
+		t.Fatalf("a narrower width wraps more, so its plan is taller: 80=%d 120=%d", totals[80], totals[120])
+	}
+}
+
+// (14) A short terminal: the inbox never covers the composer and the status
+// bar (owner report 2027-01-02 - before, a 12-row terminal pushed both off
+// the screen). The plan is cut to inboxMaxH: the asks claim the rows under
+// the head and the card lines first and end on "..." rather than a half
+// ask, the body gets what is left (here nothing), and with more cards than
+// rows the list keeps the selected card and ends on "..." as well.
+func TestRoomViewInboxShortTerminalCutsWithEllipsis(t *testing.T) {
+	snap := roomTestSnapshot()
+	snap.Messages = []RoomRow{roomCardRow(71, "alpha", "@human release decision", roomInboxTallCard())}
+	v, app, sim, _ := newRoomViewAt(t, snap, 80, 12)
+	roomWaitText(t, app, sim, "待你回复 (1)")
+	p := roomInboxSettled(t, app, v)
+	g := uiEval(t, app, func() inboxGeom {
+		natural, _ := v.layoutInboxAsks(v.inboxCards[0], p.w, roomInboxAsksMaxLines)
+		g := inboxGeom{inbox: v.inbox.Bounds, composer: v.composer.Node.Bounds, h: v.inbox.Bounds.H, total: p.total, bodyH: p.bodyH, askH: p.askH,
+			maxH: p.maxH, headH: p.headH, cardLines: roomInboxCardLines(p), runBottom: p.detailY + lastRunY(p) + 1, natural: len(natural), hasRuns: len(p.runs) > 0}
+		g.statusY, g.rootH = v.status.Bounds.Y, v.root.Bounds.H
+		if v.inboxShownBody != nil {
+			g.body = v.inboxShownBody.node.Bounds
+		}
+		return g
+	})
+	t.Logf("short: %+v", g)
+	if g.maxH != 12-4-roomInboxStreamMin || g.total > g.maxH || g.h != g.total {
+		t.Fatalf("the inbox must be cut to the rows the frame has: %+v", g)
+	}
+	if g.composer.Y+g.composer.H > g.rootH || g.statusY != g.rootH-1 || g.inbox.Y+g.total > g.composer.Y {
+		t.Fatalf("the composer %v and the status bar (y=%d) must stay on a %d-row screen: inbox %v", g.composer, g.statusY, g.rootH, g.inbox)
+	}
+	if g.askH >= g.natural || g.askH <= 0 || g.bodyH != 0 || g.runBottom > g.total {
+		t.Fatalf("the asks must be cut (not the whole list) and sit inside the inbox: %+v", g)
+	}
+	// The cut shows "...": the asks' last line is the inbox's last line, so
+	// nothing is half-shown.
+	if last := p.runs[len(p.runs)-1]; last.text != "..." || p.detailY+last.y != p.total-1 {
+		t.Fatalf("the cut list must end on ... at the inbox's last line: %+v", p)
+	}
+	roomWaitAll(t, app, sim, "•Whichbranchdowereleasefrom", "...", "guard▮▮▮▮▯▯4/6")
+
+	// More cards than rows: the list keeps the selected card (the newest)
+	// and its neighbour, cuts the rest and says so; the composer stays.
+	many := roomTestSnapshot()
+	for i := 0; i < 8; i++ {
+		many.Messages = append(many.Messages, roomCardRow(int64(80+i), fmt.Sprintf("seat%d", i), "@human pick",
+			&peers.RoomCard{Kind: peers.CardDecision, Title: fmt.Sprintf("Decision %d about the next release scope", i)}))
+	}
+	v2, app2, sim2, _ := newRoomViewAt(t, many, 80, 9)
+	roomWaitText(t, app2, sim2, "待你回复 (8)")
+	p2 := roomInboxSettled(t, app2, v2)
+	g2 := uiEval(t, app2, func() inboxGeom {
+		return inboxGeom{inbox: v2.inbox.Bounds, composer: v2.composer.Node.Bounds, h: v2.inbox.Bounds.H, total: p2.total, maxH: p2.maxH, headH: p2.headH,
+			cardLines: roomInboxCardLines(p2), statusY: v2.status.Bounds.Y, rootH: v2.root.Bounds.H, moreY: p2.moreY, selShown: roomInboxShown(p2, v2.inboxSel), detailY: p2.detailY}
+	})
+	t.Logf("many: %+v", g2)
+	if g2.moreY < 0 || g2.moreY != g2.total-1 || g2.total != g2.maxH || g2.h != g2.total || !g2.selShown || g2.detailY >= 0 {
+		t.Fatalf("a cut card list keeps the selected card and ends on ...: %+v", g2)
+	}
+	if g2.composer.Y+g2.composer.H > g2.rootH || g2.statusY != g2.rootH-1 {
+		t.Fatalf("the composer %v and the status bar (y=%d) must stay on a %d-row screen", g2.composer, g2.statusY, g2.rootH)
+	}
+	roomWaitAll(t, app2, sim2, "▸!seat7", "Decision7aboutthenext", "...")
+	roomWaitNoText(t, app2, sim2, "Decision0")
+
+	// The same tall card on a 10-row screen: two rows go to the asks (the
+	// question line, then "..."), the body none, the composer stays.
+	v3, app3, sim3, _ := newRoomViewAt(t, snap, 80, 10)
+	roomWaitText(t, app3, sim3, "待你回复 (1)")
+	p3 := roomInboxSettled(t, app3, v3)
+	if p3.total != p3.maxH || p3.bodyH != 0 || p3.askH != 2 || p3.runs[len(p3.runs)-1].text != "..." || p3.runs[0].opt >= 0 {
+		t.Fatalf("10 rows: head + title + the question line + ...: %+v", p3)
+	}
+	if got := uiEval(t, app3, func() bool {
+		return v3.composer.Node.Bounds.Y+v3.composer.Node.Bounds.H <= v3.root.Bounds.H && v3.status.Bounds.Y == v3.root.Bounds.H-1
+	}); !got {
+		t.Fatal("the composer and the status bar must stay on the 10-row screen")
+	}
 }

@@ -210,7 +210,10 @@ your reply (N)*; it takes no space while nothing waits.
   what you answer). A card with no options prefills `@<sender> ` for a free
   reply. That card leaves the inbox; the others stay.
 - **Only you answer it - but it also closes on its own.** `d` or the
-  **Dismiss all** button (`忽略全部`) removes every pending card. The inbox
+  **Dismiss all** button (`忽略全部`) removes every pending card; the button
+  is always there - on its own line under the title when the two do not fit
+  side by side - and on a short terminal the inbox is cut (the asks end on
+  `...`) rather than covering the composer. The inbox
   trims a card when your own later post answers it - a reply threaded to it
   (`in_reply_to`) or a post that mentions its sender - whichever surface you
   typed it on (TUI, WebUI, phone, IM). Three more ways end a card (owner ask
@@ -228,10 +231,14 @@ your reply (N)*; it takes no space while nothing waits.
     the Room's next refresh.
 - **Keys.** The composer keeps the keys. `Alt+Q` turns the inbox mode on:
   `↑`/`↓` (or `j`/`k`) move between cards, `←`/`→` cycle the chosen option,
-  `Enter` answers, `d` dismisses all, `Esc` or `Alt+Q` return to the
-  composer, and any other character is simply typed (the mode ends). A click
-  needs no chord: an option answers, a card line shows its detail. (`Alt+Q`
-  is a free chord; the panels' `Alt+↑`/`Alt+↓` are session cycling.)
+  `Enter` answers, `c` closes the selected card, `d` dismisses all, `Esc` or
+  `Alt+Q` return to the composer, and any other character is simply typed
+  (the mode ends). `c` is your side only: the card leaves your inbox, nothing
+  is posted and the seat is not told - the author's `close_card` is the one
+  close the Room records (whether your close should reach the Room log, so
+  IM and the phone see it too, is an open design question). A click needs no
+  chord: an option answers, a card line shows its detail. (`Alt+Q` is a free
+  chord; the panels' `Alt+↑`/`Alt+↓` are session cycling.)
 - A **LAN** member sees a card as one text line after the post
   (`[card] Which branch? - main is green - asks: Branch? [main | dev] - due
   Fri - PR 42`); the structured card stays in the Room log and rides the

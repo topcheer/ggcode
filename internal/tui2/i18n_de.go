@@ -1236,7 +1236,7 @@ var deUIStrings = map[string]string{
 	"Awaiting your reply (%d)":                "Warten auf Ihre Antwort (%d)",
 	"Dismiss all":                             "Alle verwerfen",
 	"Alt+Q inbox · click an option to answer": "Alt+Q Posteingang · Option anklicken zum Antworten",
-	"↑↓ card · ←→ option · enter reply · d dismiss all · Alt+Q back": "↑↓ Karte · ←→ Option · enter antworten · d alle verwerfen · Alt+Q zurück",
+	"↑↓ card · ←→ option · enter reply · c close card · d dismiss all · Alt+Q back": "↑↓ Karte · ←→ Option · enter antworten · c Karte schließen · d alle verwerfen · Alt+Q zurück",
 	"working":                "arbeitet",
 	"↑↓ task · enter accept": "↑↓ Aufgabe · enter annehmen",
 	"a accept · r reopen · o reassign · p drop plan · d delegate acceptance · Alt+B back": "a annehmen · r wieder öffnen · o neu zuweisen · p Plan verwerfen · d Abnahme delegieren · Alt+B zurück",

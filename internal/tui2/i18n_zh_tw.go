@@ -1237,7 +1237,7 @@ var zhTWUIStrings = map[string]string{
 	"Awaiting your reply (%d)":                "待你回覆 (%d)",
 	"Dismiss all":                             "全部忽略",
 	"Alt+Q inbox · click an option to answer": "Alt+Q 收件匣 · 點選選項即可回覆",
-	"↑↓ card · ←→ option · enter reply · d dismiss all · Alt+Q back": "↑↓ 卡片 · ←→ 選項 · enter 回覆 · d 全部忽略 · Alt+Q 返回",
+	"↑↓ card · ←→ option · enter reply · c close card · d dismiss all · Alt+Q back": "↑↓ 卡片 · ←→ 選項 · enter 回覆 · c 關閉卡片 · d 全部忽略 · Alt+Q 返回",
 	"working":                "工作中",
 	"↑↓ task · enter accept": "↑↓ 任務 · enter 接受",
 	"a accept · r reopen · o reassign · p drop plan · d delegate acceptance · Alt+B back": "a 接受 · r 重開 · o 改派 · p 放棄計畫 · d 委託驗收 · Alt+B 返回",

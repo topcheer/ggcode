@@ -1236,7 +1236,7 @@ var ruUIStrings = map[string]string{
 	"Awaiting your reply (%d)":                "Ждём вашего ответа (%d)",
 	"Dismiss all":                             "Скрыть все",
 	"Alt+Q inbox · click an option to answer": "Alt+Q входящие · нажмите вариант, чтобы ответить",
-	"↑↓ card · ←→ option · enter reply · d dismiss all · Alt+Q back": "↑↓ карточка · ←→ вариант · enter ответить · d скрыть все · Alt+Q назад",
+	"↑↓ card · ←→ option · enter reply · c close card · d dismiss all · Alt+Q back": "↑↓ карточка · ←→ вариант · enter ответить · c скрыть карточку · d скрыть все · Alt+Q назад",
 	"working":                "работают",
 	"↑↓ task · enter accept": "↑↓ задача · enter принять",
 	"a accept · r reopen · o reassign · p drop plan · d delegate acceptance · Alt+B back": "a принять · r открыть снова · o переназначить · p отбросить план · d делегировать приёмку · Alt+B назад",
