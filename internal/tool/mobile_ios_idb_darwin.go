@@ -29,6 +29,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/topcheer/ggcode/internal/restart"
 	"github.com/topcheer/ggcode/internal/safego"
 	"github.com/topcheer/ggcode/internal/util"
 )
@@ -271,8 +272,14 @@ func startDetachedInstall(script, logPath string) error {
 		logFile.Close()
 		return err
 	}
+	// #6396 follow-up: registered (no graceful stop - the installer is cut
+	// short) so an in-place restart (syscall.Exec keeps the pid) kills and
+	// reaps it before the exec instead of handing its zombie to the new image
+	// when it finishes; the next mobile action re-triggers an install that
+	// was cut short.
+	child := restart.Track("mobile.idb-install", cmd, nil)
 	safego.Go("mobile.idb-install-wait", func() {
-		_ = cmd.Wait()
+		_ = child.Wait()
 		_ = logFile.Close()
 	})
 	return nil

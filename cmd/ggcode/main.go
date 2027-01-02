@@ -14,6 +14,7 @@ import (
 	"github.com/topcheer/ggcode/internal/agent"
 	"github.com/topcheer/ggcode/internal/config"
 	"github.com/topcheer/ggcode/internal/debug"
+	"github.com/topcheer/ggcode/internal/restart"
 	"github.com/topcheer/ggcode/internal/tool"
 )
 
@@ -182,6 +183,15 @@ func main() {
 		tool.SandboxLaunchEntry(os.Args[2], os.Args[3:])
 		os.Exit(126)
 	}
+
+	// An in-place restart is a syscall.Exec that keeps the pid, so this image
+	// inherits every child the previous image left behind, and the ones that
+	// already exited are zombies nobody else will ever reap (#6396 follow-up:
+	// 938 under the Room host after one restart). Reap them now, before any
+	// part of this process starts a child a goroutine will wait for -
+	// Wait4(-1) must never take a child from under an owner. Unix only, a
+	// single pass (ECHILD at once on a fresh start), once per process.
+	restart.DrainInheritedZombies()
 
 	defer func() {
 		if r := recover(); r != nil {

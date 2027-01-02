@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/topcheer/ggcode/internal/restart"
 )
 
 // TestBrowserLauncherHelperProcess is the stand-in launcher: a copy of the test
@@ -19,9 +21,9 @@ func TestBrowserLauncherHelperProcess(t *testing.T) {}
 func TestOpenBrowserLauncherIsReaped(t *testing.T) {
 	c := exec.Command(os.Args[0], "-test.run=^TestBrowserLauncherHelperProcess$")
 
-	reaped := make(chan *exec.Cmd, 1)
+	reaped := make(chan *restart.Child, 1)
 	orig := waitBrowserLauncher
-	waitBrowserLauncher = func(c *exec.Cmd) {
+	waitBrowserLauncher = func(c *restart.Child) {
 		_ = c.Wait()
 		reaped <- c
 	}
@@ -30,10 +32,10 @@ func TestOpenBrowserLauncherIsReaped(t *testing.T) {
 	startBrowserLauncher(c)
 	select {
 	case done := <-reaped:
-		if done != c {
-			t.Fatalf("reaped %p, want the launcher %p", done, c)
+		if done.Cmd() != c {
+			t.Fatalf("reaped %p, want the launcher %p", done.Cmd(), c)
 		}
-		if done.ProcessState == nil {
+		if done.Cmd().ProcessState == nil {
 			t.Fatal("launcher was not Wait()ed: ProcessState is nil")
 		}
 	case <-time.After(30 * time.Second):
@@ -46,9 +48,9 @@ func TestOpenBrowserLauncherIsReaped(t *testing.T) {
 func TestOpenBrowserLauncherStartFailure(t *testing.T) {
 	startBrowserLauncher(nil)
 
-	reaped := make(chan *exec.Cmd, 1)
+	reaped := make(chan *restart.Child, 1)
 	orig := waitBrowserLauncher
-	waitBrowserLauncher = func(c *exec.Cmd) { reaped <- c }
+	waitBrowserLauncher = func(c *restart.Child) { reaped <- c }
 	t.Cleanup(func() { waitBrowserLauncher = orig })
 
 	startBrowserLauncher(exec.Command(filepath.Join(t.TempDir(), "missing-launcher")))

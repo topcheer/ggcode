@@ -11,6 +11,7 @@ import (
 	"github.com/hashicorp/go-plugin"
 	"github.com/topcheer/ggcode/internal/debug"
 	pb "github.com/topcheer/ggcode/internal/plugin/grpc/proto"
+	"github.com/topcheer/ggcode/internal/restart"
 	"github.com/topcheer/ggcode/internal/tool"
 )
 
@@ -25,13 +26,23 @@ type Manager struct {
 	mu      sync.Mutex
 	plugins map[string]*PluginInstance
 	workDir string
+	// untrackRestart removes the restart stopper once the manager is shut
+	// down for good (NewManager registers it).
+	untrackRestart func()
 }
 
 func NewManager(workDir string) *Manager {
-	return &Manager{
+	m := &Manager{
 		plugins: make(map[string]*PluginInstance),
 		workDir: workDir,
 	}
+	// #6396 follow-up: hashicorp/go-plugin starts and waits its own Cmd, so
+	// the child registry cannot wrap the plugin processes. Shutdown (graceful
+	// RPC, then Kill, which waits for go-plugin's own Wait) is what an
+	// in-place restart runs before the exec instead of handing the new image
+	// a zombie per plugin.
+	m.untrackRestart = restart.RegisterStopper("grpc-plugins", m.Shutdown)
+	return m
 }
 
 type GRPCPluginConfig struct {
@@ -148,6 +159,10 @@ func (m *Manager) Shutdown() {
 		debug.Log("plugin-grpc", "plugin %s shut down", name)
 	}
 	m.plugins = make(map[string]*PluginInstance)
+	if untrack := m.untrackRestart; untrack != nil {
+		m.untrackRestart = nil
+		untrack()
+	}
 }
 
 func (m *Manager) Status() []PluginStatus {

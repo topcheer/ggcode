@@ -10,6 +10,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/topcheer/ggcode/internal/debug"
+	"github.com/topcheer/ggcode/internal/restart"
 	"github.com/topcheer/ggcode/internal/safego"
 )
 
@@ -102,7 +103,7 @@ func openBrowserOut(path string) {
 
 // waitBrowserLauncher reaps the browser launcher off the caller's goroutine. A
 // variable so the regression test can observe that the reap happens.
-var waitBrowserLauncher = func(c *exec.Cmd) { _ = c.Wait() }
+var waitBrowserLauncher = func(c *restart.Child) { _ = c.Wait() }
 
 // startBrowserLauncher runs the platform launcher (`open`, `xdg-open`,
 // `cmd /c start`) and reaps it in the background: the launcher exits as soon as
@@ -116,6 +117,11 @@ func startBrowserLauncher(c *exec.Cmd) error {
 		debug.Log("cmd", "open browser: %v", err)
 		return err
 	}
-	safego.Go("cmd.browserLauncher", func() { waitBrowserLauncher(c) })
+	// #6396 follow-up: tracked so an in-place restart (syscall.Exec keeps the
+	// pid) reaps a launcher still in flight before the exec instead of handing
+	// its zombie to the new image; this reap and the restart path share the
+	// single-flight Wait.
+	child := restart.Track("cmd.browserLauncher", c, nil)
+	safego.Go("cmd.browserLauncher", func() { waitBrowserLauncher(child) })
 	return nil
 }

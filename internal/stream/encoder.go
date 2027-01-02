@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/topcheer/ggcode/internal/debug"
+	"github.com/topcheer/ggcode/internal/restart"
 	"github.com/topcheer/ggcode/internal/safego"
 )
 
@@ -96,13 +97,18 @@ func (e *Encoder) Start() error {
 	e.running = true
 
 	cmd := e.cmd
+	// #6396 follow-up: register the encoder so an in-place restart
+	// (syscall.Exec keeps the pid) stops and reaps ffmpeg before the exec
+	// instead of handing a zombie to the new image; the monitor and the
+	// restart path share the single-flight Wait, Stop is the graceful stop.
+	child := restart.Track("stream.encoder", cmd, func() { _ = e.Stop() })
 	exitCh := make(chan struct{})
 	e.exitCh = exitCh
 
 	stderrDone := make(chan struct{})
 	safego.Go("stream.encoderMonitor", func() {
 		waitForFFmpegStderrDrain(stderrDone)
-		err := cmd.Wait()
+		err := child.Wait()
 		debug.Log("stream", "ffmpeg exited: %v", err)
 		e.mu.Lock()
 		e.running = false
