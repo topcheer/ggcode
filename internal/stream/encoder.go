@@ -101,7 +101,7 @@ func (e *Encoder) Start() error {
 
 	stderrDone := make(chan struct{})
 	safego.Go("stream.encoderMonitor", func() {
-		<-stderrDone
+		waitForFFmpegStderrDrain(stderrDone)
 		err := cmd.Wait()
 		debug.Log("stream", "ffmpeg exited: %v", err)
 		e.mu.Lock()
@@ -254,6 +254,21 @@ func (e *Encoder) buildArgs(encoderName string, isHW bool) []string {
 	)
 
 	return args
+}
+
+const ffmpegStderrDrainGrace = time.Second
+
+// waitForFFmpegStderrDrain gives the stderr reader a short window to finish,
+// then lets cmd.Wait reap the child even if a descendant still holds the
+// inherited pipe. Waiting for EOF forever left exited ffmpeg children as
+// zombies under long-lived hosts.
+func waitForFFmpegStderrDrain(done <-chan struct{}) {
+	timer := time.NewTimer(ffmpegStderrDrainGrace)
+	defer timer.Stop()
+	select {
+	case <-done:
+	case <-timer.C:
+	}
 }
 
 func (e *Encoder) selectEncoder() (name string, isHW bool) {

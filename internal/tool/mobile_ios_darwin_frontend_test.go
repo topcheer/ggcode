@@ -5,10 +5,24 @@ package tool
 import (
 	"context"
 	"errors"
+	"os"
 	"strings"
 	"testing"
 	"time"
 )
+
+// boot used to call exec.Command("open", "-a", frontend).Start() and never
+// Wait, leaving a zombie for every simulator boot. It must stay on the
+// detached reaper.
+func TestSimulatorFrontendLaunchUsesReaper(t *testing.T) {
+	src, err := os.ReadFile("mobile_ios_darwin.go")
+	if err != nil {
+		t.Fatalf("read mobile_ios_darwin.go: %v", err)
+	}
+	if !strings.Contains(string(src), "startDetached(exec.Command(\"open\", \"-a\", frontend))") {
+		t.Fatal("simulator frontend launch no longer uses startDetached; the open process would leak as a zombie")
+	}
+}
 
 // whether the DeviceHub launch fallback should fire
 

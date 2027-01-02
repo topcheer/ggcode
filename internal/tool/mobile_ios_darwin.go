@@ -192,7 +192,7 @@ func (b *iosBackend) boot(ctx context.Context, device string) (Result, error) {
 	// macOS, Simulator on older. Probe-based; failure stays silent because
 	// the boot itself already succeeded.
 	frontend := simFrontendApp(ctx, runCommand)
-	exec.Command("open", "-a", frontend).Start()
+	_ = startDetached(exec.Command("open", "-a", frontend))
 	return Result{Content: fmt.Sprintf("Booted simulator %s.", device)}, nil
 }
 
