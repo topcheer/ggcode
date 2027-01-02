@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/topcheer/ggcode/internal/debug"
+	"github.com/topcheer/ggcode/internal/restart"
 	"github.com/topcheer/ggcode/internal/safego"
 )
 
@@ -157,9 +158,14 @@ func (t *Target) Connect() (io.Writer, error) {
 
 	monCmd := t.cmd
 	monName := t.name
+	// #6396 follow-up: register the target's ffmpeg so an in-place restart
+	// (syscall.Exec keeps the pid) stops and reaps it before the exec instead
+	// of handing a zombie to the new image; the monitor and the restart path
+	// share the single-flight Wait, Stop is the graceful stop.
+	child := restart.Track("stream.target:"+monName, monCmd, func() { t.Stop() })
 	safego.Go("stream.targetMonitor", func() {
 		waitForFFmpegStderrDrain(stderrDone)
-		werr := monCmd.Wait()
+		werr := child.Wait()
 		t.mu.Lock()
 
 		if t.state == TargetLive && t.cmd == monCmd {

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/topcheer/ggcode/internal/debug"
+	"github.com/topcheer/ggcode/internal/restart"
 	"github.com/topcheer/ggcode/internal/safego"
 )
 
@@ -169,8 +170,14 @@ func (c *Client) start() error {
 	c.br = bufio.NewReaderSize(out, 1<<20)
 	c.exited = make(chan struct{})
 	exited := c.exited
+	// #6396 follow-up: register the helper so an in-place restart
+	// (syscall.Exec keeps the pid) stops and reaps it before the exec instead
+	// of handing a zombie to the new image; stdin EOF (the helper exits on
+	// it) is the graceful stop, the reaper and the restart path share the
+	// single-flight Wait.
+	child := restart.Track("screencap.helper", cmd, func() { _ = in.Close() })
 	safego.Go("screencap.reaper", func() {
-		cmd.Wait() // closes the pipes, so a blocked round trip returns
+		child.Wait() // closes the pipes, so a blocked round trip returns
 		c.mu.Lock()
 		if c.cmd == cmd {
 			c.cmd, c.in, c.br = nil, nil, nil

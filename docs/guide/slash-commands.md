@@ -26,6 +26,20 @@ Slash commands are typed directly in the chat input within the TUI.
 | `/restart` | Restart ggcode (preserves current session). The home agent can restart the process itself with the `restart` tool (reason required, shown in the transcript): the exec waits for its turn to end, a resume nudge continues the session 10-30 s after the restart, and a seat cannot restart the process |
 | `/update` | Check and install updates |
 
+### Restarts and child processes
+
+`/restart`, the `restart` tool, `/update` and a workspace or profile switch restart ggcode *in place*: the
+process replaces itself with the new image (`exec`), keeping its pid and the terminal. Before that
+happens the running image stops and reaps every child process it owns - MCP servers (the shared ones
+included), LSP servers, gRPC plugins, stream encoders, background `start_command` jobs, the browser
+launcher, the capture helper - through their own shutdown paths (graceful stop, then kill after a
+1 s grace, then `wait`), so nothing is handed to the new image unreaped. The new image, at startup,
+additionally drains any child the previous image still left behind (an earlier leak, a child that
+could not be reaped in time): on macOS/Linux it reaps every already-exited inherited child in one
+bounded pass before starting any child of its own, and logs the count under the `restart` debug
+category. Processes ggcode started for you to keep - an editor opened with `open_editor`, an app
+launched with the desktop tools - are not part of the handoff and keep running.
+
 ## Model & Provider
 
 | Command | Description |

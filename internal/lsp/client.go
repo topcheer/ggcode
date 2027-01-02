@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/topcheer/ggcode/internal/debug"
+	"github.com/topcheer/ggcode/internal/restart"
 	"github.com/topcheer/ggcode/internal/safego"
 )
 
@@ -782,7 +783,12 @@ func startClient(ctx context.Context, workspace string, resolved ResolvedServer,
 		return nil, err
 	}
 	debug.Log("lsp", "startClient: started %s workspace=%s pid=%d", resolved.Binary, workspace, cmd.Process.Pid)
-	safego.Go("lsp.waitProcess", func() { client.waitErr <- cmd.Wait() })
+	// #6396 follow-up: register the server process so an in-place restart
+	// (syscall.Exec keeps the pid) stops and reaps it before the exec instead
+	// of handing a zombie to the new image; waitProcess and the restart path
+	// share the single-flight Wait, close() is the graceful stop.
+	child := restart.Track("lsp:"+resolved.Binary, cmd, client.close)
+	safego.Go("lsp.waitProcess", func() { client.waitErr <- child.Wait() })
 	safego.Go("lsp.readLoop", func() { client.readLoop() })
 	if err := client.call(ctx, "initialize", map[string]any{
 		"processId": os.Getpid(),

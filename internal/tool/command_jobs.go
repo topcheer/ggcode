@@ -16,6 +16,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/topcheer/ggcode/internal/restart"
 	"github.com/topcheer/ggcode/internal/safego"
 	"github.com/topcheer/ggcode/internal/util"
 )
@@ -415,7 +416,14 @@ func (m *CommandJobManager) startExisting(ctx context.Context, command string, t
 		return job, &snapshot, nil
 	}
 
-	safego.Go("tool.commandJob.wait", func() { m.waitForJob(ctx, cmd, job) })
+	// #6396 follow-up: register the job's process so an in-place restart
+	// (syscall.Exec keeps the pid) stops and reaps it before the exec instead
+	// of handing a zombie to the new image (a background job the new image
+	// cannot see dies on its broken pipes and is never waited for). The
+	// job's cancel is the graceful stop (SIGTERM to the process group, then
+	// SIGKILL); the waiter and the restart path share the single-flight Wait.
+	child := restart.Track("job:"+job.ID, cmd, cancel)
+	safego.Go("tool.commandJob.wait", func() { m.waitForJob(ctx, child, job) })
 	snapshot := m.snapshot(job)
 	return job, &snapshot, nil
 }
@@ -556,8 +564,8 @@ func (m *CommandJobManager) newJob(command string, timeout time.Duration, cancel
 	return job
 }
 
-func (m *CommandJobManager) waitForJob(ctx context.Context, cmd *exec.Cmd, job *CommandJob) {
-	err := cmd.Wait()
+func (m *CommandJobManager) waitForJob(ctx context.Context, child *restart.Child, job *CommandJob) {
+	err := child.Wait()
 	job.flushPartial()
 
 	switch {

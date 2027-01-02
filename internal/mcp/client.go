@@ -24,6 +24,7 @@ import (
 	"github.com/topcheer/ggcode/internal/auth"
 	"github.com/topcheer/ggcode/internal/config"
 	"github.com/topcheer/ggcode/internal/debug"
+	"github.com/topcheer/ggcode/internal/restart"
 	"github.com/topcheer/ggcode/internal/safego"
 	"github.com/topcheer/ggcode/internal/util"
 )
@@ -388,6 +389,13 @@ func (c *Client) startTransport(ctx context.Context) error {
 		return fmt.Errorf("mcp[%s]: starting server: %w", c.name, err)
 	}
 
+	// #6396 follow-up: register the server process so an in-place restart
+	// (syscall.Exec keeps the pid) stops and reaps it before the exec instead
+	// of handing a zombie to the new image; procWatch and the restart path
+	// share the single-flight Wait. Abort is the graceful stop (stdin EOF,
+	// then the process-group kill Close() does anyway).
+	child := restart.Track("mcp:"+c.name, cmd, c.Abort)
+
 	c.mu.Lock()
 	c.setTransportProcess(cmd, cancelProc, stdin)
 	c.stdout = stdout
@@ -402,7 +410,7 @@ func (c *Client) startTransport(ctx context.Context) error {
 		// direct child a zombie for the life of the parent (the Room host had
 		// hundreds). Give stderr a short drain window, then always reap.
 		waitForStderrDrain(stderrDone, mcpStderrDrainGrace)
-		_ = cmd.Wait()
+		_ = child.Wait()
 
 		close(c.procWaitDone)
 
