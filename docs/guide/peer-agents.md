@@ -520,7 +520,13 @@ process's agent* - and the Room answers **the sender only**:
   standalone instance of that session reads), so a restart or a session
   switch restores it - and a roster publish that leaves the seat out and
   the next one that lists it again reload it from there rather than let the
-  seat drift to its default. The home agent keeps the process identity (the `nick_role` of the
+  seat drift to its default. Every such event - a preload, a reload, a
+  restore, a `set_identity`, and a session switch that stamps the process
+  identity into a session directory holding none - is appended to
+  `<lanchat dir>/identity.log` with the directory and whether the identity
+  came from its files or is the seat's default, so a seat that comes back
+  under a wrong name after a restart can be traced (`tail identity.log`).
+  The home agent keeps the process identity (the `nick_role` of the
   process). A seat's DM to a seat of the **same** process loops back in the hub
   and enters the Room as its post to that agent (no HTTP); the target's answer
   is a Room reply the sender sees as a member.
