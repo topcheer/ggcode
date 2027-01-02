@@ -2206,7 +2206,7 @@ func (s *Shell) appendEntry(e *Entry, scroll bool) *Entry {
 	// always runs on the UI goroutine; transient notices (appendSystemNotice)
 	// are excluded because they are rewritten in place, never a real row.
 	if e.Kind == EntrySystem && !e.notice {
-		s.projectSystemRow(e.Text)
+		s.projectSystemRow(e.Text, !e.panelOnly)
 	} else if e.Kind == EntryError && !e.notice {
 		// A failed Room command ("Invalid reasoning effort") is an error row:
 		// the Room must learn the failure too, not only the success path.

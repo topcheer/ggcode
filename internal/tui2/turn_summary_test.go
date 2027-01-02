@@ -3,7 +3,9 @@ package tui2
 import (
 	"context"
 	"regexp"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -82,6 +84,77 @@ func TestFinishTurnAppendsDigestChangeSummaryAndFinishedStamp(t *testing.T) {
 	last := got[len(got)-1]
 	if !strings.HasPrefix(last, "Finished at ") || finishedStampRe.FindString(last) == "" {
 		t.Fatalf("last transcript entry = %q, want finished-at stamp", last)
+	}
+}
+
+// TestTurnSummaryRowsStayOutOfTheRoomConsoleMirror pins the TUI half of the
+// owner report 2027-01-02 ("home agent的轮次stats和完成时间打印到了room窗口"):
+// the fleet UI mirrors the home shell's system rows into the Room stream
+// through SetConsoleMirror, and the turn summary (metrics digest, changed
+// files, the finished stamp) went along with it - home's turn stats and
+// completion time printed into the Room window. The summary is the panel's
+// own record: it still reaches the mobile share (D4, S4#54) but not the
+// mirror; every other system row still does.
+func TestTurnSummaryRowsStayOutOfTheRoomConsoleMirror(t *testing.T) {
+	rec := &projectionRecorder{}
+	sim := newSim(t, 100, 30)
+	app := opentui.New(opentui.Options{Screen: sim, Mouse: true})
+	backend := &turnSummaryBackend{
+		fakeBackend: &fakeBackend{},
+		digest:      "Turn #1 - ttft 10ms",
+		changes:     "Files changed in this run (1 file, +1 -0):\n  A  a.go  (new file)",
+	}
+	sh := New(Options{App: app, SessionName: "summary", Backend: backend})
+	sh.SetSystemRowSink(rec.sink)
+	var mu sync.Mutex
+	var mirrored []string
+	sh.SetConsoleMirror(func(text string) {
+		mu.Lock()
+		mirrored = append(mirrored, text)
+		mu.Unlock()
+	})
+	snapshot := func() []string {
+		mu.Lock()
+		defer mu.Unlock()
+		return append([]string(nil), mirrored...)
+	}
+	stop := startRun(t, app)
+	defer stop()
+	waitText(t, app, sim, "Ask a question")
+	// A plain system row is the Room's business (a /webui typed in the Room
+	// answers on the hidden home panel): it reaches the mirror.
+	sh.ui(func() {
+		sh.appendEntry(&Entry{Kind: EntrySystem, Text: "WebUI listening on http://127.0.0.1:8090"}, true)
+	})
+	waitForUI(t, app, "system row appended", func() bool { return len(snapshot()) == 1 })
+	typeAndEnter(sim, "hello")
+	waitForUI(t, app, "run finished with report", func() bool {
+		if sh.running || len(sh.entries) < 4 {
+			return false
+		}
+		last := sh.entries[len(sh.entries)-1]
+		return last.Kind == EntrySystem && strings.HasPrefix(last.Text, "Finished at ")
+	})
+	// The transcript carries the whole summary block ...
+	waitText(t, app, sim, "Turn #1 - ttft 10ms")
+	waitText(t, app, sim, "Finished at ")
+	// ... the mobile share too ...
+	projected := rec.list()
+	for _, want := range []string{"Turn #1 - ttft 10ms[en]", "Files changed in this run", "Finished at "} {
+		found := false
+		for _, line := range projected {
+			if strings.Contains(line, want) {
+				found = true
+				break
+			}
+		}
+		if !found {
+			t.Fatalf("the mobile share must still carry %q, got %q", want, projected)
+		}
+	}
+	// ... but the Room stream (the console mirror) heard only the plain row.
+	if got := snapshot(); !slices.Equal(got, []string{"WebUI listening on http://127.0.0.1:8090"}) {
+		t.Fatalf("the turn summary leaked into the Room stream: %q", got)
 	}
 }
 

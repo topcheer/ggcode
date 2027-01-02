@@ -284,6 +284,7 @@ func TestSetIdentityChangesEverySurfaceAtOnce(t *testing.T) {
 // failed, finished its turn - name a seat by its id.
 func TestNoticesNameSeatsByTheirID(t *testing.T) {
 	f, runners, _ := idFleet(t)
+	timers := useFinishedTimers(f)
 	joined := f.Room().Messages()
 	if len(joined) == 0 || !strings.Contains(joined[0].Text, "DapperPanda_developer_agent joined:") || strings.Contains(joined[0].Text, "init-4") {
 		t.Fatalf("the joined row must name the seat by its id, got %+v", joined)
@@ -292,6 +293,7 @@ func TestNoticesNameSeatsByTheirID(t *testing.T) {
 	waitSubmitted(t, runners["init-4"], 1)
 	f.SetStatus("init-4", true)
 	f.SetStatus("init-4", false)
+	timers.settle()
 	msgs := f.Room().Messages()
 	last := msgs[len(msgs)-1].Text
 	if !strings.HasPrefix(last, "DapperPanda_developer_agent finished its turn") || strings.Contains(last, "init-4") {

@@ -144,7 +144,7 @@ func (s *Shell) ProjectSystemLine(text string) {
 	if s == nil || strings.TrimSpace(text) == "" {
 		return
 	}
-	s.projectSystemRow(text)
+	s.projectSystemRow(text, true)
 }
 
 // ProjectSwitchedTo projects the "Switched to <label>" notice the sidebar,
@@ -157,17 +157,21 @@ func (s *Shell) ProjectSwitchedTo(label string) {
 	s.ProjectSystemLine(fmt.Sprintf(s.trUI("Switched to %s"), label))
 }
 
-// projectSystemRow is the single funnel: redact, then hand the line to the
-// installed sink. Called on the UI goroutine (appendEntry / toast sites).
-func (s *Shell) projectSystemRow(text string) {
+// projectSystemRow is the single funnel: the console mirrors first (the
+// host's local Room stream, unredacted), then the redacted line to the
+// installed sink. mirror is false for a row that is the panel's own (a
+// panelOnly entry). Called on the UI goroutine (appendEntry / toast sites).
+func (s *Shell) projectSystemRow(text string, mirror bool) {
 	if s == nil || text == "" {
 		return
+	}
+	if mirror {
+		m, extras := s.consoleMirrors()
+		runConsoleMirrors(m, extras, text)
 	}
 	s.systemRowMu.Lock()
 	sink := s.systemRowSink
 	s.systemRowMu.Unlock()
-	mirror, extras := s.consoleMirrors()
-	runConsoleMirrors(mirror, extras, text)
 	if sink == nil {
 		return
 	}

@@ -200,6 +200,18 @@ type Fleet struct {
 	// a batch of agents at once: the host posts one summary card instead
 	// (the add-agents picker, 2026-12-29). Guarded by mu.
 	joinQuiet bool
+	// finishedWindow is how long the seats' "finished its turn without
+	// posting" rows are collected before the Room hears them: several seats
+	// ending within the window share one summary row instead of one row each
+	// (owner report 2027-01-02: one @all post woke ~20 seats and the Room got
+	// ~20 rows). The window runs from the first finish of a batch. after is
+	// time.AfterFunc; a test drives the flush by hand through it.
+	finishedWindow time.Duration
+	after          func(d time.Duration, fn func()) *time.Timer
+	// finished holds the roster names waiting for the window and finishedTimer
+	// the pending flush (nil when none). Guarded by mu.
+	finished      []string
+	finishedTimer *time.Timer
 
 	unreadMsgs  int
 	unreadBytes int
@@ -251,16 +263,18 @@ func NewFleet(cfg FleetConfig) (*Fleet, error) {
 		cfg.UnreadBytes = 8192
 	}
 	f := &Fleet{
-		hostWorkspace: cfg.HostWorkspace,
-		room:          room,
-		board:         board,
-		rosterPath:    filepath.Join(cfg.RoomDir, "agents.json"),
-		roomDir:       cfg.RoomDir,
-		byName:        map[string]*Agent{},
-		Build:         cfg.Build,
-		guard:         NewGuard(cfg.TalkGuard),
-		unreadMsgs:    cfg.UnreadMsgs,
-		unreadBytes:   cfg.UnreadBytes,
+		hostWorkspace:  cfg.HostWorkspace,
+		room:           room,
+		board:          board,
+		rosterPath:     filepath.Join(cfg.RoomDir, "agents.json"),
+		roomDir:        cfg.RoomDir,
+		byName:         map[string]*Agent{},
+		Build:          cfg.Build,
+		guard:          NewGuard(cfg.TalkGuard),
+		unreadMsgs:     cfg.UnreadMsgs,
+		unreadBytes:    cfg.UnreadBytes,
+		finishedWindow: finishedSettleWindow,
+		after:          time.AfterFunc,
 	}
 	room.OnPost = f.onPost
 	f.loadMetaLocked()
@@ -670,6 +684,12 @@ func (f *Fleet) reassignOnLeave(agent string) {
 	}
 }
 
+// finishedSettleWindow is how long SetStatus collects the seats that ended a
+// Room-started turn without a post before the Room hears of them: the
+// per-seat row for one seat, one summary row for several. Short enough that a
+// lone seat's row still reads as immediate.
+const finishedSettleWindow = 2 * time.Second
+
 // SetStatus records working / idle (host callbacks) and refreshes.
 func (f *Fleet) SetStatus(name string, working bool) {
 	f.mu.Lock()
@@ -690,7 +710,6 @@ func (f *Fleet) SetStatus(name string, working bool) {
 		f.mu.Unlock()
 		return
 	}
-	var finished string
 	var report *Agent
 	if working {
 		a.Status = StatusWorking
@@ -704,9 +723,15 @@ func (f *Fleet) SetStatus(name string, working bool) {
 		a.WorkingSince = time.Time{}
 		// A turn the Room started (a mention, the digest, /agent) that ended
 		// without a Room post would otherwise be invisible in the Room: the
-		// list just flips back to idle. Say so, once per turn.
+		// list just flips back to idle. Say so, once per turn - one row for
+		// a seat alone, one summary row for the seats that end close together
+		// (owner report 2027-01-02). The home agent's turn is the human's own
+		// conversation (its outcome is in the panel the human is in) and the
+		// Room host finishing quietly is not news: neither gets a row.
 		if a.roomWake && !a.roomSaid {
-			finished = f.trf("%s finished its turn without posting in the Room (Enter opens its panel)", f.SeatID(a.Name))
+			if !a.Home && !a.IsRoom() {
+				f.stageFinishedLocked(a.Name)
+			}
 			// The Room host dispatched it (its hand-off, ask or assignment
 			// woke the seat, or steered it mid-turn): the outcome is only in
 			// the seat's panel, so the coordinator is told as well - once
@@ -719,12 +744,58 @@ func (f *Fleet) SetStatus(name string, working bool) {
 	}
 	f.mu.Unlock()
 	f.changed()
-	if finished != "" {
-		f.notice(finished)
-	}
 	if report != nil {
 		f.reportSeatFinished(report)
 	}
+}
+
+// stageFinishedLocked adds a seat that ended a Room-started turn without a
+// post to the open batch and opens the window when none is pending. A second
+// turn of the same seat inside the window still counts as that one seat.
+func (f *Fleet) stageFinishedLocked(name string) {
+	for _, n := range f.finished {
+		if n == name {
+			return
+		}
+	}
+	f.finished = append(f.finished, name)
+	if f.finishedTimer == nil {
+		f.finishedTimer = f.after(f.finishedWindow, f.flushFinished)
+	}
+}
+
+// flushFinished posts the batch's row when the window closes: the per-seat
+// row for one seat, one summary row for several. A seat that left the roster
+// meanwhile is not announced. It runs on the timer's goroutine; the notice
+// is posted outside f.mu.
+func (f *Fleet) flushFinished() {
+	f.mu.Lock()
+	f.finishedTimer = nil
+	pending := f.finished
+	f.finished = nil
+	var seats []string
+	for _, name := range pending {
+		if _, ok := f.byName[name]; ok {
+			seats = append(seats, f.SeatID(name))
+		}
+	}
+	f.mu.Unlock()
+	switch len(seats) {
+	case 0:
+	case 1:
+		f.notice(f.trf("%s finished its turn without posting in the Room (Enter opens its panel)", seats[0]))
+	default:
+		f.notice(f.trf("%d agents finished their turn without posting in the Room (Enter on an agent opens its panel)", len(seats)))
+	}
+}
+
+// dropFinishedLocked forgets a pending batch (the fleet shuts down).
+func (f *Fleet) dropFinishedLocked() {
+	if f.finishedTimer != nil {
+		f.finishedTimer.Stop()
+		f.finishedTimer = nil
+	}
+	f.finished = nil
 }
 
 // TurnDone ends a turn the way the shell reports it. A failed turn marks the
@@ -1200,6 +1271,7 @@ func roomPrompt(tr func(string) string, agent string, unread []Message, resolve 
 func (f *Fleet) CloseAll(ctx context.Context) {
 	f.mu.Lock()
 	f.closed = true
+	f.dropFinishedLocked()
 	runners := make([]Runner, 0, len(f.agents))
 	for _, a := range f.agents {
 		if a.runner != nil {
