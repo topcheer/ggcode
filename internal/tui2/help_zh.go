@@ -19,6 +19,7 @@ const helpTextZH = `# 键盘快捷键
 - **Ctrl+V** 粘贴图片或文本 · **Ctrl+Shift+C** 复制 · **Alt+C** 复制回复 · **Ctrl+Q** 退出
 - 审批：**y** 允许 · **a** 总是允许 · **n/Esc** 拒绝 · 提问：**↑↓/Space/Enter**
 - **Ctrl+C** 按一次关闭面板 · 按两次退出/停止运行
+- **macOS：** **⌥ Option** 即 **Alt**（Option+R 按 Alt+R 识别）。Option 发不出的组合（Alt+E/I/N、Alt+↑/↓）先按 **Esc** 松开再按该键
 
 # 斜杠命令
 
