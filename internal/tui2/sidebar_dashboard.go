@@ -28,6 +28,12 @@ func seg(text string, fg core.Color, bold bool) sidebarDashSeg {
 	return sidebarDashSeg{Text: text, Style: core.Style{Fg: fg, Bold: bold}}
 }
 
+// dseg is seg for a secondary fragment (a counter, a tool name): drawn dim
+// until its row is hovered.
+func dseg(text string, fg core.Color) sidebarDashSeg {
+	return sidebarDashSeg{Text: text, Style: core.Style{Fg: fg, Dim: true}}
+}
+
 // sidebarTokenUsage converts SessionInfo token counters into the legacy
 // TokenUsage shape so the shared input/cache-ratio algorithms behave
 // identically to the Bubble Tea sidebar.
@@ -321,7 +327,16 @@ func (s *Shell) sidebarDashboardRows() []sidebarDashRow {
 		rows = append(rows, s.sidebarLinkRow("Mobile Connection", s.sidebarShareValue(), th, s.OpenSharePanel))
 	}
 	rows = append(rows, s.sidebarLinkRow("Swarm", s.sidebarSwarmValue(), th, s.OpenSwarm))
-	if active, _ := s.subagentCounts(); active > 0 {
+	// The unified inbox's unread count ("2 pending (approval)") is a sidebar
+	// row since the status bar badge left it (owner report 2027-01-02: the
+	// badge, the fleet summary and the agents strip squeezed out the context
+	// meter). Click opens /inbox like the badge did.
+	if n, top, ok := s.inbox.Unread(); ok && n > 0 {
+		rows = append(rows, s.sidebarLinkRow(s.trUI("Inbox"), s.trf("%d pending (%s)", n, s.trUI(top.String())), th, s.OpenInbox))
+	}
+	// The Subagents notice lives on the Room block while a fleet is shown
+	// (sidebar_room.go); a shell that runs alone keeps it here.
+	if active, _ := s.subagentCounts(); active > 0 && !s.fleetRoomVisible() {
 		rows = append(rows, s.sidebarLinkRow("Subagents", fmt.Sprintf("%d active", active), th, s.OpenSubagents))
 	}
 	// A pending release (startup check, S6#60) stays visible until /update
@@ -562,29 +577,47 @@ func (s *Shell) applySidebarHeights() {
 	}
 
 	controlsH := 3 + emptyH
-	// The SubAgents section (between History and the dashboard) is a fixed
-	// part of the column budget; zero when no agent is tracked. It yields
-	// first on tight columns: never more than a third of the usable height,
-	// and never at the cost of the fixed chrome.
+	// The Room block (the fleet's working seats and notices) and the SubAgents
+	// section (between History and the dashboard) are fixed parts of the column
+	// budget; zero when hidden. They yield on tight columns, the SubAgents
+	// section first: never more than a third of the usable height each, and
+	// never at the cost of the fixed chrome.
+	roomH := s.sidebarRoomHeight()
+	if limit := usable / 3; roomH > limit {
+		roomH = max(1, limit)
+	}
 	agentsH := s.sidebarAgentsHeight()
 	if limit := usable / 3; agentsH > limit {
 		agentsH = max(1, limit)
 	}
-	// Structural gaps around the SubAgents section (TODO → SUBAGENTS and
-	// SUBAGENTS → stats): one row each, only while both neighbours are on
-	// screen. They are part of the fixed budget, so a tight column shrinks the
-	// agents section itself before it drops the separation.
+	// Structural gaps between the stacked lists (TODO → Room / SubAgents,
+	// Room → SubAgents, SubAgents → stats): one row each, only while both
+	// neighbours are on screen. They are part of the fixed budget, so a tight
+	// column shrinks the lists themselves before it drops the separation.
+	gapTodo := (roomH > 0 || agentsH > 0) && todoH > 0
+	gapRoomAgents := roomH > 0 && agentsH > 0
+	gapAgentsDash := roomH > 0 || agentsH > 0
 	agentsGapH := 0
-	if agentsH > 0 {
-		agentsGapH = 1
-		if todoH > 0 {
+	for _, on := range []bool{gapTodo, gapRoomAgents, gapAgentsDash} {
+		if on {
 			agentsGapH++
 		}
 	}
-	if over := logoH + controlsH + baseDashH + workspaceH + agentsH + agentsGapH - usable; over > 0 {
-		agentsH = max(0, agentsH-over)
-		if agentsH == 0 {
-			agentsGapH = 0
+	if over := logoH + controlsH + baseDashH + workspaceH + roomH + agentsH + agentsGapH - usable; over > 0 {
+		cut := min(agentsH, over)
+		agentsH -= cut
+		over -= cut
+		if over > 0 {
+			roomH = max(0, roomH-over)
+		}
+		gapTodo = (roomH > 0 || agentsH > 0) && todoH > 0
+		gapRoomAgents = roomH > 0 && agentsH > 0
+		gapAgentsDash = roomH > 0 || agentsH > 0
+		agentsGapH = 0
+		for _, on := range []bool{gapTodo, gapRoomAgents, gapAgentsDash} {
+			if on {
+				agentsGapH++
+			}
 		}
 	}
 	// History is the first section to go when the column cannot fit the other
@@ -592,7 +625,7 @@ func (s *Shell) applySidebarHeights() {
 	// session, and while filtering History is allowed to render so old matches
 	// remain visible and selectable.
 	if histRows > 0 && s.sidebarFilterText == "" {
-		nonHistory := logoH + controlsH + todayNeeded + baseDashH + agentsH + agentsGapH + workspaceH + todoH
+		nonHistory := logoH + controlsH + todayNeeded + baseDashH + roomH + agentsH + agentsGapH + workspaceH + todoH
 		minHistory := 1 + min(histRows, 5)
 		if nonHistory+minHistory > usable {
 			histRows = 0
@@ -619,7 +652,7 @@ func (s *Shell) applySidebarHeights() {
 			twoLine = 1 + min(histRows, 5)*2
 		}
 		total := func(h int) int {
-			return logoH + controlsH + todayNeeded + h + baseDashH + agentsH + agentsGapH + workspaceH + todoH
+			return logoH + controlsH + todayNeeded + h + baseDashH + roomH + agentsH + agentsGapH + workspaceH + todoH
 		}
 		baseTwo := total(twoLine)
 		baseOne := total(oneLine)
@@ -689,7 +722,7 @@ func (s *Shell) applySidebarHeights() {
 		hintVisible = false
 		dashSpaced = false
 		gapLogo, gapLists, gapTodayHistory, gapHistoryDash, gapFooter, gapFooterSplit = false, false, false, false, false, false
-		fixed := logoH + controlsH + baseDashH + agentsH + agentsGapH + workspaceH + todoH
+		fixed := logoH + controlsH + baseDashH + roomH + agentsH + agentsGapH + workspaceH + todoH
 		remaining := max(0, usable-fixed)
 
 		historyCompact := false
@@ -774,8 +807,9 @@ func (s *Shell) applySidebarHeights() {
 	setGap(s.sidebarGapLists, gapLists && (todayNeeded > 0 || histRows > 0 || histTrigger))
 	setGap(s.sidebarGapTodayHistory, gapTodayHistory && todayNeeded > 0 && (histRows > 0 || histTrigger))
 	setGap(s.sidebarGapHistoryDash, gapHistoryDash)
-	setGap(s.sidebarGapTodoAgents, agentsGapH > 1)
-	setGap(s.sidebarGapAgentsDash, agentsGapH > 0)
+	setGap(s.sidebarGapTodoAgents, gapTodo)
+	setGap(s.sidebarGapRoomAgents, gapRoomAgents)
+	setGap(s.sidebarGapAgentsDash, gapAgentsDash)
 	setGap(s.sidebarGapFooter, gapFooter && (hintVisible || workspaceH > 0))
 	setGap(s.sidebarGapFooterSplit, gapFooterSplit && hintVisible && workspaceH > 0)
 
@@ -804,6 +838,9 @@ func (s *Shell) applySidebarHeights() {
 		if hintVisible {
 			s.sidebarHint.Node.MarkDirty()
 		}
+	}
+	if s.sidebarRoom != nil {
+		s.sidebarRoom.applyHeight(roomH)
 	}
 	if s.agentSidebar != nil {
 		s.agentSidebar.applyHeight(agentsH)

@@ -36,10 +36,13 @@ func langCatalog(lang string) map[string]string { return catalogs[lang] }
 // chat" / "API key"); the other catalogs translate them.
 // "%s (%s)" is pure placeholder - "from (kind)", the inbox item title (inbox.go) -
 // with no natural-language content, so every catalog renders it as the key.
-// "Alt+R Room" is a key chord plus the product noun "Room", which every
-// catalog keeps (zh: "/room 开启多代理 Room 模式"); the status bar badge's
-// counters around it are translated.
-var untranslatedOK = map[string]bool{"Base URL": true, "diff": true, "LAN chat": true, "API key": true, "%s (%s)": true, "Alt+R Room": true}
+// "Room" is the product noun of the sidebar's Room block, which every
+// catalog keeps (zh: "/room 开启多代理 Room 模式"); the counters and rows
+// around it are translated.
+// "Alt+R Room" used to be here: the status bar badge that carried it left
+// the bar for the sidebar's Room block (owner report 2027-01-02), whose
+// "Room" title is the product noun every catalog keeps.
+var untranslatedOK = map[string]bool{"Base URL": true, "diff": true, "LAN chat": true, "API key": true, "%s (%s)": true, "Room": true}
 
 // untranslatedOKByLang lists "lang\x00key" pairs whose value may equal the key
 // in ONE catalog only, the same shape as backtickDeviations: a product term

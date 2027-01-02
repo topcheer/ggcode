@@ -406,46 +406,50 @@ func (s *Shell) inboxBadge() string {
 	return fmt.Sprintf(s.trUI(" · %d pending (%s) · /inbox"), n, s.trUI(top.String()))
 }
 
-// The status bar's inbox badge is width-driven like the other resident
-// segments: below inboxBadgeKindMinWidth the kind drops ("3 pending"), below
-// inboxBadgeMinWidth the badge hides (the approval dialog itself is modal;
-// LAN and result items stay in /inbox).
-const (
-	inboxBadgeMinWidth     = 72
-	inboxBadgeKindMinWidth = 100
-)
-
-// updateInboxBadge refreshes the status bar's inbox segment: its text and
-// visibility depend only on the inbox and the terminal width, never on the
-// activity status, so nothing flickers while statuses change.
+// The inbox's unread count is a dashboard row of the right sidebar ("Inbox 2
+// pending (approval)", opening /inbox) since the status bar badge left it -
+// owner report 2027-01-02: the badge, the fleet summary and the agents strip
+// squeezed the context meter out of the bar. The sidebar hides itself below
+// responsiveSidebarMinWidth, so the row needs no width rule of its own.
+//
+// updateInboxBadge refreshes that row: its presence and text depend only on
+// the inbox, never on the activity status, so nothing flickers while statuses
+// change.
 func (s *Shell) updateInboxBadge() {
-	s.updateInboxBadgeAt(s.terminalWidth())
+	if s == nil || s.inbox == nil {
+		return
+	}
+	s.refreshSidebarDashboard()
+	s.refreshSidebarRoom()
 }
 
-// updateInboxBadgeAt is updateInboxBadge for a known terminal width (the
-// resize handler passes the width it just applied; app.Size() may still
-// report the previous one at that moment).
-func (s *Shell) updateInboxBadgeAt(w int) {
-	t := s.inboxBadgeText
-	if s == nil || t == nil || s.inbox == nil {
-		return
+// inboxBadgeTextValue is the inbox's sidebar row text ("" without unread
+// items): the unread count with the top-priority kind, the former status bar
+// badge's wording.
+func (s *Shell) inboxBadgeTextValue() string {
+	if s == nil || s.inbox == nil {
+		return ""
 	}
 	n, top, ok := s.inbox.Unread()
-	show := ok && n > 0 && (w == 0 || w >= inboxBadgeMinWidth)
-	if t.Node.Visible != show {
-		t.Node.Visible = show
+	if !ok || n == 0 {
+		return ""
 	}
-	if !show {
-		return
+	return s.trf("%d pending (%s)", n, s.trUI(top.String()))
+}
+
+// inboxUnreadOfKind counts the unread items of one kind (the Room block's
+// "Cron N due" line, sidebar_room.go).
+func (s *Shell) inboxUnreadOfKind(kind InboxKind) int {
+	if s == nil || s.inbox == nil {
+		return 0
 	}
-	text := fmt.Sprintf(s.trUI("%d pending (%s)"), n, s.trUI(top.String()))
-	if w > 0 && w < inboxBadgeKindMinWidth {
-		text = fmt.Sprintf(s.trUI("%d pending"), n)
+	n := 0
+	for _, item := range s.inbox.List() {
+		if item.Kind == kind && !item.Read {
+			n++
+		}
 	}
-	if t.Value != text {
-		t.SetText(text)
-	}
-	t.Node.MarkDirty()
+	return n
 }
 
 // InboxItems returns the pending items in priority order (a copy). UI-thread

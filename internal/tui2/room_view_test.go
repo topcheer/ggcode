@@ -1258,6 +1258,9 @@ func TestRoomViewAgentsListScrollsAndSeparatesBlocks(t *testing.T) {
 	}
 	snap.Agents = agents
 	v, app, sim, _ := newRoomViewAt(t, snap, roomTestW, roomTestH)
+	// A roster this large collapses to its essential rows by default (owner
+	// report 2027-01-02); this pin describes the expanded list.
+	uiEval(t, app, func() bool { v.SetAgentsExpanded(true); return true })
 	text := waitText(t, app, sim, "dev-01")
 	for _, gone := range []string{"dev-08", "dev-20", "dev-30"} {
 		if roomRowContaining(text, gone) >= 0 {
@@ -1274,7 +1277,7 @@ func TestRoomViewAgentsListScrollsAndSeparatesBlocks(t *testing.T) {
 	}
 
 	// The wheel scrolls the list without moving the selection; the thumb shows.
-	selBefore := v.SelectedAgent()
+	selBefore := roomWindowOf(t, app, v).sel
 	x, y := roomSidebarInX+8, roomRowContaining(text, "○ 空闲  dev-03")
 	sim.InjectMouse(x, y, tcell.WheelDown, 0)
 	text = waitText(t, app, sim, "dev-07")
@@ -1284,13 +1287,13 @@ func TestRoomViewAgentsListScrollsAndSeparatesBlocks(t *testing.T) {
 	if !strings.Contains(text, "┃") {
 		t.Fatalf("the thumb must mark the window:\n%s", text)
 	}
-	if v.SelectedAgent() != selBefore || v.top != 2 {
-		t.Fatalf("the wheel must not move the selection: sel=%q top=%d", v.SelectedAgent(), v.top)
+	if w := roomWindowOf(t, app, v); w.sel != selBefore || w.top != 2 {
+		t.Fatalf("the wheel must not move the selection: sel=%q top=%d", w.sel, w.top)
 	}
 	sim.InjectMouse(x, y, tcell.WheelUp, 0)
 	text = waitText(t, app, sim, "room · host")
-	if v.top != 0 {
-		t.Fatalf("wheel up must return to the top: top=%d", v.top)
+	if w := roomWindowOf(t, app, v); w.top != 0 {
+		t.Fatalf("wheel up must return to the top: top=%d", w.top)
 	}
 
 	// A moved selection still scrolls into view after the wheel.
@@ -1309,9 +1312,40 @@ func TestRoomViewAgentsListScrollsAndSeparatesBlocks(t *testing.T) {
 	if roomRowContaining(text, "○ 空闲  dev-20") < 0 {
 		t.Fatalf("dev-20 must be in view after the selection moved to it:\n%s", text)
 	}
-	if roomRowContaining(text, "room · host") >= 0 || v.top <= 2 {
-		t.Fatalf("the window must follow the selection: top=%d\n%s", v.top, text)
+	if w := roomWindowOf(t, app, v); roomRowContaining(text, "room · host") >= 0 || w.top <= 2 {
+		t.Fatalf("the window must follow the selection: top=%d\n%s", w.top, text)
 	}
+}
+
+// roomWindow is the AGENTS list's window state, read on the UI thread: the
+// renderer writes it (agentWindow), so the test goroutine must not touch it.
+type roomWindow struct {
+	sel, topName, nextName string
+	top, vis               int
+	// selIdx is the selected block's index into the drawn rows (-1 hidden).
+	selIdx int
+}
+
+func roomWindowOf(t *testing.T, app *opentui.App, v *RoomView) roomWindow {
+	t.Helper()
+	return uiEval(t, app, func() roomWindow {
+		w := roomWindow{sel: v.SelectedAgent(), top: v.top, vis: v.agentsVis, selIdx: roomRowIndex(v.agentsRows, v.SelectedAgent())}
+		if v.top >= 0 && v.top < len(v.agentsRows) {
+			w.topName = v.agentsRows[v.top].Name
+		}
+		if v.top+1 < len(v.agentsRows) {
+			w.nextName = v.agentsRows[v.top+1].Name
+		}
+		return w
+	})
+}
+
+// roomApplySnapshot applies a snapshot on the UI thread, as the host does
+// (roomUpdate in room_back_to_bottom_test.go also waits for stream rows, which
+// the window pins' snapshots do not carry).
+func roomApplySnapshot(t *testing.T, app *opentui.App, v *RoomView, snap RoomSnapshot) {
+	t.Helper()
+	uiEval(t, app, func() bool { v.Update(snap); return true })
 }
 
 // Owner report 2027-01-01 (30+ seats working): every roster refresh scrolled
@@ -1328,13 +1362,17 @@ func TestRoomViewAgentsWindowPinnedAcrossRefreshes(t *testing.T) {
 	}
 	snap.Agents = agents
 	v, app, sim, _ := newRoomViewAt(t, snap, roomTestW, roomTestH)
+	// Expanded: the window pin is the full roster's (the collapsed list shows
+	// only the essential rows, pinned by TestRoomViewAgentsListCollapses).
+	uiEval(t, app, func() bool { v.SetAgentsExpanded(true); return true })
 	text := waitText(t, app, sim, "dev-01")
 	x, y := roomSidebarInX+8, roomRowContaining(text, "○ 空闲  dev-03")
 	sim.InjectMouse(x, y, tcell.WheelDown, 0)
 	waitForUI(t, app, "window scrolled", func() bool { return v.top == 2 })
-	topName, sel := v.agentsRows[v.top].Name, v.SelectedAgent()
-	if topName == "room" || v.top == 0 {
-		t.Fatalf("the test needs a scrolled window: top=%d %q", v.top, topName)
+	w := roomWindowOf(t, app, v)
+	topName, sel := w.topName, w.sel
+	if topName == "room" || w.top == 0 {
+		t.Fatalf("the test needs a scrolled window: top=%d %q", w.top, topName)
 	}
 
 	// N status-only refreshes keep the pinned block on top and the selection.
@@ -1348,32 +1386,32 @@ func TestRoomViewAgentsWindowPinnedAcrossRefreshes(t *testing.T) {
 				refreshed.Agents[i].Status = peers.StatusIdle
 			}
 		}
-		v.Update(refreshed)
-		if got := v.agentsRows[v.top].Name; got != topName || v.SelectedAgent() != sel {
-			t.Fatalf("refresh %d moved the window: top=%d %q (want %q), sel=%q (want %q)", n, v.top, got, topName, v.SelectedAgent(), sel)
+		roomApplySnapshot(t, app, v, refreshed)
+		if w := roomWindowOf(t, app, v); w.topName != topName || w.sel != sel {
+			t.Fatalf("refresh %d moved the window: top=%d %q (want %q), sel=%q (want %q)", n, w.top, w.topName, topName, w.sel, sel)
 		}
 	}
 
 	// A seat joined above the pin: the same seat stays on top (its index moved).
 	joined := append([]AgentRow(nil), agents...)
 	joined = append(joined[:1], append([]AgentRow{{Name: "newcomer", Role: "dev", Status: peers.StatusIdle, Workspace: "/ws/new"}}, joined[1:]...)...)
-	v.Update(func() RoomSnapshot { s := snap; s.Agents = joined; return s }())
-	if got := v.agentsRows[v.top].Name; got != topName || v.top != 3 {
-		t.Fatalf("a seat joining above the pin must not displace it: top=%d %q (want %q at 3)", v.top, got, topName)
+	roomApplySnapshot(t, app, v, func() RoomSnapshot { s := snap; s.Agents = joined; return s }())
+	if w := roomWindowOf(t, app, v); w.topName != topName || w.top != 3 {
+		t.Fatalf("a seat joining above the pin must not displace it: top=%d %q (want %q at 3)", w.top, w.topName, topName)
 	}
 
 	// The pinned seat left: its neighbour (the next block in the old list)
 	// takes the pin; the window does not jump back to the top.
-	next := v.agentsRows[v.top+1].Name
+	next := roomWindowOf(t, app, v).nextName
 	left := make([]AgentRow, 0, len(joined)-1)
 	for _, a := range joined {
 		if a.Name != topName {
 			left = append(left, a)
 		}
 	}
-	v.Update(func() RoomSnapshot { s := snap; s.Agents = left; return s }())
-	if v.top == 0 || v.agentsRows[v.top].Name != next {
-		t.Fatalf("the neighbour must take the pin: top=%d %q (want %q)", v.top, v.agentsRows[v.top].Name, next)
+	roomApplySnapshot(t, app, v, func() RoomSnapshot { s := snap; s.Agents = left; return s }())
+	if w := roomWindowOf(t, app, v); w.top == 0 || w.topName != next {
+		t.Fatalf("the neighbour must take the pin: top=%d %q (want %q)", w.top, w.topName, next)
 	}
 
 	// A keyboard-moved selection stays put and in view across a refresh.
@@ -1385,18 +1423,20 @@ func TestRoomViewAgentsWindowPinnedAcrossRefreshes(t *testing.T) {
 		time.Sleep(5 * time.Millisecond)
 	}
 	waitForUI(t, app, "selection moved", func() bool { return v.SelectedAgent() != "room" })
-	sel, topName = v.SelectedAgent(), v.agentsRows[v.top].Name
+	w = roomWindowOf(t, app, v)
+	sel, topName = w.sel, w.topName
 	statusChanged := snap
 	statusChanged.Agents = append([]AgentRow(nil), left...)
 	for i := range statusChanged.Agents {
 		statusChanged.Agents[i].Status = peers.StatusWorking
 	}
-	v.Update(statusChanged)
-	if v.SelectedAgent() != sel || v.agentsRows[v.top].Name != topName {
-		t.Fatalf("a refresh must not move a keyboard selection: sel=%q (want %q), top block %q (want %q)", v.SelectedAgent(), sel, v.agentsRows[v.top].Name, topName)
+	roomApplySnapshot(t, app, v, statusChanged)
+	w = roomWindowOf(t, app, v)
+	if w.sel != sel || w.topName != topName {
+		t.Fatalf("a refresh must not move a keyboard selection: sel=%q (want %q), top block %q (want %q)", w.sel, sel, w.topName, topName)
 	}
-	if idx := roomRowIndex(v.agentsRows, sel); idx < v.top || idx >= v.top+max(v.agentsVis, 1) {
-		t.Fatalf("the selection must stay in view: sel index %d, window %d..%d", idx, v.top, v.top+max(v.agentsVis, 1))
+	if w.selIdx < w.top || w.selIdx >= w.top+max(w.vis, 1) {
+		t.Fatalf("the selection must stay in view: sel index %d, window %d..%d", w.selIdx, w.top, w.top+max(w.vis, 1))
 	}
 }
 
@@ -1413,6 +1453,92 @@ func TestRoomHeaderSummaryHidesZeroCounters(t *testing.T) {
 	if got := v.headerSummary(); got != " · 2 agents · ① 4 unread · ⚠ 1 approvals" {
 		t.Fatalf("non-zero counters are shown in order: %q", got)
 	}
+}
+
+// Owner report 2027-01-02: a 14-seat Room listed every block, idle ones
+// included, and left no room for the stream. Above roomAgentsCollapseBelow the
+// AGENTS list starts collapsed - "▸ AGENTS 14 · ◆ 5 working", the host, the
+// working seats and the seats that need attention, then "+N more"; the title
+// row, Space and "+N more" expand it, the title row and Space collapse it
+// again, and the choice survives a roster refresh.
+func TestRoomViewAgentsListCollapses(t *testing.T) {
+	snap := roomTestSnapshot()
+	snap.Messages = nil
+	agents := []AgentRow{{Name: "room", Role: peers.RoleRoom, Status: peers.StatusIdle, Workspace: "/ws/host", IsRoom: true}}
+	for i := 1; i <= 3; i++ {
+		agents = append(agents, AgentRow{Name: fmt.Sprintf("dev-%02d", i), Role: "dev", Status: peers.StatusWorking, Tool: "bash", Workspace: "/ws/dev"})
+	}
+	for i := 4; i <= 13; i++ {
+		agents = append(agents, AgentRow{Name: fmt.Sprintf("dev-%02d", i), Role: "dev", Status: peers.StatusIdle, Workspace: "/ws/dev"})
+	}
+	// A seat with a pending approval stays visible while collapsed.
+	agents[13].Approvals = 1
+	snap.Agents = agents
+	snap.Working = 3
+	v, app, sim, _ := newRoomViewAt(t, snap, roomTestW, roomTestH)
+	text := roomWaitText(t, app, sim, "▸ AGENTS 14 · ◆ 3 工作中")
+	roomWantAll(t, roomStripped(t, app, sim), "room·host", "●工作中  dev-01", "dev-03", "dev-13", "⚠1", "+9更多")
+	for _, gone := range []string{"dev-04", "dev-12"} {
+		if roomRowContaining(text, gone) >= 0 {
+			t.Fatalf("%s is idle and must be behind +N more while collapsed:\n%s", gone, text)
+		}
+	}
+	if got := uiEval(t, app, func() int { return v.hiddenAgents() }); got != 9 {
+		t.Fatalf("hidden agents = %d, want 9", got)
+	}
+
+	// A click on the title row (left of the +) expands the list.
+	text = uiText(t, app, sim)
+	yt := roomRowContaining(text, "▸ AGENTS 14")
+	if yt < 0 {
+		t.Fatalf("title row missing:\n%s", text)
+	}
+	clickCell(t, sim, roomSidebarInX+2, yt)
+	roomWaitText(t, app, sim, "▾ AGENTS 14")
+	roomWaitText(t, app, sim, "dev-04")
+	if !uiEval(t, app, func() bool { return v.agentsExpanded }) {
+		t.Fatal("the title click must expand the list")
+	}
+	// The choice survives a roster refresh.
+	refreshed := snap
+	refreshed.Agents = append([]AgentRow(nil), agents...)
+	refreshed.Agents[1].Tool = "go test"
+	roomApplySnapshot(t, app, v, refreshed)
+	roomWaitText(t, app, sim, "go test")
+	roomWaitText(t, app, sim, "dev-04")
+
+	// Space toggles while the list holds the focus; the title collapses too.
+	// (The title click may already have given the list the focus.)
+	if !uiEval(t, app, func() bool { return app.Focused() == v.agents }) {
+		sim.InjectKey(tcell.KeyTab, 0, 0)
+	}
+	waitForUI(t, app, "the agents list holds the focus", func() bool { return app.Focused() == v.agents })
+	time.Sleep(150 * time.Millisecond)
+	sim.InjectKeyBytes([]byte(" "))
+	roomWaitText(t, app, sim, "▸ AGENTS 14")
+	waitForUI(t, app, "Space collapsed the list", func() bool { return v.hiddenAgents() == 9 })
+	sim.InjectKeyBytes([]byte(" "))
+	roomWaitText(t, app, sim, "▾ AGENTS 14")
+	text = uiText(t, app, sim)
+	clickCell(t, sim, roomSidebarInX+2, roomRowContaining(text, "▾ AGENTS 14"))
+	roomWaitText(t, app, sim, "▸ AGENTS 14")
+
+	// "+N more" expands the collapsed list.
+	text = uiText(t, app, sim)
+	ym := roomRowContaining(text, "+9 更多")
+	if ym < 0 {
+		t.Fatalf("+9 more row missing:\n%s", text)
+	}
+	clickCell(t, sim, roomSidebarInX+2, ym)
+	roomWaitText(t, app, sim, "▾ AGENTS 14")
+	roomWaitText(t, app, sim, "dev-04")
+
+	// A working seat that goes idle stays listed once expanded, and a roster
+	// too short to collapse shows every block with the plain title.
+	roomApplySnapshot(t, app, v, func() RoomSnapshot { s := snap; s.Agents = agents[:4]; return s }())
+	roomWaitText(t, app, sim, "AGENTS 4")
+	roomWaitNoText(t, app, sim, "▾")
+	roomWaitText(t, app, sim, "dev-03")
 }
 
 // The empty-session guide names Room mode (owner report 2026-12-31: nothing

@@ -234,7 +234,7 @@ On open the journal is therefore compacted when it reaches **64 MB or 10,000 eve
 
 ### Unified inbox (default `tui2` interface)
 
-Everything that waits on you lands in one inbox, and the status bar carries one badge for it: `2 pending (approval)` counts the unread items and names the most urgent kind; click it (or type `/inbox`) to open the list. On narrow terminals the kind drops (`2 pending`), below 72 columns the badge hides (the items stay). `Enter` opens the item's surface, `m` marks it read (with the list focused), `r` the reverse, `Esc` closes. The items, most urgent first:
+Everything that waits on you lands in one inbox, and the right sidebar's dashboard carries one row for it: `Inbox 2 pending (approval)` counts the unread items and names the most urgent kind; click it (or type `/inbox`) to open the list. (The row replaced the status bar badge, which crowded out the context meter; the sidebar hides itself below 72 columns - the items stay.) `Enter` opens the item's surface, `m` marks it read (with the list focused), `r` the reverse, `Esc` closes. The items, most urgent first:
 
 | Kind | Filed when | Resolved by |
 |------|-----------|-------------|

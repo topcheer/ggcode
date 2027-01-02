@@ -9,7 +9,6 @@ import (
 	toolpkg "github.com/topcheer/ggcode/internal/tool"
 	"github.com/topcheer/go-opentui/core"
 	"github.com/topcheer/go-opentui/textutil"
-	"github.com/topcheer/go-opentui/widgets"
 )
 
 // --- Transcript filtering ------------------------------------------------------
@@ -182,16 +181,18 @@ func (s *Shell) refreshAgentElapsed() {
 
 // --- Sidebar SubAgents section -------------------------------------------------
 
-// maxSidebarAgentRows caps the agent rows shown inline; the rest collapse
-// into a "+N more" row that opens the full list.
+// maxSidebarAgentRows caps the agent rows shown inline. Above it the section
+// is collapsible (owner report 2027-01-02: "SUBAGENTS 1/14" listed six rows
+// and "+8 more" on every seat): collapsed - the default - it lists only the
+// active agents (at most maxSidebarAgentRows) under a "▸ SUBAGENTS 1/14"
+// header; expanded ("▾") every agent. The header toggles on click, Enter or
+// Space, "+N more" expands, and the Shell remembers the choice for the
+// session.
 const maxSidebarAgentRows = 6
 
-// agentsStripMinWidth is the terminal width below which the bottom
-// "◆ N agents" segment is hidden so the mode/model controls stay visible.
-const agentsStripMinWidth = 60
-
-// agentSidebarRow is one line of the sidebar SubAgents section. Header and
-// "+N more" rows carry no agentID and open the agent list instead.
+// agentSidebarRow is one line of the sidebar SubAgents section. The header
+// row (no agentID, more 0) toggles the section or opens the agent list; the
+// "+N more" row expands the section or, once expanded, opens the full list.
 type agentSidebarRow struct {
 	agentID string
 	icon    string
@@ -203,15 +204,19 @@ type agentSidebarRow struct {
 }
 
 // agentSidebarState is the sidebar's SubAgents section: a clickable header
-// with running/total counts followed by one row per agent. It sits between
-// the History list and the dashboard and is only visible while agents exist.
+// with running/total counts followed by one row per shown agent. It sits
+// between the History list and the dashboard and is only visible while agents
+// exist.
 type agentSidebarState struct {
 	node  *core.Node
 	rows  []agentSidebarRow
 	hover int
 	sel   int
-	// count is the tracked agent count the last height budget ran with.
-	count int
+	// expanded is the human's collapse choice for the session (collapsed by
+	// default above maxSidebarAgentRows).
+	expanded bool
+	// budget is the row count the last height budget ran with.
+	budget int
 }
 
 // newSidebarAgentsSection builds the (initially hidden) SubAgents section.
@@ -228,21 +233,41 @@ func (s *Shell) newSidebarAgentsSection() *agentSidebarState {
 	return a
 }
 
-// sidebarAgentsHeight is the section's row budget: header plus up to
-// maxSidebarAgentRows rows plus the "+N more" row; zero with no agents.
+// collapsible reports whether the section has more agents than fit inline, so
+// its header toggles between the active rows and the full list.
+func (a *agentSidebarState) collapsible(s *Shell) bool {
+	return s.trackedAgentCount() > maxSidebarAgentRows
+}
+
+// expandedNow is the effective expansion: the human's choice, or "everything
+// shown" while the list is short enough not to collapse.
+func (a *agentSidebarState) expandedNow(s *Shell) bool {
+	return !a.collapsible(s) || a.expanded
+}
+
+// sidebarAgentsHeight is the section's row budget: header plus the shown agent
+// rows (at most maxSidebarAgentRows while collapsed) plus the "+N more" row;
+// zero with no agents.
 func (s *Shell) sidebarAgentsHeight() int {
+	a := s.agentSidebar
 	n := s.trackedAgentCount()
 	if n == 0 {
 		return 0
 	}
-	h := 1 + min(n, maxSidebarAgentRows)
-	if n > maxSidebarAgentRows {
+	shown := n
+	if a != nil && !a.expandedNow(s) {
+		active, _ := s.agentLiveCounts()
+		shown = min(active, maxSidebarAgentRows)
+	}
+	h := 1 + min(shown, maxSidebarAgentRows)
+	if shown < n {
 		h++
 	}
 	return h
 }
 
-// rebuild recomputes the rows from the tracked agent states.
+// rebuild recomputes the rows from the tracked agent states: collapsed, the
+// active agents in tracking order; expanded, every agent.
 func (a *agentSidebarState) rebuild(s *Shell) {
 	now := time.Now()
 	ids := make([]string, 0, len(s.agentOrder))
@@ -250,6 +275,16 @@ func (a *agentSidebarState) rebuild(s *Shell) {
 		if s.agents[id] != nil {
 			ids = append(ids, id)
 		}
+	}
+	total := len(ids)
+	if !a.expandedNow(s) {
+		active := make([]string, 0, len(ids))
+		for _, id := range ids {
+			if agentIsActive(s.agents[id]) {
+				active = append(active, id)
+			}
+		}
+		ids = active
 	}
 	rows := make([]agentSidebarRow, 0, len(ids)+2)
 	rows = append(rows, agentSidebarRow{}) // header; counts are drawn live
@@ -273,7 +308,7 @@ func (a *agentSidebarState) rebuild(s *Shell) {
 			failed:  st.IsError || st.Status == "failed",
 		})
 	}
-	if extra := len(ids) - maxSidebarAgentRows; extra > 0 {
+	if extra := total - min(len(ids), maxSidebarAgentRows); extra > 0 {
 		rows = append(rows, agentSidebarRow{more: extra})
 	}
 	a.rows = rows
@@ -286,7 +321,7 @@ func (a *agentSidebarState) rebuild(s *Shell) {
 }
 
 // refreshSidebarAgents rebuilds the rows and re-runs the sidebar height
-// budget when the agent count changed. It is part of the refreshAgentPanels
+// budget when the row count changed. It is part of the refreshAgentPanels
 // chain, so every agent update keeps the section current.
 func (s *Shell) refreshSidebarAgents() {
 	a := s.agentSidebar
@@ -294,12 +329,22 @@ func (s *Shell) refreshSidebarAgents() {
 		return
 	}
 	a.rebuild(s)
-	if n := s.trackedAgentCount(); n != a.count {
-		a.count = n
+	if want := s.sidebarAgentsHeight(); want != a.budget {
+		a.budget = want
 		s.applySidebarHeights()
 	}
 	a.node.MarkDirty()
 	s.ensureAgentTicker()
+}
+
+// ToggleSidebarAgents expands or collapses the SubAgents section; the choice
+// stays on the Shell for the session.
+func (s *Shell) ToggleSidebarAgents() {
+	if s.agentSidebar == nil {
+		return
+	}
+	s.agentSidebar.expanded = !s.agentSidebar.expandedNow(s)
+	s.refreshSidebarAgents()
 }
 
 // applyHeight is called from applySidebarHeights with the budgeted rows.
@@ -315,6 +360,21 @@ func (a *agentSidebarState) applyHeight(h int) {
 	a.node.MarkDirty()
 }
 
+// headerLabel is the section's header: "SUBAGENTS running/total", prefixed
+// with the collapse chevron while the list is collapsible.
+func (a *agentSidebarState) headerLabel(s *Shell) string {
+	running, total := s.agentLiveCounts()
+	label := strings.ToUpper(s.trUI("SubAgents")) + fmt.Sprintf(" %d/%d", running, total)
+	if a.collapsible(s) {
+		if a.expandedNow(s) {
+			label = "▾ " + label
+		} else {
+			label = "▸ " + label
+		}
+	}
+	return label
+}
+
 func (a *agentSidebarState) draw(s *Shell, n *core.Node, ctx *core.DrawContext) {
 	th := s.theme
 	ctx.Fill(n.Bounds, core.Style{Bg: th.Panel})
@@ -322,7 +382,6 @@ func (a *agentSidebarState) draw(s *Shell, n *core.Node, ctx *core.DrawContext) 
 	if width <= 0 {
 		return
 	}
-	running, total := s.agentLiveCounts()
 	for i, row := range a.visibleRows(n.Bounds.H) {
 		y := n.Bounds.Y + i
 		if y >= n.Bounds.Bottom() {
@@ -336,16 +395,16 @@ func (a *agentSidebarState) draw(s *Shell, n *core.Node, ctx *core.DrawContext) 
 		ctx.Fill(core.Rect{X: n.Bounds.X, Y: y, W: width, H: 1}, core.Style{Bg: bg})
 		switch {
 		case row.more > 0:
-			ctx.Text(n.Bounds.X, y, textutil.Truncate(fmt.Sprintf("+%d more", row.more), width, "\u2026"),
+			ctx.Text(n.Bounds.X, y, textutil.Truncate(fmt.Sprintf("+%d more", row.more), width, "…"),
 				core.Style{Fg: th.Muted, Bg: bg, Dim: !hovered}, "")
 		case row.agentID == "":
-			label := strings.ToUpper(s.trUI("SubAgents")) + fmt.Sprintf(" %d/%d", running, total)
+			label := a.headerLabel(s)
 			style := core.Style{Fg: th.Muted, Bold: true, Dim: true, Bg: bg}
 			if hovered {
 				style.Fg = th.Accent
 				style.Dim = false
 			}
-			ctx.Text(n.Bounds.X, y, textutil.Truncate(label, width, "\u2026"), style, "")
+			ctx.Text(n.Bounds.X, y, textutil.Truncate(label, width, "…"), style, "")
 		default:
 			iconColor := th.Success
 			if row.failed {
@@ -356,14 +415,14 @@ func (a *agentSidebarState) draw(s *Shell, n *core.Node, ctx *core.DrawContext) 
 			ctx.Text(n.Bounds.X, y, row.icon, core.Style{Fg: iconColor, Bg: bg, Bold: true}, "")
 			// Right-aligned "elapsed status"; the name yields first.
 			avail := width - 2
-			right := textutil.Truncate(row.right, max(0, avail-4), "\u2026")
+			right := textutil.Truncate(row.right, max(0, avail-4), "…")
 			nameW := avail - textutil.Width(right) - 1
 			if nameW < 4 {
 				right = ""
 				nameW = avail
 			}
 			nameStyle := core.Style{Fg: th.Text, Bg: bg, Bold: hovered}
-			ctx.Text(n.Bounds.X+2, y, textutil.Truncate(row.name, nameW, "\u2026"), nameStyle, "")
+			ctx.Text(n.Bounds.X+2, y, textutil.Truncate(row.name, nameW, "…"), nameStyle, "")
 			if right != "" {
 				ctx.Text(n.Bounds.X+width-textutil.Width(right), y, right, core.Style{Fg: th.Muted, Bg: bg, Dim: true}, "")
 			}
@@ -416,8 +475,9 @@ func (a *agentSidebarState) event(s *Shell, n *core.Node, ev *core.Event) bool {
 	return false
 }
 
-// key lets Enter open the selected row when the section holds focus;
-// Up/Down move the selection.
+// key handles the section's keys while it holds focus: Up/Down move the
+// selection, Enter opens the selected row (the header toggles the section),
+// Space toggles the section.
 func (a *agentSidebarState) key(s *Shell, n *core.Node, ev *core.KeyEvent) bool {
 	switch ev.Key {
 	case core.KeyUp:
@@ -437,71 +497,36 @@ func (a *agentSidebarState) key(s *Shell, n *core.Node, ev *core.KeyEvent) bool 
 			a.openRow(s, rows[a.sel])
 		}
 		return true
+	case core.KeyRune:
+		if ev.Rune == ' ' && a.collapsible(s) {
+			s.ToggleSidebarAgents()
+			return true
+		}
 	}
 	return false
 }
 
-// openRow opens a row: the header and "+N more" rows lead to the full agent
-// list, an agent row to that agent's full-screen view.
+// openRow opens a row: the header toggles the section while it is
+// collapsible (and opens the full agent list otherwise), "+N more" expands
+// the collapsed section (or opens the full list once expanded, when the
+// height budget hid rows), an agent row that agent's full-screen view.
 func (a *agentSidebarState) openRow(s *Shell, row agentSidebarRow) {
-	if row.agentID == "" {
+	switch {
+	case row.more > 0:
+		if a.expandedNow(s) {
+			s.OpenAgents()
+			return
+		}
+		a.expanded = true
+		s.refreshSidebarAgents()
+	case row.agentID == "":
+		if a.collapsible(s) {
+			s.ToggleSidebarAgents()
+			return
+		}
 		s.OpenAgents()
-		return
-	}
-	s.OpenAgentView(row.agentID)
-}
-
-// --- Bottom status strip -------------------------------------------------------
-
-// newAgentsStrip builds the "◆ N agents" status-bar segment. It is hidden
-// until an agent is tracked and when the terminal is too narrow.
-func (s *Shell) newAgentsStrip() *widgets.Text {
-	th := s.theme
-	seg := widgets.NewText("tui2.status.agents", widgets.TextOptions{
-		Style: core.Style{Fg: th.Muted, Bg: th.Panel},
-		Wrap:  textutil.NoWrap,
-	})
-	seg.Node.Style.Height = core.Px(1)
-	seg.Node.Style.FlexShrink = 0
-	seg.Node.Style.Margin = core.Insets{Left: 1}
-	seg.Node.Visible = false
-	s.clickableSegment(seg, func(*core.Node) { s.OpenAgents() })
-	return seg
-}
-
-// refreshAgentsStrip updates the segment text: "◆ N agents", emphasized
-// (bold) while at least one agent is still running, dim once all are done.
-func (s *Shell) refreshAgentsStrip() {
-	seg := s.agentsStrip
-	if seg == nil {
-		return
-	}
-	total := s.trackedAgentCount()
-	if total == 0 {
-		s.updateAgentsStripVisibility(0)
-		return
-	}
-	running := s.runningAgentCount()
-	seg.Style.Bold = running > 0
-	seg.Style.Dim = running == 0
-	seg.SetText(fmt.Sprintf("\u25c6 %d %s", total, s.trUI("agents")))
-	s.updateAgentsStripVisibility(s.terminalWidth())
-}
-
-// updateAgentsStripVisibility hides the segment on narrow terminals (below
-// agentsStripMinWidth) so it never pushes the mode/model controls off-screen.
-// width 0 always hides.
-func (s *Shell) updateAgentsStripVisibility(w int) {
-	seg := s.agentsStrip
-	if seg == nil {
-		return
-	}
-	show := w >= agentsStripMinWidth && s.trackedAgentCount() > 0
-	if seg.Node.Visible != show {
-		seg.Node.Visible = show
-	}
-	if show {
-		seg.Node.MarkDirty()
+	default:
+		s.OpenAgentView(row.agentID)
 	}
 }
 

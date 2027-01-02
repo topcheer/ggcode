@@ -429,7 +429,6 @@ func (s *Shell) refreshAgentPanels() {
 		s.refreshAgentsPanel()
 	}
 	s.refreshSidebarAgents()
-	s.refreshAgentsStrip()
 	s.refreshSidebarDashboard()
 }
 

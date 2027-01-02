@@ -328,10 +328,12 @@ func TestFleetUISpawnAsksForSessionUnlessNew(t *testing.T) {
 	if _, ok := fleet.Agent("tester"); !ok {
 		t.Fatal("tester must be spawned without the picker")
 	}
-	// Every panel's status bar carries the fleet summary and the Alt+R hint
-	// (the Room itself shows its own footer, so open a panel).
+	// Every panel's status bar carries the back button and keeps its context
+	// meter; the fleet summary lives in the panel's right sidebar (the Room
+	// block, owner report 2027-01-02). The Room itself shows its own footer, so
+	// open a panel.
 	app.Post(func() { ui.ShowAgent(homeAgentName) })
-	waitScreen(t, app, sim, "Alt+R Room")
+	waitScreen(t, app, sim, "← Room")
 
 	// No session flag: the picker opens on the home shell over the Room.
 	app.Post(func() { ui.Command("/agent spawn reviewer") })
@@ -357,9 +359,9 @@ func TestFleetUISpawnAsksForSessionUnlessNew(t *testing.T) {
 	if a.SessionID != "" {
 		t.Fatalf("reviewer must spawn with a fresh session: %+v", a)
 	}
-	// Its panel is registered and opening it shows the fleet badge too.
+	// Its panel is registered and opening it shows the back button too.
 	app.Post(func() { ui.ShowAgent("reviewer") })
-	waitScreen(t, app, sim, "Alt+R Room")
+	waitScreen(t, app, sim, "← Room")
 }
 
 // Alt+B opens the Board from the Room; 'a' accepts the delivered task through
@@ -433,11 +435,11 @@ func TestFleetUIBoardAcceptsDeliveredTaskAndAltKeys(t *testing.T) {
 
 	// Alt+R from the Room shows the last panel; Alt+R again the Room.
 	app.Post(func() { ui.ShowAgent(homeAgentName) })
-	waitScreen(t, app, sim, "Alt+R Room")
+	waitScreen(t, app, sim, "← Room")
 	sim.InjectKey(tcell.KeyRune, 'r', tcell.ModAlt)
 	waitScreen(t, app, sim, "Room")
 	sim.InjectKey(tcell.KeyRune, 'r', tcell.ModAlt)
-	waitScreen(t, app, sim, "Alt+R Room")
+	waitScreen(t, app, sim, "← Room")
 }
 
 // TestFleetUILandingGuardKeepsATypedDraft pins the landing guard: when the
