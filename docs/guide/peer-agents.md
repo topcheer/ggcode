@@ -23,6 +23,12 @@ This page describes the terminal UI; the other surfaces of the same Room
   colour; unread `①` and approval `⚠` badges; the model is not listed). The
   list always starts with the Room host (`room · host`), scrolls with the
   mouse wheel when it does not fit, and keeps a blank line between agents.
+  With more than six seats the list is **collapsible**: it starts collapsed
+  under `▸ AGENTS 14 · ◆ 5 working`, listing only the host, the working seats
+  and the seats that need attention (failed, unavailable, or an approval
+  waiting) plus a `+N more` row; a click on the title row, `Space` (with the
+  list focused) or `+N more` expands it to every seat (`▾`), the same click
+  or `Space` collapses it again, and the choice stays for the session.
 - `Enter` (or a click) on an agent opens **its panel**: the same shell as a
   standalone instance (transcript, composer, sessions sidebar, `/model`,
   settings, approvals) with a `← Room` button in the status bar - `Esc`
@@ -45,8 +51,17 @@ This page describes the terminal UI; the other surfaces of the same Room
   switches between the Room and the last panel. The **home** agent (the one
   the process was started with) is in the list too - `Enter` on `home` is the
   panel you had before the Room. Hidden panels keep running their turns; the
-  status bar of every panel carries the fleet summary
-  (`◆ 2 working · ① 3 unread · ⚠ 1 approvals · Alt+R Room`). The shortcuts of a
+  fleet summary lives in every panel's **right sidebar** as a **Room block**
+  above the SubAgents section - the status bar keeps only the back button and
+  the context meter (`◆ 2 working · ① 3 unread · Alt+R Room` used to crowd the
+  meter out): a `Room · ◆ N working` header and one row per working seat
+  (`▸ name · current tool`, at most five, `+N more working` expands) - a click
+  on a seat's row opens that seat's panel; an `Unread N` row opens the Room
+  with the first seat that has unseen output selected; an `Approvals N` row
+  opens the seat that waits for an approval; and the seat's own notices follow
+  as one line each - `Subagents N running` (opens the subagents panel) and
+  `Cron N due` for cron results waiting in the inbox (opens the cron panel).
+  The shortcuts of a
   hidden panel (`Shift+Tab`, `Ctrl+C`, …) never act on the screen you are
   looking at; `Alt+R` and `Alt+B` work everywhere. **Two `Ctrl+C` leave the
   TUI from the Room** as from the home screen: the first shows *Press Esc or

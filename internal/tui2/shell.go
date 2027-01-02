@@ -126,6 +126,13 @@ type Options struct {
 	// OnRoomToggle shows the Room or the last panel (Alt+R); nil keeps Alt+R
 	// unbound (a shell that runs alone). It returns true when handled.
 	OnRoomToggle func() bool
+	// OnShowAgent, OnShowRoom and OnShowApprovals are the sidebar Room block's
+	// click targets (sidebar_room.go): the working seat's panel, the Room (at
+	// its first unread seat when firstUnread) and the seat with pending
+	// approvals. nil keeps the rows inert.
+	OnShowAgent     func(name string)
+	OnShowRoom      func(firstUnread bool)
+	OnShowApprovals func()
 	// OnBoard opens the fleet Board (Alt+B); nil, or returning false, keeps
 	// Alt+B on its normal action (bookmark the latest response).
 	OnBoard func() bool
@@ -466,7 +473,6 @@ type Shell struct {
 	brand            *widgets.Text
 	headerTitle      *widgets.Text
 	headerHint       *widgets.Text
-	inboxBadgeText   *widgets.Text
 	sidebarWrap      *core.Node
 	sidebarLogo      *core.Node
 	sidebarDash      *core.Node
@@ -474,6 +480,13 @@ type Shell struct {
 	sidebarDashHover int
 	sidebarTodo      *core.Node
 	sidebarTodoHover int
+	// sidebarRoom is the fleet's Room block (sidebar_room.go): the working
+	// seats, unread and approvals, pushed by the host through SetFleetRoom -
+	// it replaced the status bar's fleet badge, inbox badge and agents strip,
+	// which squeezed out the context meter (owner report 2027-01-02).
+	sidebarRoom       *sidebarRoomState
+	fleetRoom         FleetRoom
+	fleetRoomExpanded bool
 	// todos is the live todo_write list shown in the sidebar TODO section.
 	todos                  []toolpkg.Todo
 	sidebarSkillCountCache int
@@ -497,6 +510,7 @@ type Shell struct {
 	sidebarGapTodayHistory *core.Node
 	sidebarGapHistoryDash  *core.Node
 	sidebarGapTodoAgents   *core.Node
+	sidebarGapRoomAgents   *core.Node
 	sidebarGapAgentsDash   *core.Node
 	sidebarGapFooter       *core.Node
 	sidebarGapFooterSplit  *core.Node
@@ -545,9 +559,6 @@ type Shell struct {
 	backButton *widgets.Button
 	statusBar  *core.Node
 	statusText *widgets.Text
-	// fleetBadge is the status-bar segment with the fleet summary (working,
-	// unread, approvals, Alt+R hint); hidden while a shell runs alone.
-	fleetBadge *widgets.Text
 	// pathCycle is the --workspace directory completion in progress.
 	pathCycle         pathCycle
 	sidebarToggleHint *widgets.Text
@@ -704,12 +715,12 @@ type Shell struct {
 	subagentsPanel *listPanelState
 	swarmPanel     *listPanelState
 	agentLivePanel *listPanelState
-	// agentSidebar is the right-sidebar SubAgents section, agentsStrip the
-	// bottom "N agents" status segment, agentView the open full-screen view,
-	// and agentTickStop the 1s elapsed ticker kept alive while agents run
-	// (see agent_sidebar.go / agent_view.go).
+	// agentSidebar is the right-sidebar SubAgents section, agentView the open
+	// full-screen view, and agentTickStop the 1s elapsed ticker kept alive
+	// while agents run (see agent_sidebar.go / agent_view.go). The former
+	// bottom "N agents" status strip is gone with the fleet badge: the
+	// sidebar carries the counts (owner report 2027-01-02).
 	agentSidebar  *agentSidebarState
-	agentsStrip   *widgets.Text
 	agentView     *agentViewState
 	agentTickStop func()
 
@@ -1076,7 +1087,6 @@ func New(opts Options) *Shell {
 	if w, _ := s.app.Size(); w > 0 {
 		s.applySidebarAuto(w)
 		s.updateShortcutHint(w)
-		s.updateAgentsStripVisibility(w)
 	}
 	if lang := strings.TrimSpace(opts.Language); lang != "" {
 		s.SetLanguage(lang)
@@ -1116,8 +1126,6 @@ func (s *Shell) handleResize(w, h int) {
 	}
 	s.applySidebarAuto(w)
 	s.updateShortcutHint(w)
-	s.updateAgentsStripVisibility(w)
-	s.updateInboxBadgeAt(w)
 	s.updateMeterWidth(w)
 }
 
@@ -1423,6 +1431,14 @@ func (s *Shell) buildBody(root *core.Node) *core.Node {
 	s.sidebarGapTodoAgents = s.newSidebarSpacer("tui2.sidebar.gap.todoAgents")
 	s.sidebarWrap.AddChild(s.sidebarGapTodoAgents)
 
+	// The Room block (the fleet's working seats, unread and approvals) sits
+	// between the TODO list and the SubAgents section, visible only while the
+	// host pushed a fleet (SetFleetRoom, sidebar_room.go).
+	s.sidebarRoom = s.newSidebarRoom()
+	s.sidebarWrap.AddChild(s.sidebarRoom.node)
+	s.sidebarGapRoomAgents = s.newSidebarSpacer("tui2.sidebar.gap.roomAgents")
+	s.sidebarWrap.AddChild(s.sidebarGapRoomAgents)
+
 	// SubAgents section: after the todos and before the dashboard, visible
 	// only while agents are tracked (height budget in applySidebarHeights).
 	s.agentSidebar = s.newSidebarAgentsSection()
@@ -1726,39 +1742,6 @@ func (s *Shell) buildStatus(root *core.Node) {
 	s.statusText.Node.Style.FlexGrow = 1
 	s.statusText.Node.Style.FlexShrink = 1
 	bar.AddChild(s.statusText.Node)
-
-	// The fleet summary sits right of the activity text (hidden by default).
-	s.fleetBadge = widgets.NewText("tui2.status.fleet", widgets.TextOptions{
-		Text:     "",
-		Style:    core.Style{Fg: th.Warning, Bg: th.Panel},
-		Wrap:     textutil.NoWrap,
-		Truncate: true,
-	})
-	s.fleetBadge.Node.Style.Height = core.Px(1)
-	s.fleetBadge.Node.Style.FlexShrink = 0
-	s.fleetBadge.Node.Style.Margin = core.Insets{Right: 1}
-	s.fleetBadge.Node.Visible = false
-	bar.AddChild(s.fleetBadge.Node)
-
-	// Inbox badge (U2): the unread count with the top kind, click opens
-	// /inbox. Hidden without unread items and on narrow terminals; its text
-	// changes only when the inbox does (never while statuses change), so it
-	// does not flicker per frame.
-	s.inboxBadgeText = widgets.NewText("tui2.status.inbox", widgets.TextOptions{
-		Style: core.Style{Fg: th.Accent, Bold: true, Bg: th.Panel},
-		Wrap:  textutil.NoWrap,
-	})
-	s.inboxBadgeText.Node.Style.Height = core.Px(1)
-	s.inboxBadgeText.Node.Style.FlexShrink = 0
-	s.inboxBadgeText.Node.Style.Margin = core.Insets{Left: 1, Right: 1}
-	s.inboxBadgeText.Node.Visible = false
-	s.clickableSegment(s.inboxBadgeText, func(*core.Node) { s.OpenInbox() })
-	bar.AddChild(s.inboxBadgeText.Node)
-
-	// "N agents" segment: click opens the agent list; hidden without agents
-	// or on narrow terminals (updateAgentsStripVisibility).
-	s.agentsStrip = s.newAgentsStrip()
-	bar.AddChild(s.agentsStrip.Node)
 
 	s.sidebarToggleHint = widgets.NewText("tui2.status.shortcut", widgets.TextOptions{
 		Text:  "ctrl+b sidebar",
@@ -2465,19 +2448,6 @@ const statusQueuedSuffixKey = " \u00b7 %d queued"
 // store, it made the raw value a non-key and the line stayed in the old
 // language for as long as prompts were queued). A status that carries a count
 // of its own goes through SetStatusf.
-// SetFleetBadge shows a fleet summary in the status bar ("2 working · ① 3 · ⚠ 1 · Alt+R Room");
-// empty hides it. Must run on the UI thread.
-func (s *Shell) SetFleetBadge(text string) {
-	if s.fleetBadge == nil {
-		return
-	}
-	text = strings.TrimSpace(text)
-	s.fleetBadge.SetText(text)
-	s.fleetBadge.Node.Visible = text != ""
-	s.fleetBadge.Node.MarkDirty()
-}
-
-// SetStatus shows a transient status text.
 func (s *Shell) SetStatus(text string) { s.setStatus(text, "", 0) }
 
 // SetStatusf is SetStatus for a status line that names the queue with its own

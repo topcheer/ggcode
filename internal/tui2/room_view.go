@@ -69,6 +69,15 @@ const (
 	roomAgentBlockH = roomAgentLines + 1
 	// roomAgentWheelStep is how many blocks one wheel notch scrolls.
 	roomAgentWheelStep = 2
+	// roomAgentsCollapseBelow is the roster size above which the AGENTS list is
+	// collapsible (owner report 2027-01-02: a 14-seat Room listed every block,
+	// idle ones included, and left no room for the stream). Collapsed - the
+	// default - it lists the Room host, the working seats and the seats that
+	// need attention (failed, unavailable, approvals pending) under a "▸ AGENTS
+	// 14 · ◆ 5 working" header plus a "+N more" row; expanded ("▾") every
+	// seat. The header toggles on click and Space toggles while the list holds
+	// the focus; the view remembers the choice for the session.
+	roomAgentsCollapseBelow = 6
 	// roomNameMaxWidth caps a stream row's speaker label so a long name still
 	// leaves room for the message. A seat is named by its LAN identity (its
 	// nick_role agent nick, "DapperPanda_developer_agent" - seat ids, owner
@@ -248,13 +257,17 @@ type RoomView struct {
 	composer     *widgets.Textarea
 	status       *core.Node
 
-	snap       RoomSnapshot
-	agentsRows []AgentRow // Room host first, then the snapshot order
-	sel        int        // selected block index into agentsRows; -1 when none
-	hover      int        // hovered block index; -1 when none
-	hoverAdd   bool       // the mouse is on the + of the AGENTS title row
-	top        int        // first block drawn (wheel) or scrolled so the selection is in view
-	agentsVis  int        // blocks that fit under the title at the last layout
+	snap           RoomSnapshot
+	agentsAll      []AgentRow // the whole roster, Room host first
+	agentsRows     []AgentRow // the blocks drawn: agentsAll, or its essential rows while collapsed
+	agentsExpanded bool       // the human's collapse choice for the session
+	sel            int        // selected block index into agentsRows; -1 when none
+	hover          int        // hovered block index; -1 when none
+	hoverAdd       bool       // the mouse is on the + of the AGENTS title row
+	hoverTitle     bool       // the mouse is on the AGENTS title row (the collapse toggle)
+	hoverMore      bool       // the mouse is on the collapsed list's "+N more" row
+	top            int        // first block drawn (wheel) or scrolled so the selection is in view
+	agentsVis      int        // blocks that fit under the title at the last layout
 
 	// mention is the @mention being typed at the end of the composer; while
 	// it is active the strip lists the matches and ▲▼/Tab move the highlight.
@@ -421,6 +434,24 @@ func (v *RoomView) SelectedAgent() string {
 	return v.agentsRows[v.sel].Name
 }
 
+// SelectFirstUnread selects the first seat with unread output in roster order
+// (the host's answer to a panel's "Unread N" row): a seat hidden behind the
+// collapsed list's "+N more" expands the list first.
+func (v *RoomView) SelectFirstUnread() {
+	for _, a := range v.agentsAll {
+		if a.Unread <= 0 {
+			continue
+		}
+		if roomRowIndex(v.agentsRows, a.Name) < 0 {
+			v.SetAgentsExpanded(true)
+		}
+		if idx := roomRowIndex(v.agentsRows, a.Name); idx >= 0 {
+			v.selectAgent(idx)
+		}
+		return
+	}
+}
+
 // Update applies a new snapshot: the stream re-renders (following its newest
 // message unless the reader scrolled up); the AGENTS selection stays on the
 // same agent name (falling back to the first block, the Room host, when that
@@ -429,46 +460,12 @@ func (v *RoomView) SelectedAgent() string {
 // scrolled the list back to the top, so it could not be scrolled and a
 // keyboard selection was sent back with it.
 func (v *RoomView) Update(snap RoomSnapshot) {
-	prev := v.SelectedAgent()
-	// The pin: the block on top, else its next then previous neighbour in the
-	// old list; whether the selection was in the old window.
-	pin, next, prevRow := roomRowNameAt(v.agentsRows, v.top), roomRowNameAt(v.agentsRows, v.top+1), roomRowNameAt(v.agentsRows, v.top-1)
-	oldTop, oldSel, oldVis := v.top, v.sel, v.agentsVis
+	place := v.rosterPlace()
 	v.snap = snap
 	v.snap.Messages = append([]RoomRow(nil), snap.Messages...)
 	v.snap.Agents = append([]AgentRow(nil), snap.Agents...)
-	v.agentsRows = roomAgentsInOrder(snap.Agents)
-	v.sel = -1
-	if prev != "" {
-		for i := range v.agentsRows {
-			if v.agentsRows[i].Name == prev {
-				v.sel = i
-				break
-			}
-		}
-	}
-	if v.sel < 0 && len(v.agentsRows) > 0 {
-		v.sel = 0
-	}
-	if v.hover >= len(v.agentsRows) {
-		v.hover = -1
-	}
-	v.top = oldTop
-	for _, name := range []string{pin, next, prevRow} {
-		if i := roomRowIndex(v.agentsRows, name); i >= 0 {
-			v.top = i
-			break
-		}
-	}
-	if oldSel >= 0 && oldSel >= oldTop && oldSel < oldTop+max(oldVis, 1) && v.sel >= 0 {
-		// A selection that was in view stays in view when the roster moved
-		// around it (agentWindow clamps the window to the roster on render).
-		if visible := max(v.agentsVis, 1); v.sel < v.top {
-			v.top = v.sel
-		} else if v.sel >= v.top+visible {
-			v.top = v.sel - visible + 1
-		}
-	}
+	v.agentsAll = roomAgentsInOrder(snap.Agents)
+	v.layoutRoster(place)
 	if v.armedName != "" && v.SelectedAgent() != v.armedName {
 		v.disarmClose()
 	}
@@ -489,6 +486,126 @@ func (v *RoomView) Update(snap RoomSnapshot) {
 	v.header.MarkDirty()
 	v.status.MarkDirty()
 	v.agents.MarkDirty()
+}
+
+// roomRosterPlace is the human's place in the AGENTS list before a roster
+// change: the selected agent, the window's pin (the block on top, else its
+// next then previous neighbour in the old list) and whether the selection was
+// in the old window.
+type roomRosterPlace struct {
+	sel, pin, next, prev string
+	top, selIdx, vis     int
+}
+
+// rosterPlace captures the place layoutRoster restores after the change.
+func (v *RoomView) rosterPlace() roomRosterPlace {
+	return roomRosterPlace{
+		sel:    v.SelectedAgent(),
+		pin:    roomRowNameAt(v.agentsRows, v.top),
+		next:   roomRowNameAt(v.agentsRows, v.top+1),
+		prev:   roomRowNameAt(v.agentsRows, v.top-1),
+		top:    v.top,
+		selIdx: v.sel,
+		vis:    v.agentsVis,
+	}
+}
+
+// layoutRoster rebuilds the drawn blocks (shownAgents) and keeps the human's
+// place across the change: the selection stays on the same agent name (falling
+// back to the first block when that agent is gone) and the list's window stays
+// pinned to the block at its top edge.
+func (v *RoomView) layoutRoster(p roomRosterPlace) {
+	v.agentsRows = v.shownAgents()
+	v.sel = -1
+	if p.sel != "" {
+		for i := range v.agentsRows {
+			if v.agentsRows[i].Name == p.sel {
+				v.sel = i
+				break
+			}
+		}
+	}
+	if v.sel < 0 && len(v.agentsRows) > 0 {
+		v.sel = 0
+	}
+	if v.hover >= len(v.agentsRows) {
+		v.hover = -1
+	}
+	v.top = p.top
+	for _, name := range []string{p.pin, p.next, p.prev} {
+		if i := roomRowIndex(v.agentsRows, name); i >= 0 {
+			v.top = i
+			break
+		}
+	}
+	if p.selIdx >= 0 && p.selIdx >= p.top && p.selIdx < p.top+max(p.vis, 1) && v.sel >= 0 {
+		// A selection that was in view stays in view when the roster moved
+		// around it (agentWindow clamps the window to the roster on render).
+		if visible := max(v.agentsVis, 1); v.sel < v.top {
+			v.top = v.sel
+		} else if v.sel >= v.top+visible {
+			v.top = v.sel - visible + 1
+		}
+	}
+}
+
+// agentsCollapsible reports whether the roster is large enough to collapse.
+func (v *RoomView) agentsCollapsible() bool {
+	return len(v.agentsAll) > roomAgentsCollapseBelow
+}
+
+// shownAgents is the roster as drawn: everything while expanded (or too short
+// to collapse), else its essential rows - the Room host, the working seats and
+// the seats that need attention - in roster order.
+func (v *RoomView) shownAgents() []AgentRow {
+	if v.agentsExpanded || !v.agentsCollapsible() {
+		return v.agentsAll
+	}
+	out := make([]AgentRow, 0, roomAgentsCollapseBelow)
+	for _, a := range v.agentsAll {
+		if a.IsRoom || roomAgentNeedsAttention(a) {
+			out = append(out, a)
+		}
+	}
+	return out
+}
+
+// roomAgentNeedsAttention reports whether a seat must stay visible in the
+// collapsed list: it is working, it failed or is unavailable, or an approval
+// waits on it.
+func roomAgentNeedsAttention(a AgentRow) bool {
+	switch a.Status {
+	case peers.StatusWorking, peers.StatusFailed, peers.StatusUnavailable:
+		return true
+	}
+	return a.Approvals > 0
+}
+
+// SetAgentsExpanded expands (true) or collapses the AGENTS list; the choice
+// stays on the view for the session. A roster too short to collapse shows every
+// block either way.
+func (v *RoomView) SetAgentsExpanded(expanded bool) {
+	if v == nil || v.agentsExpanded == expanded {
+		return
+	}
+	place := v.rosterPlace()
+	v.agentsExpanded = expanded
+	v.layoutRoster(place)
+	v.agents.MarkDirty()
+}
+
+// toggleAgents is the header click / Space: expand the collapsed list, collapse
+// the expanded one.
+func (v *RoomView) toggleAgents() {
+	if v.agentsCollapsible() {
+		v.SetAgentsExpanded(!v.agentsExpanded)
+	}
+}
+
+// hiddenAgents is how many seats the collapsed list leaves out (the "+N more"
+// row's N); zero while expanded.
+func (v *RoomView) hiddenAgents() int {
+	return len(v.agentsAll) - len(v.agentsRows)
 }
 
 // reloadStream swaps the stream rows like the agent view does: a viewport at
@@ -878,9 +995,10 @@ func roomAgentsInOrder(rows []AgentRow) []AgentRow {
 	return out
 }
 
-// drawAgents paints the sidebar: a left rule, the AGENTS title (accent while
-// the list holds the focus) and as many agent blocks as fit, scrolled so the
-// selected block stays in view.
+// drawAgents paints the sidebar: a left rule, the AGENTS title row ("▸ AGENTS
+// 14 · ◆ 5 working", accent while the list holds the focus, a click target
+// that toggles the collapse) and as many agent blocks as fit, scrolled so the
+// selected block stays in view; a "+N more" row closes the collapsed list.
 func (v *RoomView) drawAgents(n *core.Node, ctx *core.DrawContext) {
 	th := v.theme
 	if n.Bounds.W <= 0 || n.Bounds.H <= 0 {
@@ -895,10 +1013,15 @@ func (v *RoomView) drawAgents(n *core.Node, ctx *core.DrawContext) {
 		return
 	}
 	titleStyle := core.Style{Fg: th.Muted, Bold: true, Dim: true, Bg: th.Panel}
-	if n.Focused {
+	if n.Focused || v.hoverTitle {
 		titleStyle = core.Style{Fg: th.Accent, Bold: true, Bg: th.Panel}
 	}
-	ctx.Text(inner.X, inner.Y, v.tr(roomAgentsTitle), titleStyle, "")
+	if v.hoverTitle {
+		// The title row is the collapse toggle: light the whole row up.
+		ctx.Fill(core.Rect{X: inner.X, Y: inner.Y, W: inner.W, H: 1}, core.Style{Bg: th.Hover})
+		titleStyle.Bg = th.Hover
+	}
+	ctx.Text(inner.X, inner.Y, textutil.Truncate(v.agentsTitle(), v.titleRoom(n), "…"), titleStyle, "")
 	// The + at the row's right end opens the add-agents picker (a click
 	// target, two cells wide); it lights up under the mouse.
 	if v.opts.OnAddAgents != nil && inner.W >= 3 {
@@ -908,7 +1031,7 @@ func (v *RoomView) drawAgents(n *core.Node, ctx *core.DrawContext) {
 		}
 		ctx.Text(inner.Right()-1, inner.Y, "+", plusStyle, "")
 	}
-	if len(v.agentsRows) == 0 {
+	if len(v.agentsRows) == 0 && v.hiddenAgents() == 0 {
 		return
 	}
 	first, visible := v.agentWindow(n)
@@ -943,6 +1066,46 @@ func (v *RoomView) drawAgents(n *core.Node, ctx *core.DrawContext) {
 			ctx.Text(x, inner.Y+1+y, glyph, st, "")
 		}
 	}
+	// The collapsed list ends with "+N more": a click (or Space) expands it.
+	if y := v.moreRowY(n); y >= 0 {
+		style := core.Style{Fg: th.Muted, Bg: th.Panel, Dim: true}
+		if v.hoverMore {
+			style = core.Style{Fg: th.Accent, Bg: th.Hover, Bold: true}
+		}
+		ctx.Fill(core.Rect{X: inner.X, Y: y, W: inner.W, H: 1}, core.Style{Bg: style.Bg})
+		ctx.Text(inner.X, y, textutil.Truncate(fmt.Sprintf(v.tr("+%d more"), v.hiddenAgents()), inner.W, "…"), style, "")
+	}
+}
+
+// agentsTitle is the AGENTS title row: the collapse chevron while the list is
+// collapsible, the title, the seat count and the working count (the Room
+// header's segments) while they fit.
+func (v *RoomView) agentsTitle() string {
+	title := v.tr(roomAgentsTitle)
+	if n := len(v.agentsAll); n > 0 {
+		title = fmt.Sprintf("%s %d", title, n)
+	}
+	if v.snap.Working > 0 {
+		title += v.trf(" · ◆ %d working", v.snap.Working)
+	}
+	if v.agentsCollapsible() {
+		if v.agentsExpanded {
+			title = "▾ " + title
+		} else {
+			title = "▸ " + title
+		}
+	}
+	return title
+}
+
+// titleRoom is the width the title row may use: the inner width less the +
+// button's cell.
+func (v *RoomView) titleRoom(n *core.Node) int {
+	inner := n.Bounds.Inset(n.Style.Padding)
+	if v.opts.OnAddAgents != nil && inner.W >= 3 {
+		return inner.W - 2
+	}
+	return inner.W
 }
 
 // scrollAgents moves the window by delta blocks (the wheel): the selection
@@ -965,11 +1128,15 @@ func (v *RoomView) scrollAgents(delta int, n *core.Node) {
 
 // agentWindow returns the first drawn block and how many blocks fit under the
 // title. A block's last gap line is not needed at the bottom edge, so 15 rows
-// fit four blocks (3+1+3+1+3+1+3). The selection is scrolled into view when it
-// moves (selectAgent), not here: the wheel may leave it off screen.
+// fit four blocks (3+1+3+1+3+1+3). The collapsed list keeps its last row for
+// "+N more". The selection is scrolled into view when it moves (selectAgent),
+// not here: the wheel may leave it off screen.
 func (v *RoomView) agentWindow(n *core.Node) (first, visible int) {
 	inner := n.Bounds.Inset(n.Style.Padding)
 	avail := inner.Bottom() - (inner.Y + 1)
+	if v.hiddenAgents() > 0 {
+		avail--
+	}
 	visible = max(0, (avail+1)/roomAgentBlockH)
 	if visible <= 0 {
 		return 0, 0
@@ -977,6 +1144,19 @@ func (v *RoomView) agentWindow(n *core.Node) (first, visible int) {
 	v.agentsVis = visible
 	v.top = min(max(v.top, 0), max(0, len(v.agentsRows)-visible))
 	return v.top, visible
+}
+
+// moreRowY is the screen row of the collapsed list's "+N more" row (-1 while
+// expanded or when nothing is hidden): the inner bottom row.
+func (v *RoomView) moreRowY(n *core.Node) int {
+	if v.hiddenAgents() == 0 {
+		return -1
+	}
+	inner := n.Bounds.Inset(n.Style.Padding)
+	if inner.H < 2 {
+		return -1
+	}
+	return inner.Bottom() - 1
 }
 
 // drawAgentBlock paints one three-line block at (x, y): the status line with
@@ -1122,6 +1302,8 @@ func (v *RoomView) agentStatus(a AgentRow) (icon, status string, color core.Colo
 }
 
 // agentsEvent tracks the hovered block; a click selects the block and opens it.
+// A click on the title row (outside the +) toggles the collapse, one on the
+// "+N more" row expands the list.
 func (v *RoomView) agentsEvent(n *core.Node, ev *core.Event) bool {
 	if ev.Type != core.EventMouse {
 		return false
@@ -1136,11 +1318,21 @@ func (v *RoomView) agentsEvent(n *core.Node, ev *core.Event) bool {
 			v.hoverAdd = over
 			n.MarkDirty()
 		}
+		if over := v.titleAt(n, ev.Mouse.X, ev.Mouse.Y); over != v.hoverTitle {
+			v.hoverTitle = over
+			n.MarkDirty()
+		}
+		if over := v.moreAt(n, ev.Mouse.X, ev.Mouse.Y); over != v.hoverMore {
+			v.hoverMore = over
+			n.MarkDirty()
+		}
 		return true
 	case core.MouseLeave:
-		if v.hover != -1 || v.hoverAdd {
+		if v.hover != -1 || v.hoverAdd || v.hoverTitle || v.hoverMore {
 			v.hover = -1
 			v.hoverAdd = false
+			v.hoverTitle = false
+			v.hoverMore = false
 			n.MarkDirty()
 		}
 		return true
@@ -1158,6 +1350,14 @@ func (v *RoomView) agentsEvent(n *core.Node, ev *core.Event) bool {
 			}
 			return true
 		}
+		if v.moreAt(n, ev.Mouse.X, ev.Mouse.Y) {
+			v.SetAgentsExpanded(true)
+			return true
+		}
+		if v.titleAt(n, ev.Mouse.X, ev.Mouse.Y) {
+			v.toggleAgents()
+			return true
+		}
 		if idx := v.agentAt(n, ev.Mouse.X, ev.Mouse.Y); idx >= 0 {
 			v.disarmClose()
 			v.selectAgent(idx)
@@ -1166,6 +1366,30 @@ func (v *RoomView) agentsEvent(n *core.Node, ev *core.Event) bool {
 		}
 	}
 	return false
+}
+
+// titleAt reports whether a screen position is on the AGENTS title row outside
+// the + button: the collapse toggle's click target while the list is
+// collapsible.
+func (v *RoomView) titleAt(n *core.Node, x, y int) bool {
+	if !v.agentsCollapsible() {
+		return false
+	}
+	inner := n.Bounds.Inset(n.Style.Padding)
+	if y != inner.Y || x < inner.X || x >= inner.Right() {
+		return false
+	}
+	return !(v.opts.OnAddAgents != nil && inner.W >= 3 && x >= inner.Right()-1)
+}
+
+// moreAt reports whether a screen position is on the "+N more" row.
+func (v *RoomView) moreAt(n *core.Node, x, y int) bool {
+	row := v.moreRowY(n)
+	if row < 0 || y != row {
+		return false
+	}
+	inner := n.Bounds.Inset(n.Style.Padding)
+	return x >= inner.X && x < inner.Right()
 }
 
 // addAt reports whether a screen position is on the + of the AGENTS title
@@ -1206,10 +1430,10 @@ func roomIsCloseArmKey(ev *core.KeyEvent) bool {
 }
 
 // agentsKey handles the list's keys only while it holds the focus: ▲/▼ and j/k
-// move the selection, Enter opens, x arms then closes, c catches up. Any other
-// typed character goes to the composer and moves the focus there, so typing
-// anywhere in the view always lands in the composer. Every key but the arming
-// x cancels a pending close.
+// move the selection, Enter opens, x arms then closes, c catches up, Space
+// toggles the collapse. Any other typed character goes to the composer and
+// moves the focus there, so typing anywhere in the view always lands in the
+// composer. Every key but the arming x cancels a pending close.
 func (v *RoomView) agentsKey(n *core.Node, ev *core.KeyEvent) bool {
 	if !n.Focused {
 		return false
@@ -1248,6 +1472,11 @@ func (v *RoomView) agentsKey(n *core.Node, ev *core.KeyEvent) bool {
 				fn()
 			}
 			return true
+		case " ":
+			if v.agentsCollapsible() {
+				v.toggleAgents()
+				return true
+			}
 		}
 		if ev.IsText() {
 			v.Focus()

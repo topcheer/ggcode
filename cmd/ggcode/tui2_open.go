@@ -840,6 +840,22 @@ func runOpenTUI(
 			deps.fleetUI.toggle()
 			return true
 		},
+		// The sidebar Room block's click targets (owner report 2027-01-02).
+		OnShowAgent: func(name string) {
+			if deps.fleetUI != nil {
+				deps.fleetUI.ShowAgent(name)
+			}
+		},
+		OnShowRoom: func(firstUnread bool) {
+			if deps.fleetUI != nil {
+				deps.fleetUI.ShowRoomAt(firstUnread)
+			}
+		},
+		OnShowApprovals: func() {
+			if deps.fleetUI != nil {
+				deps.fleetUI.ShowApprovals()
+			}
+		},
 		OnBoard: func() bool {
 			if deps.fleetUI == nil || !deps.fleetUI.IsLanding() {
 				return false

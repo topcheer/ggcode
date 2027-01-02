@@ -905,36 +905,45 @@ func TestInboxPanelListsByPriorityAndOpensSurfaces(t *testing.T) {
 	waitForUI(t, app, "inbox closed", func() bool { return sh.inboxPanel == nil })
 }
 
-// The badge is width-driven like the other resident segments: the kind
-// drops on a narrow terminal, the badge hides on a very narrow one, and
-// both come back on widen - without touching the items.
-func TestInboxBadgeWidthRules(t *testing.T) {
+// The unread count is a row of the right sidebar's dashboard (owner report
+// 2027-01-02: the status bar badge, the fleet summary and the agents strip
+// squeezed out the context meter). Its text keeps the kind at every width;
+// the sidebar hides itself on a narrow terminal and comes back on widen -
+// without touching the items - and the row's click target is /inbox.
+func TestInboxSidebarRowVisibility(t *testing.T) {
 	sh, app, sim := newInboxShell(t, nil)
 	sh.InboundLANChat(LANChatInboundMessage{FromNick: "alice", FromNodeID: "node-alice", FromRole: "human", Content: "hi"})
 	waitForUI(t, app, "one lan item", func() bool { return sh.inbox.Len() == 1 })
 	if got := inboxBadgeText(t, app, sh); got != "1 pending (lan_dm)" {
-		t.Fatalf("badge at 110 cols = %q", got)
+		t.Fatalf("row at 110 cols = %q", got)
+	}
+	if _, text := findDashRow(t, sh, "Inbox"); !strings.Contains(text, "1 pending (lan_dm)") {
+		t.Fatalf("dashboard Inbox row = %q", text)
 	}
 
 	resizeInboxShell(t, app, sim, sh, 90)
-	waitForUI(t, app, "compact badge", func() bool { return badgeValue(sh) == "1 pending" })
+	waitForUI(t, app, "row keeps its kind on a narrower terminal", func() bool { return badgeValue(sh) == "1 pending (lan_dm)" })
 	resizeInboxShell(t, app, sim, sh, 60)
-	waitForUI(t, app, "badge hidden", func() bool { return badgeValue(sh) == "" })
+	waitForUI(t, app, "sidebar hidden when narrow", func() bool { return !sh.sidebarWrap.Visible })
 	if n, _, ok := sh.inbox.Unread(); !ok || n != 1 {
-		t.Fatalf("hiding the badge must not touch the items (unread %d, %v)", n, ok)
+		t.Fatalf("hiding the sidebar must not touch the items (unread %d, %v)", n, ok)
 	}
 	resizeInboxShell(t, app, sim, sh, 120)
-	waitForUI(t, app, "badge back", func() bool { return badgeValue(sh) == "1 pending (lan_dm)" })
-	// The segment's click target is the slash command's path: a click event on
-	// the badge node (what clickableSegment installs) opens /inbox.
-	var consumed bool
+	waitForUI(t, app, "sidebar back", func() bool { return sh.sidebarWrap.Visible && badgeValue(sh) == "1 pending (lan_dm)" })
+	// The row's click target is the slash command's path: its action opens
+	// /inbox like the former status bar segment did.
+	var opened bool
 	uiEval(t, app, func() bool {
-		n := sh.inboxBadgeText.Node
-		consumed = n.EventFunc(n, &core.Event{Type: core.EventMouse, Mouse: core.MouseEvent{Action: core.MouseClick}})
+		for _, row := range sh.sidebarDashboardRows() {
+			if strings.HasPrefix(dashRowText(row), "Inbox") && row.Action != nil {
+				row.Action()
+				opened = true
+			}
+		}
 		return true
 	})
-	if !consumed {
-		t.Fatal("the badge must consume the click")
+	if !opened {
+		t.Fatal("the Inbox row must be a click target")
 	}
 	waitForUI(t, app, "inbox open", func() bool { return sh.inboxPanel != nil })
 }

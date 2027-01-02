@@ -688,6 +688,24 @@ func (h *peerHost) buildPeerSeat(spec peers.AgentSpec) (*peerSeat, error) {
 			h.ui.toggle()
 			return true
 		},
+		// The sidebar Room block's click targets (owner report 2027-01-02): a
+		// working seat's row opens that seat, the Unread row the Room at its
+		// first unread seat, the Approvals row the seat that waits.
+		OnShowAgent: func(name string) {
+			if h.ui != nil {
+				h.ui.ShowAgent(name)
+			}
+		},
+		OnShowRoom: func(firstUnread bool) {
+			if h.ui != nil {
+				h.ui.ShowRoomAt(firstUnread)
+			}
+		},
+		OnShowApprovals: func() {
+			if h.ui != nil {
+				h.ui.ShowApprovals()
+			}
+		},
 		OnBoard: func() bool {
 			if h.ui == nil {
 				return false

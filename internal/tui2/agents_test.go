@@ -44,11 +44,14 @@ func TestSubagentStreamingFeedsSidebarAndPanel(t *testing.T) {
 	startRun(t, app)
 	waitText(t, app, sim, "Ask a question")
 	typeAndEnter(sim, "delegate")
-	// Progress shows in the sidebar SubAgents section and the status strip,
-	// never as a main-transcript row.
+	// Progress shows in the sidebar SubAgents section, never as a
+	// main-transcript row - and no longer on the status bar, whose agents
+	// strip left with the fleet badge (owner report 2027-01-02).
 	waitText(t, app, sim, "SUBAGENTS 1/1")
 	waitText(t, app, sim, "sa-1")
-	waitText(t, app, sim, "\u25c6 1 agents")
+	if got := uiEval(t, app, func() bool { return strings.Contains(sh.statusText.Value, "agents") }); got {
+		t.Fatalf("the status text must not carry the agents strip: %q", sh.statusText.Value)
+	}
 	waitNoText(t, app, sim, "subagent \u00b7 sa-1")
 	if got := uiEval(t, app, func() int {
 		n := 0

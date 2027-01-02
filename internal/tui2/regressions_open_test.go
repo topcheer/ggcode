@@ -135,13 +135,11 @@ func resizeInboxShell(t *testing.T, app *opentui.App, sim tcell.SimulationScreen
 	waitForUI(t, app, "resize to "+strconv.Itoa(w), func() bool { return sh.terminalWidth() == w })
 }
 
-// badgeValue reads the status bar's inbox segment on the UI thread (for wait
-// conditions): its text when visible, empty when hidden.
+// badgeValue reads the inbox's sidebar row text on the UI thread (for wait
+// conditions): the unread count with its top kind, empty without unread items.
+// (The status bar badge became this dashboard row - owner report 2027-01-02.)
 func badgeValue(sh *Shell) string {
-	if sh.inboxBadgeText == nil || !sh.inboxBadgeText.Node.Visible {
-		return ""
-	}
-	return sh.inboxBadgeText.Value
+	return sh.inboxBadgeTextValue()
 }
 
 // inboxBadgeText is badgeValue through the UI thread.

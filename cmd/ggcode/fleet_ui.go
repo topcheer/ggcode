@@ -462,6 +462,30 @@ func (ui *fleetUI) ShowRoom() {
 	ui.refresh()
 }
 
+// ShowRoomAt is ShowRoom for the sidebar Room block's Unread row: firstUnread
+// selects the first seat with unread output in the Room's AGENTS list (the
+// closest the Room comes to "positioned at the unread": the unread count is a
+// seat's unseen output, read in that seat's panel).
+func (ui *fleetUI) ShowRoomAt(firstUnread bool) {
+	ui.ShowRoom()
+	if firstUnread {
+		ui.room.SelectFirstUnread()
+	}
+}
+
+// ShowApprovals opens the panel of the first seat with pending approvals (the
+// sidebar Room block's Approvals row): a hidden panel keeps its approval
+// dialogs queued until it is shown, so showing it raises the first one
+// (ShowAgent -> ResumeApprovals).
+func (ui *fleetUI) ShowApprovals() {
+	for _, a := range ui.fleet.Agents() {
+		if a.Approvals > 0 {
+			ui.ShowAgent(a.Name)
+			return
+		}
+	}
+}
+
 // ShowAgent makes the agent's panel the visible screen and marks the Room
 // read for it. The agent may be named by its roster name or by the id the
 // Room shows for it (its seat id).
@@ -2159,6 +2183,11 @@ func (ui *fleetUI) refresh() {
 	agentRows := make([]tui2.AgentRow, 0, len(agents))
 	working, unread, approvals := 0, 0, 0
 	hostWs := ui.fleet.HostWorkspace()
+	// The fleet summary every panel's sidebar carries (the Room block): the
+	// working seats with their current tool, Room host first like the Room's
+	// AGENTS list.
+	room := tui2.FleetRoom{Agents: len(agents)}
+	var roomHostWorking []tui2.FleetSeat
 	for _, a := range agents {
 		// The AGENTS list names every agent by its seat id. The id already
 		// carries a seat's identity role (nick_role), so the stream's
@@ -2185,10 +2214,18 @@ func (ui *fleetUI) refresh() {
 		agentRows = append(agentRows, row)
 		if a.Busy() || a.Status == peers.StatusWorking {
 			working++
+			seat := tui2.FleetSeat{Name: id, Tool: row.Tool}
+			if a.IsRoom() {
+				roomHostWorking = append(roomHostWorking, seat)
+			} else {
+				room.Working = append(room.Working, seat)
+			}
 		}
 		unread += a.Unread
 		approvals += a.Approvals
 	}
+	room.Working = append(roomHostWorking, room.Working...)
+	room.Unread, room.Approvals = unread, approvals
 	// Remote members (LAN, design §3.7) come after the local roster: a
 	// read-only row - no panel, no unread count.
 	if ui.fleetLAN != nil {
@@ -2218,14 +2255,12 @@ func (ui *fleetUI) refresh() {
 		panels = append(panels, sh)
 	}
 	ui.mu.Unlock()
-	// The fleet summary rides on every panel's status bar, so the human sees
-	// activity, unread and approvals without leaving an agent's screen.
-	badge := ""
-	if len(agents) > 1 {
-		badge = fleetBadgeText(ui.trf, working, unread, approvals)
-	}
+	// The fleet summary rides on every panel's right sidebar (the Room block:
+	// working seats, unread and approvals as click targets), so the human sees
+	// the fleet without leaving an agent's screen - and the status bar keeps
+	// its context meter (owner report 2027-01-02: the badge crowded it out).
 	for _, sh := range panels {
-		sh.SetFleetBadge(badge)
+		sh.SetFleetRoom(room)
 		// Two Ctrl+C leave the TUI from the Room as from the home screen:
 		// the host's own wake must not turn the first pair into a cancel.
 		sh.SetInterruptMeansQuit(func() bool { return ui.screens.Current() == ui.roomFrame })
