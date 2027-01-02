@@ -326,3 +326,35 @@ func TestLanChatListKeepsOnlinePeerWithoutIdentity(t *testing.T) {
 		t.Fatalf("an online peer without a nick must stay listed:\n%s", out)
 	}
 }
+
+// The hub's own presence come back (its multicast loops back on the group
+// socket) must not give `lanchat list` a second row for the local node: the
+// reported shape was the "(you)" row plus an "offline seen=8m" copy with the
+// same node id (owner report 2027-01-02). One row, the node id on one line,
+// no offline participant.
+func TestLanChatListSelfEchoStaysOneRow(t *testing.T) {
+	tool, hub := newTestLanChatTool(t)
+	hub.HandlePresence(hub.SelfParticipant())
+	// Age the sighting and run the sweep: on a stored copy this produced the
+	// offline duplicate.
+	hub.SetPeerLastSeenForTest(hub.NodeID(), time.Now().Add(-4*time.Minute))
+	hub.UpdatePeers(nil)
+
+	// Go through Execute: the real entry point the agent calls.
+	result, err := tool.Execute(context.Background(), json.RawMessage(`{"action":"list","description":"who is online"}`))
+	if err != nil {
+		t.Fatalf("Execute returned error: %v", err)
+	}
+	if result.IsError {
+		t.Fatalf("list returned error: %s", result.Content)
+	}
+	if got := strings.Count(result.Content, "node="+hub.NodeID()); got != 1 {
+		t.Fatalf("rows for the local node: got %d, want 1:\n%s", got, result.Content)
+	}
+	if got := strings.Count(result.Content, "(you)"); got != 1 {
+		t.Fatalf("self markers: got %d, want 1:\n%s", got, result.Content)
+	}
+	if !strings.Contains(result.Content, "Participants (1): 1 online, 0 offline.") {
+		t.Fatalf("header must count one online participant and no offline one:\n%s", result.Content)
+	}
+}

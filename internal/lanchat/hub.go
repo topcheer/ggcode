@@ -725,6 +725,8 @@ func (h *Hub) LookupPeerIDByNick(nick string) (string, bool) {
 	return found, found != ""
 }
 
+// Participants is the roster every list renders: the local node first and
+// online, then the peers - one row per node id.
 func (h *Hub) Participants() []Participant {
 	h.mu.RLock()
 	defer h.mu.RUnlock()
@@ -743,6 +745,12 @@ func (h *Hub) Participants() []Participant {
 	}}
 
 	for _, p := range h.peers {
+		// The row above is the local node's one roster entry: a peers-map entry
+		// for it must never add a second row with the same node id (HandlePresence
+		// drops the self echo; this keeps the list unique whatever stored one).
+		if p.NodeID == h.nodeID {
+			continue
+		}
 		result = append(result, *p)
 	}
 	return result
@@ -1088,7 +1096,19 @@ func (h *Hub) resolveNickConflict() {
 	safego.Go("lanchat.broadcastNickChange", func() { h.broadcastNickChange(newNick, role, team) })
 }
 
+// HandlePresence applies a presence to the roster: the one entry per node id
+// (a newer presence merges into it, an older one is dropped - stalePresence).
 func (h *Hub) HandlePresence(p Participant) {
+	// A presence for this node is the hub's own announcement come back: the
+	// multicast presence (RefreshNetwork) loops back on the group socket and
+	// reaches this ingest through handleUDPEnvelope, which - unlike the HTTP
+	// edge and UpdatePeers - did not drop it. Stored, the local node sat in the
+	// peers map next to the self row Participants prepends: the same node id
+	// listed twice, the stray copy turned "offline" by the sweep once its
+	// LastSeen aged (owner report 2027-01-02). Never stored, so never listed.
+	if p.NodeID == h.nodeID {
+		return
+	}
 	h.mu.Lock()
 	if stalePresence(p, h.peers[p.NodeID]) {
 		h.mu.Unlock()
