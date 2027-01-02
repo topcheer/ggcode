@@ -90,6 +90,12 @@ type Hub struct {
 	// whose session is not known has none and its set_identity stays in
 	// memory until the next restore.
 	seatSessionDir map[string]string
+	// seatStoreRef is where each seat's seat-keyed identity persists - the
+	// lanchat base dir and the workspace it was restored or preloaded with,
+	// by lower-case roster name (hub_seat_identity_store.go): the identity a
+	// set_identity wrote there is what a restart restores, whatever session
+	// the seat resumes under. A seat never restored or preloaded has none.
+	seatStoreRef map[string]seatStoreRef
 	// seatPending is a seat's restore recorded before the seat is in the
 	// roster (the seat build runs before the fleet adds it): where to load
 	// its identity from, applied by the roster publish that follows the Add
@@ -383,18 +389,28 @@ func (h *Hub) SetSessionID(baseDir, sessionID string) {
 	// #5727: the peer-identity archive deliberately keeps pointing at the
 	// base dir captured in NewHub (h.archiveDir) - session switches re-point
 	// message persistence, not machine-scope identity history.
-
+	//
+	// A session that never had an identity gets the process identity of the
+	// moment stamped in (the one set in an earlier session, so it survives a
+	// restart resuming this one). The stamp is marked carried (SaveIdentityCarried):
+	// it was not chosen for this session, and a seat resuming it must not read
+	// it as the seat's own (loadSeatIdentityLocked) - a session the home panel
+	// merely visited otherwise handed a never-named seat the home's nick
+	// (owner report 2027-01-02, seat identity drift). An explicit set
+	// (SetNickRoleTeam) removes the mark.
+	carried := false
 	if persisted, err := LoadNick(h.store.dir); err == nil && persisted != "" {
 		h.humanNick = persisted
 		h.agentNick = AgentNick(persisted)
 	} else {
-
+		carried = true
 		_ = SaveNick(h.store.dir, h.humanNick)
 	}
 
 	if persisted, err := LoadRole(h.store.dir); err == nil && persisted != "" {
 		h.role = persisted
 	} else {
+		carried = true
 		_ = SaveRole(h.store.dir, h.role)
 	}
 
@@ -405,6 +421,9 @@ func (h *Hub) SetSessionID(baseDir, sessionID string) {
 		h.team = persistedTeam
 	} else {
 		_ = SaveTeam(h.store.dir, h.team)
+	}
+	if carried {
+		_ = SaveIdentityCarried(h.store.dir)
 	}
 
 	if h.store != nil {
@@ -898,6 +917,8 @@ func (h *Hub) SetNickRoleTeam(nick, role, team string) error {
 	if err := SaveTeamExplicit(sessionDir); err != nil {
 		debug.Log("lanchat", "failed to persist explicit-team marker: %v", err)
 	}
+	// The identity is this session's own now, not one carried in by a switch.
+	RemoveIdentityCarried(sessionDir)
 
 	// #5625: an identity re-set with unchanged values must NOT rebroadcast -
 	// restart-heavy fleets re-assert identity on every boot and each same-

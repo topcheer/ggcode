@@ -199,12 +199,16 @@ func (h *Hub) seatIdentityForLocked(key string) (SeatIdentity, bool) {
 	return SeatIdentity{}, false
 }
 
-// persistSeatIdentityLocked writes a seat's identity into the lanchat
-// session directory it restores from (RestoreSeatIdentity): the same files
-// a standalone instance's set_identity writes, so the identity survives a
-// restart or a session switch. A seat whose session directory is not known
-// keeps it in memory only.
+// persistSeatIdentityLocked writes a seat's identity where the next restore
+// reads it (RestoreSeatIdentity): seat-keyed under the lanchat base dir
+// (hub_seat_identity_store.go - what makes the identity survive whatever
+// session the seat resumes under) and, when its session directory is known,
+// into that too - the same files a standalone instance's set_identity writes,
+// so a standalone instance of that session reads it as well. Only an explicit
+// set comes here: a derived default is never persisted. A seat with neither
+// keeps its identity in memory only.
 func (h *Hub) persistSeatIdentityLocked(key string, id SeatIdentity) {
+	h.saveSeatStoreLocked(key, id, true)
 	dir := h.seatSessionDir[key]
 	if dir == "" {
 		return
@@ -230,11 +234,16 @@ func (h *Hub) persistSeatIdentityLocked(key string, id SeatIdentity) {
 // <sessionID>. The same rules apply: the persisted nick and role win, the
 // persisted team wins only when it was set explicitly, else the team
 // follows the seat's own workspace. From then on the seat's set_identity
-// persists there too (persistSeatIdentityLocked). A session that never
-// persisted an identity leaves the seat on its default and forgets what the
-// previous session left (a seat switching sessions must not carry the old
-// one's identity). Nothing is announced beyond the presence. ok is false
-// for the home agent, the Room host and a name outside the roster.
+// persists there too (persistSeatIdentityLocked) and, seat-keyed, under the
+// lanchat base dir (hub_seat_identity_store.go): that record is what the
+// next restore reads first, so an identity the seat set survives a restart
+// whatever session it resumes under - a session switch (the roster keeps the
+// session the seat was built with), or the fresh session a held one forces
+// (owner ruling 2027-01-02). A seat that never set an identity gets its
+// default: computed from the roster row, never persisted. An identity set
+// before the seat-keyed store existed is still read from the session files
+// and migrated into the store. Nothing is announced beyond the presence.
+// ok is false for the home agent, the Room host and a name outside the roster.
 func (h *Hub) RestoreSeatIdentity(seat, baseDir, sessionID, workspace, role string) (SeatIdentity, bool) {
 	return h.restoreSeatIdentity(seat, baseDir, sessionID, workspace, role, false)
 }
@@ -276,6 +285,9 @@ func (h *Hub) restoreSeatIdentity(seat, baseDir, sessionID, workspace, role stri
 	if h.seatSessionDir == nil {
 		h.seatSessionDir = make(map[string]string)
 	}
+	if h.seatStoreRef == nil {
+		h.seatStoreRef = make(map[string]seatStoreRef)
+	}
 	if h.seatIdentity == nil {
 		h.seatIdentity = make(map[string]SeatIdentity)
 	}
@@ -287,7 +299,7 @@ func (h *Hub) restoreSeatIdentity(seat, baseDir, sessionID, workspace, role stri
 		// seat is absent - a status change of another seat publishes the
 		// roster in between - and never pruned by absence: a seat that is
 		// never added leaves one small entry.
-		h.seatPending[key] = seatPending{dir: dir, workspace: workspace, role: role}
+		h.seatPending[key] = seatPending{baseDir: baseDir, dir: dir, workspace: workspace, role: role}
 		if !preload {
 			h.mu.Unlock()
 			return SeatIdentity{}, false
@@ -298,7 +310,8 @@ func (h *Hub) restoreSeatIdentity(seat, baseDir, sessionID, workspace, role stri
 		if dir != "" {
 			h.seatSessionDir[key] = dir
 		}
-		h.loadSeatIdentityLocked(key, seatName, dir, workspace, role)
+		h.registerSeatStoreLocked(key, baseDir, workspace)
+		h.loadSeatIdentityLocked(key, seatName, baseDir, dir, workspace, role)
 		if _, ok := h.seatIdentity[key]; !ok {
 			// Nothing persisted: the default the row will carry once added
 			// (seatDefaultIdentity), known early for the same reason.
@@ -315,7 +328,8 @@ func (h *Hub) restoreSeatIdentity(seat, baseDir, sessionID, workspace, role stri
 	if dir != "" {
 		h.seatSessionDir[key] = dir
 	}
-	h.loadSeatIdentityLocked(key, seatName, dir, workspace, role)
+	h.registerSeatStoreLocked(key, baseDir, workspace)
+	h.loadSeatIdentityLocked(key, seatName, baseDir, dir, workspace, role)
 	agents := make([]AgentInfo, len(h.agents))
 	copy(agents, h.agents)
 	for i := range agents {
@@ -340,7 +354,36 @@ func (h *Hub) restoreSeatIdentity(seat, baseDir, sessionID, workspace, role stri
 
 // seatPending is a restore waiting for its seat to join the roster.
 type seatPending struct {
-	dir, workspace, role string
+	baseDir, dir, workspace, role string
+}
+
+// registerSeatStoreLocked records where a seat's seat-keyed identity persists:
+// the lanchat base dir and the workspace the restore was told (the process
+// workspace for a row without one - the fallback seatDefaultIdentity applies,
+// so the set and the restore agree on the key). Under h.mu.
+func (h *Hub) registerSeatStoreLocked(key, baseDir, workspace string) {
+	if baseDir == "" {
+		return
+	}
+	if h.seatStoreRef == nil {
+		h.seatStoreRef = make(map[string]seatStoreRef)
+	}
+	h.seatStoreRef[key] = seatStoreRef{baseDir: baseDir, workspace: normWorkspace(workspace, h.workspace)}
+}
+
+// saveSeatStoreLocked writes a seat's identity into its seat-keyed record.
+// A seat without a registered store (never restored or preloaded with a base
+// dir) keeps it in memory only, like one without a session directory. Under
+// h.mu.
+func (h *Hub) saveSeatStoreLocked(key string, id SeatIdentity, teamExplicit bool) {
+	ref, ok := h.seatStoreRef[key]
+	if !ok {
+		return
+	}
+	rec := seatIdentityRecord{Name: key, Workspace: ref.workspace, Nick: id.Nick, Role: id.Role, Team: id.Team, TeamExplicit: teamExplicit}
+	if err := saveSeatIdentityRecord(ref.baseDir, rec); err != nil {
+		debug.Log("lanchat", "seat %s: persist seat-keyed identity in %s: %v", key, ref.baseDir, err)
+	}
 }
 
 // rosterAgentLocked reports whether a roster row carries the key.
@@ -353,21 +396,50 @@ func (h *Hub) rosterAgentLocked(key string) bool {
 	return false
 }
 
-// loadSeatIdentityLocked reads a seat's identity from its session
-// directory into h.seatIdentity (the rules of RestoreSeatIdentity); a
-// session without persisted files clears the stored one so the default
-// applies. dir "" is a seat without a session yet.
-func (h *Hub) loadSeatIdentityLocked(key, seatName, dir, workspace, role string) {
+// loadSeatIdentityLocked reads a seat's identity into h.seatIdentity, newest
+// intent first: the seat-keyed record (what the seat set - it wins whatever
+// session the seat resumes under; a tombstone from ClearSeatIdentity is the
+// default, whatever the session directory holds), else the legacy files of
+// its session directory (an identity set before the store existed, or a
+// standalone instance's of that session - read with the standalone rules and
+// migrated into the store so the next switch keeps it too), else the default:
+// recomputed from the roster row, never stored. A restore that finds nothing
+// persists nothing and never touches a file. dir "" is a seat without a
+// session yet; baseDir "" one without a lanchat base dir.
+func (h *Hub) loadSeatIdentityLocked(key, seatName, baseDir, dir, workspace, role string) {
+	storeWS := normWorkspace(workspace, h.workspace)
+	if ref, ok := h.seatStoreRef[key]; ok {
+		// The key the seat's sets were written under (registered at its
+		// restore): a roster row's workspace may be empty or differ from the
+		// one the seat was built with, and the lookup must not miss on that.
+		storeWS = ref.workspace
+	}
+	if rec, ok := loadSeatIdentityRecord(baseDir, key, storeWS); ok {
+		if id, ok := seatIdentityFromRecord(rec, seatName, workspace, h.workspace); ok && !rec.Cleared {
+			h.seatIdentity[key] = id
+			return
+		}
+		if !rec.Cleared {
+			debug.Log("lanchat", "seat %s: stored identity %q/%q/%q unusable: the default applies", seatName, rec.Nick, rec.Role, rec.Team)
+		}
+		delete(h.seatIdentity, key)
+		return
+	}
 	var nick, r, team string
 	explicit := false
-	if dir != "" {
+	// A carried identity - the process identity SetSessionID stamped into a
+	// session the home panel merely visited - is not this seat's: the session
+	// never had one of its own, so the seat stays on its default (owner
+	// report 2027-01-02). An identity set for that session clears the mark.
+	if dir != "" && !LoadIdentityCarried(dir) {
 		nick, _ = LoadNick(dir)
 		r, _ = LoadRole(dir)
 		team, _ = LoadTeam(dir)
 		explicit = LoadTeamExplicit(dir)
 	}
 	if nick == "" && r == "" && !explicit {
-		// Nothing persisted: the default, recomputed from the roster row.
+		// Nothing persisted anywhere: the default, recomputed from the roster
+		// row by the next publish (ensureSeatIdentitiesLocked).
 		delete(h.seatIdentity, key)
 		return
 	}
@@ -396,6 +468,10 @@ func (h *Hub) loadSeatIdentityLocked(key, seatName, dir, workspace, role string)
 	}
 	if n, ro, tm, err := completeSeatIdentity(SeatIdentity{}, seatName, nick, r, team); err == nil {
 		h.seatIdentity[key] = SeatIdentity{Nick: n, Role: ro, Team: tm}
+		// An identity only the session directory knows (set before the
+		// seat-keyed store existed) moves into the store with the team rule it
+		// was read under, so the next session switch keeps it as well.
+		h.saveSeatStoreLocked(key, SeatIdentity{Nick: n, Role: ro, Team: tm}, explicit)
 	} else {
 		debug.Log("lanchat", "seat %s: persisted identity %q/%q/%q unusable: %v", seatName, nick, r, team, err)
 		delete(h.seatIdentity, key)
@@ -419,7 +495,7 @@ func (h *Hub) seatLANNick(seat string) string {
 // persisted identity is reloaded from there instead of the seat drifting to
 // its default (owner report 2027-01-01: a seat came back as `<team>_dev`).
 func (h *Hub) applySeatIdentitiesLocked(agents []AgentInfo) []AgentInfo {
-	if len(h.seatIdentity) == 0 && len(h.seatPending) == 0 && len(h.seatSessionDir) == 0 {
+	if len(h.seatIdentity) == 0 && len(h.seatPending) == 0 && len(h.seatSessionDir) == 0 && len(h.seatStoreRef) == 0 {
 		return agents
 	}
 	applied := make([]AgentInfo, len(agents))
@@ -439,13 +515,16 @@ func (h *Hub) applySeatIdentitiesLocked(agents []AgentInfo) []AgentInfo {
 				}
 				h.seatSessionDir[key] = p.dir
 			}
-			h.loadSeatIdentityLocked(key, applied[i].Name, p.dir, p.workspace, p.role)
+			h.registerSeatStoreLocked(key, p.baseDir, p.workspace)
+			h.loadSeatIdentityLocked(key, applied[i].Name, p.baseDir, p.dir, p.workspace, p.role)
 		} else if _, ok := h.seatIdentity[key]; !ok && applied[i].Role != "room" {
 			// The row left a publish and came back: its in-memory identity
-			// was forgotten with the row, its session directory stayed - the
-			// persisted one wins over the default.
-			if dir := h.seatSessionDir[key]; dir != "" {
-				h.loadSeatIdentityLocked(key, applied[i].Name, dir, applied[i].Workspace, applied[i].Role)
+			// was forgotten with the row, its store and session directory
+			// stayed - the persisted one wins over the default.
+			if ref, ok := h.seatStoreRef[key]; ok {
+				h.loadSeatIdentityLocked(key, applied[i].Name, ref.baseDir, h.seatSessionDir[key], applied[i].Workspace, applied[i].Role)
+			} else if dir := h.seatSessionDir[key]; dir != "" {
+				h.loadSeatIdentityLocked(key, applied[i].Name, "", dir, applied[i].Workspace, applied[i].Role)
 			}
 		}
 		if id, ok := h.seatIdentity[key]; ok {
@@ -462,6 +541,65 @@ func (h *Hub) applySeatIdentitiesLocked(agents []AgentInfo) []AgentInfo {
 		}
 	}
 	return applied
+}
+
+// ClearSeatIdentity puts a seat back on its default (the identity
+// seatDefaultIdentity derives from its roster row) and makes that choice
+// outlive a restart: its seat-keyed record becomes a tombstone and the legacy
+// files of its session directory go - the one case a persisted identity is
+// replaced for its exact key, so the next restore cannot bring it back. From
+// then on the seat is on its default until it sets an identity again; the
+// change is announced like a set. ok is false for the home agent, the Room
+// host and a name outside the roster.
+func (h *Hub) ClearSeatIdentity(seat string) (SeatIdentity, bool, error) {
+	seatName := sanitizePeerMeta(seat, peerMetaMaxRunes)
+	if _, ok := h.LocalRosterAgent(seatName); !ok {
+		return SeatIdentity{}, false, fmt.Errorf("%q is not an agent of this process", seat)
+	}
+	key := strings.ToLower(seatName)
+	h.mu.Lock()
+	var def SeatIdentity
+	found := false
+	for i := range h.agents {
+		if strings.ToLower(h.agents[i].Name) != key || h.agents[i].Role == "room" || key == strings.ToLower(h.homeAgent) {
+			continue
+		}
+		def, found = seatDefaultIdentity(h.agents[i].Name, h.agents[i].Role, h.agents[i].Workspace, h.workspace)
+	}
+	if !found {
+		h.mu.Unlock()
+		return SeatIdentity{}, false, fmt.Errorf("%q never carries a seat identity", seat)
+	}
+	prev := h.seatIdentity[key]
+	delete(h.seatIdentity, key)
+	if ref, ok := h.seatStoreRef[key]; ok {
+		if err := saveSeatIdentityRecord(ref.baseDir, seatIdentityRecord{Name: key, Workspace: ref.workspace, Cleared: true}); err != nil {
+			debug.Log("lanchat", "seat %s: persist cleared identity in %s: %v", key, ref.baseDir, err)
+		}
+	}
+	removeSeatIdentityFiles(h.seatSessionDir[key])
+	agents := make([]AgentInfo, len(h.agents))
+	copy(agents, h.agents)
+	for i := range agents {
+		if strings.ToLower(agents[i].Name) == key {
+			agents[i].Nick, agents[i].Team = def.LANNick(), def.Team
+		}
+	}
+	h.agents = agents
+	h.mu.Unlock()
+
+	h.broadcastPresence()
+	if prev != (SeatIdentity{}) {
+		safego.Go("lanchat.broadcastSeatNickChange", func() { h.broadcastSeatNickChange(seatName, def) })
+	}
+	debug.Log("lanchat", "seat %s identity cleared: default nick=%s role=%s team=%s", seatName, def.Nick, def.Role, def.Team)
+	h.mu.RLock()
+	onChange := h.onSeatIdentity
+	h.mu.RUnlock()
+	if onChange != nil {
+		onChange(seatName)
+	}
+	return def, true, nil
 }
 
 // LocalSeatNameByNick maps a LAN nick (a seat's nick_role composite or agent
