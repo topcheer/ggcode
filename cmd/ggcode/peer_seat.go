@@ -941,6 +941,19 @@ func (s *peerSeat) Submit(text string) error {
 	return nil
 }
 
+// SubmitImages implements peers.ImageRunner: a Room post that woke the seat
+// with images - they travel with the turn as the home panel's pasted image
+// does (Shell.SubmitExternalImages: the same image blocks, a path hint, and
+// a notice in the panel for one that cannot be read; the text keeps the
+// markers). The seat has no shell yet: the same refusal as Submit.
+func (s *peerSeat) SubmitImages(text string, images []string) error {
+	if s.shell == nil {
+		return errors.New("seat not ready")
+	}
+	s.shell.SubmitExternalImages("", text, images)
+	return nil
+}
+
 // Busy reports whether a turn is running.
 func (s *peerSeat) Busy() bool { return s.shell != nil && s.shell.Running() }
 
@@ -1059,6 +1072,17 @@ func (h homeSeat) Submit(text string) error {
 		return errors.New("home shell not ready")
 	}
 	sh.SubmitExternal(text)
+	return nil
+}
+
+// SubmitImages implements peers.ImageRunner for the home agent (a Room post
+// that woke it with images): the shell reads them like a pasted image.
+func (h homeSeat) SubmitImages(text string, images []string) error {
+	sh := h.live()
+	if sh == nil {
+		return errors.New("home shell not ready")
+	}
+	sh.SubmitExternalImages("", text, images)
 	return nil
 }
 

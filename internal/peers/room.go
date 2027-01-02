@@ -55,6 +55,15 @@ type Message struct {
 	// rides the message's own line (the mark is its own line, see ResolveCard)
 	// nor any wire form.
 	CardResolved bool `json:"-"`
+	// Images are the image attachments of a post, as paths under the Room's
+	// attachments directory (image.SaveAttachment): a pasted image in the Room
+	// composer, an IM photo bridged into the Room. Every seat the post wakes
+	// reads them as image input on that turn (ImageRunner); every reader - the
+	// Room view, the digest, IM - shows one ImageMarker per attachment next to
+	// the text (MarkerText). The text may be empty when images ride along. A
+	// node that does not know the field ignores it; the paths are local, so a
+	// remote reader sees the markers only.
+	Images []string `json:"images,omitempty"`
 }
 
 // Subscription is which Room messages wake an agent.
@@ -306,6 +315,23 @@ func (r *Room) replay() error {
 func (r *Room) Post(from, text string, kind MessageKind) (Message, error) {
 	m := Message{At: time.Now(), From: from, Kind: kind, Text: text, Mentions: ParseMentions(text)}
 	return r.Append(m)
+}
+
+// PostImages is Post for a human post with image attachments by path (the
+// Room composer's paste, an IM photo): the same post path - mentions wake
+// agents - with Images set. The text may be empty when images ride along.
+func (r *Room) PostImages(from, text string, images []string) (Message, error) {
+	m := Message{At: time.Now(), From: from, Kind: KindPost, Text: text, Mentions: ParseMentions(text), Images: images}
+	return r.Append(m)
+}
+
+// ReplyImages is PostReply with image attachments (the human's IM answer that
+// carried a photo): in_reply_to threads it under the question like PostReply.
+func (r *Room) ReplyImages(from, text string, images []string, inReplyTo int64) (Message, error) {
+	if !r.hasMessage(inReplyTo) {
+		return Message{}, fmt.Errorf("peers: no message %d to reply to", inReplyTo)
+	}
+	return r.Append(Message{From: from, Kind: KindPost, Text: text, Images: images, InReplyTo: inReplyTo})
 }
 
 // Append appends a fully formed message (used for join / leave / assignment
@@ -568,6 +594,30 @@ func (r *Room) addressed(msg Message, member string) bool {
 	return addressedBy(msg, member, r.ResolveSeat)
 }
 
+// ImageMarker is what every reader shows for an image attachment it does not
+// open: one per attachment, after the text (MarkerText).
+const ImageMarker = "[image]"
+
+// MarkerText is the message as a member reads it without the images: the text
+// followed by one ImageMarker per attachment - the digest, room_history, the
+// Room view and the IM lines all render a post through this, so a seat that
+// is not given the images still sees how many there are. A message without
+// images is its text.
+func (m Message) MarkerText() string {
+	if len(m.Images) == 0 {
+		return m.Text
+	}
+	var b strings.Builder
+	b.WriteString(m.Text)
+	for range m.Images {
+		if b.Len() > 0 {
+			b.WriteByte(' ')
+		}
+		b.WriteString(ImageMarker)
+	}
+	return b.String()
+}
+
 // FormatDigest renders unread messages as the text an agent receives when it
 // is woken: the messages that address it first, then the rest, each with its
 // speaker and kind. Speakers and mentions are roster names (a Room without
@@ -602,7 +652,10 @@ func FormatDigestIDs(member string, msgs []Message, resolve func(string) (string
 		case KindDeclination:
 			fmt.Fprintf(&b, "> %s declined task %s: %s", show(m.From), m.Task, m.Text)
 		default:
-			fmt.Fprintf(&b, "> %s: %s", show(m.From), m.Text)
+			// A post's images are its markers here: the woken seat gets the
+			// images themselves as input (Fleet.ImagesFor), every other reader
+			// counts them.
+			fmt.Fprintf(&b, "> %s: %s", show(m.From), m.MarkerText())
 		}
 	}
 	for _, m := range msgs {

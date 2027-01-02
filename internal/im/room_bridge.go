@@ -78,6 +78,10 @@ type RoomPost struct {
 	Mentions  []string
 	InReplyTo int64
 	Urgent    bool
+	// Images is how many image attachments the post carries: the IM line
+	// shows one "[image]" marker per attachment (the files stay on the
+	// host; the seats the post woke read them).
+	Images int
 }
 
 // System row kinds of the Room: rendered as "[room] …", never prefixed.
@@ -243,7 +247,7 @@ func (r *RoomRelay) HandleSlashFrom(text, sourceAdapter string) bool {
 			}
 			return true
 		}
-		r.say(mentionAllText(r.bridge.Agents(), arg), sourceAdapter)
+		r.say(mentionAllText(r.bridge.Agents(), arg), sourceAdapter, nil)
 		return true
 	}
 	return false
@@ -312,11 +316,21 @@ func (r *RoomRelay) HandleInbound(ctx context.Context, msg InboundMessage) bool 
 	if text == "" && len(msg.Attachments) == 0 {
 		return false
 	}
+	// The message's images become the post's attachments (the composer's
+	// paste), and the chat learns what attached and what did not.
+	att := r.attachImages(msg)
+	for _, line := range att.notices {
+		if r.sink != nil {
+			_ = r.sink.EmitText(line)
+		}
+	}
 	r.mu.Lock()
 	pending := len(r.approvals)
 	numberFresh := pending > 0 && time.Since(r.lastApprovalPromptAt) <= roomApprovalNumberWindow
 	r.mu.Unlock()
-	if pending > 0 {
+	// A message that carries an image is never an approval answer: the
+	// decision words with a photo attached are the human's post.
+	if pending > 0 && len(att.images) == 0 {
 		// The decision words (y / n / a, yes / no / always) always answer; a
 		// bare number only within roomApprovalNumberWindow of the last card.
 		// Anything else - "ok", "好的", a number typed later - is the
@@ -327,12 +341,12 @@ func (r *RoomRelay) HandleInbound(ctx context.Context, msg InboundMessage) bool 
 		}
 	}
 	if body, token, ok := cutReplyToken(text); ok {
-		r.reply(body, token, msg.Envelope.Adapter)
+		r.reply(body, token, msg.Envelope.Adapter, att.images)
 		return true
 	}
-	body := BuildInboundText(msg)
+	body := postText(msg, att.attached)
 	if q, ok := r.recentAsker(); ok && !strings.HasPrefix(text, "/") && len(splitMentions(body)) == 0 {
-		r.answer(q, body, msg.Envelope.Adapter)
+		r.answer(q, body, msg.Envelope.Adapter, att.images)
 		return true
 	}
 	// A chat that was bound to a session a Room agent now runs reaches that
@@ -344,20 +358,31 @@ func (r *RoomRelay) HandleInbound(ctx context.Context, msg InboundMessage) bool 
 			body = "@" + name + " " + body
 		}
 	}
-	r.say(body, msg.Envelope.Adapter)
+	r.say(body, msg.Envelope.Adapter, att.images)
 	return true
 }
 
-// say posts text as the human and echoes it to the other bound adapters - the
-// local prompt echo's counterpart - so the chat it came from never sees it
-// twice. With the source unknown (sourceAdapter "") nothing is echoed rather
-// than echoing into it.
-func (r *RoomRelay) say(text, sourceAdapter string) {
+// say posts text as the human - with the image attachments of an IM message
+// (images, by path under the Room's attachments dir: the composer's paste) -
+// and echoes it to the other bound adapters, the markers standing for the
+// images, so the chat it came from never sees it twice. With the source
+// unknown (sourceAdapter "") nothing is echoed rather than echoing into it.
+func (r *RoomRelay) say(text, sourceAdapter string, images []string) {
 	text = strings.TrimSpace(text)
-	if text == "" {
+	if text == "" && len(images) == 0 {
 		return
 	}
-	id, err := r.bridge.HumanSay(text)
+	echo := markerText(text, len(images))
+	var (
+		id  int64
+		err error
+	)
+	switch ib, ok := r.bridge.(RoomImageBridge); {
+	case len(images) > 0 && ok:
+		id, err = ib.HumanSayImages(text, images)
+	default:
+		id, err = r.bridge.HumanSay(echo)
+	}
 	if err != nil {
 		debug.Log("im", "room relay: human post failed: %v", err)
 		if r.sink != nil {
@@ -365,18 +390,18 @@ func (r *RoomRelay) say(text, sourceAdapter string) {
 		}
 		return
 	}
-	debug.Log("im", "room relay: human post %d (%d bytes)", id, len(text))
-	if sourceAdapter != "" {
-		r.sink.EmitUserTextExcept(text, sourceAdapter)
+	debug.Log("im", "room relay: human post %d (%d bytes, %d images)", id, len(text), len(images))
+	if sourceAdapter != "" && r.sink != nil {
+		r.sink.EmitUserTextExcept(echo, sourceAdapter)
 	}
 }
 
 // answer routes the human's bare answer to the agent that asked @human: the
 // post names the asker (a bare human post would reach the Room host instead),
 // and the chat the answer came from is told where it went.
-func (r *RoomRelay) answer(q roomQuestion, text, sourceAdapter string) {
+func (r *RoomRelay) answer(q roomQuestion, text, sourceAdapter string, images []string) {
 	debug.Log("im", "room relay: bare answer routed to %s (question %d)", q.asker, q.id)
-	r.say("@"+q.asker+" "+text, sourceAdapter)
+	r.say("@"+q.asker+" "+text, sourceAdapter, images)
 	if r.sink != nil {
 		_ = r.sink.EmitText(roomForwardedText(r.lang, q.asker))
 	}
@@ -384,15 +409,25 @@ func (r *RoomRelay) answer(q roomQuestion, text, sourceAdapter string) {
 
 // reply posts the human's answer to question token: in_reply_to carries the
 // token (the text had it stripped), and the asker is mentioned when the text
-// does not name it, so the answer wakes it.
-func (r *RoomRelay) reply(text string, token int64, sourceAdapter string) {
+// does not name it, so the answer wakes it. The images ride along like say's.
+func (r *RoomRelay) reply(text string, token int64, sourceAdapter string, images []string) {
 	r.mu.Lock()
 	asker := r.questions[token]
 	r.mu.Unlock()
 	if asker != "" && !mentionsName(text, asker) {
 		text = "@" + asker + " " + text
 	}
-	id, err := r.bridge.HumanReply(text, token)
+	echo := markerText(text, len(images))
+	var (
+		id  int64
+		err error
+	)
+	switch ib, ok := r.bridge.(RoomImageBridge); {
+	case len(images) > 0 && ok:
+		id, err = ib.HumanReplyImages(text, images, token)
+	default:
+		id, err = r.bridge.HumanReply(echo, token)
+	}
 	if err != nil {
 		debug.Log("im", "room relay: human reply to %d failed: %v", token, err)
 		if r.sink != nil {
@@ -401,7 +436,9 @@ func (r *RoomRelay) reply(text string, token int64, sourceAdapter string) {
 		return
 	}
 	debug.Log("im", "room relay: human reply %d to question %d", id, token)
-	r.sink.EmitUserTextExcept(text, sourceAdapter)
+	if r.sink != nil {
+		r.sink.EmitUserTextExcept(echo, sourceAdapter)
+	}
 }
 
 // cutReplyToken splits "… [reply_to=57]" off text: the body without the token,
@@ -471,15 +508,16 @@ func (r *RoomRelay) Post(p RoomPost) {
 	if r == nil || r.sink == nil {
 		return
 	}
-	text := strings.TrimSpace(p.Text)
-	if p.From == RoomHuman || text == "" {
+	question := p.InReplyTo == 0 && strings.Contains(p.Text, replyTokenFormat)
+	line := formatRoomLine(p, question)
+	if p.From == RoomHuman || strings.TrimSpace(line) == "" {
 		return
 	}
+	text := p.Text
 	system := roomSystemKinds[p.Kind] || p.From == "system"
 	if !system && p.From != "" && mentionsName(text, RoomHuman) {
 		r.rememberQuestionAsk(roomQuestion{asker: p.From, id: p.ID, at: time.Now()})
 	}
-	question := p.InReplyTo == 0 && strings.Contains(text, replyTokenFormat)
 	if question {
 		if token, ok := replyTokenIn(text); ok && p.From != "" {
 			r.rememberQuestion(token, p.From)
@@ -489,7 +527,7 @@ func (r *RoomRelay) Post(p RoomPost) {
 	if system {
 		speaker = RoomHostName
 	}
-	r.enqueue(roomLine{text: formatRoomLine(p, question), speaker: speaker, critical: question || p.Urgent})
+	r.enqueue(roomLine{text: line, speaker: speaker, critical: question || p.Urgent})
 }
 
 // Notice adds a "[room] …" row to the next digest (an agent's finished /
@@ -542,10 +580,10 @@ func (r *RoomRelay) recentAsker() (roomQuestion, bool) {
 // formatRoomLine renders one Room message as the IM line.
 func formatRoomLine(p RoomPost, question bool) string {
 	if roomSystemKinds[p.Kind] || p.From == "system" {
-		return "[room] " + p.Text
+		return "[room] " + markerText(p.Text, p.Images)
 	}
 	if p.From == "" {
-		return p.Text
+		return markerText(p.Text, p.Images)
 	}
 	name := p.From
 	if p.Role != "" {
@@ -558,7 +596,7 @@ func formatRoomLine(p RoomPost, question bool) string {
 	case p.InReplyTo != 0:
 		mark = "↳ " + mark
 	}
-	return mark + p.Text
+	return mark + markerText(p.Text, p.Images)
 }
 
 // enqueue adds line to the batch; critical lines (questions, urgent posts)
