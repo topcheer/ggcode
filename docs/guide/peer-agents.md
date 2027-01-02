@@ -249,7 +249,10 @@ AGENTS list follow, a mention of the **new** id wakes the seat and the old
 one no longer does. A seat spawned or restored from a session that persisted
 an identity is known by it before its first roster publish, so the first
 frame already shows the right id. Rows persisted by an earlier build under a
-roster name render through the id at display time.
+roster name render through the id at display time. An identity the seat set
+is kept by the seat - its roster name and workspace - so a restart keeps it
+whatever session the seat resumes under (a session switch, or the fresh session
+a held one forces); only a seat that never set one carries the default.
 
 ## Commands
 
@@ -539,17 +542,24 @@ process's agent* - and the Room answers **the sender only**:
   the process publishes it in its roster and answers **under it**, so the peer
   that wrote to `creator_dev_agent` sees `creator_dev_agent` answer, and old
   sessions' memories of a standalone instance keep finding it after it joined
-  a Room. That identity lives in the seat's own session directory (the one a
-  standalone instance of that session reads), so a restart or a session
-  switch restores it - and a roster publish that leaves the seat out and
-  the next one that lists it again reload it from there rather than let the
-  seat drift to its default. Every such event - a preload, a reload, a
-  restore, a `set_identity`, and a session switch that stamps the process
-  identity into a session directory holding none - is appended to
-  `<lanchat dir>/identity.log` with the directory and whether the identity
-  came from its files or is the seat's default, so a seat that comes back
-  under a wrong name after a restart can be traced (`tail identity.log`).
-  The home agent keeps the process identity (the `nick_role` of the
+  a Room. An identity the seat set (`set_identity`, `/nick`) is stored by the
+  seat - its roster name and workspace, under the lanchat base dir
+  (`seat-identities/`) - and the seat's session directory receives it too (the
+  files a standalone instance of that session reads), so a restart keeps it
+  whatever session the seat resumes under: a session switch, or the fresh
+  session a held one forces. An identity set before that store existed is read
+  from the session directory (and moved into the store); the identity the home
+  panel's switch merely carried into a session it visited is never taken as a
+  seat's own; a seat that never set one carries its default, which is never
+  persisted. A roster publish that leaves the seat out and the next one that
+  lists it again reload the persisted one rather than let the seat drift to
+  its default. Every such event - a preload, a reload, a restore, a
+  `set_identity`, and a session switch that stamps the process identity into a
+  session directory holding none - is appended to `<lanchat dir>/identity.log`
+  with the directory and whether the identity came from its files or is the
+  seat's default, so a seat that comes back under a wrong name after a restart
+  can be traced (`tail identity.log`). The home agent keeps the process
+  identity (the `nick_role` of the
   process). A seat's DM to a seat of the **same** process loops back in the hub
   and enters the Room as its post to that agent (no HTTP); the target's answer
   is a Room reply the sender sees as a member.

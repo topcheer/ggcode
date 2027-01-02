@@ -191,6 +191,34 @@ func LoadTeamExplicit(dir string) bool {
 	return err == nil && strings.TrimSpace(string(data)) == "1"
 }
 
+// SaveIdentityCarried marks the identity files of dir as carried in by
+// Hub.SetSessionID - the process identity of the moment, stamped into a
+// session that never had one, not chosen for that session. A seat resuming
+// the session (loadSeatIdentityLocked) does not take a carried identity as
+// its own; the process reads it back as before. An explicit set
+// (SetNickRoleTeam) removes the mark: the identity is that session's now.
+func SaveIdentityCarried(dir string) error {
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return fmt.Errorf("create carried-identity dir %s: %w", dir, err)
+	}
+	return os.WriteFile(filepath.Join(dir, "lanchat-identity-carried"), []byte("1"), 0o600)
+}
+
+// LoadIdentityCarried reports whether dir's identity files were carried in
+// by SetSessionID rather than set for that session.
+func LoadIdentityCarried(dir string) bool {
+	data, err := os.ReadFile(filepath.Join(dir, "lanchat-identity-carried"))
+	return err == nil && strings.TrimSpace(string(data)) == "1"
+}
+
+// RemoveIdentityCarried drops the carried mark (an explicit set made the
+// identity the session's own); a missing mark is fine.
+func RemoveIdentityCarried(dir string) {
+	if err := os.Remove(filepath.Join(dir, "lanchat-identity-carried")); err != nil && !os.IsNotExist(err) {
+		debug.Log("lanchat", "remove carried-identity mark in %s: %v", dir, err)
+	}
+}
+
 func LoadTrustedPeers(dir string) (map[string]string, error) {
 	data, err := os.ReadFile(filepath.Join(dir, "trusted-peers.json"))
 	if err != nil {

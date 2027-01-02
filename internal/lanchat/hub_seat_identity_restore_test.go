@@ -93,50 +93,44 @@ func TestRestoreSeatIdentityLoadsTheSessionIdentity(t *testing.T) {
 	}
 }
 
-// A session that never persisted an identity leaves the seat on its default
-// (its own workspace's team) and forgets what the previous session left - a
-// seat switching sessions must not carry the old one's identity. An unknown
-// session directory (no session yet) is the same case.
-func TestRestoreSeatIdentityWithoutPersistedFilesResetsToDefault(t *testing.T) {
+// A seat with nothing persisted anywhere is on its default (its own
+// workspace's team) - under a session that never persisted one, and with no
+// session at all. An identity the seat DID persist is kept across sessions
+// (owner ruling 2027-01-02; this used to pin the opposite - a session switch
+// dropped the seat to its default - which lost a set identity on every
+// switch and on the fresh session a held one forces at a restart:
+// TestSeatIdentitySurvivesRestartWithDifferentSessionID).
+func TestRestoreSeatIdentityWithoutPersistedFilesYieldsDefault(t *testing.T) {
 	hub := newRosterHub(t)
-	hub.SetFleetRoster([]AgentInfo{{Name: "worker", Role: "main", Workspace: "/Volumes/new/ggai/first"}})
+	hub.SetFleetRoster([]AgentInfo{{Name: "worker", Role: "main", Workspace: "/Volumes/new/ggai/first"}, {Name: "solo", Role: "main", Workspace: "/Volumes/new/ggai/first"}})
 	base := t.TempDir()
-	dir := filepath.Join(base, "sessions", "old")
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	for f, v := range map[string]string{"lanchat-nick": "alice_dev", "lanchat-role": "dev", "lanchat-team": "first", "lanchat-team-explicit": "1"} {
-		if err := os.WriteFile(filepath.Join(dir, f), []byte(v), 0o600); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if id, _ := hub.RestoreSeatIdentity("worker", base, "old", "/Volumes/new/ggai/first", "main"); id.Nick != "alice" || id.Team != "first" {
-		t.Fatalf("restored = %+v", id)
-	}
-	// A new session with no files: the default of the seat's roster row
-	// (its workspace) applies - not the old session's team.
 	id, ok := hub.RestoreSeatIdentity("worker", base, "new", "/Volumes/new/ggai/first", "main")
 	if !ok || id != (SeatIdentity{Nick: "worker", Role: "main", Team: "first"}) {
-		t.Fatalf("default after a session switch = %+v %v", id, ok)
+		t.Fatalf("default under a session without files = %+v %v", id, ok)
 	}
 	if a := hub.SelfParticipant().Agents[0]; a.Nick != "worker_main_agent" || a.Team != "first" {
-		t.Fatalf("roster after the switch: %+v", a)
+		t.Fatalf("roster: %+v", a)
 	}
-	// No session yet (a seat that has not started one): the same default,
-	// and a set_identity from here stays in memory (nothing to persist to).
-	id, ok = hub.RestoreSeatIdentity("worker", base, "", "/Volumes/new/ggai/first", "main")
+	// No session yet (a seat that has not started one): the same default.
+	id, ok = hub.RestoreSeatIdentity("solo", base, "", "/Volumes/new/ggai/first", "main")
 	if !ok || id.Team != "first" {
 		t.Fatalf("default without a session = %+v %v", id, ok)
 	}
-	if _, err := hub.SetSeatIdentity("worker", "alice", "", ""); err != nil {
+	// set_identity from here has no session directory to write: the identity
+	// persists seat-keyed only, and a restart under any session keeps it.
+	if _, err := hub.SetSeatIdentity("solo", "alice", "", ""); err != nil {
 		t.Fatal(err)
 	}
-	if id, _ := hub.SeatIdentityOf("worker"); id.Nick != "alice" || id.Team != "first" {
+	if id, _ := hub.SeatIdentityOf("solo"); id.Nick != "alice" || id.Team != "first" {
 		t.Fatalf("in-memory identity = %+v", id)
 	}
-	entries, _ := os.ReadDir(filepath.Join(base, "sessions"))
-	if len(entries) != 2 {
+	if entries, err := os.ReadDir(filepath.Join(base, "sessions")); err == nil && len(entries) != 0 {
 		t.Fatalf("a seat without a session directory must not write one: %v", entries)
+	}
+	fresh := newRosterHub(t)
+	fresh.SetFleetRoster([]AgentInfo{{Name: "solo", Role: "main", Workspace: "/Volumes/new/ggai/first"}})
+	if id, ok := fresh.RestoreSeatIdentity("solo", base, "later", "/Volumes/new/ggai/first", "main"); !ok || id != (SeatIdentity{Nick: "alice", Role: "main", Team: "first"}) {
+		t.Fatalf("the identity set without a session survives the restart: %+v %v", id, ok)
 	}
 }
 

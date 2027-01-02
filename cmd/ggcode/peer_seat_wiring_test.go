@@ -340,12 +340,15 @@ func TestWireSeatHostOptionsLetsTheSeatChangeItsOwnLANIdentity(t *testing.T) {
 	}
 }
 
-// A seat's LAN identity is its session's: the seat build and every session
-// activation restore the nick/role/team the session persisted under the
-// lanchat base dir (what a standalone instance in that session restores),
-// and the seat's /nick persists into that session's directory - until this
-// every seat of a Room showed the Room's placeholder and the process team
-// (owner report 2027-01-01: 30 old sessions lost their identities).
+// A seat's LAN identity is restored from the nick/role/team the session
+// persisted under the lanchat base dir (what a standalone instance in that
+// session restores) - until this every seat of a Room showed the Room's
+// placeholder and the process team (owner report 2027-01-01: 30 old sessions
+// lost their identities) - and from then on it is the SEAT's: the seat's
+// /nick persists into that session's directory and seat-keyed, so a restart
+// keeps it under whatever session the seat resumes (owner ruling 2027-01-02;
+// before, the seat followed the session's files on every activation and a
+// session switch dropped it to its default).
 func TestSeatRestoresItsLanIdentityFromItsSession(t *testing.T) {
 	s, ses := newWiringTestSeat(t)
 	hub := lanchat.NewHub("node-me", "tui", "http://node-me", "test-key", lanchat.NewStore(t.TempDir()), lanchat.WorkspaceMeta{})
@@ -377,13 +380,14 @@ func TestSeatRestoresItsLanIdentityFromItsSession(t *testing.T) {
 		t.Fatalf("the seat build restores the session's identity: %+v %v", id, ok)
 	}
 
-	// The activation chain (a session switch) restores too: the files say
-	// bob now, the seat follows on afterSeatActivate.
+	// A later activation keeps the seat's identity even when the session's
+	// files were rewritten by someone else (a standalone instance of that
+	// session): the identity is the seat's now, not the session's.
 	write("lanchat-nick", "bob_qa")
 	write("lanchat-role", "qa")
 	s.afterSeatActivate(ses)
-	if id, _ := hub.SeatIdentityOf("worker"); id.Nick != "bob" || id.Role != "qa" {
-		t.Fatalf("afterSeatActivate must restore the session's identity: %+v", id)
+	if id, _ := hub.SeatIdentityOf("worker"); id != (lanchat.SeatIdentity{Nick: "alice", Role: "dev", Team: "platform"}) {
+		t.Fatalf("afterSeatActivate keeps the seat's identity: %+v", id)
 	}
 
 	// The seat's /nick persists into its session directory.
@@ -397,6 +401,16 @@ func TestSeatRestoresItsLanIdentityFromItsSession(t *testing.T) {
 	}
 	if got, _ := lanchat.LoadTeam(dir); got != "platform" || !lanchat.LoadTeamExplicit(dir) {
 		t.Fatalf("persisted team = %q", got)
+	}
+	// The set is the seat's: a fresh hub (a restart) reads it back under
+	// another session id - the roster keeps the session the seat was built
+	// with, and a held one forces a fresh one at the restart.
+	fresh := lanchat.NewHub("node-me", "tui", "http://node-me", "test-key", lanchat.NewStore(t.TempDir()), lanchat.WorkspaceMeta{})
+	t.Cleanup(fresh.Close)
+	fresh.SetHomeAgentName("home")
+	fresh.SetFleetRoster([]lanchat.AgentInfo{{Name: "home", Role: "main"}, {Name: "worker", Role: "main", Workspace: "/Volumes/new/ggai/ggcode"}})
+	if id, ok := fresh.RestoreSeatIdentity("worker", base, "another-session", "/Volumes/new/ggai/ggcode", "main"); !ok || id != (lanchat.SeatIdentity{Nick: "carol", Role: "ops", Team: "platform"}) {
+		t.Fatalf("a restart under another session id keeps the identity: %+v %v", id, ok)
 	}
 
 	// The home agent (the process identity) and the Room host never restore
