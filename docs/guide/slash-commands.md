@@ -199,6 +199,13 @@ Quick-send messages to other ggcode instances on your LAN directly from the main
 
 > **Note:** The agent can also undo its own edits programmatically via the `undo_edit` tool (actions: `undo`, `list`, `revert`). This shares the same checkpoint store as the user-facing `/undo` command.
 
+### Checkpoint journal
+
+Checkpoints persist per workspace in an append-only JSONL journal under
+`<user config dir>/ggcode/checkpoints/` (`~/Library/Application Support/ggcode/checkpoints/` on macOS, `~/.config/ggcode/checkpoints/` on Linux). Every seat that shares the workspace appends to the same file, and the stack keeps at most 50 checkpoints (older ones are evicted, which `/undo-run` refuses to roll back past). Because the file only ever grew, a busy workspace could accumulate a multi-GB journal that every seat build and every WebUI checkpoint listing replayed in full.
+
+On open the journal is therefore compacted when it reaches **64 MB or 10,000 events**: it is rewritten to keep only what the stack still serves (the live checkpoints, the redo stack, the corrections history and the evicted-run flags), using a temp file + fsync + rename while holding the `<journal>.lock` file lock, so concurrent seats or processes compact it once and never rewrite a file another live process holds. The format is unchanged - a compacted file is the same one-event-per-line sequence, so an older binary still reads it (it ignores the `compact`/`correction` lines and loses only the evicted-run flags and the corrections history, not checkpoints). Within one process the journal is replayed at most once per file state: seats built for the same workspace share the replay, and `GET /api/checkpoints` answers from that in-memory state (replaying only after a writer appended an event) instead of re-reading the file on every poll.
+
 ### Session lifecycle (default `tui2` interface)
 
 - **Quitting is graceful.** `Ctrl+Q`, `/quit`, `/exit` and a terminal hang-up (SIGHUP, e.g. an ssh session dropping) all take the same path: an in-flight turn is cancelled and waited for, the active session is persisted, and a session you never typed into is deleted again together with its IM channel bindings. The session lock, the WebUI port file and the cron scheduler are released on the way out, so the next start does not report a clean quit as a crash.

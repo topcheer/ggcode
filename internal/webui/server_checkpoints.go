@@ -12,6 +12,8 @@ import (
 // 通过 checkpoint.ListPersisted 读取 internal/checkpoint 的 journal 布局
 // (os.UserConfigDir()/ggcode/checkpoints/<hex(sha256(workspace))[:2]>/<hex16>.jsonl)
 // 并按事件回放得到当前仍存活的检查点,与写入格式(journalEvent 信封行)及 TUI 面板状态保持一致。
+// ListPersisted 按进程缓存回放结果(journal 路径 + 文件身份),文件没变就直接返回内存态:
+// 轮询本接口不会每请求回放 journal(TestCheckpointsListDoesNotReplayPerRequest)。
 // 只读浏览(P6-9 边界):回滚仍走 TUI 面板。
 
 // persistedListCapacity 与生产写入方 NewPersistentManager(50, workingDir) 的容量一致
