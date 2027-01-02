@@ -1,6 +1,7 @@
 package config
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
@@ -244,7 +245,13 @@ func syncLimitsMarker(configDir string) {
 		os.Remove(limitsMarkerPath(path))
 		return
 	}
-	if err := os.WriteFile(limitsMarkerPath(path), []byte(vendorsLimitsHash(data)+"\n"), 0o600); err != nil {
+	marker := []byte(vendorsLimitsHash(data) + "\n")
+	// An unchanged marker is left alone, like the vendors.yaml it mirrors:
+	// rewriting it on every Save only bumped its mtime (see writeSecureConfigFile).
+	if existing, readErr := os.ReadFile(limitsMarkerPath(path)); readErr == nil && bytes.Equal(existing, marker) {
+		return
+	}
+	if err := os.WriteFile(limitsMarkerPath(path), marker, 0o600); err != nil {
 		debug.Log("config", "failed to write limits marker: %v", err)
 	}
 }

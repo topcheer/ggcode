@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"io"
 	"os"
 	"path/filepath"
 	"sync"
@@ -28,6 +29,7 @@ type ConfigHotReload struct {
 
 type fileBaseline struct {
 	exists bool
+	mtime  time.Time
 	hash   string
 }
 
@@ -49,10 +51,7 @@ func (w *ConfigHotReload) watchedFiles() []string {
 }
 
 func (w *ConfigHotReload) Start(ctx context.Context) {
-
-	for _, p := range w.watchedFiles() {
-		w.baselines[p] = snapshotFile(p)
-	}
+	w.seedBaselines()
 	safego.Go("agentruntime.configHotReload", func() {
 		ticker := time.NewTicker(w.interval)
 		defer ticker.Stop()
@@ -67,7 +66,20 @@ func (w *ConfigHotReload) Start(ctx context.Context) {
 	})
 }
 
-func (w *ConfigHotReload) pollOnce() {
+// seedBaselines records the current content of every watched file as the
+// last-applied state, so the first poll after Start does not reload.
+func (w *ConfigHotReload) seedBaselines() {
+	for _, p := range w.watchedFiles() {
+		w.baselines[p] = snapshotFile(p)
+	}
+}
+
+// pollOnce compares every watched file's content hash with its baseline and
+// reloads once if any differs. A byte-identical rewrite (only the mtime
+// moved) is content-unchanged and reloads nothing - content is the only
+// trigger, never mtime precision (see MCPHotReload.pathChanged). It reports
+// whether a reload was applied.
+func (w *ConfigHotReload) pollOnce() bool {
 	w.mu.Lock()
 	w.polling = true
 	w.mu.Unlock()
@@ -86,20 +98,25 @@ func (w *ConfigHotReload) pollOnce() {
 			if cur.exists {
 				changed = true
 			}
+			continue
+		}
+		if cur.exists && cur.mtime.After(base.mtime) {
+			debug.Log("config-hotreload", "%s rewritten with identical content; unchanged, no reload", p)
+			w.baselines[p] = cur
 		}
 	}
 	if !changed {
-		return
+		return false
 	}
 
 	fresh, err := config.Load(w.configPath)
 	if err != nil {
-
 		debug.Log("config-hotreload", "reload skipped (invalid yaml): %v", err)
-		return
+		return false
 	}
 
 	w.applyFreshConfig(fresh)
+	return true
 }
 
 func (w *ConfigHotReload) applyFreshConfig(fresh *config.Config) {
@@ -141,11 +158,25 @@ func (w *ConfigHotReload) applyFreshConfig(fresh *config.Config) {
 	}
 }
 
+// snapshotFile reads path's content hash and mtime from one open handle, so
+// the two describe the same version of the file.
 func snapshotFile(path string) fileBaseline {
-	data, err := os.ReadFile(path)
+	f, err := os.Open(path)
+	if err != nil {
+		return fileBaseline{exists: false}
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return fileBaseline{exists: false}
+	}
+	if info.IsDir() {
+		return fileBaseline{exists: false}
+	}
+	data, err := io.ReadAll(f)
 	if err != nil {
 		return fileBaseline{exists: false}
 	}
 	sum := sha256.Sum256(data)
-	return fileBaseline{exists: true, hash: hex.EncodeToString(sum[:])}
+	return fileBaseline{exists: true, mtime: info.ModTime(), hash: hex.EncodeToString(sum[:])}
 }

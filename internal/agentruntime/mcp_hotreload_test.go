@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
 	"time"
 
@@ -205,5 +206,163 @@ func TestMCPHotReloadWatchesProjectGrants(t *testing.T) {
 	}
 	if !found {
 		t.Fatalf("grants file %s missing from watchedPaths: %v", grantsPath, w.watchedPaths())
+	}
+}
+
+// ---- content debounce: a byte-identical rewrite is not a change ----
+//
+// 2027-01-02 13:20:13: config.Load's migration save rewrote mcp_servers.yaml
+// byte-identically (only the mtime moved) and all 35 seats respawned their MCP
+// servers over it. The watcher counts reloads through a fake manager because
+// a reload of identical content leaves Snapshot() unchanged.
+
+type countingMCPReloader struct {
+	mu    sync.Mutex
+	calls int
+	last  []config.MCPServerConfig
+}
+
+func (c *countingMCPReloader) Reload(_ context.Context, servers []config.MCPServerConfig) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.calls++
+	c.last = servers
+}
+
+func (c *countingMCPReloader) count() int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.calls
+}
+
+func (c *countingMCPReloader) names() []string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	var out []string
+	for _, s := range c.last {
+		out = append(out, s.Name)
+	}
+	return out
+}
+
+// newSeededMCPWatcher builds a global-scope watcher over a temp HOME with its
+// baseline seeded the way Start does, and a counting fake in place of the
+// manager.
+func newSeededMCPWatcher(t *testing.T, serverName string) (*MCPHotReload, *countingMCPReloader, string) {
+	t.Helper()
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	globalDir := filepath.Join(home, ".ggcode")
+	if err := os.MkdirAll(globalDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	globalPath := filepath.Join(globalDir, "mcp_servers.yaml")
+	writeMCPYAML(t, globalPath, serverName)
+
+	w := NewMCPHotReload(globalDir, "", plugin.NewMCPManager(nil, tool.NewRegistry(), ""))
+	for _, p := range w.watchedPaths() {
+		w.seedState(p)
+	}
+	fake := &countingMCPReloader{}
+	w.manager = fake
+	return w, fake, globalPath
+}
+
+func TestMCPHotReload_IdenticalRewriteDoesNotReload(t *testing.T) {
+	w, fake, globalPath := newSeededMCPWatcher(t, "srv-a")
+	lines := captureHotReloadDebug(t)
+
+	// (a) same bytes, new mtime: no reload, no "change detected" line, one "unchanged".
+	rewriteIdenticalWithNewMtime(t, globalPath)
+	if w.pathChanged(globalPath) {
+		t.Fatal("byte-identical rewrite reported as a change")
+	}
+	w.checkAndReload(context.Background())
+	if got := fake.count(); got != 0 {
+		t.Fatalf("identical rewrite reloaded MCP servers %d time(s)", got)
+	}
+	if n := countDebugLines(lines(), "change detected, reloading MCP servers"); n != 0 {
+		t.Fatalf("identical rewrite logged %d 'change detected' line(s)", n)
+	}
+	if n := countDebugLines(lines(), "rewritten with identical content"); n != 1 {
+		t.Fatalf("expected exactly one 'unchanged' line for the rewrite, got %d", n)
+	}
+
+	// The new mtime is remembered, so the next event is evaluated afresh.
+	info, err := os.Stat(globalPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st := w.watched[globalPath]; !st.exists || !st.mtime.Equal(info.ModTime()) {
+		t.Fatalf("mtime of the identical rewrite not remembered: stored=%v on-disk=%v", st.mtime, info.ModTime())
+	}
+
+	// (b) one byte of real change: exactly one reload, then quiet.
+	writeMCPYAML(t, globalPath, "srv-b")
+	w.checkAndReload(context.Background())
+	if got := fake.count(); got != 1 {
+		t.Fatalf("real change reloaded %d time(s), want 1", got)
+	}
+	if names := fake.names(); len(names) != 1 || names[0] != "srv-b" {
+		t.Fatalf("reload did not apply the new server list: %v", names)
+	}
+	w.checkAndReload(context.Background())
+	if got := fake.count(); got != 1 {
+		t.Fatalf("no-change poll after a reload reloaded again: %d", got)
+	}
+	if n := countDebugLines(lines(), "change detected, reloading MCP servers"); n != 1 {
+		t.Fatalf("expected exactly 1 'change detected' line, got %d", n)
+	}
+}
+
+func TestMCPHotReload_WriteInsideDebounceWindowReloadsOnce(t *testing.T) {
+	w, fake, globalPath := newSeededMCPWatcher(t, "srv-a")
+	old := mcpHotReloadDebounce
+	mcpHotReloadDebounce = 300 * time.Millisecond
+	t.Cleanup(func() { mcpHotReloadDebounce = old })
+
+	// First edit is detected, then a second lands while the reload settles.
+	writeMCPYAML(t, globalPath, "srv-b")
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		w.checkAndReload(context.Background())
+	}()
+	time.Sleep(50 * time.Millisecond)
+	writeMCPYAML(t, globalPath, "srv-c")
+	<-done
+
+	if got := fake.count(); got != 1 {
+		t.Fatalf("burst inside the debounce window reloaded %d time(s), want 1", got)
+	}
+	if names := fake.names(); len(names) != 1 || names[0] != "srv-c" {
+		t.Fatalf("reload must apply the final state of the burst, got %v", names)
+	}
+	// The baseline describes what was applied: the next poll is quiet.
+	w.checkAndReload(context.Background())
+	if got := fake.count(); got != 1 {
+		t.Fatalf("second write in the burst reloaded a second time: %d", got)
+	}
+}
+
+func TestMCPHotReload_ContentChangeWithoutMtimeBumpStillReloads(t *testing.T) {
+	w, fake, globalPath := newSeededMCPWatcher(t, "srv-a")
+	before, err := os.Stat(globalPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Hash decides, never mtime precision: a real edit whose mtime did not
+	// advance (NTFS/FAT granularity, a same-second write) must still reload.
+	writeMCPYAML(t, globalPath, "srv-b")
+	if err := os.Chtimes(globalPath, before.ModTime(), before.ModTime()); err != nil {
+		t.Fatal(err)
+	}
+	w.checkAndReload(context.Background())
+	if got := fake.count(); got != 1 {
+		t.Fatalf("content change with an unchanged mtime reloaded %d time(s), want 1", got)
+	}
+	if names := fake.names(); len(names) != 1 || names[0] != "srv-b" {
+		t.Fatalf("reload did not apply the new server list: %v", names)
 	}
 }
