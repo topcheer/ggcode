@@ -34,7 +34,7 @@ func TestConnectOneRefusesDisabled(t *testing.T) {
 	p := &MCPPlugin{cfg: config.MCPServerConfig{Name: "test-disabled-server"}}
 	before := p.Status()
 	m := &MCPManager{}
-	m.connectOne(context.Background(), p)
+	m.connectOne(context.Background(), p, false)
 	if p.Status() != before {
 		t.Fatal("disabled server must not even transition to pending (#1740 case 1)")
 	}

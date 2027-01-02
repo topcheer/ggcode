@@ -105,6 +105,22 @@ type Client struct {
 
 	listingCache listingCache
 
+	// Lazy transport (shared MCP servers). EnableLazyStart defers the
+	// process spawn / websocket dial / HTTP client to the first outgoing
+	// message; EnsureStarted is the single-flight that performs it. The
+	// handshake hook runs inside the flight (its requests carry a context
+	// marker that lets them through), onReady/onFail run after it, outside
+	// startMu. ready is set only once the handshake succeeded.
+	lazy       bool
+	startMu    sync.Mutex
+	ready      bool
+	starting   bool
+	startDone  chan struct{}
+	startErr   error
+	afterStart func(ctx context.Context) error
+	onReady    func(*Client)
+	onFail     func(error)
+
 	subMu          sync.Mutex
 	subs           map[string]*Subscription
 	modernSub      *Subscription
@@ -175,7 +191,125 @@ func NewClientFromConfig(cfg config.MCPServerConfig) *Client {
 	return client
 }
 
+// EnableLazyStart arms the deferred transport: Start is never called by the
+// owner; the first outgoing message spawns the process (or dials), then runs
+// afterStart (the MCP handshake) before any request is written. onReady runs
+// once per successful start, onFail once per failed attempt - both after the
+// single-flight, so they may use the client. Must be called before any request.
+func (c *Client) EnableLazyStart(afterStart func(ctx context.Context) error, onReady func(*Client), onFail func(error)) {
+	c.startMu.Lock()
+	c.lazy = true
+	c.afterStart = afterStart
+	c.onReady = onReady
+	c.onFail = onFail
+	c.startMu.Unlock()
+}
+
+// handshakeCtxKey marks the context of the handshake's own requests (run by
+// the start flight after the transport is up): they are what brings the
+// server up, so they must not wait for the handshake to finish.
+type handshakeCtxKey struct{}
+
+// Started reports whether the transport is up and the handshake done. False
+// for an armed lazy client until its first request, and for a client whose
+// start attempt failed.
+func (c *Client) Started() bool {
+	c.startMu.Lock()
+	up := c.ready
+	c.startMu.Unlock()
+	return up
+}
+
+// EnsureStarted brings the transport and the handshake up if they are not
+// yet (single-flight: a concurrent caller waits for the in-flight attempt and
+// shares its result, so no request reaches a server before `initialize`).
+// A failed attempt tears the half-started transport down (Close waits for
+// the process) so nothing is left behind; the owner replaces the client.
+func (c *Client) EnsureStarted(ctx context.Context) error {
+	if !c.lazy || ctx.Value(handshakeCtxKey{}) != nil {
+		return nil
+	}
+	c.startMu.Lock()
+	if c.ready {
+		c.startMu.Unlock()
+		return nil
+	}
+	if c.starting {
+		done := c.startDone
+		c.startMu.Unlock()
+		select {
+		case <-done:
+		case <-ctx.Done():
+			return fmt.Errorf("mcp[%s]: waiting for server start: %w", c.name, ctx.Err())
+		}
+		c.startMu.Lock()
+		up, err := c.ready, c.startErr
+		c.startMu.Unlock()
+		if !up {
+			if err == nil {
+				err = fmt.Errorf("mcp[%s]: server start failed", c.name)
+			}
+			return err
+		}
+		return nil
+	}
+	c.starting = true
+	done := make(chan struct{})
+	c.startDone = done
+	c.startMu.Unlock()
+
+	err := c.startTransport(ctx)
+	if err == nil && c.afterStart != nil {
+		// The transport is up; the handshake's requests run under a context
+		// that lets them through this gate.
+		herr := c.afterStart(context.WithValue(ctx, handshakeCtxKey{}, true))
+		if herr != nil {
+			if !errors.Is(herr, context.Canceled) && !errors.Is(herr, context.DeadlineExceeded) {
+				herr = fmt.Errorf("mcp[%s]: starting server: %w", c.name, herr)
+			}
+			err = herr
+		}
+	}
+	if err != nil {
+		// startTransport's errors already say "starting server"; a start that
+		// ran out of the caller's time keeps the bare context error, which the
+		// UI renders as "connection timed out".
+		_ = c.Close()
+	} else {
+		c.startMu.Lock()
+		c.ready = true
+		c.startMu.Unlock()
+	}
+	c.startMu.Lock()
+	c.startErr = err
+	c.starting = false
+	c.startMu.Unlock()
+	close(done)
+	if err != nil {
+		if c.onFail != nil {
+			c.onFail(err)
+		}
+		return err
+	}
+	if c.onReady != nil {
+		c.onReady(c)
+	}
+	return nil
+}
+
 func (c *Client) Start(ctx context.Context) error {
+	if err := c.startTransport(ctx); err != nil {
+		return err
+	}
+	c.startMu.Lock()
+	c.ready = true
+	c.startMu.Unlock()
+	return nil
+}
+
+// startTransport spawns the stdio process, dials the websocket or creates
+// the HTTP client. It is called once per client (Start, or the lazy flight).
+func (c *Client) startTransport(ctx context.Context) error {
 	switch c.transport {
 	case "http", "sse":
 
@@ -203,8 +337,20 @@ func (c *Client) Start(ctx context.Context) error {
 		return err
 	}
 
+	command, args := c.command, c.args
+	// `go run pkg@version` is precompiled once per version string into the
+	// per-user cache (gorun.go); the shared server then runs that binary.
+	if bin, rest, ok, gerr := resolveGoRun(ctx, c.command, c.args); ok {
+		if gerr != nil {
+			debug.Log("mcp-gorun", "server=%s: precompile of %q failed, falling back to go run: %v", c.name, c.args[1], gerr)
+		} else {
+			debug.Log("mcp-gorun", "server=%s: running precompiled %s (%s)", c.name, bin, c.args[1])
+			command, args = bin, rest
+		}
+	}
+
 	procCtx, cancelProc := context.WithCancel(context.Background())
-	cmd := exec.CommandContext(procCtx, c.command, c.args...)
+	cmd := exec.CommandContext(procCtx, command, args...)
 	configureMCPCommandProcess(cmd)
 	if len(c.env) > 0 {
 		cmd.Env = append(os.Environ(), flattenEnvMap(c.env)...)
@@ -769,6 +915,9 @@ func (c *Client) sendRequest(ctx context.Context, method string, params interfac
 	if c.closed.Load() {
 		return fmt.Errorf("mcp[%s]: connection closed", c.name)
 	}
+	if err := c.EnsureStarted(ctx); err != nil {
+		return err
+	}
 	err := c.sendRequestOnce(ctx, method, params, result)
 
 	if uerr, ok := asUnsupportedProtocolVersion(err); ok && method != "initialize" && method != "server/discover" {
@@ -880,11 +1029,14 @@ func (c *Client) notifyCancelled(id *ID, cause error, method string) {
 }
 
 func (c *Client) sendNotification(ctx context.Context, notif Notification) error {
+	if c.closed.Load() {
+		return fmt.Errorf("mcp[%s]: connection closed", c.name)
+	}
+	if err := c.EnsureStarted(ctx); err != nil {
+		return err
+	}
 
 	if c.transport == "http" {
-		if c.closed.Load() {
-			return fmt.Errorf("mcp[%s]: connection closed", c.name)
-		}
 		_, err := c.sendHTTP(ctx, notif)
 		return err
 	}
@@ -896,9 +1048,6 @@ func (c *Client) sendNotification(ctx context.Context, notif Notification) error
 
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.closed.Load() {
-		return fmt.Errorf("mcp[%s]: connection closed", c.name)
-	}
 	if err := c.writeMessageUnlocked(notif); err != nil {
 		return fmt.Errorf("mcp[%s]: write message: %w", c.name, err)
 	}
