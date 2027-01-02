@@ -533,14 +533,20 @@ func (h *Hub) applySeatIdentitiesLocked(agents []AgentInfo) ([]AgentInfo, []seat
 		} else if _, ok := h.seatIdentity[key]; !ok && applied[i].Role != "room" {
 			// The row left a publish and came back: its in-memory identity
 			// was forgotten with the row, its store and session directory
-			// stayed - the persisted one wins over the default.
+			// stayed - the persisted one wins over the default. A seat whose
+			// store holds nothing is not re-read: it has no identity of its
+			// own and stays on its default, and the roster republishes every
+			// few seconds (owner report 2026-01-02 18:2x: two such seats were
+			// re-read - and logged - per publish).
 			if ref, ok := h.seatStoreRef[key]; ok {
 				if d := h.seatSessionDir[key]; d != "" {
 					dir = d
 				}
-				h.loadSeatIdentityLocked(key, applied[i].Name, ref.baseDir, h.seatSessionDir[key], applied[i].Workspace, applied[i].Role)
-				loaded = true
-			} else if d := h.seatSessionDir[key]; d != "" {
+				if h.seatStoreHasIdentityLocked(key, ref.baseDir, h.seatSessionDir[key], ref.workspace) {
+					h.loadSeatIdentityLocked(key, applied[i].Name, ref.baseDir, h.seatSessionDir[key], applied[i].Workspace, applied[i].Role)
+					loaded = true
+				}
+			} else if d := h.seatSessionDir[key]; d != "" && seatDirHasIdentity(d) {
 				dir = d
 				h.loadSeatIdentityLocked(key, applied[i].Name, "", d, applied[i].Workspace, applied[i].Role)
 				loaded = true
@@ -570,6 +576,35 @@ func (h *Hub) applySeatIdentitiesLocked(agents []AgentInfo) ([]AgentInfo, []seat
 		}
 	}
 	return applied, events
+}
+
+// seatStoreHasIdentityLocked reports whether anything is persisted for the
+// seat that loadSeatIdentityLocked could read: its seat-keyed record under
+// baseDir, or identity files in its session directory that are its own (not
+// the carried process identity a session switch stamped in). The answer
+// only decides whether a reload is worth a disk read; the loader stays the
+// one place that interprets the files.
+func (h *Hub) seatStoreHasIdentityLocked(key, baseDir, dir, workspace string) bool {
+	if _, ok := loadSeatIdentityRecord(baseDir, key, normWorkspace(workspace, h.workspace)); ok {
+		return true
+	}
+	return seatDirHasIdentity(dir)
+}
+
+// seatDirHasIdentity reports whether a session directory holds an identity
+// of its own (nick, role or an explicitly chosen team; a carried stamp does
+// not count).
+func seatDirHasIdentity(dir string) bool {
+	if dir == "" || LoadIdentityCarried(dir) {
+		return false
+	}
+	if nick, _ := LoadNick(dir); nick != "" {
+		return true
+	}
+	if r, _ := LoadRole(dir); r != "" {
+		return true
+	}
+	return LoadTeamExplicit(dir)
 }
 
 // seatIdentitySource names where a restore's identity came from, for the
