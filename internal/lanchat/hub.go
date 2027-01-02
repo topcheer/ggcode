@@ -384,18 +384,27 @@ func (h *Hub) SetSessionID(baseDir, sessionID string) {
 	// base dir captured in NewHub (h.archiveDir) - session switches re-point
 	// message persistence, not machine-scope identity history.
 
+	// The parts this switch stamps into a session directory that holds none
+	// (the identity log names them: a seat restoring such a session later
+	// reads exactly what was written here).
+	stamped := []string{}
 	if persisted, err := LoadNick(h.store.dir); err == nil && persisted != "" {
 		h.humanNick = persisted
 		h.agentNick = AgentNick(persisted)
 	} else {
-
-		_ = SaveNick(h.store.dir, h.humanNick)
+		if err := SaveNick(h.store.dir, h.humanNick); err != nil {
+			debug.Log("lanchat", "stamp nick into %s: %v", h.store.dir, err)
+		}
+		stamped = append(stamped, "nick")
 	}
 
 	if persisted, err := LoadRole(h.store.dir); err == nil && persisted != "" {
 		h.role = persisted
 	} else {
-		_ = SaveRole(h.store.dir, h.role)
+		if err := SaveRole(h.store.dir, h.role); err != nil {
+			debug.Log("lanchat", "stamp role into %s: %v", h.store.dir, err)
+		}
+		stamped = append(stamped, "role")
 	}
 
 	// The persisted team wins only when the user set it explicitly
@@ -404,7 +413,13 @@ func (h *Hub) SetSessionID(baseDir, sessionID string) {
 	if persistedTeam, err := LoadTeam(h.store.dir); LoadTeamExplicit(h.store.dir) && err == nil && persistedTeam != "" {
 		h.team = persistedTeam
 	} else {
-		_ = SaveTeam(h.store.dir, h.team)
+		if err := SaveTeam(h.store.dir, h.team); err != nil {
+			debug.Log("lanchat", "stamp team into %s: %v", h.store.dir, err)
+		}
+		stamped = append(stamped, "team")
+	}
+	if len(stamped) > 0 {
+		h.logSeatIdentity(seatIdentityEvent{kind: "stamp", dir: sessionDir, id: SeatIdentity{Nick: h.humanNick, Role: h.role, Team: h.team}, ok: true, source: "process", stamped: strings.Join(stamped, "-")})
 	}
 
 	if h.store != nil {
@@ -555,16 +570,21 @@ func (h *Hub) SetFleetRoster(agents []AgentInfo) {
 	}
 	h.mu.Lock()
 	// A seat's own identity (SetSeatIdentity) outlives a roster re-publish.
-	clean = h.applySeatIdentitiesLocked(clean)
+	clean, reloaded := h.applySeatIdentitiesLocked(clean)
 	// A seat that never ran set_identity gets the default one, so every
 	// agent of the roster sends as nick_role and shows it in every list.
 	clean = h.ensureSeatIdentitiesLocked(clean)
-	if rosterEqual(h.agents, clean) {
-		h.mu.Unlock()
+	changed := !rosterEqual(h.agents, clean)
+	if changed {
+		h.agents = clean
+	}
+	h.mu.Unlock()
+	// The identities this publish reloaded from their session directories
+	// go to the identity log (outside the lock; a no-op without a store).
+	h.logSeatIdentityEvents(reloaded)
+	if !changed {
 		return
 	}
-	h.agents = clean
-	h.mu.Unlock()
 
 	h.broadcastPresence()
 }
