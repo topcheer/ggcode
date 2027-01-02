@@ -110,8 +110,14 @@ This page describes the terminal UI; the other surfaces of the same Room
   is inserted at its next LLM round (like typing in its panel) - a running tool
   call is never interrupted; only you can cancel it.
 - **Turn ends**: a turn the Room started that ends without a Room post is
-  announced once (`reviewer 完成了本回合（没有在 Room 发言）· Enter 打开面板查看`);
-  a failed turn marks the agent `failed: <reason>` until its next turn; a
+  announced once (`reviewer 完成了本回合（未在 Room 发言，Enter 打开面板查看）`);
+  seats that end within a short window of each other share one summary row
+  (`5 个代理完成了本回合（未在 Room 发言，Enter 选中代理可打开其面板）`), so an
+  `@all` does not fill the Room with "finished" rows. The **home agent** and
+  the **Room host** never get that row - your own conversation is in the
+  panel you are in, and the host finishing quietly is not news - and home's
+  turn digest and finished stamp stay in its panel, out of the Room stream.
+  A failed turn marks the agent `failed: <reason>` until its next turn; a
   canceled one is silent. When the **Room host** dispatched that turn (its
   hand-off, its `peer_ask`, a task assignment - a steer by someone else
   mid-turn does not change that), the host is woken with the seat's last

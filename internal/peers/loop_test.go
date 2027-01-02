@@ -50,6 +50,7 @@ func loopFleet(t *testing.T, guard int) (*Fleet, map[string]*fakeRunner) {
 // loop already - and a turn that posted wakes nobody.
 func TestFleetSilentSeatFinishWakesRoomHost(t *testing.T) {
 	f, runners := loopFleet(t, 6)
+	timers := useFinishedTimers(f)
 	host, dev := runners[NameRoom], runners["dev"]
 	hostBefore := len(host.texts())
 	if _, err := f.Say(NameRoom, "@dev fix the flaky test"); err != nil {
@@ -61,6 +62,9 @@ func TestFleetSilentSeatFinishWakesRoomHost(t *testing.T) {
 	f.RecordStream("dev", provider.StreamEvent{Type: provider.StreamEventText, Text: "fixed "})
 	f.RecordStream("dev", provider.StreamEvent{Type: provider.StreamEventText, Text: "the timer in foo.go"})
 	f.SetStatus("dev", false)
+	if n := timers.settle(); n != 1 {
+		t.Fatalf("one seat turn must open one finished-rows window, got %d", n)
+	}
 	if n := countNotices(f, "dev finished its turn"); n != 1 {
 		t.Fatalf("the human must see the row once, got %d", n)
 	}
@@ -82,6 +86,7 @@ func TestFleetSilentSeatFinishWakesRoomHost(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.SetStatus("dev", false)
+	timers.settle()
 	if n := countNotices(f, "dev finished its turn"); n != 1 {
 		t.Fatalf("a turn that posted must not be announced, got %d rows", n)
 	}
@@ -97,6 +102,7 @@ func TestFleetSilentSeatFinishWakesRoomHost(t *testing.T) {
 	f.SetStatus("dev", true)
 	f.RecordStream("dev", provider.StreamEvent{Type: provider.StreamEventText, Text: "lint is clean"})
 	f.SetStatus("dev", false)
+	timers.settle()
 	if n := countNotices(f, "dev finished its turn"); n != 2 {
 		t.Fatalf("the row is the human's either way, got %d", n)
 	}
@@ -256,6 +262,7 @@ func TestFleetGuardTripAsksTheHumanAndContinueResumes(t *testing.T) {
 // announced as unreachable.
 func TestFleetSilentFinishWithoutHostWakesNobody(t *testing.T) {
 	f, runners := loopFleet(t, 6)
+	timers := useFinishedTimers(f)
 	if _, err := f.Say(NameRoom, "@dev quick one"); err != nil {
 		t.Fatal(err)
 	}
@@ -266,6 +273,7 @@ func TestFleetSilentFinishWithoutHostWakesNobody(t *testing.T) {
 	nHost := len(runners[NameRoom].texts())
 	f.SetStatus("dev", true)
 	f.SetStatus("dev", false)
+	timers.settle()
 	if n := countNotices(f, "dev finished its turn"); n != 1 {
 		t.Fatalf("row = %d", n)
 	}

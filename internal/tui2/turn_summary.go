@@ -17,10 +17,10 @@ func (s *Shell) appendTurnSummary(canceled, failed bool, at time.Time) {
 				lang = "zh-CN"
 			}
 			if digest := strings.TrimSpace(provider.TurnMetricsDigest(lang)); digest != "" {
-				s.appendEntry(&Entry{Kind: EntrySystem, Text: digest, Done: true}, true)
+				s.appendEntry(&Entry{Kind: EntrySystem, Text: digest, Done: true, panelOnly: true}, true)
 			}
 			if summary := strings.TrimSpace(provider.RunChangeSummary()); summary != "" {
-				s.appendEntry(&Entry{Kind: EntrySystem, Text: summary, Done: true}, true)
+				s.appendEntry(&Entry{Kind: EntrySystem, Text: summary, Done: true, panelOnly: true}, true)
 			}
 		}
 	}
@@ -39,5 +39,7 @@ func (s *Shell) appendRunFinishedStamp(at time.Time, canceled, failed bool) {
 		label = "Failed at"
 	}
 	stamp := at.Format("2006-01-02 15:04:05")
-	s.appendEntry(&Entry{Kind: EntrySystem, Text: s.trUI(label) + " " + stamp, Done: true}, true)
+	// The summary block is the panel's own record of the turn (see Entry.
+	// panelOnly): the Room stream does not echo home's turn stats and stamps.
+	s.appendEntry(&Entry{Kind: EntrySystem, Text: s.trUI(label) + " " + stamp, Done: true, panelOnly: true}, true)
 }

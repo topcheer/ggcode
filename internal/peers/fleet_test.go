@@ -78,6 +78,42 @@ func waitSubmitted(t *testing.T, r *fakeRunner, n int) []string {
 	return nil
 }
 
+// finishedTimers captures the finished-rows window's flush (Fleet.after) so a
+// test settles a batch by hand instead of waiting for the window.
+type finishedTimers struct {
+	mu    sync.Mutex
+	queue []func()
+}
+
+func (ft *finishedTimers) after(_ time.Duration, fn func()) *time.Timer {
+	ft.mu.Lock()
+	ft.queue = append(ft.queue, fn)
+	ft.mu.Unlock()
+	return time.NewTimer(time.Hour) // never fires; the test runs fn itself
+}
+
+// settle closes every open window and returns how many batches it flushed.
+func (ft *finishedTimers) settle() int {
+	ft.mu.Lock()
+	fns := ft.queue
+	ft.queue = nil
+	ft.mu.Unlock()
+	for _, fn := range fns {
+		fn()
+	}
+	return len(fns)
+}
+
+// useFinishedTimers hands the fleet's finished-rows window to a fake the test
+// drives: nothing fires on its own.
+func useFinishedTimers(f *Fleet) *finishedTimers {
+	ft := &finishedTimers{}
+	f.mu.Lock()
+	f.after = ft.after
+	f.mu.Unlock()
+	return ft
+}
+
 func TestFleetSingleAgentGetsPlainHumanMessages(t *testing.T) {
 	f, runners, _ := newTestFleet(t, 6)
 	home, _ := f.Build(AgentSpec{Name: "dev"})

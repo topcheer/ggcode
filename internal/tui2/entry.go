@@ -142,6 +142,13 @@ type Entry struct {
 	// transcript.
 	notice bool
 
+	// panelOnly keeps a durable system row out of the host's console mirror
+	// (the fleet UI shows the home shell's system rows in the Room stream):
+	// the turn summary is the panel's own record of its turn, and home's turn
+	// stats and finished stamp printed into the Room window were noise (owner
+	// report 2027-01-02). The mobile share still gets the row. Unexported.
+	panelOnly bool
+
 	// ReasoningStarted records when a thinking block first received text. The
 	// zero value (restored history) means the timing is unknown and the header
 	// falls back to the character count.
