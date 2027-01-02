@@ -1226,7 +1226,11 @@ func (f *Fleet) wake(a *Agent, msg Message, plain bool) {
 	}
 	a.roomWake, a.roomSaid, a.remoteFrom = true, false, remote
 	f.mu.Unlock()
-	text := msg.Text
+	// The images the seat receives with this turn (ImagesFor): a plain
+	// delivery carries the message's own, a digest those of the post that
+	// woke it and of the unread messages addressing it. The text shows the
+	// markers either way (MarkerText in the digest).
+	text, images := msg.MarkerText(), msg.Images
 	if !plain {
 		unread, _ := f.room.Unread(a.Name, f.unreadMsgs, f.unreadBytes)
 		if len(unread) == 0 {
@@ -1235,9 +1239,10 @@ func (f *Fleet) wake(a *Agent, msg Message, plain bool) {
 		// The digest names the seat by its id and resolves the mentions of
 		// it (seat_id.go): the model reads the ids every other surface shows.
 		text = RoomPromptIDs(f.tr, f.SeatID(a.Name), unread, f.ResolveSeat, f.SeatID)
+		images = ImagesFor(a.Name, msg, unread, f.ResolveSeat)
 		f.room.MarkRead(a.Name)
 	}
-	if err := r.Submit(text); err != nil {
+	if err := submitRunner(r, text, images); err != nil {
 		f.Fail(a.Name, err.Error())
 		return
 	}

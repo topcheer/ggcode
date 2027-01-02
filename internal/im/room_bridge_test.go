@@ -979,6 +979,7 @@ func humanPosts(f *peers.Fleet) []peers.Message {
 type roomTestRunner struct {
 	mu     sync.Mutex
 	texts  []string
+	images [][]string // per SubmitImages: the image paths of that turn
 	busy   bool
 	closed bool
 }

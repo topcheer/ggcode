@@ -260,6 +260,21 @@ agent's session is that agent's own chat.
 - Join / leave / notice rows arrive as `[room] …` lines.
 - A question an agent asks another (`peer_ask`) is marked `❓` and goes out at
   once, carrying its reply token: `❓ alice_dev: @bob_qa does the build pass? [reply_to=57]`.
+- A post with image attachments (a paste in the terminal's Room composer, or
+  your own photo below) shows one `[image]` marker per attachment on its line
+  - the files stay on the host.
+- **Photos attach to your post** the way the composer's paste does: a message
+  with media on an adapter that fetches inbound images (Telegram, QQ,
+  Discord, Feishu, Slack, WeCom) has them saved under the Room's attachments
+  dir and carried by your Room post by path, so every seat the post wakes
+  reads them as image input on that turn; the chat answers
+  `📎 2 image(s) attached to your Room post`, and the other bound adapters
+  see your message with its `[image]` markers. Limits are the Room's: 4 per
+  message, 10 MB each, images only - a document, or an image the adapter
+  only named by URL (nothing fetches it here), keeps its `[Attached …
+  path/url: …]` line in the text and the chat says it was not attached. A
+  decision word with a photo (`y` + image) is your post, never an approval
+  answer.
 
 **Mentions wake agents**, exactly as in the composer:
 

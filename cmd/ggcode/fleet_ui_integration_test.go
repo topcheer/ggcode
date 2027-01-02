@@ -19,6 +19,7 @@ import (
 type fakeRunner struct {
 	mu     sync.Mutex
 	texts  []string
+	images [][]string // per SubmitImages: the image paths of that turn
 	closed int
 }
 

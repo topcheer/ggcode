@@ -6,6 +6,7 @@ import (
 
 	"github.com/topcheer/ggcode/internal/debug"
 	"github.com/topcheer/ggcode/internal/im"
+	imagepkg "github.com/topcheer/ggcode/internal/image"
 	"github.com/topcheer/ggcode/internal/peers"
 	"github.com/topcheer/ggcode/internal/permission"
 	"github.com/topcheer/ggcode/internal/tui2"
@@ -164,12 +165,31 @@ func imRoomPost(fleet *peers.Fleet, id int64, d peers.RoomPostData) im.RoomPost 
 		}
 	}
 	return im.RoomPost{ID: id, From: from, Role: role, Kind: string(d.Kind), Text: d.Text,
-		Mentions: d.Mentions, InReplyTo: d.InReplyTo, Urgent: d.Urgent}
+		Mentions: d.Mentions, InReplyTo: d.InReplyTo, Urgent: d.Urgent, Images: d.Images}
 }
 
 // HumanSay implements im.RoomBridge: the same path the Room composer uses.
 func (f *fleetIM) HumanSay(text string) (int64, error) {
 	m, err := f.fleet.HumanSay(text)
+	return m.ID, err
+}
+
+// AttachmentsDir implements im.RoomImageBridge: the Room's attachments
+// directory under its data dir, where the relay saves the images of an IM
+// message (image.SaveAttachment) before the post names them.
+func (f *fleetIM) AttachmentsDir() string { return imagepkg.AttachmentsDir(f.fleet.RoomDir()) }
+
+// HumanSayImages implements im.RoomImageBridge: the composer's paste path -
+// the post carries the image paths, every seat it wakes reads them.
+func (f *fleetIM) HumanSayImages(text string, images []string) (int64, error) {
+	m, err := f.fleet.HumanSayImages(text, images)
+	return m.ID, err
+}
+
+// HumanReplyImages implements im.RoomImageBridge: the threaded answer with
+// its images.
+func (f *fleetIM) HumanReplyImages(text string, images []string, replyTo int64) (int64, error) {
+	m, err := f.fleet.HumanReplyImages(text, images, replyTo)
 	return m.ID, err
 }
 

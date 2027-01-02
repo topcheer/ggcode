@@ -16,6 +16,7 @@ import (
 	"github.com/topcheer/ggcode/internal/agentruntime"
 	"github.com/topcheer/ggcode/internal/config"
 	"github.com/topcheer/ggcode/internal/debug"
+	imagepkg "github.com/topcheer/ggcode/internal/image"
 	"github.com/topcheer/ggcode/internal/lanchat"
 	"github.com/topcheer/ggcode/internal/peers"
 	"github.com/topcheer/ggcode/internal/provider"
@@ -332,6 +333,9 @@ func newFleetUI(app *opentui.App, fleet *peers.Fleet, host *peerHost, cfg *confi
 		Tr:    ui.tr,
 		Theme: &theme,
 		OnSay: ui.onSay,
+		// A submit with pasted images (Ctrl+V): the post carries them.
+		OnSayImages:    ui.onSayImages,
+		AttachmentsDir: func() string { return imagepkg.AttachmentsDir(fleet.RoomDir()) },
 		// An answer prefilled from a card is threaded under the card's row.
 		OnReply: ui.onReply,
 		// The Room composer completes commands like a panel's: the home
@@ -1781,6 +1785,28 @@ func (ui *fleetUI) onSay(text string) {
 	}
 }
 
+// onSayImages receives the Room composer's submit with pasted images (the
+// paths under the Room's attachments dir): the same post path as onSay's
+// text, carrying the images so every seat the post wakes reads them. A slash
+// command never carries an image - the command runs, a notice says the
+// images were not attached. An image-only submit posts an empty text: every
+// reader renders its markers (peers.Message.MarkerText).
+func (ui *fleetUI) onSayImages(text string, images []string) {
+	text = strings.TrimSpace(text)
+	if strings.HasPrefix(text, "/") {
+		ui.notice(ui.tr("Images are not attached to a command · it ran without them"))
+		ui.onSay(text)
+		return
+	}
+	if _, err := ui.fleet.HumanSayImages(text, images); err != nil {
+		ui.notice(err.Error())
+		if text != "" {
+			// The post itself failed on its images: the words still go out.
+			ui.onSay(text)
+		}
+	}
+}
+
 // onReply receives the Room composer's answer to a card (room_view_inbox.go):
 // threaded under the card's row (in_reply_to) so the seat sees what it
 // answers. A card whose row is gone (the Room was closed meanwhile) is
@@ -2239,7 +2265,7 @@ func currentToolLabel(r *peers.Ring) string {
 // @human highlight, the reply target, the card itself and whether the seat
 // closed it (room_say with close_card).
 func roomRowOf(m peers.Message) tui2.RoomRow {
-	return tui2.RoomRow{ID: m.ID, From: m.From, Text: m.Text, At: m.At, Kind: m.Kind, Mentioned: mentionsHuman(m.Text), InReplyTo: m.InReplyTo, Card: m.Card, CardResolved: m.CardResolved}
+	return tui2.RoomRow{ID: m.ID, From: m.From, Text: m.Text, At: m.At, Kind: m.Kind, Mentioned: mentionsHuman(m.Text), InReplyTo: m.InReplyTo, Card: m.Card, CardResolved: m.CardResolved, Images: len(m.Images)}
 }
 
 // mentionsHuman reports whether a message @mentions the human.

@@ -2658,6 +2658,51 @@ func (s *Shell) SubmitExternalContent(adapter, text string, blocks []provider.Co
 		}
 		imgs = append(imgs, img)
 	}
+	return s.submitExternalImages(adapter, text, imgs, rejected, "Remote")
+}
+
+// SubmitExternalImages is SubmitExternalContent for a message whose images
+// are files: the Room's attachments (a post that woke this seat with images,
+// peers.ImagesFor). Each path is read like /image <path> (image.ReadFile) and
+// travels with the turn exactly like a pasted image - the same
+// buildTurnContent blocks and "[Attached image path(s)]" hint the home panel
+// sends - so the model sees the image on this turn. A path that cannot be read
+// is rejected with a notice in the panel and never blocks the turn: the text
+// already carries the post's [image] markers. Returns "" once submitted (the
+// SubmitExternalContent contract; the Room's wake does not read it back).
+func (s *Shell) SubmitExternalImages(adapter, text string, paths []string) string {
+	if s == nil {
+		return ""
+	}
+	text = strings.TrimSpace(text)
+	var imgs []attachedImage
+	var rejected []string
+	for _, path := range paths {
+		path = strings.TrimSpace(path)
+		if path == "" {
+			continue
+		}
+		img, err := ggimage.ReadFile(path)
+		if err != nil {
+			rejected = append(rejected, filepath.Base(path)+": "+err.Error())
+			continue
+		}
+		abs, err := filepath.Abs(path)
+		if err != nil {
+			abs = path
+		}
+		name := filepath.Base(abs)
+		imgs = append(imgs, attachedImage{filename: name, sourcePath: abs, placeholder: ggimage.Placeholder(name, img), img: img})
+	}
+	return s.submitExternalImages(adapter, text, imgs, rejected, "Room")
+}
+
+// submitExternalImages is the shared tail of SubmitExternalContent and
+// SubmitExternalImages: the images as pending attachments, the rejected ones
+// as error entries (labelled by source: "Remote" / "Room"), the prompt
+// through submitExternal on the UI thread, with the busy / abandoned contract
+// SubmitExternalFromResult documents.
+func (s *Shell) submitExternalImages(adapter, text string, imgs []attachedImage, rejected []string, source string) string {
 	if text == "" && len(imgs) == 0 {
 		if len(rejected) > 0 {
 			return s.trUI("The image could not be read: ") + rejected[0]
@@ -2687,7 +2732,7 @@ func (s *Shell) SubmitExternalContent(adapter, text string, blocks []provider.Co
 			s.appendEntry(&Entry{Kind: EntrySystem, Text: "Attached image: " + img.placeholder}, true)
 		}
 		for _, r := range rejected {
-			s.appendEntry(&Entry{Kind: EntryError, Text: "Remote image rejected: " + r}, true)
+			s.appendEntry(&Entry{Kind: EntryError, Text: source + " image rejected: " + r}, true)
 		}
 		prev := s.composerMode
 		if prev != composerNormal {

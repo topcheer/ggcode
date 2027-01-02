@@ -11,6 +11,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	ggimage "github.com/topcheer/ggcode/internal/image"
 	"github.com/topcheer/ggcode/internal/peers"
 	"github.com/topcheer/ggcode/internal/util"
 	"github.com/topcheer/go-opentui/core"
@@ -128,6 +129,19 @@ type RoomViewOptions struct {
 	Tr func(string) string
 	// OnSay receives the composer's submitted text.
 	OnSay func(text string)
+	// OnSayImages receives a submit that carries pasted images (the paths
+	// under the Room's attachments dir, AttachmentsDir); nil keeps OnSay for
+	// every submit and the images go with it as markers only (OnSay gets the
+	// text, the host's post carries no image).
+	OnSayImages func(text string, images []string)
+	// AttachmentsDir is the Room's attachments directory
+	// (image.AttachmentsDir of the host's Room data dir), where a pasted image
+	// is saved; nil or "" leaves Ctrl+V to the text paste - the view cannot
+	// keep an image for the post.
+	AttachmentsDir func() string
+	// ClipboardImages overrides clipboard image discovery in tests (the Shell's
+	// ClipboardImageProvider); nil reads the OS clipboard.
+	ClipboardImages func() ([]ggimage.Image, error)
 	// OnReply receives the composer's submitted answer to a card (the
 	// inbox's Enter or an option click prefilled it): the host threads the
 	// post under the card's row (in_reply_to). nil keeps OnSay for every
@@ -174,6 +188,10 @@ type RoomRow struct {
 	// CardResolved is true when the card's author closed it (room_say with
 	// `close_card`): the inbox drops it like an answered card.
 	CardResolved bool
+	// Images is how many image attachments the message carries (the Room
+	// message's Images): the row shows one [image] marker per attachment
+	// after the text - the files themselves go to the seats the post woke.
+	Images int
 }
 
 // AgentRow is one block of the AGENTS sidebar.
@@ -262,6 +280,13 @@ type RoomView struct {
 	closedUntil time.Time
 	copiedURL   string
 	noticeTimer *time.Timer
+	// stripNotice is a transient strip line (an image that could not be
+	// attached, a removed one): shown in the warning colour until its timer.
+	stripNotice string
+
+	// pendingImages are the paths of the images pasted in the composer and
+	// waiting for the next post (room_view_images.go), oldest first.
+	pendingImages []string
 
 	// mdRows caches each seat row's markdown body across refreshes (UI thread
 	// only; room_view_markdown.go).
@@ -740,6 +765,10 @@ func messageText(m RoomRow) string {
 	}
 	if reply {
 		text = "↳ " + text
+	}
+	// One marker per image attachment (the seats it woke read the files).
+	for i := 0; i < m.Images; i++ {
+		text = strings.TrimSpace(text + " " + peers.ImageMarker)
 	}
 	return text
 }
@@ -1325,6 +1354,7 @@ func (v *RoomView) clearNotice() {
 		v.noticeTimer = nil
 	}
 	v.closedName, v.closedUntil, v.copiedURL = "", time.Time{}, ""
+	v.stripNotice = ""
 	v.refreshStrip()
 }
 
@@ -1792,7 +1822,7 @@ func (v *RoomView) refreshStrip() {
 		return
 	}
 	h := 0
-	if v.mention.active || v.slash.active || v.armedName != "" || v.closedName != "" || v.copiedURL != "" {
+	if v.mention.active || v.slash.active || v.armedName != "" || v.closedName != "" || v.copiedURL != "" || v.stripNotice != "" || len(v.pendingImages) > 0 {
 		h = 1
 	}
 	if h == 0 && v.stripH == 0 {
@@ -1829,6 +1859,16 @@ func (v *RoomView) drawStrip(n *core.Node, ctx *core.DrawContext) {
 	}
 	if v.copiedURL != "" {
 		ctx.Text(x, y, textutil.Truncate(v.trf("Copied %s", v.copiedURL), w, "…"), core.Style{Fg: th.Success, Bg: th.Panel}, "")
+		return
+	}
+	if v.stripNotice != "" {
+		ctx.Text(x, y, textutil.Truncate(v.stripNotice, w, "…"), core.Style{Fg: th.Warning, Bold: true, Bg: th.Panel}, "")
+		return
+	}
+	if len(v.pendingImages) > 0 {
+		// The pasted images waiting for the post (room_view_images.go).
+		line := v.trf(roomImagesPendingLine, len(v.pendingImages))
+		ctx.Text(x, y, textutil.Truncate(line, w, "…"), core.Style{Fg: th.Accent, Bg: th.Panel}, "")
 		return
 	}
 	if v.slash.active && len(v.slash.matches) > 0 {
@@ -1934,6 +1974,9 @@ func (v *RoomView) buildComposer(root *core.Node) {
 		if v.paletteKey(ev) {
 			return true
 		}
+		if v.imageKey(ev) {
+			return true
+		}
 		if v.mentionKey(ev) {
 			return true
 		}
@@ -1976,17 +2019,27 @@ func (v *RoomView) submit(text string) {
 	// Read the target before Clear: the empty composer is no longer an answer.
 	target := v.replyTarget
 	v.replyTarget = 0
+	images := v.takePendingImages()
 	v.composer.Clear()
 	v.recomputeMention()
 	v.backToLatest()
 	text = strings.TrimSpace(text)
-	if text == "" {
+	if text == "" && len(images) == 0 {
 		return
 	}
 	// An answer prefilled by the inbox is threaded under the card's row so
 	// the seat sees what it answers; the host falls back to a plain post.
-	if target != 0 && v.opts.OnReply != nil {
+	// With pasted images it goes as a plain post carrying them (the host's
+	// reply path takes text only): the seat is mentioned, so it still wakes.
+	if target != 0 && v.opts.OnReply != nil && len(images) == 0 {
 		v.opts.OnReply(text, target)
+		return
+	}
+	if len(images) > 0 && v.opts.OnSayImages != nil {
+		v.opts.OnSayImages(text, images)
+		return
+	}
+	if text == "" {
 		return
 	}
 	if fn := v.opts.OnSay; fn != nil {

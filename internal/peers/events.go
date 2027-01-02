@@ -85,6 +85,10 @@ type RoomPostData struct {
 	// Card rides along when the post is a card to the human (card.go); a
 	// client that does not know it ignores the field.
 	Card *RoomCard `json:"card,omitempty"`
+	// Images counts the post's image attachments (one [image] marker each:
+	// Message.Images): the files are local to the host, so clients get the
+	// count to show, never the bytes.
+	Images int `json:"images,omitempty"`
 }
 
 // AgentSpawnData is the payload of an agent_spawn event (identity and where
@@ -466,7 +470,7 @@ func boardEvent(f *Fleet, reason string) FleetEvent {
 }
 
 func roomPostData(m Message) RoomPostData {
-	return RoomPostData{From: m.From, Kind: m.Kind, Text: m.Text, Mentions: m.Mentions, InReplyTo: m.InReplyTo, Task: m.Task, Urgent: m.Urgent, Card: m.Card}
+	return RoomPostData{From: m.From, Kind: m.Kind, Text: m.Text, Mentions: m.Mentions, InReplyTo: m.InReplyTo, Task: m.Task, Urgent: m.Urgent, Card: m.Card, Images: len(m.Images)}
 }
 
 // SetFocus records which agent panel the human looks at ("" = the Room view)

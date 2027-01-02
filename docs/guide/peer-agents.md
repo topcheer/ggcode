@@ -109,6 +109,21 @@ This page describes the terminal UI; the other surfaces of the same Room
   completes (it does not send), `Esc` closes the list. An @ to a **busy** agent
   is inserted at its next LLM round (like typing in its panel) - a running tool
   call is never interrupted; only you can cancel it.
+- **Images** attach to the post you are about to send: pasting an image in the
+  Room composer (`Ctrl+V`, the home panel's gesture) saves it under the
+  Room's data dir (`<room dir>/attachments/<timestamp>-<name>`) and the post
+  carries it by path (`images` on the Room message, next to `text`; the strip
+  says `1 image(s) attached · Enter sends · Backspace removes`, and
+  `Backspace` on an empty composer drops the newest one). At most **4 images
+  per post, 10 MB each, images only** - more, or a non-image, is left out
+  with a line in the strip. Every seat the post wakes - the agents it
+  mentions, the Room host for a bare post, every `all` subscriber - reads
+  the images as image input on that turn (the same image blocks a pasted
+  image gets in a panel, with their paths as a hint for a model without
+  vision); everyone else sees one `[image]` marker per attachment in the
+  stream, in digests and in `room_history`. `room_say` and cards are
+  unchanged: agents post text. A photo sent over IM attaches the same way
+  (see *Other surfaces*).
 - **Turn ends**: a turn the Room started that ends without a Room post is
   announced once (`reviewer 完成了本回合（未在 Room 发言，Enter 打开面板查看）`);
   seats that end within a short window of each other share one summary row
@@ -704,7 +719,14 @@ Every surface talks to the **same** Room, roster and Board of the process:
   session added to the Room) reaches that agent: a message naming nobody gets
   its `@name` added, so the chat follows its session into the Room.
   `/room close` hands every chat back to the single-agent relay (the process's
-  active session) - IM is the Room only while the Room is on. See
+  active session) - IM is the Room only while the Room is on. A **photo** you
+  send (Telegram, QQ, Discord, Feishu, Slack, WeCom - the adapters that
+  already fetch inbound media) is attached to your Room post exactly like the
+  composer's paste: saved under the Room's attachments dir, read by the
+  seats the post wakes, `📎 2 image(s) attached to your Room post` in the
+  chat (4 per message, 10 MB each; a document or an image the adapter only
+  named by URL stays a `[Attached … path/url: …]` line in the text and the
+  chat says it was not attached). See
   [im-integration.md](im-integration.md#im-is-the-room).
 - **LAN chat** - remote members and cross-machine asks, see above.
 
