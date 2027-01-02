@@ -1,6 +1,22 @@
 package main
 
-import "testing"
+import (
+	"os"
+	"strings"
+	"testing"
+)
+
+// openTUI2Browser used to return cmd.Start() with no Wait, leaving one zombie
+// per URL opened from the TUI. It must stay on the shared reaping launcher.
+func TestOpenTUI2BrowserUsesReapingLauncher(t *testing.T) {
+	src, err := os.ReadFile("tui2_open.go")
+	if err != nil {
+		t.Fatalf("read tui2_open.go: %v", err)
+	}
+	if !strings.Contains(string(src), "return startBrowserLauncher(cmd)") {
+		t.Fatal("openTUI2Browser no longer uses startBrowserLauncher; the browser process would leak as a zombie")
+	}
+}
 
 func TestOpenTUI2BrowserRejectsNonHTTPURLs(t *testing.T) {
 	for _, target := range []string{"", "file:///etc/passwd", "javascript:alert(1)", "not a url"} {

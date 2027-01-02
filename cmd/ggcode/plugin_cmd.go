@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"strings"
@@ -275,16 +276,11 @@ func newPluginTestCmd(cfgFile *string) *cobra.Command {
 				return fmt.Errorf("starting plugin: %w", err)
 			}
 
-			reader := bufio.NewReader(stdout)
-			handshakeLine, err := reader.ReadString('\n')
+			handshakeLine, err := readPluginHandshake(testCmd, stdout)
 			if err != nil {
-				_ = testCmd.Process.Kill()
-				return fmt.Errorf("reading handshake from plugin stdout: %w", err)
+				return err
 			}
 			handshakeLine = strings.TrimSpace(handshakeLine)
-
-			_ = testCmd.Process.Kill()
-			_, _ = testCmd.Process.Wait()
 
 			parts := strings.Split(handshakeLine, "|")
 			if len(parts) < 5 {
@@ -309,6 +305,21 @@ func newPluginTestCmd(cfgFile *string) *cobra.Command {
 			return nil
 		},
 	}
+}
+
+func readPluginHandshake(cmd *exec.Cmd, stdout io.Reader) (string, error) {
+	line, readErr := bufio.NewReader(stdout).ReadString('\n')
+	if cmd.Process != nil {
+		_ = cmd.Process.Kill()
+	}
+	// Process.Wait only reaps the OS child; Cmd.Wait also releases the pipe
+	// descriptors and records ProcessState. It must run on every exit path,
+	// including a handshake that never arrived.
+	_ = cmd.Wait()
+	if readErr != nil {
+		return "", fmt.Errorf("reading handshake from plugin stdout: %w", readErr)
+	}
+	return line, nil
 }
 
 func validatePluginInstallShape(pluginType string, positionals []string) (string, error) {

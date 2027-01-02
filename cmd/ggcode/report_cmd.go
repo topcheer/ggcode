@@ -108,13 +108,14 @@ var waitBrowserLauncher = func(c *exec.Cmd) { _ = c.Wait() }
 // `cmd /c start`) and reaps it in the background: the launcher exits as soon as
 // it has handed the URL to the browser, but without a Wait every call left a
 // zombie behind for the life of the process.
-func startBrowserLauncher(c *exec.Cmd) {
+func startBrowserLauncher(c *exec.Cmd) error {
 	if c == nil {
-		return
+		return nil
 	}
 	if err := c.Start(); err != nil {
 		debug.Log("cmd", "open browser: %v", err)
-		return
+		return err
 	}
 	safego.Go("cmd.browserLauncher", func() { waitBrowserLauncher(c) })
+	return nil
 }

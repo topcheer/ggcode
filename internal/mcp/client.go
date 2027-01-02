@@ -246,7 +246,11 @@ func (c *Client) Start(ctx context.Context) error {
 	c.mu.Unlock()
 
 	safego.Go("mcp.procWatch", func() {
-		<-stderrDone
+		// A server such as npm/go run/uvx can exit while a descendant still
+		// holds the inherited stderr pipe. Waiting for EOF before Wait left the
+		// direct child a zombie for the life of the parent (the Room host had
+		// hundreds). Give stderr a short drain window, then always reap.
+		waitForStderrDrain(stderrDone, mcpStderrDrainGrace)
 		_ = cmd.Wait()
 
 		close(c.procWaitDone)
@@ -259,6 +263,20 @@ func (c *Client) Start(ctx context.Context) error {
 	})
 
 	return nil
+}
+
+// mcpStderrDrainGrace bounds how long the process watcher waits for stderr EOF
+// before reaping the child. Normal servers close stderr on exit and finish the
+// drain immediately; a forking server's descendant may keep it open forever.
+const mcpStderrDrainGrace = time.Second
+
+func waitForStderrDrain(done <-chan struct{}, grace time.Duration) {
+	timer := time.NewTimer(grace)
+	defer timer.Stop()
+	select {
+	case <-done:
+	case <-timer.C:
+	}
 }
 
 const latestMCPProtocolVersion = "2025-11-25"

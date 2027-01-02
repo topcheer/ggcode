@@ -51,6 +51,43 @@ func TestTargetMonitorReapsExitedFFmpeg(t *testing.T) {
 	}
 }
 
+func TestTargetReapsWhenDescendantHoldsStderr(t *testing.T) {
+	dir := t.TempDir()
+	fake := filepath.Join(dir, "ffmpeg")
+	script := "#!/bin/sh\n" +
+		"case \"$1\" in\n" +
+		"  -version) echo 'ffmpeg version 6.1.2 fake'; exit 0;;\n" +
+		"  *) sleep 6 >&2 & exit 0;;\n" +
+		"esac\n"
+	if err := os.WriteFile(fake, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+	target := NewTarget("test", "rtmp://example.invalid/app/key")
+	if _, err := target.Connect(); err != nil {
+		t.Fatalf("Connect with fake ffmpeg: %v", err)
+	}
+	t.Cleanup(target.Stop)
+
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		if target.State() == TargetError {
+			target.mu.Lock()
+			cmd := target.cmd
+			target.mu.Unlock()
+			if cmd != nil && cmd.ProcessState != nil {
+				return
+			}
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	target.mu.Lock()
+	cmd := target.cmd
+	target.mu.Unlock()
+	t.Fatalf("target monitor did not reap ffmpeg while a descendant held stderr (cmd=%v)", cmd)
+}
+
 func TestTargetMonitorStaleCmdDoesNotKillNewSession(t *testing.T) {
 	dir := t.TempDir()
 	fake := filepath.Join(dir, "ffmpeg")

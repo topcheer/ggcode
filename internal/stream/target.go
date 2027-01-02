@@ -158,7 +158,7 @@ func (t *Target) Connect() (io.Writer, error) {
 	monCmd := t.cmd
 	monName := t.name
 	safego.Go("stream.targetMonitor", func() {
-		<-stderrDone
+		waitForFFmpegStderrDrain(stderrDone)
 		werr := monCmd.Wait()
 		t.mu.Lock()
 

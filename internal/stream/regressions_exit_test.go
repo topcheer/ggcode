@@ -87,6 +87,38 @@ func TestIssue1292_CrashClearsRunning(t *testing.T) {
 	}
 }
 
+// A fake ffmpeg that exits while a child keeps stderr open must still be
+// Wait()ed by the monitor. The old monitor waited for stderr EOF first, so the
+// direct ffmpeg child stayed a zombie for the life of the host.
+func TestEncoderReapsWhenDescendantHoldsStderr(t *testing.T) {
+	fakeFFmpegDir(t, "sleep 30 >&2 & exit 0\n")
+	enc := NewEncoder(4, 4, 26, 1, "libx264")
+	if err := enc.Start(); err != nil {
+		t.Skipf("fake ffmpeg start failed: %v", err)
+	}
+	t.Cleanup(func() { _ = enc.Stop() })
+
+	enc.mu.Lock()
+	exitCh := enc.exitCh
+	enc.mu.Unlock()
+	select {
+	case <-exitCh:
+	case <-time.After(5 * time.Second):
+		t.Fatal("encoder monitor did not reap ffmpeg while a descendant held stderr")
+	}
+
+	enc.mu.Lock()
+	cmd := enc.cmd
+	reaped := enc.exitCh == nil && !enc.running && enc.stdout == nil
+	enc.mu.Unlock()
+	if !reaped {
+		t.Fatal("encoder monitor did not clear its exit state after Wait")
+	}
+	if cmd == nil || cmd.ProcessState == nil {
+		t.Fatal("ffmpeg child has no ProcessState: cmd.Wait did not run")
+	}
+}
+
 // ---- from zz_issue3154_test.go ----
 
 func TestIssue3154_ReadErrorExitStopsTargets(t *testing.T) {

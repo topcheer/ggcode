@@ -1900,7 +1900,7 @@ func openTUI2Browser(target string) error {
 	default:
 		cmd = exec.Command("xdg-open", target)
 	}
-	return cmd.Start()
+	return startBrowserLauncher(cmd)
 }
 
 // openTUIModelOptions enumerates every configured vendor/endpoint model for
