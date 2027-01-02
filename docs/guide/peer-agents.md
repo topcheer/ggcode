@@ -110,8 +110,14 @@ This page describes the terminal UI; the other surfaces of the same Room
   is inserted at its next LLM round (like typing in its panel) - a running tool
   call is never interrupted; only you can cancel it.
 - **Turn ends**: a turn the Room started that ends without a Room post is
-  announced once (`reviewer 完成了本回合（没有在 Room 发言）· Enter 打开面板查看`);
-  a failed turn marks the agent `failed: <reason>` until its next turn; a
+  announced once (`reviewer 完成了本回合（未在 Room 发言，Enter 打开面板查看）`);
+  seats that end within a short window of each other share one summary row
+  (`5 个代理完成了本回合（未在 Room 发言，Enter 选中代理可打开其面板）`), so an
+  `@all` does not fill the Room with "finished" rows. The **home agent** and
+  the **Room host** never get that row - your own conversation is in the
+  panel you are in, and the host finishing quietly is not news - and home's
+  turn digest and finished stamp stay in its panel, out of the Room stream.
+  A failed turn marks the agent `failed: <reason>` until its next turn; a
   canceled one is silent. When the **Room host** dispatched that turn (its
   hand-off, its `peer_ask`, a task assignment - a steer by someone else
   mid-turn does not change that), the host is woken with the seat's last
@@ -547,7 +553,13 @@ process's agent* - and the Room answers **the sender only**:
   seat's own; a seat that never set one carries its default, which is never
   persisted. A roster publish that leaves the seat out and the next one that
   lists it again reload the persisted one rather than let the seat drift to
-  its default. The home agent keeps the process identity (the `nick_role` of the
+  its default. Every such event - a preload, a reload, a restore, a
+  `set_identity`, and a session switch that stamps the process identity into a
+  session directory holding none - is appended to `<lanchat dir>/identity.log`
+  with the directory and whether the identity came from its files or is the
+  seat's default, so a seat that comes back under a wrong name after a restart
+  can be traced (`tail identity.log`). The home agent keeps the process
+  identity (the `nick_role` of the
   process). A seat's DM to a seat of the **same** process loops back in the hub
   and enters the Room as its post to that agent (no HTTP); the target's answer
   is a Room reply the sender sees as a member.

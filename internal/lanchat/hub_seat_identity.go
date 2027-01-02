@@ -77,6 +77,7 @@ func (h *Hub) SetSeatIdentity(seat, nick, role, team string) (SeatIdentity, erro
 		h.seatIdentity = make(map[string]SeatIdentity)
 	}
 	h.seatIdentity[key] = next
+	sessionDir := h.seatSessionDir[key]
 	h.persistSeatIdentityLocked(key, next)
 	// Copy-on-write: a presence goroutine may be marshalling the roster it
 	// read under the lock, so the published slice is never mutated in place.
@@ -90,6 +91,7 @@ func (h *Hub) SetSeatIdentity(seat, nick, role, team string) (SeatIdentity, erro
 	h.agents = agents
 	h.mu.Unlock()
 
+	h.logSeatIdentity(seatIdentityEvent{kind: "set", seat: seatName, dir: sessionDir, id: next, ok: true, source: "set", prev: cur})
 	h.broadcastPresence()
 	safego.Go("lanchat.broadcastSeatNickChange", func() { h.broadcastSeatNickChange(seatName, next) })
 	debug.Log("lanchat", "seat %s identity: nick=%s role=%s team=%s", seatName, next.Nick, next.Role, next.Team)
@@ -302,6 +304,7 @@ func (h *Hub) restoreSeatIdentity(seat, baseDir, sessionID, workspace, role stri
 		h.seatPending[key] = seatPending{baseDir: baseDir, dir: dir, workspace: workspace, role: role}
 		if !preload {
 			h.mu.Unlock()
+			h.logSeatIdentity(seatIdentityEvent{kind: "restore", seat: seatName, dir: dir, source: "pending"})
 			return SeatIdentity{}, false
 		}
 		// The preload (the spawn path) loads the identity now as well, so the
@@ -312,7 +315,8 @@ func (h *Hub) restoreSeatIdentity(seat, baseDir, sessionID, workspace, role stri
 		}
 		h.registerSeatStoreLocked(key, baseDir, workspace)
 		h.loadSeatIdentityLocked(key, seatName, baseDir, dir, workspace, role)
-		if _, ok := h.seatIdentity[key]; !ok {
+		_, persisted := h.seatIdentity[key]
+		if !persisted {
 			// Nothing persisted: the default the row will carry once added
 			// (seatDefaultIdentity), known early for the same reason.
 			if id, ok := seatDefaultIdentity(seatName, role, workspace, h.workspace); ok {
@@ -321,6 +325,7 @@ func (h *Hub) restoreSeatIdentity(seat, baseDir, sessionID, workspace, role stri
 		}
 		id := h.seatIdentity[key]
 		h.mu.Unlock()
+		h.logSeatIdentity(seatIdentityEvent{kind: "preload", seat: seatName, dir: dir, id: id, ok: id != SeatIdentity{}, source: seatIdentitySource(persisted, id != SeatIdentity{})})
 		debug.Log("lanchat", "seat %s identity preloaded from %s: nick=%s role=%s team=%s", seatName, dir, id.Nick, id.Role, id.Team)
 		return id, id != SeatIdentity{}
 	}
@@ -330,6 +335,7 @@ func (h *Hub) restoreSeatIdentity(seat, baseDir, sessionID, workspace, role stri
 	}
 	h.registerSeatStoreLocked(key, baseDir, workspace)
 	h.loadSeatIdentityLocked(key, seatName, baseDir, dir, workspace, role)
+	_, persisted := h.seatIdentity[key]
 	agents := make([]AgentInfo, len(h.agents))
 	copy(agents, h.agents)
 	for i := range agents {
@@ -345,6 +351,7 @@ func (h *Hub) restoreSeatIdentity(seat, baseDir, sessionID, workspace, role stri
 	h.agents = agents
 	id, ok := h.seatIdentityForLocked(key)
 	h.mu.Unlock()
+	h.logSeatIdentity(seatIdentityEvent{kind: "restore", seat: seatName, dir: dir, id: id, ok: ok, source: seatIdentitySource(persisted, ok)})
 	if changed {
 		h.broadcastPresence()
 	}
@@ -494,21 +501,26 @@ func (h *Hub) seatLANNick(seat string) string {
 // comes back - a roster rebuilt, a publish that left the seat out - the
 // persisted identity is reloaded from there instead of the seat drifting to
 // its default (owner report 2027-01-01: a seat came back as `<team>_dev`).
-func (h *Hub) applySeatIdentitiesLocked(agents []AgentInfo) []AgentInfo {
+func (h *Hub) applySeatIdentitiesLocked(agents []AgentInfo) ([]AgentInfo, []seatIdentityEvent) {
 	if len(h.seatIdentity) == 0 && len(h.seatPending) == 0 && len(h.seatSessionDir) == 0 && len(h.seatStoreRef) == 0 {
-		return agents
+		return agents, nil
 	}
 	applied := make([]AgentInfo, len(agents))
 	copy(applied, agents)
 	present := make(map[string]bool, len(applied))
+	// The reloads this publish performed, for the identity log once the lock
+	// is released (logSeatIdentityEvents; the file write never runs under h.mu).
+	var events []seatIdentityEvent
 	for i := range applied {
 		key := strings.ToLower(applied[i].Name)
 		present[key] = true
+		loaded, dir := false, ""
 		// A restore recorded before the seat joined the roster loads now -
 		// unless the row turns out to be the Room host (the build passed an
 		// empty role): it never carries a seat identity.
 		if p, ok := h.seatPending[key]; ok && applied[i].Role != "room" {
 			delete(h.seatPending, key)
+			dir = p.dir
 			if p.dir != "" {
 				if h.seatSessionDir == nil {
 					h.seatSessionDir = make(map[string]string)
@@ -517,17 +529,34 @@ func (h *Hub) applySeatIdentitiesLocked(agents []AgentInfo) []AgentInfo {
 			}
 			h.registerSeatStoreLocked(key, p.baseDir, p.workspace)
 			h.loadSeatIdentityLocked(key, applied[i].Name, p.baseDir, p.dir, p.workspace, p.role)
+			loaded = true
 		} else if _, ok := h.seatIdentity[key]; !ok && applied[i].Role != "room" {
 			// The row left a publish and came back: its in-memory identity
 			// was forgotten with the row, its store and session directory
 			// stayed - the persisted one wins over the default.
 			if ref, ok := h.seatStoreRef[key]; ok {
+				if d := h.seatSessionDir[key]; d != "" {
+					dir = d
+				}
 				h.loadSeatIdentityLocked(key, applied[i].Name, ref.baseDir, h.seatSessionDir[key], applied[i].Workspace, applied[i].Role)
-			} else if dir := h.seatSessionDir[key]; dir != "" {
-				h.loadSeatIdentityLocked(key, applied[i].Name, "", dir, applied[i].Workspace, applied[i].Role)
+				loaded = true
+			} else if d := h.seatSessionDir[key]; d != "" {
+				dir = d
+				h.loadSeatIdentityLocked(key, applied[i].Name, "", d, applied[i].Workspace, applied[i].Role)
+				loaded = true
 			}
 		}
-		if id, ok := h.seatIdentity[key]; ok {
+		id, has := h.seatIdentity[key]
+		if loaded {
+			// A reload only ever stores a persisted identity (loadSeatIdentityLocked
+			// clears the entry when the directory holds none).
+			source := "none"
+			if has {
+				source = "persisted"
+			}
+			events = append(events, seatIdentityEvent{kind: "reload", seat: applied[i].Name, dir: dir, id: id, ok: has, source: source})
+		}
+		if has {
 			applied[i].Nick, applied[i].Team = id.LANNick(), id.Team
 		}
 	}
@@ -540,7 +569,19 @@ func (h *Hub) applySeatIdentitiesLocked(agents []AgentInfo) []AgentInfo {
 			}
 		}
 	}
-	return applied
+	return applied, events
+}
+
+// seatIdentitySource names where a restore's identity came from, for the
+// identity log: the session directory's files, the row's default, or none.
+func seatIdentitySource(persisted, has bool) string {
+	switch {
+	case persisted:
+		return "persisted"
+	case has:
+		return "default"
+	}
+	return "none"
 }
 
 // ClearSeatIdentity puts a seat back on its default (the identity

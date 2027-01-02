@@ -15,6 +15,7 @@ import (
 // announced while a failed or canceled one is not.
 func TestFleetUnreadBadgesAndTurnEndNotice(t *testing.T) {
 	f, _, _ := newTestFleet(t, 6)
+	timers := useFinishedTimers(f)
 	f.SetEventSink(func(FleetEvent) {})
 	if _, err := f.Spawn(AgentSpec{Name: "home", Role: "main", Workspace: "/host/ws", Home: true}, &fakeRunner{}, ""); err != nil {
 		t.Fatal(err)
@@ -66,6 +67,7 @@ func TestFleetUnreadBadgesAndTurnEndNotice(t *testing.T) {
 		t.Fatal("a working agent carries a start time")
 	}
 	f.SetStatus("reviewer", false)
+	timers.settle()
 	if n := countNotices(f, "reviewer finished its turn"); n != 1 {
 		t.Fatalf("said-nothing notice = %d, want 1", n)
 	}
@@ -77,6 +79,7 @@ func TestFleetUnreadBadgesAndTurnEndNotice(t *testing.T) {
 		t.Fatalf("a Room post clears the badge, got %d", rv.Unread)
 	}
 	f.SetStatus("reviewer", false)
+	timers.settle()
 	if n := countNotices(f, "reviewer finished its turn"); n != 1 {
 		t.Fatalf("a turn that posted must not be announced, notices = %d", n)
 	}
@@ -99,8 +102,154 @@ func TestFleetUnreadBadgesAndTurnEndNotice(t *testing.T) {
 	if rv.Status != StatusIdle || !rv.WorkingSince.IsZero() {
 		t.Fatalf("a canceled turn goes idle silently, got %q since %v", rv.Status, rv.WorkingSince)
 	}
+	timers.settle()
 	if n := countNotices(f, "reviewer finished its turn"); n != 1 {
 		t.Fatalf("failed/canceled turns must not be announced, notices = %d", n)
+	}
+}
+
+// TestFleetFinishedNoticeSkipsHomeAndHost pins the owner report 2027-01-02
+// ("home agent的轮次stats和完成时间打印到了room窗口"): the home agent's turn is
+// the human's own conversation - its outcome is in the panel the human is in -
+// and the Room host finishing quietly is not news, so neither gets a
+// "finished its turn without posting" row however it was woken. A seat's
+// silent turn still does, and the host still hears of a home turn it
+// dispatched (reportSeatFinished is unchanged).
+func TestFleetFinishedNoticeSkipsHomeAndHost(t *testing.T) {
+	f, runners := loopFleet(t, 6)
+	timers := useFinishedTimers(f)
+	host := runners[NameRoom]
+	// The host dispatches home and dev, then the human addresses home and -
+	// last, so its turn ends with nothing said - the host itself. All three
+	// end their turn without a Room post.
+	if _, err := f.Say(NameRoom, "@home what is the build status?"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.Say(NameRoom, "@dev fix the flaky test"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.HumanSay("@home and the lint?"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.HumanSay("team, anything blocking?"); err != nil {
+		t.Fatal(err)
+	}
+	waitSubmitted(t, runners["home"], 2)
+	waitSubmitted(t, runners["dev"], 1)
+	waitSubmitted(t, host, 1)
+	nHost := len(host.texts())
+	for _, name := range []string{"home", NameRoom, "dev"} {
+		f.SetStatus(name, true)
+		f.SetStatus(name, false)
+	}
+	// The host still hears of the home turn it dispatched (dev's report follows
+	// in the same loop, so read the one right after nHost).
+	got := waitSubmitted(t, host, nHost+1)
+	if !strings.Contains(got[nHost], "home finished its turn without posting") {
+		t.Fatalf("a dispatched home turn must still be reported to the host, got %q", got[nHost])
+	}
+	if n := timers.settle(); n != 1 {
+		t.Fatalf("only the seat's turn opens a finished-rows window, got %d", n)
+	}
+	if n := countNotices(f, "without posting in the Room"); n != 1 || countNotices(f, "dev finished its turn") != 1 {
+		t.Fatalf("only the seat's silent turn is announced, got %d rows", n)
+	}
+	for _, m := range f.Room().Messages() {
+		if m.Kind == KindNotice && (strings.Contains(m.Text, "home finished") || strings.Contains(m.Text, "room finished")) {
+			t.Fatalf("home's and the host's turns must not reach the Room stream, got %q", m.Text)
+		}
+	}
+	// The home agent woken the way a single-agent session is (no host left:
+	// closing dev prunes it with its last worker, so the bare post is home's)
+	// is the same conversation: no row either.
+	if _, err := f.Close("dev", Human, true); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := f.Agent(NameRoom); ok {
+		t.Fatal("fixture: closing the last worker must prune the Room host")
+	}
+	nHome := len(runners["home"].texts())
+	if _, err := f.HumanSay("and now?"); err != nil {
+		t.Fatal(err)
+	}
+	waitSubmitted(t, runners["home"], nHome+1)
+	f.SetStatus("home", true)
+	f.SetStatus("home", false)
+	timers.settle()
+	if n := countNotices(f, "without posting in the Room"); n != 1 {
+		t.Fatalf("a bare post to home is the human's own conversation, got %d rows", n)
+	}
+}
+
+// TestFleetFinishedNoticeBatchesSeats pins the other half of the owner
+// report 2027-01-02 (one @all-style post woke ~20 seats and the Room got ~20
+// rows): seats that end a Room-started turn without a post inside the
+// window share ONE summary row naming the count; a seat alone in a later
+// window keeps the per-seat row; a seat that left before the window closed
+// is not announced.
+func TestFleetFinishedNoticeBatchesSeats(t *testing.T) {
+	f, runners := loopFleet(t, 6)
+	timers := useFinishedTimers(f)
+	seats := []string{"dev", "qa", "docs", "ops", "sec"}
+	for _, name := range seats[1:] {
+		r, err := f.Build(AgentSpec{Name: name})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.Spawn(AgentSpec{Name: name, Role: "main", Workspace: "/wt/" + name}, r, ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := f.Say(NameRoom, "@dev @qa @docs @ops @sec status please"); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range seats {
+		waitSubmitted(t, runners[name], 1)
+	}
+	// Five seats end their turn without posting, inside one window.
+	for _, name := range seats {
+		f.SetStatus(name, true)
+		f.SetStatus(name, false)
+	}
+	if n := countNotices(f, "without posting in the Room"); n != 0 {
+		t.Fatalf("the rows wait for the window, got %d", n)
+	}
+	if n := timers.settle(); n != 1 {
+		t.Fatalf("the five seats share one window, got %d flushes", n)
+	}
+	if n := countNotices(f, "without posting in the Room"); n != 1 {
+		t.Fatalf("five seats inside the window must yield exactly one row, got %d", n)
+	}
+	if n := countNotices(f, "5 agents finished their turn without posting in the Room"); n != 1 {
+		t.Fatalf("the summary row must name the count, got %d", n)
+	}
+	// A lone seat in the next window keeps the per-seat row.
+	if _, err := f.Say(NameRoom, "@dev once more"); err != nil {
+		t.Fatal(err)
+	}
+	waitSubmitted(t, runners["dev"], 2)
+	f.SetStatus("dev", true)
+	f.SetStatus("dev", false)
+	if n := countNotices(f, "without posting in the Room"); n != 1 {
+		t.Fatalf("no row before the window closes, got %d", n)
+	}
+	timers.settle()
+	if n := countNotices(f, "dev finished its turn without posting in the Room (Enter opens its panel)"); n != 1 {
+		t.Fatalf("a seat alone keeps its row, got %d", n)
+	}
+	// A seat that left before the window closed is not announced.
+	if _, err := f.Say(NameRoom, "@qa quick"); err != nil {
+		t.Fatal(err)
+	}
+	waitSubmitted(t, runners["qa"], 2)
+	f.SetStatus("qa", true)
+	f.SetStatus("qa", false)
+	if pending, err := f.Close("qa", Human, true); err != nil || pending {
+		t.Fatalf("Close qa = pending %v, %v", pending, err)
+	}
+	timers.settle()
+	if n := countNotices(f, "without posting in the Room"); n != 2 {
+		t.Fatalf("a seat that left is not announced, got %d rows", n)
 	}
 }
 
