@@ -32,6 +32,23 @@ func TestLanChatListShowsTheFleetRoster(t *testing.T) {
 	}
 }
 
+// TestLanChatListNamesAWorkingSeat: a seat that is not idle says so on the
+// agents= line ("[working]") - a seat whose sub-agents or teammates run is
+// announced working by its host (owner request 2027-01-02) - so a sender
+// reads which agent of a peer is active; idle seats stay bare.
+func TestLanChatListNamesAWorkingSeat(t *testing.T) {
+	tool, hub := newTestLanChatTool(t)
+	hub.HandlePresence(lanchat.Participant{NodeID: "node-box", HumanNick: "box_dev", AgentNick: "box_dev_agent", Online: true,
+		Agents: []lanchat.AgentInfo{{Name: "room", Role: "room", Status: "idle"}, {Name: "builder", Role: "developer", Status: "working"}}})
+	result, err := tool.Execute(context.Background(), json.RawMessage(`{"action":"list"}`))
+	if err != nil {
+		t.Fatalf("Execute returned error: %v", err)
+	}
+	if !strings.Contains(result.Content, "agents=room:room,builder:developer [working]") {
+		t.Fatalf("a working seat must be marked on the agents= line:\n%s", result.Content)
+	}
+}
+
 // TestLanChatSendToAgentRidesTheWire: the send action's to_agent reaches the
 // recipient as Message.ToAgent on a direct message to its agent role (and
 // the approval rule is untouched: a human's DM to an agent still waits).

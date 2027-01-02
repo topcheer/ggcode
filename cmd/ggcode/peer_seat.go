@@ -823,6 +823,19 @@ func (h *peerHost) buildPeerSeat(spec peers.AgentSpec) (*peerSeat, error) {
 		if stop := wireOpenTUIIntentions(sh, registry, wd); stop != nil {
 			s.stops = append(s.stops, stop)
 		}
+		// The seat's displayed status follows its children (sub-agents,
+		// teammates, named agents): the runtime wiring calls the hook from the
+		// managers' own callbacks - its sub-agent manager here, and the swarm
+		// manager onSwarmReady assigns below before any callback can fire -
+		// and the fleet folds the report into the status (peers.SetChildActivity).
+		// Routing never reads it: a mention still starts a normal turn
+		// (peers.Agent.Busy, child_activity.go).
+		deps.onChildActivity = func() {
+			if h.fleet != nil {
+				act := childActivityOf(s.subMgr, s.swarmMgr)
+				postUI(h.app, func() { h.fleet.SetChildActivity(name, act) })
+			}
+		}
 		wireOpenTUIRuntime(sh, ag, policy, cfg, registry, wd, ses.ID, deps, backend, func(m *swarm.Manager) { s.swarmMgr = m })
 		s.acpMgr.SetApprovalHandler(sh.RequestApproval)
 		// The LAN chat tool for a member: it reads the LAN (list, history,
@@ -1023,6 +1036,22 @@ func safeStop(fn func()) (err error) {
 	}()
 	fn()
 	return nil
+}
+
+// postUI runs fn on the App's UI thread without waiting for it. The fleet's
+// agent fields (Status, Child ...) are written there - SetStatus comes from
+// the shell's own turn callbacks on that thread - and the Room's refresh reads
+// them unlocked, so a report from another goroutine (the sub-agent and swarm
+// managers call their callbacks on their own goroutines) hops over instead of
+// writing in place. It must not wait for the UI thread: a cancel cascade there
+// waits for the managers' goroutines. Without an App (a headless host, tests)
+// fn runs inline.
+func postUI(app *opentui.App, fn func()) {
+	if app == nil {
+		fn()
+		return
+	}
+	app.Post(fn)
 }
 
 // build is the peers.Builder for the host.

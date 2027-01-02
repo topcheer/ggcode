@@ -971,13 +971,18 @@ func formatRosterDetail(p lanchat.Participant) string {
 	}
 	// The process's Room roster (what its host announces): "name:role" per
 	// agent, so a sender knows which agent a to_agent / "@<nick>-<agent>"
-	// addresses. Idle/busy lives in agent= above (the seat's single turn).
+	// addresses. Idle/busy lives in agent= above (the seat's single turn); an
+	// agent that is not idle - working, and a seat whose sub-agents or
+	// teammates run counts as working - says so after its role.
 	if len(p.Agents) > 0 {
 		agents := make([]string, 0, len(p.Agents))
 		for _, a := range p.Agents {
 			entry := a.Name
 			if a.Role != "" {
 				entry += ":" + a.Role
+			}
+			if a.Status != "" && a.Status != "idle" {
+				entry += " [" + a.Status + "]"
 			}
 			// A seat that ran set_identity shows its LAN nick and team: the
 			// same nick_role a standalone agent carries.

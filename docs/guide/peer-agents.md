@@ -76,6 +76,7 @@ This page describes the terminal UI; the other surfaces of the same Room
   (the browser's panel click) moves the TUI to that panel too - never off the
   Board you opened, nor off a panel with a draft or a dialog.
 - **Badges**: `① N` on an agent is output you have not seen - one count per item (a streamed reply is one item, however many chunks it arrives in; each tool call, result and reasoning block is one) while its panel was not the one open; opening the panel or the agent's own Room post clears it. `⚠ N` is open approvals. A working row shows `thinking…` until its first tool call, then the tool name and a running clock (`m:ss`); a failed or unavailable row shows the reason. `PgUp` / `PgDn` scroll the stream.
+- **A seat is working while its children run**: a seat whose own turn is idle but whose sub-agents, teammates (swarm) or named agents are active shows as working - the row's tool line names what runs (`subagent ×2`, `teammate reviewer`), the clock starts with the first child, and `fleet_summary` and the LAN roster (`agents=… [working]`, the process `busy`) say the same. A mention to that seat still starts a normal turn of its own: only a running main turn is steered.
 - **The stream follows its newest row**: `Enter` in the composer returns the
   stream to the bottom at once - the message you send is in view when the Room
   echoes it, and `Enter` on an empty line just jumps down. Scroll up (wheel,

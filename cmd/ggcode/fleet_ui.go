@@ -2173,6 +2173,12 @@ func (ui *fleetUI) refresh() {
 		if a.Ring != nil {
 			row.Tool = currentToolLabel(a.Ring)
 		}
+		if a.Status == peers.StatusWorking && !a.Busy() && a.Child.Active() {
+			// The seat's children run while its own turn is idle: the tool
+			// line says what runs ("subagent ×2", "teammate reviewer") instead
+			// of the last tool of a turn that already ended.
+			row.Tool = a.Child.Label()
+		}
 		if (a.Busy() || a.Status == peers.StatusWorking) && !a.WorkingSince.IsZero() {
 			row.Elapsed = elapsedLabel(time.Since(a.WorkingSince))
 		}

@@ -175,11 +175,14 @@ func (f *Fleet) SpawnBuilt(spec AgentSpec, model string) (*Agent, error) {
 // agent) answers "who is doing what" and "what did I miss" from. Every seat
 // is named by the id the human and the models read for it - its LAN identity
 // (SeatID) - never by its roster name (owner ruling 2027-01-01: no init-4 next
-// to DapperPanda_developer_agent in what a model reads).
+// to DapperPanda_developer_agent in what a model reads). A seat whose own turn
+// shows no tool names what runs instead - its sub-agents, teammates
+// (child_activity.go).
 //
 //	Fleet: 3 agent(s) · you are alice_dev_agent
 //	- alice_dev_agent · dev · working · model glm-5 · /host/ws · tool read_file · unread 2
 //	  charter: ...
+//	- bob_dev_agent · dev · working · /wt/bob · subagent ×2
 //	Guard: streak 2 of 6
 //	Board: 2 plan(s) active 1 · done 1 · tasks unassigned 1 · active 2 · accepted 3
 //	- 1 "Add login" active (coordinator alice_dev_agent, acceptance human): active 2 · accepted 1
@@ -187,12 +190,13 @@ func (f *Fleet) Summary(forAgent string) string {
 	type rosterRow struct {
 		a                 *Agent
 		status            string
+		child             ChildActivity
 		unread, approvals int
 	}
 	f.mu.Lock()
 	rows := make([]rosterRow, 0, len(f.agents))
 	for _, a := range f.agents {
-		rows = append(rows, rosterRow{a: a, status: a.Status, unread: a.Unread, approvals: a.Approvals})
+		rows = append(rows, rosterRow{a: a, status: a.Status, child: a.Child, unread: a.Unread, approvals: a.Approvals})
 	}
 	f.mu.Unlock()
 
@@ -219,6 +223,12 @@ func (f *Fleet) Summary(forAgent string) string {
 		}
 		if tool := currentTool(a, row.status); tool != "" {
 			fmt.Fprintf(&b, " · tool %s", tool)
+		} else if row.status == StatusWorking {
+			// No tool of its own: a seat whose children run says so instead
+			// ("subagent ×2", "teammate reviewer").
+			if label := row.child.Label(); label != "" {
+				fmt.Fprintf(&b, " · %s", label)
+			}
 		}
 		if row.unread > 0 {
 			fmt.Fprintf(&b, " · unread %d", row.unread)

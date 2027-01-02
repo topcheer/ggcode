@@ -2,6 +2,7 @@ package lanchat
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"time"
 )
@@ -121,5 +122,47 @@ func TestSetOnSelfNick(t *testing.T) {
 	case n := <-got:
 		t.Fatalf("a same-value re-set must not fire the callback: %q", n)
 	case <-time.After(300 * time.Millisecond):
+	}
+}
+
+// TestSelfPresenceBusyFollowsTheRoster: the process's agent=busy flag is its
+// own turn OR any agent of its Room roster working - a seat, or a seat whose
+// sub-agents / teammates run (the fleet reports those as working, owner
+// request 2027-01-02) - so peers read the process as active while its own
+// turn is idle, and idle again when the last seat stops.
+func TestSelfPresenceBusyFollowsTheRoster(t *testing.T) {
+	hub := newRosterHub(t)
+	if hub.SelfParticipant().AgentBusy {
+		t.Fatal("a hub without a turn and without a working seat is not busy")
+	}
+	hub.SetFleetRoster([]AgentInfo{{Name: "home", Role: "main", Status: "idle"}, {Name: "dev", Role: "developer", Status: "working"}})
+	p := hub.SelfParticipant()
+	if !p.AgentBusy {
+		t.Fatal("a working seat makes the process busy for its peers")
+	}
+	// What a peer's prompt then reads (workspace_agents.go): busy. (The
+	// bare hub has no nick or workspace of its own: the section needs both.)
+	peer := hub.SelfParticipant()
+	peer.AgentNick, peer.Workspace = "nova_developer_agent", "/w/repo"
+	if got := FormatWorkspaceAgents([]Participant{peer}, "/w/repo", "other"); !strings.Contains(got, "- nova_developer_agent (") || !strings.Contains(got, "): busy") {
+		t.Fatalf("a peer must read the process as busy while a seat works:\n%s", got)
+	}
+	// "busy" is the other word a host may announce.
+	hub.SetFleetRoster([]AgentInfo{{Name: "dev", Role: "developer", Status: "busy"}})
+	if !hub.SelfParticipant().AgentBusy {
+		t.Fatal("a seat announced busy makes the process busy")
+	}
+	// Every seat idle: idle again - and the shell's own flag still counts.
+	hub.SetFleetRoster([]AgentInfo{{Name: "home", Role: "main", Status: "idle"}, {Name: "dev", Role: "developer", Status: "idle"}})
+	if hub.SelfParticipant().AgentBusy {
+		t.Fatal("an idle roster must read idle again")
+	}
+	hub.SetAgentBusy(true)
+	if !hub.SelfParticipant().AgentBusy {
+		t.Fatal("the shell's own turn still makes the process busy")
+	}
+	hub.SetAgentBusy(false)
+	if hub.SelfParticipant().AgentBusy {
+		t.Fatal("an idle roster and an idle shell read idle")
 	}
 }
