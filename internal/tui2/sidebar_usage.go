@@ -47,6 +47,51 @@ func (s *Shell) stopSidebarUsage() {
 	}
 }
 
+// StartSidebarUsage starts the ambient usage probe for a shell that does not
+// run its own event loop. Run starts it for the shell on the App root; a panel
+// mounted on a FrameHost (a fleet seat) never goes through Run, so until this
+// existed its sidebar carried no usage block at all (owner report 2027-01-02:
+// home showed "Usage <vendor>" with its quota rows, every other seat's panel
+// showed none while /usage on the same seat worked). The host calls it when it
+// mounts the panel and again whenever it shows it (PanelShown). Idempotent: a
+// probe that is already running - Run's, or an earlier call's - is left alone.
+// The probe is the shell's own UsageResolver / UsageProvider, so a seat's row
+// describes its own session's provider, never home's.
+func (s *Shell) StartSidebarUsage() {
+	if s == nil {
+		return
+	}
+	s.startSidebarUsage()
+}
+
+// StopSidebarUsage stops the ambient probe when the panel is retired or its
+// seat closed (Run's exit path stops its own). Idempotent.
+func (s *Shell) StopSidebarUsage() {
+	if s == nil {
+		return
+	}
+	s.stopSidebarUsage()
+}
+
+// PanelShown tells a mounted panel (Options.FrameHost) that it just became the
+// screen on display; the host calls it from its screen switch, next to the
+// keymap and focus it rebinds there. The panel's sidebar then describes this
+// seat from its first visible frame: the usage probe starts if it had not
+// (StartSidebarUsage), and a panel that is already ticking but has no value
+// yet - the selection was not usable when it mounted, or nothing landed -
+// probes now instead of at the next tick. The token stat rows need no refresh:
+// the dashboard is drawn from the backend's live counters on every frame.
+func (s *Shell) PanelShown() {
+	if s == nil {
+		return
+	}
+	running := s.sidebarUsageStop != nil
+	s.startSidebarUsage()
+	if running && len(s.sidebarUsage) == 0 {
+		s.refreshSidebarUsage()
+	}
+}
+
 // RefreshUsage re-probes the vendor usage right away. The host calls it when
 // the provider the row must describe changed (active session switched,
 // /model re-run); an older probe still in flight is invalidated by the

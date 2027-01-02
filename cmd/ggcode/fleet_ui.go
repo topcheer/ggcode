@@ -420,6 +420,13 @@ func (ui *fleetUI) RegisterAgent(name string, frame *core.Node, sh *tui2.Shell) 
 	ui.frames[name] = frame
 	ui.mu.Unlock()
 	ui.screens.Register(frame)
+	// A mounted panel never runs Shell.Run, which is where the home shell's
+	// ambient provider usage probe starts; without this the sidebar of every
+	// seat showed no usage block at all (owner report 2027-01-02). Idempotent
+	// with Run's own start on the home panel, in either order.
+	if sh != nil {
+		sh.StartSidebarUsage()
+	}
 }
 
 func (ui *fleetUI) panel(name string) (*tui2.Shell, *core.Node, bool) {
@@ -483,6 +490,10 @@ func (ui *fleetUI) ShowAgent(id string) {
 	})
 	// Approvals queued while the panel was hidden open now (one at a time).
 	sh.ResumeApprovals()
+	// The panel's sidebar describes this seat from its first visible frame: a
+	// shown panel whose usage probe landed nothing yet probes now (the token
+	// stat rows are drawn from the live backend counters anyway).
+	sh.PanelShown()
 	ui.fleet.Room().MarkRead(name)
 	ui.fleet.SetUnread(name, 0)
 	ui.setFocus(name)
@@ -1608,10 +1619,16 @@ func (ui *fleetUI) closeAgent(id string, force bool) {
 // retirePanel removes a closed agent's panel and releases its seat.
 func (ui *fleetUI) retirePanel(name string) {
 	ui.mu.Lock()
+	sh := ui.panels[name]
 	frame := ui.frames[name]
 	delete(ui.panels, name)
 	delete(ui.frames, name)
 	ui.mu.Unlock()
+	if sh != nil {
+		// The panel's ambient usage probe goes with it; the seat's Close stops
+		// it again for the paths that skip the panel (shutdown).
+		sh.StopSidebarUsage()
+	}
 	if frame != nil {
 		ui.screens.Remove(frame)
 	}
