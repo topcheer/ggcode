@@ -5,9 +5,9 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"io"
 	"os"
 	"path/filepath"
-	"strings"
 	"sync"
 	"time"
 
@@ -25,6 +25,14 @@ const (
 	evDropRunFiles     = "drop_run_files"
 	evClear            = "clear"
 	evClearCorrections = "clear_corrections"
+	// evCompact heads a journal that was rewritten by compactJournal. It carries
+	// the pieces of Manager state that the event stream alone cannot rebuild once
+	// the evicted/overridden events are gone (the evicted-run flags and the
+	// first-seen file existence hints). Readers that predate it ignore the line
+	// (the replay switch has no default) and still get every checkpoint, redo
+	// entry and the current run from the plain events that follow.
+	evCompact    = "compact"
+	evCorrection = "correction"
 )
 
 type journalEvent struct {
@@ -35,15 +43,32 @@ type journalEvent struct {
 	Source string      `json:"source,omitempty"`
 	Files  []string    `json:"files,omitempty"`
 	Time   time.Time   `json:"time"`
+	// Cor is the payload of evCorrection (a compaction preserves the corrections
+	// history with one line per entry).
+	Cor *Correction `json:"cor,omitempty"`
+	// EvictedRuns and FileExisted are the payload of evCompact.
+	EvictedRuns map[string]bool `json:"evicted_runs,omitempty"`
+	FileExisted map[string]bool `json:"file_existed,omitempty"`
 }
+
+// journalWriteMu is held for reading by every append and for writing by the
+// compactor while it swaps the compacted file into place, so no in-process
+// writer lands an event on the renamed-away inode between the compactor's final
+// identity check and the rename.
+var journalWriteMu sync.RWMutex
 
 type journalWriter struct {
 	mu       sync.Mutex
 	path     string
-	f        *os.File
 	disabled bool
 }
 
+// openJournalWriter verifies the journal is writable and returns a writer that
+// reopens the file for every append instead of holding one fd for the manager's
+// lifetime: a compaction swaps the file with rename, and a long-lived fd would
+// keep appending to the renamed-away inode (on Windows it would even block the
+// rename outright). One open+close per event is negligible next to marshalling
+// the checkpoint contents.
 func openJournalWriter(path string) (*journalWriter, error) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return nil, err
@@ -52,7 +77,8 @@ func openJournalWriter(path string) (*journalWriter, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &journalWriter{path: path, f: f}, nil
+	_ = f.Close()
+	return &journalWriter{path: path}, nil
 }
 
 func (w *journalWriter) append(ev journalEvent) {
@@ -70,7 +96,19 @@ func (w *journalWriter) append(ev journalEvent) {
 		return
 	}
 	b = append(b, '\n')
-	if _, err := w.f.Write(b); err != nil {
+	journalWriteMu.RLock()
+	defer journalWriteMu.RUnlock()
+	f, err := os.OpenFile(w.path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
+	if err != nil {
+		w.disableLocked(err)
+		return
+	}
+	if _, err := f.Write(b); err != nil {
+		_ = f.Close()
+		w.disableLocked(err)
+		return
+	}
+	if err := f.Close(); err != nil {
 		w.disableLocked(err)
 	}
 }
@@ -78,45 +116,110 @@ func (w *journalWriter) append(ev journalEvent) {
 func (w *journalWriter) disableLocked(err error) {
 	w.disabled = true
 	debug.Log("checkpoint", "journal disabled (%s): %v", w.path, err)
-	_ = w.f.Close()
-	w.f = nil
 }
 
-func loadJournal(path string) (events []journalEvent, truncated bool, err error) {
+// lineReader yields newline-terminated lines without copying them into a fresh
+// buffer per line: the slice it returns is reused, so a replay of a multi-GB
+// journal allocates once for the largest line instead of once per line
+// (the previous `string(line)` blank check copied every line).
+type lineReader struct {
+	r         *bufio.Reader
+	buf       []byte
+	offset    int64 // file offset of the next byte to be read
+	lineStart int64 // file offset of the line most recently returned by next
+}
+
+func newLineReader(r io.Reader) *lineReader {
+	return &lineReader{r: bufio.NewReaderSize(r, 64*1024)}
+}
+
+// next returns the next line without its newline (and without a trailing
+// carriage return). At EOF it returns the final unterminated line with a nil
+// error, then (nil, io.EOF).
+func (lr *lineReader) next() ([]byte, error) {
+	lr.buf = lr.buf[:0]
+	lr.lineStart = lr.offset
+	for {
+		chunk, err := lr.r.ReadSlice('\n')
+		lr.buf = append(lr.buf, chunk...)
+		lr.offset += int64(len(chunk))
+		switch err {
+		case nil:
+			line := lr.buf[:len(lr.buf)-1]
+			if len(line) > 0 && line[len(line)-1] == '\r' {
+				line = line[:len(line)-1]
+			}
+			return line, nil
+		case bufio.ErrBufferFull:
+			continue
+		default:
+			if len(lr.buf) > 0 {
+				return lr.buf, nil
+			}
+			return nil, err
+		}
+	}
+}
+
+// replayJournal streams path into m event by event, so evicted checkpoints
+// become garbage as soon as they are evicted instead of piling up in an
+// events slice until the whole file has been read. A torn trailing line (a
+// crash mid-append) is truncated exactly as before: the file is cut at the
+// start of the bad line and truncated reports it. Lines longer than any
+// fixed limit are fine (a 16 MB bufio.Scanner token cap used to stop the
+// replay with "token too long" on large edits). complete is false when a
+// read error stopped the replay early; the events applied so far stay in m,
+// but the caller must not treat m as the file's state (no cache, no
+// compaction).
+func replayJournal(path string, m *Manager) (events int, truncated, complete bool, err error) {
 	f, err := os.Open(path)
 	if err != nil {
 		if os.IsNotExist(err) {
-			return nil, false, nil
+			return 0, false, true, nil
 		}
-		return nil, false, err
+		return 0, false, false, err
 	}
 	defer f.Close()
 
-	var offset int64
-	sc := bufio.NewScanner(f)
-	sc.Buffer(make([]byte, 0, 64*1024), 16*1024*1024)
-	for sc.Scan() {
-		line := sc.Bytes()
-		if len(strings.TrimSpace(string(line))) == 0 {
-			offset += int64(len(line)) + 1
-			continue
+	journalReplays.Add(1)
+	lr := newLineReader(f)
+	complete = true
+	for {
+		line, rerr := lr.next()
+		if len(line) > 0 && !isBlank(line) {
+			var ev journalEvent
+			if jerr := json.Unmarshal(line, &ev); jerr != nil {
+				if tErr := os.Truncate(path, lr.lineStart); tErr != nil {
+					debug.Log("checkpoint", "journal %s: failed to truncate torn tail: %v", path, tErr)
+				} else {
+					truncated = true
+					debug.Log("checkpoint", "journal %s: truncated torn tail at %d bytes", path, lr.lineStart)
+				}
+				break
+			}
+			m.mu.Lock()
+			m.applyJournalEventLocked(ev)
+			m.mu.Unlock()
+			events++
 		}
-		var ev journalEvent
-		if jerr := json.Unmarshal(line, &ev); jerr != nil {
-			if tErr := os.Truncate(path, offset); tErr != nil {
-				debug.Log("checkpoint", "journal %s: failed to truncate torn tail: %v", path, tErr)
-			} else {
-				truncated = true
+		if rerr != nil {
+			if rerr != io.EOF {
+				complete = false
+				debug.Log("checkpoint", "journal %s: read stopped after %d events: %v", path, events, rerr)
 			}
 			break
 		}
-		events = append(events, ev)
-		offset += int64(len(line)) + 1
 	}
-	if serr := sc.Err(); serr != nil {
-		debug.Log("checkpoint", "journal %s: scan stopped: %v", path, serr)
+	return events, truncated, complete, nil
+}
+
+func isBlank(line []byte) bool {
+	for _, c := range line {
+		if c != ' ' && c != '\t' && c != '\r' && c != '\n' && c != '\v' && c != '\f' {
+			return false
+		}
 	}
-	return events, truncated, nil
+	return true
 }
 
 func journalPathFor(projectKey string) (string, error) {
@@ -149,50 +252,44 @@ func NewPersistentManager(maxCheckpoints int, projectKey string) *Manager {
 	return openPersistentManagerAt(maxCheckpoints, path)
 }
 
-// ListPersisted 按事件顺序回放 projectKey 的持久化 journal,返回回放后仍存活的检查点
+// ListPersisted 返回 projectKey 当前仍存活的检查点
 // (save/redo 入列,undo/revert/undo_run/drop_run_files/clear 相应移除)——与 TUI 面板
-// 看到的状态一致,而非简单收集所有 save 行。只读:不打开、不创建 journal 写句柄。
+// 看到的状态一致,而非简单收集所有 save 行。
+// 不逐请求回放:与 openPersistentManagerAt 共用进程内回放缓存(按 journal 路径 +
+// 文件身份 mtime/size/首尾字节缓存一份回放结果),文件没变就直接返回内存态,
+// 变了才回放一次;WebUI 轮询 GET /api/checkpoints 因此不触发磁盘回放。
+// 不打开 journal 写句柄(首个触碰者可能就地压缩超大 journal,见 loadInto)。
 // maxCheckpoints 应与写入方 Manager 的容量一致(生产为 50)以对齐回放时的淘汰语义。
 func ListPersisted(maxCheckpoints int, projectKey string) []Checkpoint {
 	path, err := journalPathFor(projectKey)
 	if err != nil {
 		return nil
 	}
-	events, _, err := loadJournal(path)
-	if err != nil || len(events) == 0 {
+	m := NewManager(maxCheckpoints)
+	if !loadInto(m, path) {
 		return nil
 	}
-	m := NewManager(maxCheckpoints)
 	m.mu.Lock()
-	for _, ev := range events {
-		m.applyJournalEventLocked(ev)
+	defer m.mu.Unlock()
+	if len(m.checkpoints) == 0 {
+		return nil
 	}
 	out := make([]Checkpoint, len(m.checkpoints))
 	copy(out, m.checkpoints)
-	m.mu.Unlock()
 	return out
 }
 
 func openPersistentManagerAt(maxCheckpoints int, path string) *Manager {
 	m := NewManager(maxCheckpoints)
-	events, _, err := loadJournal(path)
-	if err != nil {
-		debug.Log("checkpoint", "journal %s unreadable, starting fresh: %v", path, err)
-	}
+	loadInto(m, path)
 	w, err := openJournalWriter(path)
 	if err != nil {
 		debug.Log("checkpoint", "journal %s not writable, persistence off: %v", path, err)
 		return m
 	}
 	m.mu.Lock()
-	for _, ev := range events {
-		m.applyJournalEventLocked(ev)
-	}
 	m.journal = w
 	m.mu.Unlock()
-	if len(events) > 0 {
-		debug.Log("checkpoint", "journal %s: replayed %d events", path, len(events))
-	}
 	return m
 }
 
@@ -208,6 +305,16 @@ func (m *Manager) journalAppendLocked(ev journalEvent) {
 
 func (m *Manager) applyJournalEventLocked(ev journalEvent) {
 	switch ev.Type {
+	case evCompact:
+		m.currentRunID = ev.RunID
+		m.evictedRuns = ev.EvictedRuns
+		m.fileExisted = ev.FileExisted
+
+	case evCorrection:
+		if ev.Cor != nil {
+			m.corrections = append(m.corrections, *ev.Cor)
+		}
+
 	case evStartRun:
 		m.currentRunID = ev.RunID
 

@@ -36,7 +36,7 @@ go build -tags goolm ./cmd/ggcode   # 重新编译使新 dist 生效
 - **移动端适配**：右活动面板 lg 以下改为顶栏“☰ 面板”唤起的全屏抽屉（遮罩点击关闭）；设置页流式 padding + 网格小屏收单列；命令面板 92vw 封顶；触屏设备（pointer: coarse）输入框回车直发、提示文案同步切换，顶栏 ⌘ 钮等价唤起命令面板（无组合键场景）
 - **右栏可隐藏（桌面）**：lg+ 顶栏 pin 钮收起/展开右侧活动面板（状态持久化 localStorage `ggcode-pane-pinned`，收起后主聊天区占满全宽）；移动端 overlay 语义不受影响
 - **品牌标识**：侧栏品牌位、顶栏与 favicon 使用与 mobile app 同款 icon（`web/public/icon.png`）
-- **只读 API**：`GET /api/workspace/files?q=`（文件搜索）、`GET /api/cron/jobs`（当前 session 定时任务,真相源为活 scheduler 随会话切换;独立 webui 模式回落磁盘聚合）、`GET /api/checkpoints`（最近编辑检查点）
+- **只读 API**：`GET /api/workspace/files?q=`（文件搜索）、`GET /api/cron/jobs`（当前 session 定时任务,真相源为活 scheduler 随会话切换;独立 webui 模式回落磁盘聚合）、`GET /api/checkpoints`（最近编辑检查点;来自进程内按 journal 文件身份缓存的回放结果,journal 没变不重新回放,轮询不触发磁盘读取）
 
 ## Fleet console（多 Agent Room 控制台）
 

@@ -77,3 +77,60 @@ func TestCheckpointsReadOnly(t *testing.T) {
 		t.Errorf("expected empty for missing journal, got %v", out)
 	}
 }
+
+// 轮询 GET /api/checkpoints 不得每请求回放 journal:ListPersisted 按文件身份缓存,
+// journal 没变时重放计数不动;只有写入方追加事件后才多一次回放。
+func TestCheckpointsListDoesNotReplayPerRequest(t *testing.T) {
+	home := t.TempDir()
+	ws := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CONFIG_HOME", home)
+
+	mgr := checkpoint.NewPersistentManager(50, ws)
+	mgr.StartRun("run-1")
+	mgr.Save(filepath.Join(ws, "a.go"), "old-a", "new-a", "edit_file")
+
+	cfg := config.DefaultConfig()
+	s := NewServer(cfg)
+	s.SetSessionStore(nil, ws)
+
+	get := func() []map[string]interface{} {
+		rec := httptest.NewRecorder()
+		s.handleCheckpoints(rec, httptest.NewRequest("GET", "/api/checkpoints", nil))
+		if rec.Code != 200 {
+			t.Fatalf("status = %d", rec.Code)
+		}
+		var out []map[string]interface{}
+		if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+			t.Fatalf("body not JSON list: %s", rec.Body.String())
+		}
+		return out
+	}
+
+	if got := get(); len(got) != 1 {
+		t.Fatalf("expected 1 checkpoint, got %d", len(got))
+	}
+	base := checkpoint.JournalReplays()
+	for i := 0; i < 5; i++ {
+		if got := get(); len(got) != 1 {
+			t.Fatalf("poll #%d: expected 1 checkpoint, got %d", i, len(got))
+		}
+	}
+	if got := checkpoint.JournalReplays() - base; got != 0 {
+		t.Fatalf("5 polls of /api/checkpoints replayed the journal %d times, want 0", got)
+	}
+
+	mgr.Save(filepath.Join(ws, "b.go"), "old-b", "new-b", "write_file")
+	if got := get(); len(got) != 2 {
+		t.Fatalf("expected 2 checkpoints after a save, got %d", len(got))
+	}
+	if got := checkpoint.JournalReplays() - base; got != 1 {
+		t.Fatalf("journal replays after one appended event = %d, want exactly 1", got)
+	}
+	for i := 0; i < 3; i++ {
+		get()
+	}
+	if got := checkpoint.JournalReplays() - base; got != 1 {
+		t.Fatalf("replays after 3 more polls = %d, want still 1", got)
+	}
+}

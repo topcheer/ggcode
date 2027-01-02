@@ -30,12 +30,14 @@ type EditIntent struct {
 	Rationale string `json:"rationale,omitempty"`
 }
 
+// Correction is in-memory history; a compacted journal persists it with one
+// journalEvent{Type: evCorrection} per entry (compact.go), hence the tags.
 type Correction struct {
-	Files    []string
-	ToolCall string
-	RunID    string
-	Time     time.Time
-	Source   string
+	Files    []string  `json:"files"`
+	ToolCall string    `json:"tool_call,omitempty"`
+	RunID    string    `json:"run_id,omitempty"`
+	Time     time.Time `json:"time"`
+	Source   string    `json:"source,omitempty"`
 }
 
 type Manager struct {
