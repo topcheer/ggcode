@@ -86,6 +86,20 @@ func (f *fakeFleet) SayCard(agent, text string, card *peers.RoomCard, inReplyTo 
 	return msg, err
 }
 
+// resolveCall is one room_say with close_card the fake recorded.
+type resolveCall struct {
+	agent string
+	id    int64
+}
+
+func (f *fakeFleet) ResolveCard(agent string, id int64) error {
+	f.mu.Lock()
+	f.resolved = append(f.resolved, resolveCall{agent: agent, id: id})
+	err := f.resolveErr
+	f.mu.Unlock()
+	return err
+}
+
 // --- Board tools -------------------------------------------------------------
 
 // boardRegistries builds a fake fleet with a real Board and one registry per

@@ -76,6 +76,10 @@ type FleetAPI interface {
 	// card.go), threaded under inReplyTo when it is not 0; the guard
 	// refusal is Say's. The card is validated by the tool, not here.
 	SayCard(agent, text string, card *RoomCard, inReplyTo int64) (Message, error)
+	// ResolveCard closes the agent's own card (room_say with `close_card`):
+	// nothing is posted; the Room's refusal - not the author, an unknown id -
+	// is returned verbatim.
+	ResolveCard(agent string, id int64) error
 }
 
 // *Fleet is the FleetAPI. Say, Subscribe, Agents, Close, Board and BoardChanged

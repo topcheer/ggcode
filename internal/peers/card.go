@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 	"unicode/utf8"
 )
 
@@ -203,6 +204,66 @@ func (c *RoomCard) Flatten() string {
 		b.WriteString(" - " + c.Ref)
 	}
 	return b.String()
+}
+
+// cardDeadlineLayouts are the fixed forms DeadlineTime reads, in the order they
+// are tried: a full date with and without a time, a day of the year, a time of
+// day. RFC 3339 and the relative forms are tried around them.
+var cardDeadlineLayouts = []string{"2006-01-02 15:04", "2006-01-02", "01-02 15:04", "01-02", "15:04"}
+
+// DeadlineTime is the moment a machine-readable Deadline passes, read at now
+// (the caller's clock and location): "HH:MM" (today, or tomorrow once that
+// time passed today), "MM-DD", "MM-DD HH:MM", "YYYY-MM-DD" and
+// "YYYY-MM-DD HH:MM" (a day without a time is due at the end of that day; a
+// day without a year is in now's year), RFC 3339, and relative "in 2h" /
+// "90m" (a Go duration, with or without "in") counting from now - pass the
+// card's post time as now to anchor them to it. Anything else - "Fri",
+// "tomorrow evening" - is free text the human reads and never expires: ok is
+// false, and so it is for a nil card and an empty deadline (owner ask
+// 2027-01-02: the inbox dropped only on an answer, never on a deadline).
+func (c *RoomCard) DeadlineTime(now time.Time) (time.Time, bool) {
+	if c == nil {
+		return time.Time{}, false
+	}
+	s := strings.TrimSpace(c.Deadline)
+	switch t, err := time.Parse(time.RFC3339, s); {
+	case err == nil:
+		return t, true
+	}
+	if d, err := time.ParseDuration(strings.TrimSpace(strings.TrimPrefix(strings.ToLower(s), "in"))); err == nil && d > 0 {
+		return now.Add(d), true
+	}
+	return cardDeadlineFixed(s, now)
+}
+
+// cardDeadlineFixed reads DeadlineTime's fixed forms (cardDeadlineLayouts) in
+// now's location: a time of day that passed today is tomorrow's, a day
+// without a time is due at its end, a day without a year is in now's year.
+func cardDeadlineFixed(s string, now time.Time) (time.Time, bool) {
+	for _, layout := range cardDeadlineLayouts {
+		t, err := time.Parse(layout, s)
+		if err != nil {
+			continue
+		}
+		y, mo, d := now.Year(), t.Month(), t.Day()
+		h, mi, sec := t.Hour(), t.Minute(), 0
+		switch layout {
+		case "15:04":
+			mo, d = now.Month(), now.Day()
+		case "01-02":
+			h, mi, sec = 23, 59, 59
+		case "2006-01-02":
+			y, h, mi, sec = t.Year(), 23, 59, 59
+		case "2006-01-02 15:04":
+			y = t.Year()
+		}
+		due := time.Date(y, mo, d, h, mi, sec, 0, now.Location())
+		if layout == "15:04" && due.Before(now) {
+			due = due.AddDate(0, 0, 1)
+		}
+		return due, true
+	}
+	return time.Time{}, false
 }
 
 // MentionsHuman reports whether text @mentions the human member ("@human",

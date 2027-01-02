@@ -61,12 +61,25 @@ func TestPeersRoomSayCardSchema(t *testing.T) {
 			t.Errorf("card.%s = %v, want a string", field, inner[field])
 		}
 	}
-	// The card is optional: text stays the only required parameter.
-	if req, _ := schema["required"].([]any); len(req) != 1 || req[0] != "text" {
-		t.Fatalf("room_say required = %v, want [text]", schema["required"])
+	// The card is optional and so is text (required unless close_card is
+	// given): the schema requires nothing.
+	if req, _ := schema["required"].([]any); len(req) != 0 {
+		t.Fatalf("room_say required = %v, want none", schema["required"])
+	}
+	closeCard, ok := props["close_card"].(map[string]any)
+	if !ok || closeCard["type"] != "integer" {
+		t.Fatalf("room_say close_card property = %v, want an integer", props["close_card"])
 	}
 	if desc := mustPeersTool(t, reg, "room_say").Description(); !strings.Contains(desc, "card") || !strings.Contains(desc, "@human") {
 		t.Fatalf("the description must explain the card and its @human rule: %q", desc)
+	}
+	// The card description carries the lifecycle rule (owner ask 2027-01-02):
+	// blocking decisions only, plain text for status, close_card, chat replies
+	// archive, deadlines expire.
+	for _, rule := range []string{"genuinely blocking", "plain text", "close_card", "reply in chat", "deadline"} {
+		if desc, _ := card["description"].(string); !strings.Contains(desc, rule) {
+			t.Errorf("card.description lacks %q: %q", rule, desc)
+		}
 	}
 }
 
@@ -188,3 +201,57 @@ func TestPeersRoomSayCardPostsNormalized(t *testing.T) {
 type cardRefusal struct{ msg string }
 
 func (e *cardRefusal) Error() string { return e.msg }
+
+// close_card (owner ask 2027-01-02): the author closes its own card through
+// ResolveCard with nothing posted; another agent's attempt is the Room's
+// refusal, verbatim and as a tool error.
+func TestPeersRoomSayCloseCard(t *testing.T) {
+	fleet := &fakeFleet{}
+	reg := newPeersRegistry(t, fleet, "alice", nil)
+	var out roomSayResult
+	decodePeersOK(t, runPeersTool(t, reg, "room_say", `{"close_card":11}`), &out)
+	if !out.OK || out.Closed != 11 || out.ID != 0 {
+		t.Fatalf("close_card result = %+v, want ok closed 11 and no post id", out)
+	}
+	// An empty text is no text: the call still closes and posts nothing.
+	decodePeersOK(t, runPeersTool(t, reg, "room_say", `{"close_card":11,"text":"  "}`), &out)
+	if len(fleet.resolved) != 2 || fleet.resolved[0] != (resolveCall{agent: "alice", id: 11}) || fleet.resolved[1].id != 11 {
+		t.Fatalf("ResolveCard calls = %v, want alice closing 11 twice", fleet.resolved)
+	}
+	if len(fleet.said) != 0 || len(fleet.sayCards) != 0 || len(fleet.replies) != 0 {
+		t.Fatalf("close_card must post nothing: said=%v cards=%v replied=%v", fleet.said, fleet.sayCards, fleet.replies)
+	}
+	// The Room's refusal is verbatim: another agent may not close the card.
+	refusal := "peers: card 11 was posted by alice; only its author may close it"
+	fleet.mu.Lock()
+	fleet.resolveErr = &cardRefusal{refusal}
+	fleet.mu.Unlock()
+	bob := newPeersRegistry(t, fleet, "bob", nil)
+	res := runPeersTool(t, bob, "room_say", `{"close_card":11}`)
+	if !res.IsError || res.Content != refusal {
+		t.Fatalf("another agent's close_card = %+v, want the refusal verbatim", res)
+	}
+	if len(fleet.resolved) != 3 || fleet.resolved[2].agent != "bob" {
+		t.Fatalf("the refused call reaches the Room as bob's: %v", fleet.resolved)
+	}
+	fleet.mu.Lock()
+	fleet.resolveErr = nil
+	fleet.mu.Unlock()
+	// A text or a card in the same call would be lost (nothing is posted):
+	// refused before the Room sees it.
+	for _, input := range []string{
+		`{"close_card":11,"text":"closing"}`,
+		`{"close_card":11,"card":{"title":"t"}}`,
+		`{"close_card":-1}`,
+	} {
+		res := runPeersTool(t, reg, "room_say", input)
+		if !res.IsError || !strings.Contains(res.Content, "close_card") {
+			t.Errorf("close_card with %s = %+v, want a close_card error", input, res)
+		}
+	}
+	if len(fleet.resolved) != 3 {
+		t.Fatalf("a refused close_card must not reach the Room: %v", fleet.resolved)
+	}
+	// close_card absent (or zero): text is still required.
+	wantErrResult(t, runPeersTool(t, reg, "room_say", `{"close_card":0}`), "missing required parameter: text")
+}

@@ -152,10 +152,12 @@ This page describes the terminal UI; the other surfaces of the same Room
 
 A seat that needs something from **you** - an answer, a decision, a sign-off -
 posts it as a **card** with `room_say`'s `card` object instead of a wall of
-text. The Room pins every card that waits for you in an inbox between the
-stream and the composer, titled `待你回复 (N)` / *Awaiting your reply (N)*;
-it takes no space while nothing waits and never hides on its own while a card
-is pending.
+text. Cards are for decisions and questions that genuinely block the seat; a
+status report, or a "waiting for your go" the seat can judge itself, goes as
+plain text (the `report` / `done` kinds exist for a card you should see in the
+inbox, not for every step). The Room pins every card that waits for you in an
+inbox between the stream and the composer, titled `待你回复 (N)` / *Awaiting
+your reply (N)*; it takes no space while nothing waits.
 
 ```json
 {"text": "@human which branch do we ship?",
@@ -169,7 +171,9 @@ is pending.
   `?` `!` `=` `x` `v`; the default is `question`). `title` is the one line
   you read first (required, up to 120 characters); `body` is markdown detail
   (up to 4000); `ref` a PR / file / link (up to 200); `deadline` free text
-  (up to 40).
+  (up to 40) - a machine-readable form (`17:00`, `01-05`, `2027-01-05`,
+  `2027-01-05T17:00:00+08:00`, `in 2h` / `90m`) expires the card when it
+  passes, any other wording (`Fri`) is for you to read and never expires.
 - `asks` (up to 8) each carry `q`, up to 6 `options` (80 characters each) and
   `default`, one of the options, that a plain `Enter` sends. The tool refuses
   the post - nothing is posted - when a bound is broken, when an ask has no
@@ -184,11 +188,23 @@ is pending.
   edit and send, and the post is threaded under the card's row (the seat sees
   what you answer). A card with no options prefills `@<sender> ` for a free
   reply. That card leaves the inbox; the others stay.
-- **Only you clear it.** `d` or the **Dismiss all** button (`忽略全部`)
-  removes every pending card; nothing auto-clears. The inbox also trims a
-  card when your own later post answers it - a reply threaded to it
+- **Only you answer it - but it also closes on its own.** `d` or the
+  **Dismiss all** button (`忽略全部`) removes every pending card. The inbox
+  trims a card when your own later post answers it - a reply threaded to it
   (`in_reply_to`) or a post that mentions its sender - whichever surface you
-  typed it on (TUI, WebUI, phone, IM). New cards accumulate.
+  typed it on (TUI, WebUI, phone, IM). Three more ways end a card (owner ask
+  2027-01-02 - before them the inbox only grew):
+  - **The seat closes it** once you answered, with `room_say`'s `close_card`
+    (the id of its card post, the result `id` of the call that posted it):
+    nothing is posted, the card leaves every inbox, and only the card's
+    author may (`{"close_card": 42}`).
+  - **A chat reply archives it:** your plain Room message after the card -
+    typed in the stream, not through the inbox - followed by the seat's next
+    post after it (a threaded reply, or a new card) counts as its
+    confirmation. Your words alone keep the card; another seat's post is not
+    the confirmation.
+  - **The deadline passes:** a machine-readable `deadline` drops the card at
+    the Room's next refresh.
 - **Keys.** The composer keeps the keys. `Alt+Q` turns the inbox mode on:
   `↑`/`↓` (or `j`/`k`) move between cards, `←`/`→` cycle the chosen option,
   `Enter` answers, `d` dismisses all, `Esc` or `Alt+Q` return to the
@@ -339,8 +355,9 @@ the human just deleted comes back after a new `/room`.
 
 Main agents (and the Room host) can use:
 
-- `room_say(text, mentions)` - post in the Room (refused while the guard is
-  tripped).
+- `room_say(text, mentions, reply_to, card, close_card)` - post in the Room
+  (refused while the guard is tripped); `card` posts a card to the human,
+  `close_card` closes the agent's own card (see [Cards to the human](#cards-to-the-human)).
 - `room_history(since, limit)` - what the agent has not read yet.
 - `room_subscribe(mode)` - its own wake rule.
 - `session_search(query, workspace, limit)` - persisted sessions of **every**

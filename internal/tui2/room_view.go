@@ -171,6 +171,9 @@ type RoomRow struct {
 	// Card is the structured card a seat addressed to the human (room_say
 	// with `card`); the view pins it in the inbox (room_view_inbox.go).
 	Card *peers.RoomCard
+	// CardResolved is true when the card's author closed it (room_say with
+	// `close_card`): the inbox drops it like an answered card.
+	CardResolved bool
 }
 
 // AgentRow is one block of the AGENTS sidebar.
