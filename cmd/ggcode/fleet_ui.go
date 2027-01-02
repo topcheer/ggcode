@@ -2236,9 +2236,10 @@ func currentToolLabel(r *peers.Ring) string {
 
 // roomRowOf is the Room view's row of a Room message: the message's id (the
 // reply target of a card the human answers), the speaker, the text, the
-// @human highlight, the reply target and the card itself.
+// @human highlight, the reply target, the card itself and whether the seat
+// closed it (room_say with close_card).
 func roomRowOf(m peers.Message) tui2.RoomRow {
-	return tui2.RoomRow{ID: m.ID, From: m.From, Text: m.Text, At: m.At, Kind: m.Kind, Mentioned: mentionsHuman(m.Text), InReplyTo: m.InReplyTo, Card: m.Card}
+	return tui2.RoomRow{ID: m.ID, From: m.From, Text: m.Text, At: m.At, Kind: m.Kind, Mentioned: mentionsHuman(m.Text), InReplyTo: m.InReplyTo, Card: m.Card, CardResolved: m.CardResolved}
 }
 
 // mentionsHuman reports whether a message @mentions the human.

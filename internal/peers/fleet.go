@@ -845,6 +845,17 @@ func (f *Fleet) SayCard(agent, text string, card *RoomCard, inReplyTo int64) (Me
 	return f.room.PostCard(agent, text, card, inReplyTo)
 }
 
+// ResolveCard closes the agent's own card (room_say with `close_card`): the
+// Room's refusal is returned verbatim. Nothing is posted - so onPost never
+// runs - and the host's Room view still learns of it through the change.
+func (f *Fleet) ResolveCard(agent string, id int64) error {
+	if err := f.room.ResolveCard(id, agent); err != nil {
+		return err
+	}
+	f.changed()
+	return nil
+}
+
 // markSaid records that the agent spoke in the Room: the turn the Room
 // started is answered (no "said nothing" notice) and its words are read
 // (the badge was for output the human had not seen).

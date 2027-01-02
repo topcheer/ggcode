@@ -2,8 +2,11 @@ package peers
 
 import (
 	"encoding/json"
+	"fmt"
+	"os"
 	"strings"
 	"testing"
+	"time"
 )
 
 // Cards to the human (card.go): the JSON round trip of a card on a Message
@@ -202,5 +205,137 @@ func TestRoomPostCardAndSayCard(t *testing.T) {
 	}
 	if post == nil || post.Card == nil || post.Card.Title != "Which branch?" {
 		t.Fatalf("the room_post event must carry the card: %+v", post)
+	}
+}
+
+// The card lifecycle (owner ask 2027-01-02: the inbox only grew - the asker
+// could not close a card, a chat reply did not archive it, nothing expired).
+
+// DeadlineTime reads the machine-readable deadlines at now and refuses free
+// text: "Fri" never expires.
+func TestRoomCardDeadlineTime(t *testing.T) {
+	loc := time.FixedZone("CST", 8*3600)
+	now := time.Date(2027, 1, 2, 9, 22, 0, 0, loc) // a Saturday
+	day := func(d, h, mi int) time.Time { return time.Date(2027, 1, d, h, mi, 0, 0, loc) }
+	endOf := func(d int) time.Time { return time.Date(2027, 1, d, 23, 59, 59, 0, loc) }
+	cases := []struct {
+		deadline string
+		want     time.Time
+	}{
+		{"17:00", day(2, 17, 0)}, // today
+		{"09:22", day(2, 9, 22)}, // now itself still counts as today
+		{"08:00", day(3, 8, 0)},  // passed today: tomorrow
+		{"01-05", endOf(5)},      // a day without a time: its end
+		{"01-05 17:00", day(5, 17, 0)},
+		{"2027-01-05", endOf(5)},
+		{"2027-01-05 17:00", day(5, 17, 0)},
+		{" 2027-01-05 17:00 ", day(5, 17, 0)}, // trimmed
+		{"2027-01-02T17:00:00+08:00", day(2, 17, 0)},
+		{"2027-01-02T09:00:00Z", time.Date(2027, 1, 2, 9, 0, 0, 0, time.UTC)},
+		{"in 2h", now.Add(2 * time.Hour)},
+		{"90m", now.Add(90 * time.Minute)},
+		{"in 1h30m", now.Add(90 * time.Minute)},
+	}
+	for _, tc := range cases {
+		got, ok := (&RoomCard{Deadline: tc.deadline}).DeadlineTime(now)
+		if !ok || !got.Equal(tc.want) {
+			t.Errorf("DeadlineTime(%q) = %v, %v; want %v", tc.deadline, got, ok, tc.want)
+		}
+	}
+	// Free text, a bad date, a non-positive duration and a malformed time are
+	// the human's to read: they never expire.
+	for _, free := range []string{"", "Fri", "tomorrow evening", "in 2 hours", "2027-13-45", "0s", "-1h", "17:00:00", "2"} {
+		if got, ok := (&RoomCard{Deadline: free}).DeadlineTime(now); ok {
+			t.Errorf("DeadlineTime(%q) = %v, want not parseable", free, got)
+		}
+	}
+	if _, ok := (*RoomCard)(nil).DeadlineTime(now); ok {
+		t.Fatal("a nil card has no deadline")
+	}
+}
+
+// ResolveCard lets only the card's author close it, posts nothing, marks the
+// message in memory and leaves a log line the replay turns back into the
+// mark, so the closure survives a restart.
+func TestRoomResolveCard(t *testing.T) {
+	f, _, _ := newTestFleet(t, 20)
+	home, _ := f.Build(AgentSpec{Name: "alice"})
+	if _, err := f.Spawn(AgentSpec{Name: "alice", Role: "dev", Workspace: "/ws/alice", Home: true}, home, "glm-5"); err != nil {
+		t.Fatal(err)
+	}
+	card := &RoomCard{Kind: CardQuestion, Title: "Which branch?"}
+	mine, err := f.SayCard("alice", "@human which branch?", card, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := f.Room()
+	theirs, err := r.PostCard("bob", "@human which database?", card, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plain, _ := r.Post(Human, "ship from main", KindPost)
+	changes := 0
+	f.OnChange = func() { changes++ }
+	before := len(r.Messages())
+	// Not the author, an unknown id, a message without a card: refused, and
+	// nothing changes.
+	for _, tc := range []struct {
+		agent string
+		id    int64
+		want  string
+	}{
+		{"bob", mine.ID, "only its author may close it"},
+		{Human, mine.ID, "only its author may close it"},
+		{"alice", 9999, "no message 9999"},
+		{"alice", plain.ID, "carries no card"},
+	} {
+		if err := f.ResolveCard(tc.agent, tc.id); err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Fatalf("ResolveCard(%s, %d) = %v, want %q", tc.agent, tc.id, err, tc.want)
+		}
+	}
+	if len(r.Messages()) != before || changes != 0 || r.Messages()[before-3].CardResolved {
+		t.Fatalf("a refused close must change nothing: %d messages, %d changes", len(r.Messages()), changes)
+	}
+	// The author closes it: nothing is posted, the host hears the change, the
+	// message carries the flag and the other card does not.
+	if err := f.ResolveCard("alice", mine.ID); err != nil {
+		t.Fatal(err)
+	}
+	msgs := r.Messages()
+	if len(msgs) != before || changes != 1 {
+		t.Fatalf("closing posts nothing and changes once: %d messages (want %d), %d changes", len(msgs), before, changes)
+	}
+	if !msgs[before-3].CardResolved || msgs[before-3].Card == nil || msgs[before-2].CardResolved || msgs[before-1].CardResolved {
+		t.Fatalf("only the closed card is resolved: %+v", msgs[before-3:])
+	}
+	// Twice is not an error and leaves one mark.
+	if err := f.ResolveCard("alice", mine.ID); err != nil {
+		t.Fatalf("closing twice = %v", err)
+	}
+	raw, err := os.ReadFile(f.room.path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mark := fmt.Sprintf("{\"card_resolved\":%d,\"by\":\"alice\"}\n", mine.ID)
+	if n := strings.Count(string(raw), mark); n != 1 {
+		t.Fatalf("the log holds %d marks %q, want 1", n, strings.TrimSpace(mark))
+	}
+	// The replay reads the mark back as the flag - the closure survives a
+	// restart - and counts it as no message.
+	r2, err := OpenRoomAt(f.room.path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r2.Close()
+	replayed := r2.Messages()
+	if len(replayed) != before || !replayed[before-3].CardResolved || replayed[before-2].CardResolved || theirs.CardResolved {
+		t.Fatalf("replayed log must carry the closure on alice's card only: %+v", replayed[before-3:])
+	}
+	if n := len(r2.Since(0)); n != before {
+		t.Fatalf("the mark is not a message: Since(0) = %d, want %d", n, before)
+	}
+	// The flag never rides a wire form of the message itself.
+	if b, _ := json.Marshal(mine); strings.Contains(string(b), "resolved") {
+		t.Fatalf("a marshalled message must not carry the in-memory flag: %s", b)
 	}
 }

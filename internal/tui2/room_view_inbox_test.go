@@ -480,3 +480,109 @@ func TestRoomViewInboxStringsInAllCatalogs(t *testing.T) {
 		t.Fatalf("a nil Tr must keep the English strings: %q %q", got, bare.inboxDismissText())
 	}
 }
+
+// (7) A card its author closed (room_say with close_card: CardResolved on the
+// row, set by the Room and replayed from its log) is not pending - whether the
+// view watches the flag arrive or meets the card closed.
+func TestRoomViewInboxDropsResolvedCard(t *testing.T) {
+	v, app, sim, _ := newRoomView(t, roomCardSnapshot())
+	roomWaitText(t, app, sim, "待你回复 (2)")
+	// Alpha closes its card: the host's next snapshot carries the flag.
+	snap := roomCardSnapshot()
+	snap.Messages[2].CardResolved = true
+	roomUpdate(t, v, app, snap)
+	roomWaitText(t, app, sim, "待你回复 (1)")
+	roomWaitNoText(t, app, sim, "Which branch?")
+	roomWaitText(t, app, sim, "Choose the database")
+	if got := uiEval(t, app, func() string { return roomInboxState(v) }); !strings.Contains(got, "n=1 sel=beta") {
+		t.Fatalf("inbox after the close = %s", got)
+	}
+	// Closed before the view ever saw it (a restart replays the log): never
+	// pending, and the inbox hides once nothing else waits.
+	closed := roomCardSnapshot()
+	closed.Messages[2].CardResolved, closed.Messages[3].CardResolved = true, true
+	_, app2, sim2, _ := newRoomView(t, closed)
+	roomWaitNoText(t, app2, sim2, "待你回复")
+}
+
+// (8) A chat reply archives the card (owner ask 2027-01-02): a plain human post
+// after the card, then the asker's next post after it - a threaded reply, or
+// a new card - removes the card without a formal answer. The asker's post
+// before the human's words does not count, another seat's post is not the
+// confirmation, the human's words alone keep the card, and the same rows
+// replayed from scratch reach the same verdict.
+func TestRoomViewInboxArchivesOnChatReply(t *testing.T) {
+	v, app, sim, _ := newRoomView(t, roomCardSnapshot())
+	roomWaitText(t, app, sim, "待你回复 (2)")
+	post := func(id int64, from, text string, replyTo int64) RoomRow {
+		return RoomRow{ID: id, From: from, Text: text, At: time.Now(), Kind: peers.KindPost, InReplyTo: replyTo}
+	}
+	// Alpha's own post before the human says anything changes nothing.
+	snap := roomCardSnapshot()
+	snap.Messages = append(snap.Messages, post(13, "alpha", "still waiting for the branch", 0))
+	roomUpdate(t, v, app, snap)
+	roomWaitText(t, app, sim, "待你回复 (2)")
+	// The human replies in chat - not threaded, naming nobody: the card stays,
+	// the formal answer may still come.
+	snap.Messages = append(snap.Messages, post(14, "human", "ship from main please", 0))
+	roomUpdate(t, v, app, snap)
+	roomWaitText(t, app, sim, "待你回复 (2)")
+	// Another seat's post is not alpha's confirmation.
+	snap.Messages = append(snap.Messages, post(15, "gamma", "on it", 0))
+	roomUpdate(t, v, app, snap)
+	roomWaitText(t, app, sim, "待你回复 (2)")
+	// Alpha's next post - threaded under the human's words - archives its card;
+	// beta's stays.
+	snap.Messages = append(snap.Messages, post(16, "alpha", "@human main it is", 14))
+	roomUpdate(t, v, app, snap)
+	roomWaitText(t, app, sim, "待你回复 (1)")
+	roomWaitNoText(t, app, sim, "Which branch?")
+	roomWaitText(t, app, sim, "Choose the database")
+	// Beta's next post after the human's chat is a new card: it archives the
+	// old one and waits itself.
+	snap.Messages = append(snap.Messages, roomCardRow(17, "beta", "@human choose the port",
+		&peers.RoomCard{Kind: peers.CardDecision, Title: "Choose the port", Asks: []peers.CardAsk{{Q: "Port?", Options: []string{"8080", "8443"}}}}))
+	roomUpdate(t, v, app, snap)
+	roomWaitText(t, app, sim, "待你回复 (1)")
+	roomWaitNoText(t, app, sim, "Choose the database")
+	roomWaitText(t, app, sim, "Choose the port")
+	// The same rows, replayed from scratch: both old cards are archived, the
+	// new one waits.
+	_, app2, sim2, _ := newRoomView(t, snap)
+	roomWaitText(t, app2, sim2, "待你回复 (1)")
+	roomWantAll(t, roomStripped(t, app2, sim2), "Choosetheport")
+	roomWaitNoText(t, app2, sim2, "Which branch?")
+	roomWaitNoText(t, app2, sim2, "Choosethedatabase")
+}
+
+// (9) A machine-readable deadline that passed hides the card at the sync, and
+// it is re-checked at every refresh: a card that expires while the view is
+// open goes without a new row. Free text ("Fri") does not parse and never
+// expires.
+func TestRoomViewInboxDropsExpiredDeadline(t *testing.T) {
+	base := time.Date(2027, 1, 2, 9, 0, 0, 0, time.Local)
+	prev := roomInboxNow
+	roomInboxNow = func() time.Time { return base }
+	snap := roomTestSnapshot()
+	snap.Messages = []RoomRow{
+		roomCardRow(51, "alpha", "@human past?", &peers.RoomCard{Kind: peers.CardQuestion, Title: "Past due", Deadline: "2020-01-01"}),
+		roomCardRow(52, "beta", "@human open?", &peers.RoomCard{Kind: peers.CardQuestion, Title: "Still open", Deadline: "in 1h"}),
+		roomCardRow(53, "gamma", "@human free?", roomCardAlpha()), // deadline "Fri"
+	}
+	// The cards were posted at the pinned clock: "in 1h" counts from then.
+	for i := range snap.Messages {
+		snap.Messages[i].At = base
+	}
+	v, app, sim, _ := newRoomView(t, snap)
+	t.Cleanup(func() { uiEval(t, app, func() bool { roomInboxNow = prev; return true }) })
+	roomWaitText(t, app, sim, "待你回复 (2)")
+	roomWaitNoText(t, app, sim, "Past due")
+	roomWantAll(t, roomStripped(t, app, sim), "Stillopen", "in1h", "Whichbranch?", "Fri")
+	// Two hours later the same rows arrive again: the relative card is gone at
+	// the refresh, the free-text card stays.
+	uiEval(t, app, func() bool { roomInboxNow = func() time.Time { return base.Add(2 * time.Hour) }; return true })
+	roomUpdate(t, v, app, snap)
+	roomWaitText(t, app, sim, "待你回复 (1)")
+	roomWaitNoText(t, app, sim, "Still open")
+	roomWaitText(t, app, sim, "Which branch?")
+}

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/topcheer/ggcode/internal/peers"
 	"github.com/topcheer/go-opentui/core"
@@ -24,8 +25,13 @@ import (
 // option) prefills "@<sender> <option>" in the composer, threads the post
 // under the card's row and removes that card; "d" or the Dismiss button
 // clears all; and the human's own later post that answers a card (in_reply_to
-// = the card's row) or addresses its sender trims it too. New cards
-// accumulate and the inbox never hides on its own while N > 0.
+// = the card's row) or addresses its sender trims it too. A card also leaves
+// on the seat's side of the lifecycle (owner ask 2027-01-02 - the inbox only
+// grew): the asker closes it (room_say with close_card: CardResolved on the
+// row), a chat reply archives it (a plain human post after the card, then the
+// asker's next post), or its deadline passes (a machine-readable one, checked
+// at every sync and refresh). New cards still accumulate while none of that
+// happens, and the inbox never hides on its own while N > 0.
 //
 // Keys: the composer keeps the focus. Alt+Q turns the inbox mode on (a free
 // chord: the shell binds Alt+arrows to session cycling and would swallow
@@ -64,12 +70,15 @@ const (
 )
 
 // roomInboxCard is one pending card: the Room row it came from (its id is the
-// reply target), the seat that posted it and the card itself.
+// reply target), the seat that posted it, the card itself and whether the
+// seat closed it (RoomRow.CardResolved).
 type roomInboxCard struct {
-	key  string
-	id   int64
-	from string
-	card *peers.RoomCard
+	key      string
+	id       int64
+	from     string
+	card     *peers.RoomCard
+	at       time.Time // the card post's time: a relative deadline counts from it
+	resolved bool
 }
 
 // roomInboxBody is a card body's rendered markdown, cached per card key like
@@ -170,32 +179,67 @@ func roomRowIsHuman(m RoomRow) bool {
 	return m.From == peers.Human || strings.HasSuffix(m.From, peers.RemoteSep+peers.Human)
 }
 
-// roomInboxAnswered reports whether the human answered the card that sits at
-// row index cardAt: a later human row that replies to the card's row
-// (InReplyTo) or mentions the card's sender. This is the trim rule that works
-// from every surface - a reply typed in the TUI, the WebUI, the phone or IM.
+// roomInboxAnswered reports whether the card that sits at row index cardAt is
+// done waiting - the trim rule that works from every surface (a reply typed in
+// the TUI, the WebUI, the phone or IM) and from a replay of the same rows:
+//
+//   - its author closed it (room_say with close_card, CardResolved);
+//   - a later human row replies to the card's row (InReplyTo) or mentions the
+//     card's sender;
+//   - a chat reply archived it (owner ask 2027-01-02): a plain human post after
+//     the card, then the asker's next post after that - any post by the sender,
+//     a threaded reply or a new card, but never the card post itself. The
+//     human's words alone keep the card (the answer may still come); another
+//     seat's post is not the asker's confirmation.
 func roomInboxAnswered(rows []RoomRow, cardAt int, c roomInboxCard) bool {
+	if c.resolved {
+		return true
+	}
+	heard := false // the human posted in the Room after the card
 	for j := cardAt + 1; j < len(rows); j++ {
 		m := rows[j]
-		if !roomRowIsHuman(m) {
-			continue
-		}
-		if c.id != 0 && m.InReplyTo == c.id {
-			return true
-		}
-		for _, n := range peers.ParseMentions(m.Text) {
-			if strings.EqualFold(n, c.from) {
+		if roomRowIsHuman(m) {
+			if c.id != 0 && m.InReplyTo == c.id {
 				return true
 			}
+			for _, n := range peers.ParseMentions(m.Text) {
+				if strings.EqualFold(n, c.from) {
+					return true
+				}
+			}
+			heard = heard || m.Kind == peers.KindPost
+			continue
+		}
+		if heard && m.Kind == peers.KindPost && strings.EqualFold(m.From, c.from) {
+			return true
 		}
 	}
 	return false
 }
 
+// roomInboxNow is the clock the inbox reads a deadline against; tests pin it.
+var roomInboxNow = time.Now
+
+// roomInboxExpired reports whether the card's deadline passed at now. The
+// deadline is read at the card's post time (its row's At) so a relative form
+// ("in 2h") counts from the post - read at the clock it would never expire -
+// and a time of day belongs to the post's day; a row without a time counts
+// from now. Only a machine-readable deadline expires (peers.RoomCard.
+// DeadlineTime); free text like "Fri" never does.
+func roomInboxExpired(c roomInboxCard, now time.Time) bool {
+	anchor := c.at
+	if anchor.IsZero() {
+		anchor = now
+	}
+	t, ok := c.card.DeadlineTime(anchor)
+	return ok && !now.Before(t)
+}
+
 // syncInbox folds the new snapshot into the inbox: card rows never seen
-// before join as pending cards (unless the snapshot already holds the human's
-// answer), pending cards the human answered since are trimmed, and the
-// selection stays on its card. Rows the window no longer carries are
+// before join as pending cards (unless the snapshot already shows them done
+// waiting), pending cards that are done waiting since - answered, closed by
+// their author, archived by a chat reply (roomInboxAnswered) - are trimmed,
+// and the selection stays on its card. Rows the window no longer carries are
 // forgotten, so a card is never added twice and a dismissed one never
 // returns.
 func (v *RoomView) syncInbox() {
@@ -212,8 +256,13 @@ func (v *RoomView) syncInbox() {
 	}
 	kept := make([]roomInboxCard, 0, len(v.inboxCards)+len(pos))
 	for _, c := range v.inboxCards {
-		if i, ok := pos[c.key]; ok && roomInboxAnswered(rows, i, c) {
-			continue
+		if i, ok := pos[c.key]; ok {
+			// The row carries the card's current state: its author may have
+			// closed it since the view first saw it.
+			c.resolved = rows[i].CardResolved
+			if roomInboxAnswered(rows, i, c) {
+				continue
+			}
 		}
 		kept = append(kept, c)
 	}
@@ -227,7 +276,7 @@ func (v *RoomView) syncInbox() {
 		if v.inboxSeen[k] {
 			continue
 		}
-		c := roomInboxCard{key: k, id: m.ID, from: m.From, card: m.Card}
+		c := roomInboxCard{key: k, id: m.ID, from: m.From, card: m.Card, at: m.At, resolved: m.CardResolved}
 		if roomInboxAnswered(rows, i, c) {
 			continue // answered before the view ever showed it
 		}
@@ -261,6 +310,7 @@ func (v *RoomView) refreshInbox() {
 	if v.inbox == nil {
 		return
 	}
+	v.expireInbox(roomInboxNow())
 	v.inboxVer++
 	if len(v.inboxCards) == 0 {
 		v.inbox.Visible = false
@@ -306,6 +356,40 @@ func (v *RoomView) removeInboxCard(idx int) {
 	}
 	v.inboxOpt = -1
 	v.refreshInbox()
+}
+
+// expireInbox drops the pending cards whose deadline passed at now and keeps
+// the selection on its card (else the newest). Runs at every sync and refresh,
+// so no timer: a card that expires while the view is open goes at the next
+// refresh, and one that does not parse never goes.
+func (v *RoomView) expireInbox(now time.Time) {
+	prevSel := ""
+	if v.inboxSel >= 0 && v.inboxSel < len(v.inboxCards) {
+		prevSel = v.inboxCards[v.inboxSel].key
+	}
+	kept := v.inboxCards[:0]
+	for _, c := range v.inboxCards {
+		if !roomInboxExpired(c, now) {
+			kept = append(kept, c)
+		}
+	}
+	if len(kept) == len(v.inboxCards) {
+		return
+	}
+	v.inboxCards = kept
+	v.inboxSel, v.inboxOpt = -1, -1
+	for i := range kept {
+		if kept[i].key == prevSel {
+			v.inboxSel = i
+			break
+		}
+	}
+	if v.inboxSel < 0 && len(kept) > 0 {
+		v.inboxSel = len(kept) - 1
+	}
+	if v.inboxHover >= len(kept) {
+		v.inboxHover = -1
+	}
 }
 
 // inboxDismissAll clears every pending card (the human's explicit action).

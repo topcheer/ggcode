@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/topcheer/ggcode/internal/config"
+	"github.com/topcheer/ggcode/internal/debug"
 	"github.com/topcheer/ggcode/internal/session"
 )
 
@@ -48,6 +49,12 @@ type Message struct {
 	// seat's room_say with `card`, card.go); nil on every other message. A
 	// node that does not know the field ignores it.
 	Card *RoomCard `json:"card,omitempty"`
+	// CardResolved is set in memory - by ResolveCard and by the replay of its
+	// log mark - on a card post whose author closed it (room_say with
+	// close_card): the human's inbox drops it like an answered card. It never
+	// rides the message's own line (the mark is its own line, see ResolveCard)
+	// nor any wire form.
+	CardResolved bool `json:"-"`
 }
 
 // Subscription is which Room messages wake an agent.
@@ -256,9 +263,22 @@ func (r *Room) replay() error {
 			Message
 			Reset *int64 `json:"reset"` // a reset tombstone (Room.Reset): the id floor
 			Gen   int64  `json:"gen"`
+			// CardResolved marks a card its author closed (ResolveCard): the
+			// card's message id, not a message itself.
+			CardResolved *int64 `json:"card_resolved"`
+			By           string `json:"by"`
 		}
 		if err := json.Unmarshal([]byte(line), &row); err != nil {
 			// A corrupt line never stops the Room; it is skipped.
+			continue
+		}
+		if row.CardResolved != nil {
+			// The mark follows the card's own line, so the message is already
+			// replayed; one that names nothing is a dangling mark (a hand-edited
+			// log) and changes nothing.
+			if !r.markCardResolvedLocked(*row.CardResolved) {
+				debug.Log("peers", "room log %s: card_resolved %d names no message", r.path, *row.CardResolved)
+			}
 			continue
 		}
 		if row.Reset != nil {
@@ -347,6 +367,82 @@ func (r *Room) Messages() []Message {
 	out := make([]Message, len(r.msgs))
 	copy(out, r.msgs)
 	return out
+}
+
+// cardResolvedMark is the log line ResolveCard writes in place of a message:
+// {"card_resolved":<id>,"by":<agent>}. Like the reset tombstone it is not
+// a message (no id, no OnPost, no wake) - closing a card posts nothing - and
+// the replay turns it back into Message.CardResolved, so the closure survives
+// a restart.
+type cardResolvedMark struct {
+	CardResolved int64  `json:"card_resolved"`
+	By           string `json:"by"`
+}
+
+// ResolveCard closes the card posted as message id (room_say with
+// close_card): nothing is posted, the mark goes to the log and the message
+// carries CardResolved from here on, so every surface that reads the Room
+// drops the card from the human's inbox. Only the card's author may: another
+// member, an unknown id or a message without a card is refused with the reason
+// the model can act on. Closing twice is not an error.
+func (r *Room) ResolveCard(id int64, agent string) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	m := r.messageLocked(id)
+	switch {
+	case m == nil:
+		return fmt.Errorf("peers: no message %d", id)
+	case m.Card == nil:
+		return fmt.Errorf("peers: message %d carries no card", id)
+	case m.From != agent:
+		return fmt.Errorf("peers: card %d was posted by %s; only its author may close it", id, m.From)
+	case m.CardResolved:
+		return nil
+	}
+	err := r.writeCardResolvedMark(id, agent)
+	if err == nil {
+		m.CardResolved = true
+	}
+	return err
+}
+
+// messageLocked is the message with that id (a pointer into the log, valid
+// under r.mu), nil when there is none.
+func (r *Room) messageLocked(id int64) *Message {
+	for i := len(r.msgs) - 1; i >= 0; i-- {
+		if r.msgs[i].ID == id {
+			return &r.msgs[i]
+		}
+	}
+	return nil
+}
+
+// writeCardResolvedMark appends the card_resolved mark to the log (a Room
+// without a file keeps the flag in memory only).
+func (r *Room) writeCardResolvedMark(id int64, agent string) error {
+	if r.f == nil {
+		return nil
+	}
+	b, err := json.Marshal(cardResolvedMark{CardResolved: id, By: agent})
+	if err == nil {
+		_, err = r.f.Write(append(b, '\n'))
+	}
+	if err != nil {
+		return fmt.Errorf("peers: writing room log: %w", err)
+	}
+	return nil
+}
+
+// markCardResolvedLocked sets CardResolved on the message with that id and
+// reports whether it carries a card (the replay of a card_resolved mark). The
+// author check is ResolveCard's at write time; the log is read back as it
+// was written.
+func (r *Room) markCardResolvedLocked(id int64) bool {
+	if m := r.messageLocked(id); m != nil {
+		m.CardResolved = true
+		return m.Card != nil
+	}
+	return false
 }
 
 // Since returns the messages with ID > cursor (oldest first).

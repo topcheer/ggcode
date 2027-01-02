@@ -10,6 +10,7 @@ import (
 	"github.com/topcheer/ggcode/internal/peers"
 	"github.com/topcheer/ggcode/internal/provider"
 	"github.com/topcheer/ggcode/internal/session"
+	"github.com/topcheer/ggcode/internal/tui2"
 )
 
 func newTestFleet(t *testing.T, hostWs string) *peers.Fleet {
@@ -51,6 +52,32 @@ func TestRoomRowOfCarriesTheCard(t *testing.T) {
 	}
 	if plain := roomRowOf(peers.Message{ID: 9, From: "beta", Kind: peers.KindPost, Text: "fyi"}); plain.Card != nil || plain.ID != 9 || plain.Mentioned {
 		t.Fatalf("plain row = %+v", plain)
+	}
+	// The author closes the card (room_say with close_card): nothing is posted,
+	// the host hears the change, and the row of the same message carries the
+	// flag the Room view's inbox drops the card on. Another agent is refused.
+	changes := 0
+	f.OnChange = func() { changes++ }
+	if err := f.ResolveCard("beta", m.ID); err == nil {
+		t.Fatal("only the card's author may close it")
+	}
+	before := len(f.Room().Messages())
+	if err := f.ResolveCard("alpha", m.ID); err != nil {
+		t.Fatal(err)
+	}
+	msgs := f.Room().Messages()
+	if len(msgs) != before || changes != 1 {
+		t.Fatalf("closing a card posts nothing and changes once: %d messages (want %d), %d changes", len(msgs), before, changes)
+	}
+	var closed *tui2.RoomRow
+	for i, msg := range msgs {
+		if msg.ID == m.ID {
+			row := roomRowOf(msgs[i])
+			closed = &row
+		}
+	}
+	if closed == nil || closed.Card == nil || !closed.CardResolved {
+		t.Fatalf("the closed card's row must carry the flag: %+v", closed)
 	}
 }
 

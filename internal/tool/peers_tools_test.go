@@ -50,6 +50,8 @@ type fakeFleet struct {
 	askErr       error
 	replies      []replyCall
 	sayCards     []sayCardCall
+	resolved     []resolveCall
+	resolveErr   error
 	transcript   map[string][]peers.TranscriptItem
 	// translate, when set, stands in for the host's catalog: every key the
 	// tools pass through Tr / Trf is recorded (trKeys), so a test can tell a
@@ -369,10 +371,11 @@ func TestPeersToolsRegisterAllOrNothing(t *testing.T) {
 func TestPeersRoomSayRequiresText(t *testing.T) {
 	fleet := &fakeFleet{}
 	reg := newPeersRegistry(t, fleet, "alice", nil)
+	// Nothing is required by the schema: text is required by the tool
+	// unless close_card is given (closing a card posts nothing).
 	schema := schemaMap(t, reg, "room_say")
-	req, _ := schema["required"].([]any)
-	if len(req) != 1 || req[0] != "text" {
-		t.Fatalf("room_say required = %v, want [text]", schema["required"])
+	if req, _ := schema["required"].([]any); len(req) != 0 {
+		t.Fatalf("room_say required = %v, want none", schema["required"])
 	}
 	for _, input := range []string{`{}`, `{"text":"   "}`, `{"mentions":["bob"]}`} {
 		wantErrResult(t, runPeersTool(t, reg, "room_say", input), "missing required parameter: text")
