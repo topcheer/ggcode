@@ -312,7 +312,10 @@ an agent panel cannot run itself (`/webui`, `/share`, `/et`, `/im`,
 opened from a seat's panel is **that seat's own** - it configures the seat's
 adapters, a binding lands in the seat's workspace and routes the chat to the
 seat's session (the same panel home gets, over the seat's own config); typed
-in the Room, `/im` opens on the **Room host**. In Room mode home is just the
+in the Room, `/im` opens on the **Room host**. The panel's right sidebar is the
+seat's own as well: its **Usage** block and the token stats under it (input /
+output / cached input / cache ratio) describe the seat's provider selection and
+session counters, never home's. In Room mode home is just the
 agent the process was started with, so no IM binding belongs to "the
 process". Room notices - a refused command, a mode
 switch, a join - render the moment they are appended.

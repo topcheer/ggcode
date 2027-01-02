@@ -990,6 +990,13 @@ func (s *peerSeat) Close() error {
 				mgr.ClearSessionBindings(sid)
 			}
 		}
+		// The panel's ambient usage probe stops with the seat (the UI path
+		// already did in retirePanel; fleet CloseAll at shutdown comes here
+		// from another goroutine). The ticker handles are UI-thread state, so
+		// the stop goes through the shell's dispatch rather than racing it.
+		if s.shell != nil {
+			s.shell.Post(func() { s.shell.StopSidebarUsage() })
+		}
 		for i := len(s.stops) - 1; i >= 0; i-- {
 			if s.stops[i] == nil {
 				continue

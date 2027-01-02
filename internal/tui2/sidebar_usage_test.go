@@ -1,6 +1,8 @@
 package tui2
 
 import (
+	"context"
+	"fmt"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -8,6 +10,7 @@ import (
 	"time"
 
 	"github.com/gdamore/tcell/v2"
+	"github.com/topcheer/go-opentui/core"
 	"github.com/topcheer/go-opentui/opentui"
 )
 
@@ -316,6 +319,233 @@ func TestRunStartsSidebarUsageRefresh(t *testing.T) {
 		}
 	case <-time.After(2 * time.Second):
 		t.Fatal("Run did not exit after Quit")
+	}
+}
+
+// seatPanel is one shell of seatPanelFixture.
+type seatPanel struct {
+	sh      *Shell
+	frame   *core.Node
+	backend *fakeBackend
+}
+
+// seatPanelFixture is the fleet's shape (cmd/ggcode peer seats): two shells on
+// their own frames under one App and a screen switcher - home on a frame too,
+// as the Room host mounts it - each with its own backend and usage probe,
+// mounted the way the fleet mounts a panel (StartSidebarUsage from
+// RegisterAgent) and shown the way it shows one (PanelShown from ShowAgent).
+// The terminal is tall enough for the four-row token stats layout.
+type seatPanelFixture struct {
+	app     *opentui.App
+	sim     tcell.SimulationScreen
+	screens *Screens
+	home    *seatPanel
+	seat    *seatPanel
+}
+
+func newSeatPanelFixture(t *testing.T, homeUsage, seatUsage func() []UsageInfo) *seatPanelFixture {
+	t.Helper()
+	sim := newSim(t, 100, 44)
+	app := opentui.New(opentui.Options{Screen: sim, Mouse: true})
+	f := &seatPanelFixture{app: app, sim: sim, screens: NewScreens(app)}
+	f.home = f.mount(t, "home", homeUsage)
+	f.seat = f.mount(t, "seat", seatUsage)
+	startRun(t, app)
+	resizeSim(t, sim, 100, 44)
+	waitForUI(t, app, "terminal at 100x44", func() bool {
+		b := app.Root().Bounds
+		return b.W == 100 && b.H == 44
+	})
+	f.show(t, f.home)
+	return f
+}
+
+func (f *seatPanelFixture) mount(t *testing.T, name string, usage func() []UsageInfo) *seatPanel {
+	t.Helper()
+	frame := core.NewNode("tui2.frame." + name)
+	backend := &fakeBackend{info: SessionInfo{WorkingDir: t.TempDir(), SessionID: name, Model: "m-" + name}}
+	backend.runFn = func(_ context.Context, _ string, _ TurnRequest) error { return nil }
+	p := &seatPanel{frame: frame, backend: backend, sh: New(Options{
+		App: f.app, FrameHost: frame, NoFocus: true, SessionName: name, Backend: backend, UsageProvider: usage,
+	})}
+	f.screens.Register(frame)
+	p.sh.StartSidebarUsage() // fleetUI.RegisterAgent
+	return p
+}
+
+// show switches the screen to the panel on the UI goroutine, as ShowAgent does.
+func (f *seatPanelFixture) show(t *testing.T, p *seatPanel) {
+	t.Helper()
+	uiEval(t, f.app, func() bool { f.screens.Show(p.frame); p.sh.PanelShown(); return true })
+}
+
+func (p *seatPanel) setInfo(t *testing.T, f *seatPanelFixture, info SessionInfo) {
+	t.Helper()
+	uiEval(t, f.app, func() bool {
+		p.backend.mu.Lock()
+		p.backend.info = info
+		p.backend.mu.Unlock()
+		return true
+	})
+}
+
+// A seat's panel shows its own provider usage and home's keeps its own. The
+// fleet mounts seat shells on hidden frames, which never run Shell.Run - where
+// the ambient probe used to start alone - so before the mount wired
+// StartSidebarUsage every seat's sidebar had no usage block while home's did
+// (owner report 2027-01-02: /usage on the same seat worked).
+func TestSeatPanelSidebarShowsItsOwnVendorUsage(t *testing.T) {
+	f := newSeatPanelFixture(t,
+		func() []UsageInfo { return []UsageInfo{{Vendor: "home-vendor", Balance: "1.00"}} },
+		func() []UsageInfo {
+			return []UsageInfo{{Vendor: "seat-vendor", Balance: "2.00", Windows: []UsageWindowInfo{{Label: "5h", UsedPercent: 25}}}}
+		})
+	waitText(t, f.app, f.sim, "home-vendor")
+
+	f.show(t, f.seat)
+	txt := waitText(t, f.app, f.sim, "seat-vendor")
+	for _, want := range []string{"2.00", "25%"} {
+		if !strings.Contains(txt, want) {
+			t.Fatalf("the seat's usage block lacks %q; screen:\n%s", want, txt)
+		}
+	}
+	for _, homeOnly := range []string{"home-vendor", "1.00"} {
+		if strings.Contains(txt, homeOnly) {
+			t.Fatalf("the seat's panel shows home's %q; screen:\n%s", homeOnly, txt)
+		}
+	}
+	vendors := uiEval(t, f.app, func() string {
+		h, _ := f.home.sh.sidebarUsageEntry()
+		s, _ := f.seat.sh.sidebarUsageEntry()
+		return h.Vendor + "/" + s.Vendor
+	})
+	if vendors != "home-vendor/seat-vendor" {
+		t.Fatalf("sidebar usage vendors = %q, want home's and the seat's own", vendors)
+	}
+	if idx := dashRowIndex(f.seat.sh, "Usage"); idx < 0 || f.seat.sh.sidebarDashboardRows()[idx].Action == nil {
+		t.Fatalf("the seat's Usage row must open its own /usage panel: %v", f.seat.sh.sidebarDashboardRows())
+	}
+
+	// Back on home: its block still describes home's provider.
+	f.show(t, f.home)
+	txt = waitText(t, f.app, f.sim, "home-vendor")
+	if strings.Contains(txt, "seat-vendor") || strings.Contains(txt, "2.00") {
+		t.Fatalf("home's panel shows the seat's usage; screen:\n%s", txt)
+	}
+}
+
+// A seat's token stat rows are its own session's counters, as fresh as home's:
+// the dashboard is drawn from the backend's live Info on every frame, so usage
+// the seat recorded while its panel was off screen shows on its first visible
+// frame - the four-row layout (input / output / cached input / cache ratio),
+// not blank and not home's numbers.
+func TestSeatPanelTokenStatsFollowItsOwnCounters(t *testing.T) {
+	f := newSeatPanelFixture(t, nil, nil)
+	f.home.setInfo(t, f, SessionInfo{InputTokens: 7, OutputTokens: 8, CacheReadTokens: 3, PromptTokensTotal: 10})
+	waitText(t, f.app, f.sim, "cached input") // the tall layout is up on home
+
+	// The seat works while hidden: its backend's counters move (the agent's
+	// usage handler records each call) with no panel-specific refresh.
+	f.seat.setInfo(t, f, SessionInfo{InputTokens: 1234, OutputTokens: 567, CacheReadTokens: 900})
+	f.show(t, f.seat)
+	for _, want := range []string{"cached input", "1.2k", "567", "900", "72.93%"} {
+		waitText(t, f.app, f.sim, want)
+	}
+	// Home's ratio (3 of 10 prompt tokens cached) must not be on the seat's.
+	if txt := uiText(t, f.app, f.sim); strings.Contains(txt, "30.00%") {
+		t.Fatalf("the seat's stats show home's cache ratio; screen:\n%s", txt)
+	}
+
+	// A counter that moves while the panel is shown is on the next frame -
+	// the rows are computed at draw, nothing caches them.
+	f.seat.setInfo(t, f, SessionInfo{InputTokens: 2500, OutputTokens: 600, CacheReadTokens: 1000})
+	uiEval(t, f.app, func() bool { f.app.RenderFrame(); return true })
+	for _, want := range []string{"2.5k", "600", "1k", "40.00%"} {
+		waitText(t, f.app, f.sim, want)
+	}
+	rows := uiEval(t, f.app, func() string {
+		var b strings.Builder
+		for i, row := range f.seat.sh.sidebarDashboardRows() {
+			if i > 3 {
+				break
+			}
+			fmt.Fprintf(&b, "%s\n", sidebarDashRowText(row))
+		}
+		return b.String()
+	})
+	for _, want := range []string{"input", "2.5k", "output", "600", "cached input", "1k", "cache ratio", "40.00%"} {
+		if !strings.Contains(rows, want) {
+			t.Fatalf("the seat's stat rows lack %q:\n%s", want, rows)
+		}
+	}
+}
+
+// Mount, show and retire drive the probe idempotently: a second mount (or
+// Run's own start on a shell that has one) adds no ticker, a double retire
+// leaves nothing firing, and a remount after a retire starts it again.
+func TestSeatPanelUsageStartStopIdempotent(t *testing.T) {
+	var calls atomic.Int32
+	f := newSeatPanelFixture(t, nil, func() []UsageInfo {
+		calls.Add(1)
+		return []UsageInfo{{Vendor: "seat-vendor"}}
+	})
+	waitForUI(t, f.app, "mount kick probed once", func() bool {
+		return calls.Load() == 1 && !f.seat.sh.sidebarUsageInflight
+	})
+
+	// A second mount while it runs: still one probe, one ticker handle.
+	uiEval(t, f.app, func() bool { f.seat.sh.StartSidebarUsage(); f.seat.sh.PanelShown(); return true })
+	time.Sleep(150 * time.Millisecond)
+	if got := calls.Load(); got != 1 {
+		t.Fatalf("a second mount/start probed again: calls=%d, want 1", got)
+	}
+	stops := uiEval(t, f.app, func() bool { return f.seat.sh.sidebarUsageStop != nil })
+	if !stops {
+		t.Fatal("the seat's probe must be running after mount")
+	}
+
+	// Retire twice: nothing fires afterwards, the handles are gone.
+	uiEval(t, f.app, func() bool { f.seat.sh.StopSidebarUsage(); f.seat.sh.StopSidebarUsage(); return true })
+	time.Sleep(150 * time.Millisecond)
+	if got := calls.Load(); got != 1 {
+		t.Fatalf("a probe fired after retire: calls=%d, want 1", got)
+	}
+	if left := uiEval(t, f.app, func() bool {
+		return f.seat.sh.sidebarUsageStop != nil || f.seat.sh.sidebarUsageKickStop != nil
+	}); left {
+		t.Fatal("ticker handles survive a double retire")
+	}
+
+	// Mount again after the retire: the startup kick runs like the first time.
+	uiEval(t, f.app, func() bool { f.seat.sh.StartSidebarUsage(); return true })
+	waitForUI(t, f.app, "remount kick probed", func() bool { return calls.Load() == 2 })
+	uiEval(t, f.app, func() bool { f.seat.sh.StopSidebarUsage(); return true })
+}
+
+// A panel whose mount probe landed nothing (its selection was not usable yet)
+// probes again when it comes on screen, instead of at the next minute tick;
+// one that already shows a value does not re-probe on every show.
+func TestSeatPanelShownProbesWhenTheMountProbeLandedNothing(t *testing.T) {
+	var calls atomic.Int32
+	f := newSeatPanelFixture(t, nil, func() []UsageInfo {
+		if calls.Add(1) == 1 {
+			return nil
+		}
+		return []UsageInfo{{Vendor: "seat-vendor", Balance: "2.00"}}
+	})
+	waitForUI(t, f.app, "mount kick landed nothing", func() bool {
+		return calls.Load() == 1 && !f.seat.sh.sidebarUsageInflight && len(f.seat.sh.sidebarUsage) == 0
+	})
+
+	f.show(t, f.seat)
+	waitForUI(t, f.app, "show kicked a probe", func() bool { return calls.Load() == 2 })
+	waitText(t, f.app, f.sim, "seat-vendor")
+
+	f.show(t, f.home)
+	f.show(t, f.seat)
+	time.Sleep(150 * time.Millisecond)
+	if got := calls.Load(); got != 2 {
+		t.Fatalf("a panel with a value re-probed on show: calls=%d, want 2", got)
 	}
 }
 
