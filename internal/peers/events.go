@@ -403,6 +403,7 @@ type agentSnap struct {
 	home                                                                        bool
 	unread, approvals                                                           int
 	createdAt                                                                   time.Time
+	child                                                                       ChildActivity
 	ring                                                                        *Ring
 }
 
@@ -413,7 +414,7 @@ func (f *Fleet) snapshot() []agentSnap {
 	for _, a := range f.agents {
 		out = append(out, agentSnap{name: a.Name, role: a.Role, workspace: a.Workspace, model: a.Model, sessionID: a.SessionID,
 			charter: a.Charter, spawnedBy: a.SpawnedBy, home: a.Home, status: a.Status, reason: a.Reason,
-			unread: a.Unread, approvals: a.Approvals, createdAt: a.CreatedAt, ring: a.Ring})
+			unread: a.Unread, approvals: a.Approvals, createdAt: a.CreatedAt, child: a.Child, ring: a.Ring})
 	}
 	return out
 }

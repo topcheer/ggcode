@@ -171,6 +171,12 @@ type tui2RuntimeDeps struct {
 	// the phone without owning the share host (D4, S4#43 S4#54). Filled by
 	// runOpenTUI once the host exists.
 	shareBroker func() *tunnel.Broker
+	// onChildActivity runs after every sub-agent / teammate change the runtime
+	// wiring applied to the shell (a run started or completed, a teammate went
+	// working or idle): a fleet host reports the live children to the fleet so
+	// the seat's displayed status follows them (peers.Fleet.SetChildActivity,
+	// childActivityOf). nil on a shell without a fleet.
+	onChildActivity func()
 	// fleet is the main-agent fleet of the process (nil until the home shell
 	// exists); fleetUI is its TUI side.
 	fleet   *peers.Fleet
@@ -1675,6 +1681,18 @@ func runOpenTUI(
 	// D4 (S4#54): transcript system rows and projected host notices reach the
 	// mobile share through the tunnel host's system_message frame.
 	wireOpenTUISystemRows(sh, shareHost)
+	// The home agent's displayed status follows its children like a seat's
+	// (peer_seat.go): the runtime wiring below calls the hook from the
+	// sub-agent / teammate callbacks, after the swarm manager exists (the
+	// onSwarmReady callback assigns it; nothing can run before that). The
+	// report lands on the UI thread (postUI), where the fleet's fields are
+	// written and read.
+	deps.onChildActivity = func() {
+		if deps.fleet != nil {
+			act := childActivityOf(deps.subMgr, swarmMgr)
+			postUI(sh.App(), func() { deps.fleet.SetChildActivity(homeAgentName, act) })
+		}
+	}
 	wireOpenTUIRuntime(sh, ag, policy, cfg, registry, workingDir, resumeID, deps, backend, func(m *swarm.Manager) {
 		swarmMgr = m
 		// Fresh sessions have an empty resumeID; the swarm manager must be
@@ -3712,6 +3730,11 @@ func wireOpenTUIRuntime(sh *tui2.Shell, ag *agent.Agent, policy permission.Permi
 			})
 			// D4 (S4#43 S4#54): the same agent reaches the mobile share.
 			subagentTunnel.onUpdate(sa)
+			// The seat's displayed status follows its children (started / finished
+			// runs notify here, terminal ones always).
+			if deps.onChildActivity != nil {
+				deps.onChildActivity()
+			}
 		})
 		deps.subMgr.SetOnComplete(func(sa *subagent.SubAgent) {
 			if sa == nil {
@@ -3738,6 +3761,9 @@ func wireOpenTUIRuntime(sh *tui2.Shell, ag *agent.Agent, policy permission.Permi
 			sh.EmitAgentDone(sa.ID, text, isErr)
 			// D4 (S4#43 S4#54): the phone gets a bounded summary, not the body.
 			subagentTunnel.onComplete(sa)
+			if deps.onChildActivity != nil {
+				deps.onChildActivity()
+			}
 		})
 		deps.subMgr.SetOnStreamText(func(id, text string) {
 			sh.HandleAgentUpdate(tui2.AgentUpdate{ID: id, Kind: "subagent", Status: "streaming", StreamKind: "text", Text: text})
@@ -3970,6 +3996,11 @@ func wireOpenTUIRuntime(sh *tui2.Shell, ag *agent.Agent, policy permission.Permi
 		debug.Log("tui2", "auto-restored session team %s (%s): %d member(s)", snap.ID, snap.Name, len(snap.Teammates))
 	}
 	swarmMgr.SetOnUpdate(func(ev swarm.Event) {
+		// A teammate going working / idle is a change of the seat's children:
+		// the fleet hears of it before the TUI filter below may skip the event.
+		if deps.onChildActivity != nil {
+			deps.onChildActivity()
+		}
 		up, ok := swarmEventAgentUpdate(ev)
 		if !ok {
 			return

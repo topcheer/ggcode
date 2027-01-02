@@ -68,17 +68,27 @@ type Agent struct {
 	unreadAt     time.Time    // last badge announcement (throttled)
 	unreadRun    string       // the streaming run (text | reasoning) whose chunks count as one item
 	Approvals    int          `json:"-"`
-	// WorkingSince is when the current turn started (zero while idle).
+	// WorkingSince is when the current turn started (zero while idle). A seat
+	// that goes working on its children alone (Child) starts its clock when
+	// the first child starts; the main turn keeps that start when it joins in.
 	WorkingSince time.Time `json:"-"`
-	Ring         *Ring     `json:"-"`
-	roomWake     bool      // woken by a Room message/digest or /agent: a turn that ends without a Room post gets a notice
-	roomSaid     bool      // posted to the Room since that wake
-	roomWakeHost bool      // the Room host dispatched this turn (its hand-off, ask or assignment woke the seat, or steered it mid-turn): a turn that ends without a Room post is reported back to it (loop.go)
-	remoteFrom   string    // the remote (LAN) member whose post woke the agent this turn: the relay answers it only; "" when a local source did
+	// Child is what the agent's own children (sub-agents, teammates, named
+	// agents) do while its main turn is idle, as its host last reported it
+	// (SetChildActivity). The displayed status counts them as working; Busy
+	// does not (child_activity.go).
+	Child        ChildActivity `json:"-"`
+	Ring         *Ring         `json:"-"`
+	roomWake     bool          // woken by a Room message/digest or /agent: a turn that ends without a Room post gets a notice
+	roomSaid     bool          // posted to the Room since that wake
+	roomWakeHost bool          // the Room host dispatched this turn (its hand-off, ask or assignment woke the seat, or steered it mid-turn): a turn that ends without a Room post is reported back to it (loop.go)
+	remoteFrom   string        // the remote (LAN) member whose post woke the agent this turn: the relay answers it only; "" when a local source did
 	runner       Runner
 }
 
-// Busy reports whether the agent is running a turn.
+// Busy reports whether the agent is running a turn - its own main turn, never
+// its children's (sub-agents, teammates): routing, Close's working check and
+// the clients read this, the displayed status reads Child as well
+// (child_activity.go).
 func (a *Agent) Busy() bool {
 	return a.runner != nil && a.runner.Busy()
 }
@@ -690,7 +700,10 @@ func (f *Fleet) reassignOnLeave(agent string) {
 // lone seat's row still reads as immediate.
 const finishedSettleWindow = 2 * time.Second
 
-// SetStatus records working / idle (host callbacks) and refreshes.
+// SetStatus records working / idle (host callbacks) and refreshes. The idle
+// report ends the agent's MAIN turn: its wake bookkeeping closes, and the
+// displayed status goes idle unless its children still run (then the seat
+// stays working until the last one ends, SetChildActivity).
 func (f *Fleet) SetStatus(name string, working bool) {
 	f.mu.Lock()
 	a, ok := f.byName[name]
@@ -719,8 +732,11 @@ func (f *Fleet) SetStatus(name string, working bool) {
 			a.WorkingSince = time.Now()
 		}
 	} else {
-		a.Status = StatusIdle
-		a.WorkingSince = time.Time{}
+		// The main turn ended. Its wake bookkeeping closes here whatever the
+		// children do; the displayed status stays working while they run, so
+		// the Room never shows a seat idle whose sub-agents still work (owner
+		// request 2027-01-02, child_activity.go).
+		a.setStatusAfterTurnLocked()
 		// A turn the Room started (a mention, the digest, /agent) that ended
 		// without a Room post would otherwise be invisible in the Room: the
 		// list just flips back to idle. Say so, once per turn - one row for
@@ -809,10 +825,9 @@ func (f *Fleet) TurnDone(name string, failed, canceled bool) {
 	}
 	if canceled {
 		f.mu.Lock()
-		a, ok := f.byName[name]
-		if ok && a.Status != StatusUnavailable {
-			a.Status = StatusIdle
-			a.WorkingSince = time.Time{}
+		if a, ok := f.byName[name]; ok && a.Status != StatusUnavailable {
+			// Silent, but not idle while the seat's children still run.
+			a.setStatusAfterTurnLocked()
 			a.roomWake, a.roomSaid, a.roomWakeHost = false, false, false
 		}
 		f.mu.Unlock()

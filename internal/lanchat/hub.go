@@ -539,22 +539,26 @@ func (h *Hub) SelfParticipant() Participant {
 	h.mu.RLock()
 	defer h.mu.RUnlock()
 	return Participant{
-		NodeID:           h.nodeID,
-		HumanNick:        h.humanNick,
-		AgentNick:        h.agentNick,
-		Mode:             h.mode,
-		Endpoint:         h.endpoint,
-		Role:             h.role,
-		Team:             h.team,
-		Online:           true,
-		LastSeen:         time.Now().Unix(),
-		Workspace:        h.workspace,
-		ProjectName:      h.projectName,
-		Languages:        h.languages,
-		Frameworks:       h.frameworks,
-		HasGit:           h.hasGit,
-		HasTests:         h.hasTests,
-		AgentBusy:        h.agentBusy,
+		NodeID:      h.nodeID,
+		HumanNick:   h.humanNick,
+		AgentNick:   h.agentNick,
+		Mode:        h.mode,
+		Endpoint:    h.endpoint,
+		Role:        h.role,
+		Team:        h.team,
+		Online:      true,
+		LastSeen:    time.Now().Unix(),
+		Workspace:   h.workspace,
+		ProjectName: h.projectName,
+		Languages:   h.languages,
+		Frameworks:  h.frameworks,
+		HasGit:      h.hasGit,
+		HasTests:    h.hasTests,
+		// The process is busy while its own turn runs OR any agent of its Room
+		// roster works (a seat, or a seat's sub-agents / teammates - the fleet
+		// reports those as working too): peers read the process as active
+		// while any of its agents is.
+		AgentBusy:        h.agentBusy || rosterBusyLocked(h.agents),
 		AgentStatus:      h.agentStatus,
 		AgentStatusSince: h.agentStatusSince,
 		Model:            h.model,
@@ -654,6 +658,21 @@ func sanitizeRoster(agents []AgentInfo) []AgentInfo {
 		out = append(out, a)
 	}
 	return out
+}
+
+// rosterBusyLocked reports whether any agent of a Room roster is working: the
+// fleet's status word ("working") or a host that says "busy". Called under
+// h.mu: the self presence's agent=busy flag follows the roster too, so a
+// process whose seat (or a seat's sub-agents / teammates) works reads as busy
+// to its peers while its own turn is idle.
+func rosterBusyLocked(agents []AgentInfo) bool {
+	for _, a := range agents {
+		switch a.Status {
+		case "working", "busy":
+			return true
+		}
+	}
+	return false
 }
 
 func (h *Hub) SetAgentBusy(busy bool) {
