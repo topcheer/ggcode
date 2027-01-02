@@ -175,3 +175,85 @@ func TestSeatIdentityLogRecordsTheSessionStampInTheBaseDir(t *testing.T) {
 		t.Fatalf("stamped nick = %q, process nick = %q", nick, hub.humanNick)
 	}
 }
+
+// A seat whose store holds no identity (doodra / meetipal after the 18:05
+// restart of 2027-01-02: a session directory that does not exist, no seat
+// record) stays on its default and is neither re-read nor logged by every
+// roster publish - the one line is its activation (restore, default). A
+// set_identity that persists while the seat is absent is still picked up
+// when the row comes back, and logged once.
+func TestSeatIdentityLogReloadWithoutAStoredIdentityIsLoggedOnce(t *testing.T) {
+	hub := newRosterHub(t)
+	hub.SetHomeAgentName("home")
+	base := t.TempDir()
+	row := AgentInfo{Name: "doodra", Role: "doodra", Workspace: "/w/GGAiDoodle"}
+	hub.SetFleetRoster([]AgentInfo{{Name: "home", Role: "main"}, row})
+	// Activation: the session directory does not exist, so the seat is on its
+	// default - computed per publish, never stored - the doodra case.
+	if id, ok := hub.RestoreSeatIdentity("doodra", base, "s-never-written", row.Workspace, row.Role); !ok || id.Nick != "doodra" {
+		t.Fatalf("restored = %+v %v", id, ok)
+	}
+	logPath := hub.seatIdentityLogPath()
+	logged := func() []string {
+		got, err := os.ReadFile(logPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out []string
+		for _, l := range strings.Split(strings.TrimRight(string(got), "\n"), "\n") {
+			if strings.Contains(l, " seat=doodra ") {
+				out = append(out, l)
+			}
+		}
+		return out
+	}
+	// Six publishes (status flips republish the roster): the row never leaves
+	// the roster, and nothing is re-read or logged per publish.
+	for i := 0; i < 3; i++ {
+		hub.SetFleetRoster([]AgentInfo{{Name: "home", Role: "main"}, row})
+		busy := row
+		busy.Status = "working"
+		hub.SetFleetRoster([]AgentInfo{{Name: "home", Role: "main"}, busy})
+	}
+	lines := logged()
+	if len(lines) != 1 {
+		t.Fatalf("lines for the seat = %d, want its activation only:\n%s", len(lines), strings.Join(lines, "\n"))
+	}
+	if !strings.Contains(lines[0], "kind=restore ") || !strings.HasSuffix(lines[0], "ok=true source=default") {
+		t.Fatalf("the activation line = %q", lines[0])
+	}
+	// The roster row carries the seat's default, like any seat that never
+	// ran set_identity.
+	for _, a := range hub.SelfParticipant().Agents {
+		if a.Name == "doodra" && a.Nick != "doodra_doodra_agent" {
+			t.Fatalf("default identity on the row: %+v", a)
+		}
+	}
+
+	// set_identity persists into the seat store (a value other than the
+	// default - a same-value re-set is a no-op); the seat leaves a publish
+	// and comes back: the reload reads it and logs it - once, however many
+	// times the row returns afterwards.
+	if _, err := hub.SetSeatIdentity("doodra", "Doodra", "", ""); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 3; i++ {
+		hub.SetFleetRoster([]AgentInfo{{Name: "home", Role: "main"}}) // the seat is left out
+		hub.SetFleetRoster([]AgentInfo{{Name: "home", Role: "main"}, row})
+	}
+	lines = logged()
+	reloadPersisted := 0
+	for _, l := range lines {
+		if strings.Contains(l, "kind=reload ") && strings.HasSuffix(l, "ok=true source=persisted") {
+			reloadPersisted++
+		}
+	}
+	if reloadPersisted != 1 || len(lines) != 3 {
+		t.Fatalf("lines = %d (persisted reloads %d), want 3 - activation, set, one reload (1):%s", len(lines), reloadPersisted, strings.Join(append([]string{""}, lines...), "\n"))
+	}
+	for _, a := range hub.SelfParticipant().Agents {
+		if a.Name == "doodra" && a.Nick != "Doodra_doodra_agent" {
+			t.Fatalf("the restored identity on the row: %+v", a)
+		}
+	}
+}

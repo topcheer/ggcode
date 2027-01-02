@@ -53,12 +53,18 @@ type seatIdentityEvent struct {
 
 // line renders the event as one key=value line (no newline in any value).
 func (e seatIdentityEvent) line(now time.Time) string {
+	return now.Format(time.RFC3339Nano) + " " + e.fields()
+}
+
+// fields is the line without its timestamp - what tells two events of the
+// same seat apart.
+func (e seatIdentityEvent) fields() string {
 	clean := func(s string) string {
 		return strings.NewReplacer("\n", " ", "\r", " ", "\t", " ").Replace(sanitizePeerMeta(s, peerPathMaxRunes))
 	}
 	var b strings.Builder
-	fmt.Fprintf(&b, "%s kind=%s seat=%s dir=%s nick=%s role=%s team=%s ok=%t source=%s",
-		now.Format(time.RFC3339Nano), e.kind, clean(e.seat), clean(e.dir),
+	fmt.Fprintf(&b, "kind=%s seat=%s dir=%s nick=%s role=%s team=%s ok=%t source=%s",
+		e.kind, clean(e.seat), clean(e.dir),
 		clean(e.id.Nick), clean(e.id.Role), clean(e.id.Team), e.ok, e.source)
 	if e.kind == "set" {
 		fmt.Fprintf(&b, " prev_nick=%s prev_role=%s prev_team=%s", clean(e.prev.Nick), clean(e.prev.Role), clean(e.prev.Team))
@@ -96,15 +102,41 @@ func (h *Hub) logSeatIdentity(ev seatIdentityEvent) {
 	h.logSeatIdentityEvents([]seatIdentityEvent{ev})
 }
 
-// logSeatIdentityEvents appends events in order.
+// logSeatIdentityEvents appends events in order. A reload that reads word
+// for word like the last one logged for its seat is dropped: a seat whose
+// store holds no identity is re-loaded by every roster publish (every few
+// seconds with 35 seats), and the same `source=none` line per publish
+// buried the events that matter (owner report 2026-01-02 18:2x: 204 of 268
+// lines since a restart were two seats' repeats). The first line still
+// lands - it is the record that the seat has no persisted identity - and a
+// changed outcome (a set_identity persisted since) lands again.
 func (h *Hub) logSeatIdentityEvents(events []seatIdentityEvent) {
 	path := h.seatIdentityLogPath()
 	if path == "" || len(events) == 0 {
 		return
 	}
+	filtered := make([]seatIdentityEvent, 0, len(events))
+	h.identityLogMu.Lock()
+	for _, ev := range events {
+		if ev.kind == "reload" {
+			key := strings.ToLower(ev.seat)
+			if sig := ev.fields(); h.seatIdentityLogged[key] == sig {
+				continue
+			} else if h.seatIdentityLogged != nil {
+				h.seatIdentityLogged[key] = sig
+			} else {
+				h.seatIdentityLogged = map[string]string{key: sig}
+			}
+		}
+		filtered = append(filtered, ev)
+	}
+	h.identityLogMu.Unlock()
+	if len(filtered) == 0 {
+		return
+	}
 	now := time.Now()
 	var b strings.Builder
-	for _, ev := range events {
+	for _, ev := range filtered {
 		b.WriteString(ev.line(now))
 		b.WriteByte('\n')
 	}

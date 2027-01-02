@@ -101,6 +101,14 @@ type Hub struct {
 	// its identity from, applied by the roster publish that follows the Add
 	// (applySeatIdentitiesLocked).
 	seatPending map[string]seatPending
+	// identityLogMu guards seatIdentityLogged, the last reload line the
+	// identity log wrote per seat (logSeatIdentityEvents runs outside h.mu).
+	identityLogMu sync.Mutex
+	// seatIdentityLogged is the field signature of the last reload event
+	// logged for a seat, by lower-case seat name: a seat without a persisted
+	// identity is re-loaded by every roster publish, and the same `none` line
+	// per publish buried the real events (owner report 2027-01-02 18:2x).
+	seatIdentityLogged map[string]string
 	// onSeatIdentity, when set (SetOnSeatIdentity), is called after a seat of
 	// this process changed its LAN identity (SetSeatIdentity): the host's fleet
 	// re-reads its seat ids from the hub.

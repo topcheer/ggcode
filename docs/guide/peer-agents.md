@@ -573,7 +573,8 @@ process's agent* - and the Room answers **the sender only**:
   session directory holding none - is appended to `<lanchat dir>/identity.log`
   with the directory and whether the identity came from its files or is the
   seat's default, so a seat that comes back under a wrong name after a restart
-  can be traced (`tail identity.log`). The home agent keeps the process
+  can be traced (`tail identity.log`); a seat without a stored identity is
+  logged once, not on every roster publish. The home agent keeps the process
   identity (the `nick_role` of the
   process). A seat's DM to a seat of the **same** process loops back in the hub
   and enters the Room as its post to that agent (no HTTP); the target's answer
